@@ -21,6 +21,14 @@ from mjlab.tasks.velocity.mdp.velocity_command import (
     UniformVelocityCommandCfg,
 )
 
+from xterra_loco.curriculum import (
+    CMD_DIST_KEY,
+    PROGRESS_KEY,
+    accumulate_progress,
+    tag_command_cap,
+    tag_episode_start,
+)
+
 if TYPE_CHECKING:
     from mjlab.envs.manager_based_rl_env import ManagerBasedRlEnv
 
@@ -197,6 +205,18 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self.probe_axis = torch.zeros(
             self.num_envs, dtype=torch.long, device=self.device
         )
+        # Tracking speed curriculum (xterra_loco/curriculum), opt-in. True only
+        # while CommandTerm.reset is resampling, i.e. at an episode start.
+        self._episode_reset = False
+        if getattr(cfg, "track_episodes", False):
+            self.metrics[PROGRESS_KEY] = z()
+            self.metrics[CMD_DIST_KEY] = z()
+        if getattr(cfg, "hold_atcap_episode", False) and not getattr(
+            cfg, "track_episodes", False
+        ):
+            raise ValueError(
+                "XTerraVelocityCommand: hold_atcap_episode requires track_episodes."
+            )
         if float(getattr(cfg, "rel_probe_envs", 0.0)) > 0.0 and cfg.init_velocity_prob:
             # Desync: the probe (and the per-env rescale) rewrite vel_command_b
             # after super()._resample_command seeded the root velocity in sim.
@@ -245,7 +265,12 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         # a point solution with a hole just beneath it; f=0 pins the cap exactly.
         self.is_atcap_env[env_ids] = False
         cap_frac = float(getattr(self.cfg, "rel_atcap_envs", 0.0))
-        if cap_frac > 0.0:
+        # hold_atcap_episode: the lane is drawn only at episode start, so an
+        # at-cap episode is at the cap for its whole length (see _resample).
+        lane_open = self._episode_reset or not getattr(
+            self.cfg, "hold_atcap_episode", False
+        )
+        if cap_frac > 0.0 and lane_open:
             sel = (
                 torch.rand(n, device=self.device) <= cap_frac
             ) & ~self.is_standing_env[env_ids]
@@ -320,8 +345,48 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self.is_probe_env[ids] = True
         self.probe_axis[ids] = ax
 
+    def reset(self, env_ids: torch.Tensor | None) -> dict[str, float]:
+        self._episode_reset = True
+        try:
+            extras = super().reset(env_ids)
+        finally:
+            self._episode_reset = False
+        if getattr(self.cfg, "track_episodes", False):
+            tag_episode_start(
+                self._env,
+                env_ids,
+                self.is_atcap_env[env_ids],
+                self.vel_command_b[env_ids, 0],
+                float(self.cfg.ranges.lin_vel_x[1]),
+            )
+        return extras
+
+    def _resample(self, env_ids: torch.Tensor) -> None:
+        super()._resample(env_ids)
+        if len(env_ids) == 0 or not getattr(self.cfg, "track_episodes", False):
+            return
+        # The cap this command was drawn under: the reward width reads it, so a
+        # later cap change never alters the kernel of a running command.
+        tag_command_cap(self._env, env_ids, float(self.cfg.ranges.lin_vel_x[1]))
+        if self._episode_reset and getattr(self.cfg, "hold_atcap_episode", False):
+            held = env_ids[self.is_atcap_env[env_ids]]
+            if held.numel() > 0:
+                # Straight, standing-start dash for the whole episode.
+                self.vel_command_b[held, 1:] = 0.0
+                self.vel_command_w[held] = self.vel_command_b[held]
+                self.is_heading_env[held] = False
+                self.is_world_env[held] = False
+                self.time_left[held] = float(self._env.max_episode_length_s) + 1.0
+
     def _update_metrics(self) -> None:
         super()._update_metrics()
+        if getattr(self.cfg, "track_episodes", False):
+            accumulate_progress(
+                self.metrics,
+                self.robot.data.root_link_lin_vel_b[:, :2],
+                self.vel_command_b[:, :2],
+                self._env.step_dt,
+            )
         yaw = self.robot.data.heading_w
         c, s = torch.cos(yaw), torch.sin(yaw)
         vx, vy = self.vel_command_b[:, 0], self.vel_command_b[:, 1]
@@ -424,6 +489,15 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     """Upper edge of the LOW band [m/s] -- ABSOLUTE, not a fraction of the cap.
     Disjoint from the high band at every cap because that band carries its own
     0.5 absolute floor (``max(0.75*cap, 0.5)``)."""
+
+    track_episodes: bool = False
+    """Tracking speed curriculum hooks (``xterra_loco/curriculum``): progress
+    metrics, per-episode version tags and the per-command cap the reward width
+    reads. False leaves the term exactly as before."""
+    hold_atcap_episode: bool = False
+    """Draw the at-cap lane only at episode start and hold it (x at the cap,
+    y = yaw = 0, no heading or world-frame control) for the whole episode.
+    Requires ``track_episodes``."""
 
     def build(self, env: ManagerBasedRlEnv) -> XTerraVelocityCommand:
         return XTerraVelocityCommand(self, env)

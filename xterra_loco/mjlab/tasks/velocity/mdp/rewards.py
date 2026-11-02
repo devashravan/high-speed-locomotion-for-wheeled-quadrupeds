@@ -2055,3 +2055,63 @@ def terminated_after_iters(
     if it < start_iter:
         return torch.zeros(env.num_envs, device=env.device)
     return env.termination_manager.terminated.float()
+
+
+# --- per-command reward width (tracking speed curriculum) ---------------------
+# Same kernels as track_lin_vel_x_percmd_exp / track_avg_lin_vel_xy_percmd_exp,
+# but std_max = std_max_ratio * max(the cap THIS env's current command was
+# drawn under (``env._xt_cmd_cap``), cap_floor) instead of one fleet-wide
+# constant. A cap change therefore never alters the kernel of a command that is
+# already running. cap_floor = 1.0 reproduces the base task's 0.4 / 0.27 exactly
+# while the cap is <= 1 m/s (lateral commands reach 1 m/s whatever the x cap).
+# Needs the twist command's ``track_episodes=True``. No band-adaptive k: the
+# tracking curriculum never publishes ``_xt_speed_stdk_*``.
+def track_lin_vel_x_cmdcap_exp(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    k: float = 0.4,
+    std_min: float = 0.1,
+    std_max_ratio: float = 0.4,
+    cap_floor: float = 1.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    from xterra_loco.curriculum import command_cap, percmd_std
+
+    asset: Entity = env.scene[asset_cfg.name]
+    cmd_x = env.command_manager.get_command(command_name)[:, 0]
+    std = percmd_std(cmd_x.abs(), k, std_min, std_max_ratio * command_cap(env, cap_floor))
+    return torch.exp(-torch.square((cmd_x - asset.data.root_link_lin_vel_b[:, 0]) / std))
+
+
+def track_avg_lin_vel_xy_cmdcap_exp(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    k: float = 0.4,
+    std_min: float = 0.1,
+    std_max_ratio: float = 0.27,
+    cap_floor: float = 1.0,
+    window_s: float = 1.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Isotropic averaged-velocity kernel; EMA identical to
+    :func:`track_avg_lin_vel_xy_percmd_exp` (and shares its env state, so only
+    one of the two may be active in a task)."""
+    from xterra_loco.curriculum import command_cap, percmd_std
+
+    asset: Entity = env.scene[asset_cfg.name]
+    cmd = env.command_manager.get_command(command_name)[:, :2]
+    v = asset.data.root_link_lin_vel_b[:, :2]
+    alpha = min(float(env.step_dt) / max(float(window_s), 1e-3), 1.0)
+    ema = getattr(env, "_xt_avgvel_ema", None)
+    prev_cmd = getattr(env, "_xt_avgvel_cmd", None)
+    if ema is None or ema.shape != v.shape or prev_cmd is None:
+        ema = v.clone()
+    else:
+        just_reset = env.episode_length_buf <= 1
+        new_leg = torch.any(cmd != prev_cmd, dim=1) | just_reset
+        smoothed = (1.0 - alpha) * ema + alpha * v
+        ema = torch.where(new_leg.unsqueeze(1), v, smoothed)
+    env._xt_avgvel_ema = ema.detach()
+    env._xt_avgvel_cmd = cmd.clone()
+    std = percmd_std(torch.norm(cmd, dim=1), k, std_min, std_max_ratio * command_cap(env, cap_floor))
+    return torch.exp(-torch.sum(torch.square(cmd - ema), dim=1) / (std * std))

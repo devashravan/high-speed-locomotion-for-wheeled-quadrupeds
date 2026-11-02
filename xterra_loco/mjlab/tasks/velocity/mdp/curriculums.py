@@ -43,3 +43,12 @@ def speed_from_terrain_level(
         "speed_cap_x": torch.tensor(cap),
         "terrain_level_mean": levels.mean(),
     }
+
+
+# Tracking-gated speed cap and command-relative terrain promotion. The logic is
+# pure torch in xterra_loco/curriculum (CPU-tested); re-exported here so env
+# cfgs reference curriculum terms from one module.
+from xterra_loco.curriculum import (  # noqa: E402
+    speed_from_tracking,
+    terrain_levels_progress,
+)

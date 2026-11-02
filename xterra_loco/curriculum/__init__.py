@@ -1,0 +1,29 @@
+"""Tracking-gated speed curriculum (pure torch, no mjlab import).
+
+The mjlab-facing wrappers live in ``xterra_loco/mjlab/tasks/velocity/mdp``;
+this package holds the logic so it can be unit-tested on CPU.
+"""
+
+from .tracking import (
+    CMD_DIST_KEY,
+    PROGRESS_KEY,
+    accumulate_progress,
+    command_cap,
+    percmd_std,
+    speed_from_tracking,
+    tag_command_cap,
+    tag_episode_start,
+    terrain_levels_progress,
+)
+
+__all__ = [
+    "CMD_DIST_KEY",
+    "PROGRESS_KEY",
+    "accumulate_progress",
+    "command_cap",
+    "percmd_std",
+    "speed_from_tracking",
+    "tag_command_cap",
+    "tag_episode_start",
+    "terrain_levels_progress",
+]

@@ -22,6 +22,7 @@ from .rl_cfg import (
     dhav1w_phase1_ppo_runner_cfg,
     dhav1w_vpies_ppo_runner_cfg,
 )
+from .speed_curriculum_cfg import apply_tracking_curriculum
 from .vpies_env_cfg import dhav1w_vpies_env_cfg
 
 register_mjlab_task(
@@ -47,5 +48,33 @@ for _suffix, _scaffold_input, _use_scaffold in (
         env_cfg=dhav1w_vpies_env_cfg(scaffold_input=_scaffold_input),
         play_env_cfg=dhav1w_vpies_env_cfg(play=True, scaffold_input=_scaffold_input),
         rl_cfg=dhav1w_vpies_ppo_runner_cfg(use_scaffold=_use_scaffold),
+        runner_cls=Dhav1wVpiesRunner,
+    )
+
+# Tracking speed curriculum (speed_curriculum_cfg.py), opt-in: the same envs and
+# networks as Phase1 / VPIES with only the speed + terrain curriculum swapped.
+#   -Phase1-SpeedCurr[-Open]  MLP actor
+#   -VPIES-SpeedCurr[-Open]   VPIES actor (scan + contacts scaffold)
+# -Open also swaps the terrain for the open-ground test mix.
+for _open in (False, True):
+    _tail = "-Open" if _open else ""
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1-SpeedCurr{_tail}",
+        env_cfg=apply_tracking_curriculum(
+            dhav1w_phase1_highspeed_env_cfg(), open_terrain=_open
+        ),
+        play_env_cfg=apply_tracking_curriculum(
+            dhav1w_phase1_highspeed_env_cfg(play=True), play=True, open_terrain=_open
+        ),
+        rl_cfg=dhav1w_phase1_ppo_runner_cfg(),
+        runner_cls=Dhav1wVelocityRunner,
+    )
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-VPIES-SpeedCurr{_tail}",
+        env_cfg=apply_tracking_curriculum(dhav1w_vpies_env_cfg(), open_terrain=_open),
+        play_env_cfg=apply_tracking_curriculum(
+            dhav1w_vpies_env_cfg(play=True), play=True, open_terrain=_open
+        ),
+        rl_cfg=dhav1w_vpies_ppo_runner_cfg(),
         runner_cls=Dhav1wVpiesRunner,
     )
