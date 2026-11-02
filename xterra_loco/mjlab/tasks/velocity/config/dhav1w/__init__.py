@@ -18,8 +18,11 @@ from mjlab.tasks.registry import register_mjlab_task
 from .phase1_highspeed_env_cfg import dhav1w_phase1_highspeed_env_cfg
 from .rl_cfg import (
     Dhav1wVelocityRunner,
+    Dhav1wVpiesRunner,
     dhav1w_phase1_ppo_runner_cfg,
+    dhav1w_vpies_ppo_runner_cfg,
 )
+from .vpies_env_cfg import dhav1w_vpies_env_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -28,3 +31,21 @@ register_mjlab_task(
     rl_cfg=dhav1w_phase1_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+# VPIES (Ma et al., RA-L 2026): same env/rewards/curriculum as above, VPIES
+# actor + PPO. Three ids so the ablations differ only by task id:
+#   -VPIES             scaffold on x_t = height scan + wheel contact forces (199)
+#   -VPIES-Scan        scaffold on x_t = height scan only (187)
+#   -VPIES-NoScaffold  dual encoders + velocity estimator, z = 0 throughout
+for _suffix, _scaffold_input, _use_scaffold in (
+    ("VPIES", "scan_contacts", True),
+    ("VPIES-Scan", "scan", True),
+    ("VPIES-NoScaffold", "scan_contacts", False),
+):
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-{_suffix}",
+        env_cfg=dhav1w_vpies_env_cfg(scaffold_input=_scaffold_input),
+        play_env_cfg=dhav1w_vpies_env_cfg(play=True, scaffold_input=_scaffold_input),
+        rl_cfg=dhav1w_vpies_ppo_runner_cfg(use_scaffold=_use_scaffold),
+        runner_cls=Dhav1wVpiesRunner,
+    )

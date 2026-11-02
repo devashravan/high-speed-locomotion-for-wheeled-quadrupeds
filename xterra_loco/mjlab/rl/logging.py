@@ -32,6 +32,11 @@ _NON_LOSS_LABELS = {
     "disturber/nonfinite_skips": "non-finite skips",
     "diag/obs_clip_saturation": "obs clip saturation (peak)",
     "diag/obs_abs_max": "obs |max| (post-clip)",
+    "diag/skl_beta": "S-KL beta",
+    "diag/skl_delta_J": "S-KL delta J",
+    "diag/skl_kl_avg": "scaffold KL (avg)",
+    "diag/skl_kl_target": "S-KL KL target",
+    "diag/cuda_peak_mem_gb": "CUDA peak memory (GB)",
 }
 _EXTRA_GROUPS = (
     "Episode_Reward/",

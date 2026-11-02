@@ -13,6 +13,8 @@ resolves action-term joints in natural model order and the contract depends on
 the MJCF joint nesting (see env_cfgs.py docstring).
 """
 
+from dataclasses import dataclass
+
 from mjlab.rl import (
     RslRlModelCfg,
     RslRlOnPolicyRunnerCfg,
@@ -20,6 +22,7 @@ from mjlab.rl import (
 )
 
 from xterra_loco.mjlab.rl import XTerraOnPolicyRunner
+from xterra_loco.mjlab.rl.runner import XTerraVpiesRunner
 
 # 3 command + 3 base_ang_vel + 3 projected_gravity + 16 joint_pos (wheels
 # zeroed) + 16 joint_vel + 16 actions + 3 pose_commands. The runner derives
@@ -167,4 +170,79 @@ def dhav1w_phase1_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
     """
     cfg = dhav1w_ppo_runner_cfg()
     cfg.num_steps_per_env = 24
+    return cfg
+
+
+# --- VPIES (Ma et al., RA-L 2026) -------------------------------------------
+# Sizes are Table I unless marked "not in paper"; S-KL values are Table II.
+# Every field lands in agent.yaml, which is how the architecture is rebuilt.
+@dataclass
+class VpiesActorCfg(RslRlModelCfg):
+    class_name: str = "xterra_loco.vpies.model:VpiesActor"
+    # Actor obs layout: per-frame term widths, in the env's term order.
+    term_dims: tuple[int, ...] = (3, 3, 3, 16, 16, 16, 3)
+    history_long: int = 50  # W_l
+    history_short: int = 5  # W_s
+    short_hidden_dims: tuple[int, ...] = (128,)  # short encoder [128, 64]
+    short_out_dim: int = 64
+    long_frame_hidden_dims: tuple[int, ...] = (64,)  # per-frame MLP -> 32 ch (not in paper)
+    long_channels: int = 32
+    long_kernels: tuple[int, ...] = (8, 5, 5)
+    long_strides: tuple[int, ...] = (4, 1, 1)
+    long_out_dim: int = 64  # d_l (not in paper)
+    est_hidden_dims: tuple[int, ...] = (128, 64, 32)  # velocity estimator
+    use_scaffold: bool = True
+    latent_dim: int = 12  # mu / sigma heads [32, 12]
+    scaffold_trunk_hidden_dims: tuple[int, ...] = (128,)  # shared [128, 64]
+    scaffold_feature_dim: int = 64
+    scaffold_head_hidden_dims: tuple[int, ...] = (32,)
+    scaffold_obs_normalization: bool = True
+
+
+@dataclass
+class VpiesPpoCfg(RslRlPpoAlgorithmCfg):
+    class_name: str = "xterra_loco.vpies.ppo:VpiesPPO"
+    est_learning_rate: float = 1.0e-3
+    skl_eta_j: float = 1.0e-3
+    skl_s: float = 5.0e-2
+    skl_eta_kl: float = 5.0e-4
+    skl_tau0: float = 5.5
+    skl_kappa: float = 600.0
+    skl_beta_min: float = 0.01
+    skl_beta_max: float = 0.5
+    skl_beta0: float = 0.01
+    # "full_batch": Eqs. 6-7 once per iteration over the whole rollout after
+    # the PPO epochs; "minibatch_mean": averaged over the update minibatches.
+    skl_signal: str = "full_batch"
+
+
+class Dhav1wVpiesRunner(XTerraVpiesRunner):
+    """VPIES runner that asserts the dhav1w deploy contract at startup."""
+
+    def __init__(self, env, train_cfg, log_dir=None, device="cpu", **kwargs):
+        _assert_dhav1w_deploy_contract(env)
+        super().__init__(env, train_cfg, log_dir, device, **kwargs)
+
+
+def dhav1w_vpies_ppo_runner_cfg(use_scaffold: bool = True) -> RslRlOnPolicyRunnerCfg:
+    """phase1 runner cfg with the VPIES actor and VPIES PPO.
+
+    PPO constants, rollout length, critic, action std cap and clip_actions are
+    the phase1 values, so ablations against the base task differ only in the
+    actor/algorithm.
+    """
+    cfg = dhav1w_phase1_ppo_runner_cfg()
+    base_actor = cfg.actor
+    cfg.actor = VpiesActorCfg(
+        hidden_dims=base_actor.hidden_dims,
+        activation=base_actor.activation,
+        obs_normalization=base_actor.obs_normalization,
+        distribution_cfg=dict(base_actor.distribution_cfg),
+        use_scaffold=use_scaffold,
+    )
+    base_alg = cfg.algorithm
+    cfg.algorithm = VpiesPpoCfg(
+        **{k: v for k, v in vars(base_alg).items() if k != "class_name"}
+    )
+    cfg.experiment_name = "mjlab/dhav1w_vpies"
     return cfg
