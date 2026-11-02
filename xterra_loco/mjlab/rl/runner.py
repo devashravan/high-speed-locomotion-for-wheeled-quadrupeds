@@ -85,7 +85,7 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
                     raw_action_clip=_tc.get("clip_actions"),
                 )
             except Exception as e:  # noqa: BLE001
-                print(f"[WARN] deploy.yaml not written: {e}")
+                raise SystemExit(f"[ERROR] deploy.yaml not written: {e}")
 
         # Warm start AFTER deploy.yaml: the descriptor must describe THIS run's
         # env, not the one the donor checkpoint came from.
