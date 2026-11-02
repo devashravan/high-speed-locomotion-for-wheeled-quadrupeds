@@ -283,6 +283,14 @@ def dump_deploy_descriptor(
                 "lin_vel_y": [float(ranges.lin_vel_y[0]), float(ranges.lin_vel_y[1])],
                 "ang_vel_z": [float(ranges.ang_vel_z[0]), float(ranges.ang_vel_z[1])],
             }
+            # The cfg range above is only the curriculum's STARTING box (this
+            # runs at runner construction). When `speed_levels` owns lin_vel_x,
+            # the trained envelope is (-x_max, +x_max): record that instead.
+            _speed = (cfg.curriculum or {}).get("speed_levels")
+            _params = getattr(_speed, "params", None) or {}
+            if _params.get("command_name") == _cname and "x_max" in _params:
+                _x_max = float(_params["x_max"])
+                twist_command["lin_vel_x"] = [-_x_max, _x_max]
 
     deploy = {
         "schema_version": 2,
@@ -333,6 +341,6 @@ def dump_deploy_descriptor(
     }
     out_path = os.path.join(log_dir, "params", "deploy.yaml")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
-    with open(out_path, "w") as f:
+    with open(out_path, "w", encoding="utf-8") as f:
         yaml.dump(deploy, f, sort_keys=False)
     print(f"[INFO] Wrote deploy descriptor: {out_path}")

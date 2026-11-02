@@ -7,8 +7,9 @@
 #   scripts/train_hs_dhav1w.sh --seed 7         # extra args pass through
 #
 # Task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1. Forward command ramps
-# 0.5 -> 1.0 m/s via the per-env speed curriculum -- a deliberate starting
-# baseline, not the target. Raise it in stages.
+# 0.5 -> 2.0 m/s via the fleet-wide speed curriculum (`speed_levels` in
+# phase1_highspeed_env_cfg.py) -- a starting baseline, not the target. Raise it
+# in stages.
 #
 # ROLLING tops out at WHEEL_MAX_SPEED 40 rad/s x r 0.086 m = 3.44 m/s, where
 # the wheel's available torque exactly cancels its own losses. That caps the
@@ -29,8 +30,8 @@ DEVICE="${DEVICE:-cuda:0}"
 # the same memory, so an OOM here is intermittent rather than deterministic --
 # drop to 1024 if it bites.
 NUM_ENVS="${NUM_ENVS:-1536}"
-# From scratch, not warm-started: the speed curriculum still has to walk x from
-# 1.0 to 3.0, so this needs far more than phase1's inherited 5000.
+# From scratch, not warm-started: the speed curriculum still has to walk the
+# whole x range, so this needs far more than phase1's inherited 5000.
 MAX_ITER="${MAX_ITER:-20000}"
 RUN_NAME="${RUN_NAME:-hs_scratch_$(date +%Y%m%d_%H%M%S)}"
 EXPERIMENT="${EXPERIMENT:-mjlab/dhav1w/highspeed}"
@@ -38,10 +39,16 @@ EXPERIMENT="${EXPERIMENT:-mjlab/dhav1w/highspeed}"
 # warp and torch fight over the same ~6 GB; expandable segments reduce
 # fragmentation-driven OOMs.
 export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
+# Windows consoles/pipes default to cp1252; keep non-ASCII log text printable.
+export PYTHONUTF8="${PYTHONUTF8:-1}"
 
-LOG_DIR="$REPO/logs/him_rsl_rl/$EXPERIMENT"
-mkdir -p "$LOG_DIR"
-STDOUT="$LOG_DIR/${RUN_NAME}.stdout.log"
+# train.py picks the run dir itself (logs/him_rsl_rl/<backend>/<robot>/<env>/
+# <timestamp>_<RUN_NAME>, see _launch), so stdout gets a fixed home of its own
+# and the run dir is found by its unique RUN_NAME suffix.
+LOG_ROOT="$REPO/logs/him_rsl_rl"
+STDOUT_DIR="$LOG_ROOT/_stdout"
+mkdir -p "$STDOUT_DIR"
+STDOUT="$STDOUT_DIR/${RUN_NAME}.stdout.log"
 
 ARGS=(
   scripts/mjlab/train.py
@@ -63,13 +70,19 @@ echo "[hs] envs      : $NUM_ENVS on $DEVICE"
 echo "[hs] iterations: $MAX_ITER  (absolute total, not additional)"
 echo "[hs] run        : $EXPERIMENT/$RUN_NAME"
 echo "[hs] stdout    : $STDOUT"
-echo "[hs] tensorboard: tensorboard --logdir $LOG_DIR"
+echo "[hs] run dir   : logs/him_rsl_rl/*/*/*/*_${RUN_NAME}/  (checkpoints + params/)"
+echo "[hs] tensorboard: tensorboard --logdir $LOG_ROOT"
 
 if [[ -n "${FOREGROUND:-}" ]]; then
   exec "$PY" "${ARGS[@]}"
 fi
 
-# No tmux on this box; setsid detaches so the run survives the shell closing.
-nohup setsid "$PY" "${ARGS[@]}" >"$STDOUT" 2>&1 &
+# setsid detaches so the run survives the shell closing. Git Bash on Windows
+# has no setsid; plain nohup is the best it can do there.
+DETACH=(nohup)
+if command -v setsid >/dev/null 2>&1; then
+  DETACH+=(setsid)
+fi
+"${DETACH[@]}" "$PY" "${ARGS[@]}" >"$STDOUT" 2>&1 &
 echo "[hs] pid       : $!"
 echo "[hs] follow    : tail -f $STDOUT"

@@ -1170,7 +1170,7 @@ class Analytics:
         if self.rewards is not None:
             m["rewards"] = self.rewards.report()
             self._write_reward_csv()
-        with open(os.path.join(self.dir, "metrics.json"), "w") as f:
+        with open(os.path.join(self.dir, "metrics.json"), "w", encoding="utf-8") as f:
             json.dump(m, f, indent=2)
         if self.fmt != "none":
             try:
@@ -1691,5 +1691,5 @@ class Analytics:
                 for k, why in r["unavailable"].items():
                     L.append(f"- `{k}` — {why}")
         L.append("")
-        with open(os.path.join(self.dir, "summary.md"), "w") as f:
+        with open(os.path.join(self.dir, "summary.md"), "w", encoding="utf-8") as f:
             f.write("\n".join(L))

@@ -26,7 +26,13 @@ gone with the HIM stack; training is stock PPO on a plain MLP actor-critic.
 
 import sys, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2])) #so that the env resolves to the current pwd
-                
+
+# mjlab's own console tables contain non-ASCII arrows; on Windows a redirected
+# stdout is cp1252 and the first such print kills the run.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 import argparse
 import dataclasses
 import json
@@ -361,7 +367,10 @@ def _launch(task_id: str, cfg) -> None:
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
     else:
         os.environ["CUDA_VISIBLE_DEVICES"] = ",".join(map(str, selected_gpus))
-    os.environ["MUJOCO_GL"] = "egl"
+    # EGL is Linux-only; MuJoCo rejects MUJOCO_GL=egl on Windows/macOS, which
+    # would break any worker process that re-imports mujoco.
+    if sys.platform.startswith("linux"):
+        os.environ["MUJOCO_GL"] = "egl"
 
     if num_gpus <= 1:
         run_train(task_id, cfg, log_dir)

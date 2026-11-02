@@ -58,7 +58,9 @@ from types import SimpleNamespace
 # Offscreen rendering (--video-out) needs an OpenGL context; a headless session
 # has no DISPLAY for the default GLFW backend, so fall back to EGL (GPU) before
 # importing mujoco. An explicit MUJOCO_GL wins.
-if "MUJOCO_GL" not in os.environ and not os.environ.get("DISPLAY"):
+# EGL is Linux-only: on Windows/macOS MuJoCo rejects MUJOCO_GL=egl at import.
+if (sys.platform.startswith("linux") and "MUJOCO_GL" not in os.environ
+        and not os.environ.get("DISPLAY")):
     os.environ["MUJOCO_GL"] = "egl"
 
 import mujoco
@@ -355,7 +357,7 @@ def _detect_legacy_jvel_split(
             continue
         import yaml
         try:
-            with open(env_path) as f:
+            with open(env_path, encoding="utf-8") as f:
                 env_cfg = yaml.unsafe_load(f)
         except Exception as exc:
             print(f"[WARN] Could not parse {env_path} for legacy obs detection: {exc}")
@@ -424,7 +426,7 @@ def _resolve_deploy_cfg(policy_path: str, override: str | None) -> dict:
 
     import yaml
     print(f"[INFO] Reading deploy descriptor: {cfg_path}")
-    with open(cfg_path) as f:
+    with open(cfg_path, encoding="utf-8") as f:
         return yaml.unsafe_load(f)
 
 
@@ -664,7 +666,7 @@ def _actor_activation_from_run(policy_path: str) -> str:
             continue
         import yaml
         try:
-            with open(cand) as f:
+            with open(cand, encoding="utf-8") as f:
                 agent = yaml.unsafe_load(f) or {}
         except Exception as exc:  # noqa: BLE001
             print(f"[WARN] could not parse {cand} for the actor activation: {exc}")
@@ -1135,6 +1137,9 @@ def build_context(args):
     _last_contact_w = np.zeros((len(FOOT_GEOM_NAMES), 3))
     _NAN_SLIP = np.full(len(FOOT_GEOM_NAMES), np.nan)
     analytics = None
+    # Only built under --analyze; _rollout reads them behind `analytics`.
+    contact_probe = None
+    self_probe = None
     if args.analyze:
         # Unlimited joints (the wheels spin continuously) carry a meaningless
         # jnt_range of [0, 0]; report them unbounded so the margin-to-hard-stop
@@ -1254,7 +1259,7 @@ def build_context(args):
     # Diagnostic base-kinematics trace (--trace-out).
     trace_rows: list = []
     _WHEEL_BODY_IDS = []
-    for _wn in ("FL_wheel_link", "FR_wheel_link", "RL_wheel_link", "RR_wheel_link"):
+    for _wn in ("FL_wheel", "FR_wheel", "RL_wheel", "RR_wheel"):
         _wid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, _wn)
         if _wid >= 0:
             _WHEEL_BODY_IDS.append(_wid)
@@ -1285,8 +1290,8 @@ def build_context(args):
     if args.video_out:
         # Enlarge the offscreen framebuffer (MuJoCo default 640x480; asking the
         # renderer for more than the framebuffer fails at GL-context init).
-        model.vis.global_.offwidth = 960
-        model.vis.global_.offheight = 540
+        model.vis.global_.offwidth = max(960, int(args.video_width))
+        model.vis.global_.offheight = max(540, int(args.video_height))
         renderer = mujoco.Renderer(model, width=args.video_width,
                                    height=args.video_height)
         if args.track_cam and args.cam_mode == "auto":
@@ -1404,7 +1409,7 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
             break
 
         if data.time + 1e-6 < last_sim_time:
-            print(f"[INFO] Reset detected (sim time jumped {last_sim_time:.2f}s → {data.time:.2f}s). "
+            print(f"[INFO] Reset detected (sim time jumped {last_sim_time:.2f}s -> {data.time:.2f}s). "
                   "Re-anchoring wall clock and clearing policy history.")
             wall_start = _time.perf_counter()
             sim_anchor = data.time
@@ -1728,7 +1733,10 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
 
 def main():
     args = _build_parser().parse_args()
-    _rollout(**vars(build_context(args)))
+    ctx = build_context(args)
+    if ctx is None:  # --actuator-report: setup printed the model, nothing to roll out
+        return
+    _rollout(**vars(ctx))
 
 if __name__ == "__main__":
     try:

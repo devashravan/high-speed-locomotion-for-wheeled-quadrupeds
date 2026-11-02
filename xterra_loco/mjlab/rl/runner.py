@@ -14,9 +14,11 @@ Only three things are added on top of the stock runner:
 1. ``params/deploy.yaml`` at construction, so the sim2sim driver and the eval
    suite read this run's true action, obs and gain contract instead of
    guessing it.
-2. The speed curriculum state (the env's ``_xt_speed*`` attributes) is
-   carried through save/load, or a ``--resume`` silently restarts the speed
-   ramp at its floor while keeping a large ``common_step_counter``.
+2. Curriculum state is carried through save/load, or a ``--resume`` silently
+   restarts the speed ramp at its floor while keeping a large
+   ``common_step_counter``. ``speed_from_terrain_level`` derives the forward
+   cap from the fleet's terrain levels, so those levels (and each env's terrain
+   column) are what gets persisted, along with any ``_xt_speed*`` attributes.
 3. The organized console log block (``logging.OrganizedLogger``), a
    presentation-only class swap that leaves every TB/W&B tag untouched.
 """
@@ -210,14 +212,67 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
                 f"{skipped}"
             )
 
+    def _terrain_state(self) -> dict:
+        """Per-env terrain level and column, for curriculum-mode terrains."""
+        uenv = getattr(self.env, "unwrapped", self.env)
+        terrain = getattr(getattr(uenv, "scene", None), "terrain", None)
+        if terrain is None or getattr(terrain, "terrain_origins", None) is None:
+            return {}
+        return {
+            "terrain_levels": terrain.terrain_levels.detach().cpu(),
+            "terrain_types": terrain.terrain_types.detach().cpu(),
+        }
+
+    def _restore_terrain(self, state: dict) -> None:
+        uenv = getattr(self.env, "unwrapped", self.env)
+        terrain = getattr(getattr(uenv, "scene", None), "terrain", None)
+        if terrain is None or getattr(terrain, "terrain_origins", None) is None:
+            return
+        if not uenv.cfg.curriculum:  # play/eval: no curriculum to resume
+            return
+        levels = state["terrain_levels"]
+        types = state["terrain_types"]
+        if levels.shape[0] != uenv.num_envs:
+            print(
+                "[WARN] terrain levels not restored (num_envs changed "
+                f"{levels.shape[0]} -> {uenv.num_envs}); the speed curriculum "
+                "restarts from its floor."
+            )
+            return
+        num_rows, num_cols = terrain.terrain_origins.shape[:2]
+        if int(levels.max()) >= num_rows or int(types.max()) >= num_cols:
+            print("[WARN] terrain levels not restored: terrain grid changed.")
+            return
+        terrain.terrain_levels[:] = levels.to(terrain.terrain_levels.device)
+        terrain.terrain_types[:] = types.to(terrain.terrain_types.device)
+        terrain.env_origins[:] = terrain.terrain_origins[
+            terrain.terrain_levels, terrain.terrain_types
+        ]
+        # Re-derive the speed cap now, not at the next reset, so the first
+        # resumed rollouts are not sampled from the floor.
+        term = uenv.cfg.curriculum.get("speed_levels")
+        cap = None
+        if term is not None:
+            out = term.func(uenv, None, **term.params)
+            cap = float(out["speed_cap_x"]) if isinstance(out, dict) else None
+        print(
+            "[INFO] restored terrain curriculum: mean level "
+            f"{float(levels.float().mean()):.2f}"
+            + (f", speed cap {cap:.2f} m/s" if cap is not None else "")
+        )
+
     # ----------------------------------------------------------- checkpoint
     def save(self, path: str, infos=None) -> None:
         super().save(path, infos)
         xt = self._curriculum_state()
-        if not xt:
+        terrain = self._terrain_state()
+        if not xt and not terrain:
             return
         ckpt = torch.load(path, map_location="cpu", weights_only=False)
-        ckpt["xt_curriculum"] = xt
+        if xt:
+            ckpt["xt_curriculum"] = xt
+        if terrain:
+            ckpt["xt_terrain"] = terrain
         torch.save(ckpt, path)
 
     def load(
@@ -236,4 +291,7 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         xt = loaded.get("xt_curriculum") or {}
         if xt:
             self._restore_curriculum(xt)
+        terrain = loaded.get("xt_terrain") or {}
+        if terrain:
+            self._restore_terrain(terrain)
         return infos
