@@ -335,7 +335,7 @@ def _launch(task_id: str, cfg) -> None:
     backend = _LOG_BACKEND_DIR
     exp_parts = str(cfg.agent.experiment_name).split("/")
     backend_seg = exp_parts[0] if len(exp_parts) > 1 else "mjlab"
-    robot_seg = exp_parts[-1].split("_")[0]
+    robot_seg = exp_parts[-1].split("_")[0] + "/" + "_".join(exp_parts[-1].split("_")[1:])  # e.g. dhav1w_minimal_him_velocity -> dhav1w/minimal_him_velocity
     toks = task_id.split("-")
     env_seg = None
     if len(toks) > 3 and toks[2].lower() == "velocity":
@@ -413,7 +413,7 @@ def _parity_main(argv: list[str]) -> None:
         print(f"[INFO][benchmark] sim.dt={new_dt}, decimation={new_dec}, "
               f"control period={period:.4f}s")
         if abs(period - 0.02) > 1e-9:
-            print(f"[WARN] control period {period:.4f}s != 0.02s — the policy rate "
+            raise SystemExit(f"[ERROR] control period {period:.4f}s != 0.02s — the policy rate "
                   "differs from the deployment assumption.")
     _apply_max_delay(env_cfg, args.max_delay)
     _apply_base_contact_termination(env_cfg, args.base_contact_termination)
