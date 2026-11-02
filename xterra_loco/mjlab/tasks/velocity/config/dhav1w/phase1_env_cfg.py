@@ -56,6 +56,7 @@ from mjlab.sensor import (
     ContactSensorCfg,
     GridPatternCfg,
     ObjRef,
+    RingPatternCfg,
     TerrainHeightSensorCfg,
 )
 from mjlab.tasks.velocity import mdp as mjlab_mdp
@@ -96,6 +97,9 @@ from .env_cfgs import (
 )
 
 _PAYLOAD_RESAMPLE_S = (4.0, 6.0)
+
+BASE_HEIGHT_SENSOR = "base_height_scan"
+"""Terrain-relative base clearance sensor (TerrainHeightSensor on ``base``)."""
 
 _MIRROR_JOINTS = [
     ["FR_(thigh|calf).*", "RL_(thigh|calf).*"],
@@ -196,8 +200,8 @@ def _phase1_rewards() -> dict[str, RewardTermCfg]:
                     "std_max": 0.25},
         ),
         # --- body stability ---
-        "lin_vel_z": R(func=gpr.lin_vel_z_l2, weight=-2.0, params={}),
-        "ang_vel_xy": R(func=gpr.ang_vel_xy_l2, weight=-0.05, params={}),
+        "lin_vel_z": R(func=gpr.lin_vel_z_l2, weight=-2.0, params={"max_vel": 1.0}),
+        "ang_vel_xy": R(func=gpr.ang_vel_xy_l2, weight=-0.05, params={"max_rate": 3.0}),
         "flat_orientation": R(
             func=xr.orientation_command_terrain_relative,
             weight=-2.5,
@@ -212,7 +216,12 @@ def _phase1_rewards() -> dict[str, RewardTermCfg]:
             weight=-5.0,
             params={
                 "command_name": "base_pose",
-                "height_sensor_name": None,
+                # Height above the terrain, not world z: world z on a 2 m drop
+                # platform or a slope top is metres off the 0.44 m target.
+                "height_sensor_name": BASE_HEIGHT_SENSOR,
+                # Clamp |error| at 0.15 m either way: worst step -5 * 0.15^2 =
+                # -0.11, so a pit or a fall cannot dominate the reward.
+                "max_error": 0.15,
             },
         ),
  
@@ -268,6 +277,7 @@ def _phase1_rewards() -> dict[str, RewardTermCfg]:
                 "sensor_name": "wheels_ground_contact",
                 "command_name": "twist",
                 "command_threshold": 0.12,
+                "max_force": 400.0,
             },
         ),
 
@@ -309,6 +319,9 @@ def _phase1_rewards() -> dict[str, RewardTermCfg]:
                 "wheel_asset_cfg": SceneEntityCfg(
                     "robot", joint_names=WHEEL_JOINT_NAMES
                 ),
+                "max_wheel_vel": 5.0,
+                "max_lin_vel": 1.0,
+                "max_ang_vel": 1.0,
             },
         ),
 
@@ -395,7 +408,9 @@ def dhav1w_phase1_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     pose_cmd = UniformBasePoseCommandCfg(
         resampling_time_range=(10.0, 10.0),
         debug_vis=False,
-        height_sensor_name=None,
+        # Height above the terrain under the base, not world z (see
+        # BASE_HEIGHT_SENSOR below); the error_height metric reads the same.
+        height_sensor_name=BASE_HEIGHT_SENSOR,
         default_height=0.44049,  # hip 0.0 stance; 0.43844 at hip +-0.0175
     )
     pose_cmd.ranges.height = (-0.30, 0.05)
@@ -411,6 +426,25 @@ def dhav1w_phase1_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     terrain_scan.frame.name = "base"  # dhav1w override (see env_cfgs.py).
     terrain_scan.debug_vis = False
     cfg.scene.sensors = (cfg.scene.sensors or ()) + (terrain_scan,)
+
+    # Base clearance for base_height / the pose command. terrain_scan cannot
+    # serve: it is a plain RayCastSensor with no ``.data.heights``, and its
+    # 1.6 x 1.0 m grid would average across drop edges. This is a
+    # TerrainHeightSensor on the same body: 9 vertical rays (centre + r = 0.1 m
+    # ring) under the base origin, ``frame_z - hit_z`` averaged. On flat ground
+    # (terrain at z = 0) it equals world z, so flat behaviour is unchanged.
+    # max_distance 5 m covers the 2 m drop plus stance height.
+    cfg.scene.sensors = cfg.scene.sensors + (
+        TerrainHeightSensorCfg(
+            name=BASE_HEIGHT_SENSOR,
+            frame=ObjRef(type="body", name="base", entity="robot"),
+            pattern=RingPatternCfg.single_ring(radius=0.1, num_samples=8),
+            max_distance=5.0,
+            include_geom_groups=(0,),  # terrain only
+            ray_alignment="yaw",  # rays stay vertical when the trunk pitches/rolls
+            reduction="mean",
+        ),
+    )
 
 
     cfg.observations["actor"].terms["pose_commands"] = ObservationTermCfg(
