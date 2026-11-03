@@ -23,7 +23,7 @@ cd "$REPO"
 
 # Override with PY=... if your interpreter is not on PATH.
 PY="${PY:-python}"
-TASK="${TASK:-xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1}"
+TASK="${TASK:-xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase2}"
 DEVICE="${DEVICE:-cuda:0}"
 # 1536 sits at ~89% of the laptop RTX 3060's 6 GB with terrain + the full
 # sensor set; 2048 OOMs in warp's graph creation. warp and torch contend for

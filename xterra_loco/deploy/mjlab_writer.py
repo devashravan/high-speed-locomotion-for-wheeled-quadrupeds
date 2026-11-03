@@ -158,8 +158,14 @@ def dump_deploy_descriptor(
     log_dir: str,
     num_one_step_obs: int | None = None,
     raw_action_clip: float | None = None,
+    estimator: dict | None = None,
 ) -> None:
-    """Write ``<log_dir>/params/deploy.yaml`` for an mjlab velocity run."""
+    """Write ``<log_dir>/params/deploy.yaml`` for an mjlab velocity run.
+
+    ``estimator`` (optional) describes an actor-internal velocity estimator:
+    which columns of the actor vector it reads and its MLP shape. The actor
+    input itself is unchanged; consumers that rebuild the policy need it.
+    """
     import yaml
 
     cfg = env.cfg
@@ -290,7 +296,9 @@ def dump_deploy_descriptor(
             _params = getattr(_speed, "params", None) or {}
             if _params.get("command_name") == _cname and "x_max" in _params:
                 _x_max = float(_params["x_max"])
-                twist_command["lin_vel_x"] = [-_x_max, _x_max]
+                # Tracking-gated curricula cap reverse separately (x_reverse).
+                _x_rev = float(_params.get("x_reverse", _x_max))
+                twist_command["lin_vel_x"] = [-min(_x_rev, _x_max), _x_max]
 
     deploy = {
         "schema_version": 2,
@@ -339,6 +347,8 @@ def dump_deploy_descriptor(
         "pose_command": pose_command,
         "twist_command": twist_command,
     }
+    if estimator:
+        deploy["estimator"] = estimator
     out_path = os.path.join(log_dir, "params", "deploy.yaml")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:

@@ -641,15 +641,23 @@ class _MlpActor:
     carried for reporting only.
     """
 
-    def __init__(self, mlp, action_std=None):
+    def __init__(self, mlp, action_std=None, estimator=None, estimator_slices=None):
         self.mlp = mlp
         self.action_std = action_std
+        # Optional actor-internal velocity estimator (Phase2): the MLP reads
+        # [obs, estimator(obs[slices])]. The external input is unchanged.
+        self.estimator = estimator
+        self.estimator_slices = estimator_slices or []
 
     def act_inference(self, obs):
-        return self.mlp(obs)
+        if self.estimator is None:
+            return self.mlp(obs)
+        import torch
+        x = torch.cat([obs[..., a:b] for a, b in self.estimator_slices], dim=-1)
+        return self.mlp(torch.cat((obs, self.estimator(x)), dim=-1))
 
     def __call__(self, obs):
-        return self.mlp(obs)
+        return self.act_inference(obs)
 
 
 def _actor_activation_from_run(policy_path: str) -> str:
@@ -678,6 +686,37 @@ def _actor_activation_from_run(policy_path: str) -> str:
     print("[WARN] no params/agent.yaml next to the policy — assuming the actor "
           "activation is 'elu'.")
     return "elu"
+
+
+def _rebuild_sequential(sd: dict, prefix: str, act_mod, policy_path: str):
+    """Rebuild an rsl-rl ``MLP`` (flat nn.Sequential: Linear, act, ..., Linear)
+    from the ``<prefix><idx>.weight`` keys of a state dict, frozen for inference."""
+    import torch.nn as nn
+
+    idx = sorted(
+        {int(k[len(prefix):].split(".")[0]) for k in sd
+         if k.startswith(prefix) and k.endswith(".weight")}
+    )
+    dims = [int(sd[f"{prefix}{idx[0]}.weight"].shape[1])] + [
+        int(sd[f"{prefix}{i}.weight"].shape[0]) for i in idx
+    ]
+    layers: list[nn.Module] = []
+    for j, (a, b) in enumerate(zip(dims[:-1], dims[1:])):
+        layers.append(nn.Linear(a, b))
+        if j < len(dims) - 2:
+            layers.append(act_mod())
+    seq = nn.Sequential(*layers)
+    sub = {k[len(prefix):]: v for k, v in sd.items() if k.startswith(prefix)}
+    missing, unexpected = seq.load_state_dict(sub, strict=False)
+    if missing or unexpected:
+        raise ValueError(
+            f"{prefix.rstrip('.')} rebuild does not match {policy_path}: "
+            f"missing={list(missing)} unexpected={list(unexpected)}"
+        )
+    seq.eval()
+    for prm in seq.parameters():
+        prm.requires_grad_(False)
+    return seq
 
 
 def _build_torch_policy(
@@ -738,32 +777,39 @@ def _build_torch_policy(
     if act_mod is None:
         raise ValueError(f"unsupported actor activation {activation!r}")
 
-    # rsl-rl's MLP is a flat nn.Sequential: Linear, act, Linear, act, ...,
-    # Linear. Rebuilding it that way makes the checkpoint's "mlp.<idx>." keys
-    # land on the same submodules.
-    layers: list[nn.Module] = [nn.Linear(in_dim, hidden[0]), act_mod()]
-    for a, b in zip(hidden[:-1], hidden[1:]):
-        layers += [nn.Linear(a, b), act_mod()]
-    layers.append(nn.Linear(hidden[-1], out_dim))
-    mlp = nn.Sequential(*layers)
+    mlp = _rebuild_sequential(sd, "mlp.", act_mod, policy_path)
 
-    mlp_sd = {k[len("mlp."):]: v for k, v in sd.items() if k.startswith("mlp.")}
-    missing, unexpected = mlp.load_state_dict(mlp_sd, strict=False)
-    if missing or unexpected:
-        raise ValueError(
-            f"actor rebuild does not match {policy_path}: missing={list(missing)} "
-            f"unexpected={list(unexpected)}"
-        )
-    mlp.eval()
-    for prm in mlp.parameters():
-        prm.requires_grad_(False)
+    # Phase2 checkpoints carry a velocity estimator ("estimator.N." keys) that
+    # reads columns of the actor vector; its output is appended to the actor
+    # MLP's input, so the obs width is in_dim minus the estimate.
+    estimator, est_slices, obs_dim = None, None, in_dim
+    if any(k.startswith("estimator.") for k in sd):
+        spec = (deploy_cfg or {}).get("estimator")
+        if not spec or not spec.get("input_slices"):
+            raise ValueError(
+                f"{policy_path} has a velocity estimator but its deploy.yaml has "
+                "no 'estimator' block (input_slices) — cannot rebuild it."
+            )
+        est_act = {
+            "elu": nn.ELU, "relu": nn.ReLU, "tanh": nn.Tanh, "selu": nn.SELU,
+            "gelu": nn.GELU, "silu": nn.SiLU, "lrelu": nn.LeakyReLU,
+        }.get(str(spec.get("activation", "elu")).lower())
+        if est_act is None:
+            raise ValueError(f"unsupported estimator activation {spec.get('activation')!r}")
+        estimator = _rebuild_sequential(sd, "estimator.", est_act, policy_path)
+        est_slices = [(int(a), int(b)) for a, b in spec["input_slices"]]
+        est_out = int(estimator[-1].weight.shape[0])
+        obs_dim = in_dim - est_out
+        print(f"[INFO] velocity estimator: {sum(b - a for a, b in est_slices)}->"
+              f"{est_out} ({spec.get('activation', 'elu')}), slices {est_slices}")
 
     std = sd.get("distribution.std_param")
     if std is None and "distribution.log_std_param" in sd:
         std = sd["distribution.log_std_param"].exp()
-    actor = _MlpActor(mlp, action_std=std)
+    actor = _MlpActor(mlp, action_std=std, estimator=estimator,
+                      estimator_slices=est_slices)
 
-    n1, hist = _resolve_obs_split(in_dim, deploy_cfg)
+    n1, hist = _resolve_obs_split(obs_dim, deploy_cfg)
     std_txt = (
         f", action std min/median/max "
         f"{std.min():.3f}/{std.median():.3f}/{std.max():.3f}"

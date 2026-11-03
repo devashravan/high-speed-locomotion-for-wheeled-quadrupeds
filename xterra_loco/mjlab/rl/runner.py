@@ -55,6 +55,10 @@ _WARM_START_LOAD_CFG = {
 # round-trip it without enumeration.
 _CURRICULUM_PREFIXES = ("_xt_speed",)
 
+# Actor obs terms the velocity estimator must NOT see: given the command it
+# would learn "velocity ~= command" and be wrong exactly when tracking fails.
+_ESTIMATOR_EXCLUDED_TERMS = frozenset({"command", "pose_commands"})
+
 
 class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
     """Stock actor-critic runner + deploy descriptor + curriculum persistence."""
@@ -67,6 +71,7 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         device: str = "cpu",
         **kwargs,
     ) -> None:
+        estimator_spec = self._inject_estimator_slices(env, train_cfg)
         super().__init__(env, train_cfg, log_dir, device, **kwargs)
 
         # State-preserving class swap: construction stays upstream's and every
@@ -85,6 +90,7 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
                     log_dir,
                     num_one_step_obs=self._num_one_step_obs(),
                     raw_action_clip=_tc.get("clip_actions"),
+                    estimator=estimator_spec,
                 )
             except Exception as e:  # noqa: BLE001
                 print(f"[WARN] deploy.yaml not written: {e}")
@@ -141,6 +147,41 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
             "[INFO] warm start: actor + critic transferred; optimizer, "
             "iteration counter and curriculum start fresh"
         )
+
+    # ------------------------------------------------------------ estimator
+    @staticmethod
+    def _inject_estimator_slices(env: VecEnv, train_cfg: dict) -> dict | None:
+        """Fill ``estimator_input_slices`` for an estimator actor; return its spec.
+
+        The estimator reads the actor's own (term-major) obs vector minus the
+        command terms. The slices are derived from the env's obs layout here,
+        so an obs edit cannot leave the model reading the wrong columns.
+        """
+        actor_cfg = train_cfg.get("actor") if isinstance(train_cfg, dict) else None
+        if not actor_cfg or "estimator" not in str(actor_cfg.get("class_name", "")):
+            return None
+        uenv = getattr(env, "unwrapped", env)
+        om = uenv.observation_manager
+        slices, start = [], 0
+        for name, dims in zip(om.active_terms["actor"], om.group_obs_term_dim["actor"]):
+            n = 1
+            for d in dims if isinstance(dims, (tuple, list)) else (dims,):
+                n *= int(d)
+            if name not in _ESTIMATOR_EXCLUDED_TERMS:
+                if slices and slices[-1][1] == start:
+                    slices[-1] = (slices[-1][0], start + n)
+                else:
+                    slices.append((start, start + n))
+            start += n
+        actor_cfg["estimator_input_slices"] = [list(s) for s in slices]
+        return {
+            "input_slices": [list(s) for s in slices],
+            "input_dim": sum(b - a for a, b in slices),
+            "hidden_dims": list(actor_cfg.get("estimator_hidden_dims", ())),
+            "activation": actor_cfg.get("estimator_activation", "elu"),
+            "output": "base_lin_vel_b",
+            "excluded_terms": sorted(_ESTIMATOR_EXCLUDED_TERMS),
+        }
 
     # ------------------------------------------------------------------ obs
     def _num_one_step_obs(self) -> int:
@@ -253,7 +294,10 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         term = uenv.cfg.curriculum.get("speed_levels")
         cap = None
         if term is not None:
-            out = term.func(uenv, None, **term.params)
+            # No env finished an episode here: pass an empty id set so a
+            # tracking-gated curriculum does not pool half-run episodes.
+            no_ids = torch.zeros(0, dtype=torch.long, device=uenv.device)
+            out = term.func(uenv, no_ids, **term.params)
             cap = float(out["speed_cap_x"]) if isinstance(out, dict) else None
         print(
             "[INFO] restored terrain curriculum: mean level "

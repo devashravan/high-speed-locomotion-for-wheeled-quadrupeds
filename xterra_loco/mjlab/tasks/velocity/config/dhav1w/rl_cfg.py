@@ -13,6 +13,9 @@ resolves action-term joints in natural model order and the contract depends on
 the MJCF joint nesting (see env_cfgs.py docstring).
 """
 
+import dataclasses
+from dataclasses import dataclass
+
 from mjlab.rl import (
     RslRlModelCfg,
     RslRlOnPolicyRunnerCfg,
@@ -167,4 +170,52 @@ def dhav1w_phase1_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
     """
     cfg = dhav1w_ppo_runner_cfg()
     cfg.num_steps_per_env = 24
+    return cfg
+
+
+# --- Phase2: actor with a concurrent velocity estimator ---------------------
+@dataclass
+class EstimatorModelCfg(RslRlModelCfg):
+    """Actor cfg for :class:`xterra_loco.mjlab.rl.estimator.EstimatorMLPModel`."""
+
+    estimator_hidden_dims: tuple[int, ...] = (256, 128)
+    estimator_activation: str = "elu"
+    estimator_target_group: str = "estimator_target"
+    estimator_input_slices: list | None = None
+    """Filled in by the runner from the env's actor obs layout."""
+    class_name: str = "xterra_loco.mjlab.rl.estimator:EstimatorMLPModel"
+
+
+@dataclass
+class EstimatorPpoAlgorithmCfg(RslRlPpoAlgorithmCfg):
+    """PPO cfg for :class:`xterra_loco.mjlab.rl.estimator.EstimatorPPO`."""
+
+    estimator_learning_rate: float = 1.0e-3
+    class_name: str = "xterra_loco.mjlab.rl.estimator:EstimatorPPO"
+
+
+def dhav1w_phase2_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    """Phase1's runner cfg with the velocity-estimator actor.
+
+    Same widths, activation (ELU) and PPO constants as phase1; the actor MLP
+    reads ``[360-d actor obs, 3-d velocity estimate]``.
+    """
+    cfg = dhav1w_phase1_ppo_runner_cfg()
+    cfg.actor = EstimatorModelCfg(
+        **{f.name: getattr(cfg.actor, f.name)
+           for f in dataclasses.fields(RslRlModelCfg) if f.name != "class_name"}
+    )
+    cfg.algorithm = EstimatorPpoAlgorithmCfg(
+        **{f.name: getattr(cfg.algorithm, f.name)
+           for f in dataclasses.fields(RslRlPpoAlgorithmCfg) if f.name != "class_name"}
+    )
+    # Exploration (after p2_run1): the wheel std climbed past 1.0 (= +-5 rad/s
+    # target noise, ~+-0.43 m/s of ground speed at a 0.5 m/s command) because
+    # wheel penalties are tiny and the entropy bonus kept paying. Halve the
+    # bonus (mjlab's default) and cap every dim at 0.6 (= +-3 rad/s on wheels); legs sit near 0.3-0.4.
+    cfg.algorithm.entropy_coef = 0.005
+    cfg.actor.distribution_cfg = {
+        **cfg.actor.distribution_cfg, "std_range": (1e-6, 0.6),
+    }
+    cfg.experiment_name = "mjlab/dhav1w_phase2_estimator"
     return cfg

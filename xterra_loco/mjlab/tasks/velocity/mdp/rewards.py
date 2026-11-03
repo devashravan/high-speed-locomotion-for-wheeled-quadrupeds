@@ -753,6 +753,25 @@ def track_lin_vel_y_lin(
     return torch.clamp(1.0 - err / scale, min=0.0, max=1.0)
 
 
+def track_ang_vel_z_lin(
+    env: ManagerBasedRlEnv,
+    scale: float,
+    command_name: str,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """``clamp(1 − |cmd_wz − w_z_b| / scale, 0, 1)``. Yaw-rate axis.
+
+    Yaw counterpart of :func:`track_lin_vel_x_lin`. The narrow exp kernel alone
+    gives a non-turning policy ~exp(-16) at a 1 rad/s command -- no gradient --
+    so yaw was never learned; this term pulls with constant slope ``1/scale``
+    over the whole commanded range.
+    """
+    asset: Entity = env.scene[asset_cfg.name]
+    command = env.command_manager.get_command(command_name)
+    err = torch.abs(command[:, 2] - asset.data.root_link_ang_vel_b[:, 2])
+    return torch.clamp(1.0 - err / scale, min=0.0, max=1.0)
+
+
 def joint_mirror(
     env: ManagerBasedRlEnv,
     asset_cfg: SceneEntityCfg,

@@ -16,9 +16,11 @@ subclass only asserts the interleaved deploy contract at startup (see
 from mjlab.tasks.registry import register_mjlab_task
 
 from .phase1_highspeed_env_cfg import dhav1w_phase1_highspeed_env_cfg
+from .phase2_env_cfg import dhav1w_phase2_env_cfg
 from .rl_cfg import (
     Dhav1wVelocityRunner,
     dhav1w_phase1_ppo_runner_cfg,
+    dhav1w_phase2_ppo_runner_cfg,
 )
 
 register_mjlab_task(
@@ -26,5 +28,15 @@ register_mjlab_task(
     env_cfg=dhav1w_phase1_highspeed_env_cfg(),
     play_env_cfg=dhav1w_phase1_highspeed_env_cfg(play=True),
     rl_cfg=dhav1w_phase1_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+# Phase2: velocity-estimator actor + tracking-gated speed / terrain curricula
+# (see phase2_env_cfg.py). Separate task so phase1 checkpoints stay loadable.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_env_cfg(),
+    play_env_cfg=dhav1w_phase2_env_cfg(play=True),
+    rl_cfg=dhav1w_phase2_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
 )
