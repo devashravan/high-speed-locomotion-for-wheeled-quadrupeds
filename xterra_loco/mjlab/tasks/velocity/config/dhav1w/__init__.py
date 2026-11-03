@@ -23,6 +23,7 @@ from .rl_cfg import (
     dhav1w_vpies_ppo_runner_cfg,
 )
 from .speed_curriculum_cfg import apply_tracking_curriculum
+from .v2_cfg import apply_v2
 from .vpies_env_cfg import dhav1w_vpies_env_cfg
 
 register_mjlab_task(
@@ -78,3 +79,26 @@ for _open in (False, True):
         rl_cfg=dhav1w_vpies_ppo_runner_cfg(),
         runner_cls=Dhav1wVpiesRunner,
     )
+
+# V2 (v2_cfg.py, Batch A): the -SpeedCurr tasks plus the progress clip, the
+# flat-only / absolute-error speed decision, fell_over at 70 deg and the yaw
+# fix. Same obs/action/network, so a -SpeedCurr checkpoint warm-starts here.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1-SpeedCurr-V2",
+    env_cfg=apply_v2(apply_tracking_curriculum(dhav1w_phase1_highspeed_env_cfg())),
+    play_env_cfg=apply_v2(
+        apply_tracking_curriculum(dhav1w_phase1_highspeed_env_cfg(play=True), play=True),
+        play=True,
+    ),
+    rl_cfg=dhav1w_phase1_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-VPIES-SpeedCurr-V2",
+    env_cfg=apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg())),
+    play_env_cfg=apply_v2(
+        apply_tracking_curriculum(dhav1w_vpies_env_cfg(play=True), play=True), play=True
+    ),
+    rl_cfg=dhav1w_vpies_ppo_runner_cfg(),
+    runner_cls=Dhav1wVpiesRunner,
+)

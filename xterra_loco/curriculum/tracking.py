@@ -36,6 +36,10 @@ import torch
 
 PROGRESS_KEY = "progress_along_cmd"
 CMD_DIST_KEY = "cmd_dist"
+# Per-episode at-cap speed error, accumulated by the command term when its
+# ``track_atcap_err`` flag is on (after ``atcap_settle_s`` of each episode).
+ATCAP_ERR_KEY = "atcap_abs_err_sum"
+ATCAP_STEPS_KEY = "atcap_err_steps"
 
 _RING = 8  # live (not yet mature) buckets; at most 3 with interval = episode length
 
@@ -81,6 +85,7 @@ def _ensure_tags(env) -> None:
     env._xt_ep_at_cap = torch.zeros(n, dtype=torch.bool, device=dev)
     env._xt_ep_cap = torch.zeros(n, device=dev)
     env._xt_ep_cmd_x = torch.zeros(n, device=dev)
+    env._xt_ep_col = torch.full((n,), -1, dtype=torch.long, device=dev)  # terrain column at episode start
     env._xt_cmd_cap = torch.zeros(n, device=dev)
 
 
@@ -93,6 +98,10 @@ def tag_episode_start(env, env_ids, at_cap: torch.Tensor, cmd_x: torch.Tensor, c
     env._xt_ep_at_cap[ids] = at_cap
     env._xt_ep_cap[ids] = float(cap)
     env._xt_ep_cmd_x[ids] = cmd_x
+    # Terrain column the episode is spawned in, recorded NOW so a later level
+    # change cannot reclassify it (-1 when the scene has no generated terrain).
+    types = getattr(getattr(getattr(env, "scene", None), "terrain", None), "terrain_types", None)
+    env._xt_ep_col[ids] = types[ids].long() if types is not None else -1
 
 
 def tag_command_cap(env, env_ids, cap: float) -> None:
@@ -143,6 +152,9 @@ class SpeedCurriculumParams:
     progress_term: str = "directional_progress"
     progress_rate_floor: float = 3.0
     track_std_ratio: float = 0.4  # logged only; the reward reads its own ratio
+    # Opt-in (defaults keep the original decision rule):
+    exam_terrains: tuple[str, ...] = ()  # only episodes SPAWNED in these columns count; () = all
+    max_abs_err_up: float | None = None  # also require mean |cmd_x - v_x| [m/s] below this to raise
 
 
 def _init_speed_state(env, p: SpeedCurriculumParams, interval: int) -> None:
@@ -155,11 +167,13 @@ def _init_speed_state(env, p: SpeedCurriculumParams, interval: int) -> None:
         env._xt_speed_last_fall_rate = 0.0
         env._xt_speed_last_n = 0.0
         env._xt_speed_changes = 0
+        env._xt_speed_last_abs_err = float("nan")
 
 
 def _clear_pool(env, counter: int, interval: int, valid_from: int) -> None:
-    env._xt_ep_ring = torch.zeros(_RING, 3, device=env.device)  # [n, sum_track, falls]
-    env._xt_ep_acc = torch.zeros(3, device=env.device)
+    # [n, sum_track, falls, sum_abs_err, n_with_abs_err]
+    env._xt_ep_ring = torch.zeros(_RING, 5, device=env.device)
+    env._xt_ep_acc = torch.zeros(5, device=env.device)
     env._xt_ep_fold_upto = counter // interval - 1
     env._xt_ep_ring_version = int(env._xt_speed_version)
     env._xt_ep_valid_from = int(valid_from)
@@ -182,6 +196,23 @@ def _apply_cap(env, command_name: str, p: SpeedCurriculumParams) -> float:
         # Only ever rises (hwm): loosening a clip never tightens a running episode.
         pcfg.params = {**pcfg.params, "max_progress_rate": rate}
     return rate
+
+
+def _exam_columns(env, names: tuple[str, ...]) -> torch.Tensor | None:
+    """Column ids of the named sub-terrains (curriculum mode: one column per
+    sub-terrain, in ``sub_terrains`` order). None = no column filter."""
+    if not names:
+        return None
+    cached = getattr(env, "_xt_ep_exam_cols", None)
+    if cached is not None:
+        return cached
+    gen = env.scene.terrain.cfg.terrain_generator
+    keys = list(gen.sub_terrains.keys())
+    missing = [n for n in names if n not in keys]
+    if missing:
+        raise ValueError(f"exam_terrains {missing} not in terrain columns {keys}")
+    env._xt_ep_exam_cols = torch.tensor([keys.index(n) for n in names], device=env.device)
+    return env._xt_ep_exam_cols
 
 
 def speed_from_tracking(env, env_ids, command_name: str, **kwargs) -> dict[str, float]:
@@ -222,9 +253,21 @@ def speed_from_tracking(env, env_ids, command_name: str, **kwargs) -> dict[str, 
             & (steps > 0)
         )
         score = rm._episode_sums[p.reward_term][ids] / (weight * scale * steps.clamp(min=1.0))
+        cols = _exam_columns(env, tuple(p.exam_terrains))
+        if cols is not None:
+            sel = sel & torch.isin(env._xt_ep_col[ids], cols)
         fell = env.reset_terminated[ids]
         selc = sel.float()
-        rows = torch.stack([selc, score * selc, (fell & sel).float()], dim=1)
+        metrics = env.command_manager.get_term(command_name).metrics
+        if ATCAP_ERR_KEY in metrics:
+            err_steps = metrics[ATCAP_STEPS_KEY][ids]
+            has_err = sel & (err_steps > 0)
+            err = metrics[ATCAP_ERR_KEY][ids] / err_steps.clamp(min=1.0)  # mean over the dash
+        else:
+            has_err = torch.zeros_like(sel)
+            err = torch.zeros_like(score)
+        he = has_err.float()
+        rows = torch.stack([selc, score * selc, (fell & sel).float(), err * he, he], dim=1)
         env._xt_ep_ring.index_add_(0, (start // B) % _RING, rows)
 
     # ---- decide only at fixed boundaries ----
@@ -238,7 +281,7 @@ def speed_from_tracking(env, env_ids, command_name: str, **kwargs) -> dict[str, 
             env._xt_ep_ring[j % _RING] = 0.0
             j += 1
         env._xt_ep_fold_upto = j - 1
-        n, s, f = env._xt_ep_acc.tolist()
+        n, s, f, e_sum, e_n = env._xt_ep_acc.tolist()
         env._xt_ep_eligible = n
         env._xt_ep_pending = float(env._xt_ep_ring[:, 0].sum())
         if n >= p.min_episodes:
@@ -246,8 +289,12 @@ def speed_from_tracking(env, env_ids, command_name: str, **kwargs) -> dict[str, 
             env._xt_speed_last_track = track
             env._xt_speed_last_fall_rate = fall_rate
             env._xt_speed_last_n = n
+            abs_err = e_sum / e_n if e_n > 0 else float("nan")
+            env._xt_speed_last_abs_err = abs_err
+            # nan (no measured dash) never passes the absolute-error check.
+            abs_ok = p.max_abs_err_up is None or abs_err < p.max_abs_err_up
             cap = float(env._xt_speed_cap)
-            if track >= p.promote_track and fall_rate <= p.max_fall_rate:
+            if track >= p.promote_track and fall_rate <= p.max_fall_rate and abs_ok:
                 new = min(cap + p.cap_step, p.cap_max)
             elif track < p.demote_track:
                 new = max(cap - p.cap_step, p.cap_min)
@@ -278,6 +325,9 @@ def speed_from_tracking(env, env_ids, command_name: str, **kwargs) -> dict[str, 
         "last_track": float(env._xt_speed_last_track),
         "last_fall_rate": float(env._xt_speed_last_fall_rate),
         "last_decision_episodes": float(env._xt_speed_last_n),
+        # -1 until a decision has measured an at-cap dash (keeps plots finite).
+        "last_abs_err": (lambda v: -1.0 if v != v else v)(
+            float(getattr(env, "_xt_speed_last_abs_err", float("nan")))),
         "track_std_max": p.track_std_ratio * cap,
         "max_progress_rate": rate,
     }

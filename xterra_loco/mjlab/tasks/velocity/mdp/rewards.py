@@ -2115,3 +2115,30 @@ def track_avg_lin_vel_xy_cmdcap_exp(
     env._xt_avgvel_cmd = cmd.clone()
     std = percmd_std(torch.norm(cmd, dim=1), k, std_min, std_max_ratio * command_cap(env, cap_floor))
     return torch.exp(-torch.sum(torch.square(cmd - ema), dim=1) / (std * std))
+
+
+def track_ang_vel_z_lin_scaled(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    full_cmd: float = 0.3,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Linear yaw-rate tracking that keeps a gradient where the exp kernel is flat.
+
+    ``r = min(1, |w_cmd| / full_cmd) * clamp(1 - |w_cmd - w| / max(|w_cmd|, full_cmd), 0, 1)``
+
+    * The error is RELATIVE to the command (floored at ``full_cmd``), so not
+      turning at all pays nothing at |w_cmd| >= full_cmd and little below it
+      (0.2 rad/s command, robot still: 0.67 * 0.33 = 0.22).
+    * The ``min(1, |w_cmd|/full_cmd)`` ramp makes the term continuous in the
+      command: 0 at zero command, full weight from ``full_cmd`` up. A hard gate
+      (on above some threshold) would jump from 0 to ~0.6 for a standing robot
+      and act as an alive bonus.
+    """
+    asset: Entity = env.scene[asset_cfg.name]
+    w_cmd = env.command_manager.get_command(command_name)[:, 2]
+    err = torch.abs(w_cmd - asset.data.root_link_ang_vel_b[:, 2])
+    mag = w_cmd.abs()
+    return torch.clamp(mag / full_cmd, max=1.0) * torch.clamp(
+        1.0 - err / mag.clamp(min=full_cmd), min=0.0, max=1.0
+    )

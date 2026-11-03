@@ -22,6 +22,8 @@ from mjlab.tasks.velocity.mdp.velocity_command import (
 )
 
 from xterra_loco.curriculum import (
+    ATCAP_ERR_KEY,
+    ATCAP_STEPS_KEY,
     CMD_DIST_KEY,
     PROGRESS_KEY,
     accumulate_progress,
@@ -211,6 +213,9 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         if getattr(cfg, "track_episodes", False):
             self.metrics[PROGRESS_KEY] = z()
             self.metrics[CMD_DIST_KEY] = z()
+        if getattr(cfg, "track_atcap_err", False):
+            self.metrics[ATCAP_ERR_KEY] = z()
+            self.metrics[ATCAP_STEPS_KEY] = z()
         if getattr(cfg, "hold_atcap_episode", False) and not getattr(
             cfg, "track_episodes", False
         ):
@@ -387,6 +392,17 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 self.vel_command_b[:, :2],
                 self._env.step_dt,
             )
+        if getattr(self.cfg, "track_atcap_err", False):
+            # |cmd_x - v_x| over the held at-cap dash, after the standing-start
+            # transient (atcap_settle_s); the speed curriculum averages it.
+            settled = (
+                self._env.episode_length_buf.float() * self._env.step_dt
+                >= float(self.cfg.atcap_settle_s)
+            )
+            m = (self.is_atcap_env & settled).float()
+            err = (self.vel_command_b[:, 0] - self.robot.data.root_link_lin_vel_b[:, 0]).abs()
+            self.metrics[ATCAP_ERR_KEY] += err * m
+            self.metrics[ATCAP_STEPS_KEY] += m
         yaw = self.robot.data.heading_w
         c, s = torch.cos(yaw), torch.sin(yaw)
         vx, vy = self.vel_command_b[:, 0], self.vel_command_b[:, 1]
@@ -494,6 +510,13 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     """Tracking speed curriculum hooks (``xterra_loco/curriculum``): progress
     metrics, per-episode version tags and the per-command cap the reward width
     reads. False leaves the term exactly as before."""
+    track_atcap_err: bool = False
+    """Accumulate the per-episode at-cap speed error |cmd_x - v_x| (after
+    ``atcap_settle_s``) for the speed curriculum's absolute-error check.
+    False leaves the term exactly as before."""
+    atcap_settle_s: float = 1.0
+    """Seconds after episode start excluded from the at-cap error (the
+    standing-start acceleration)."""
     hold_atcap_episode: bool = False
     """Draw the at-cap lane only at episode start and hold it (x at the cap,
     y = yaw = 0, no heading or world-frame control) for the whole episode.

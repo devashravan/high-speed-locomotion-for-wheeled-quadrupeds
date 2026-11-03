@@ -220,13 +220,49 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
             )
 
     # ----------------------------------------------------------- checkpoint
+    def _terrain_state(self) -> dict | None:
+        """Per-env terrain level + column (generated curriculum terrain only)."""
+        uenv = getattr(self.env, "unwrapped", self.env)
+        terrain = getattr(getattr(uenv, "scene", None), "terrain", None)
+        origins = getattr(terrain, "terrain_origins", None)
+        if origins is None:
+            return None
+        return {
+            "levels": terrain.terrain_levels.detach().cpu(),
+            "types": terrain.terrain_types.detach().cpu(),
+            "grid": tuple(origins.shape[:2]),
+        }
+
+    def _restore_terrain(self, st: dict) -> None:
+        """Put each env back on its saved level/column. Skipped (levels restart
+        at the cfg's initial level) if the fleet size or the terrain grid
+        changed, since the saved indices would then point elsewhere."""
+        uenv = getattr(self.env, "unwrapped", self.env)
+        terrain = getattr(getattr(uenv, "scene", None), "terrain", None)
+        origins = getattr(terrain, "terrain_origins", None)
+        if origins is None:
+            return
+        if tuple(origins.shape[:2]) != tuple(st["grid"]) or st["levels"].shape[0] != uenv.num_envs:
+            print(f"[WARN] terrain levels not restored: saved grid {tuple(st['grid'])} / "
+                  f"{st['levels'].shape[0]} envs vs now {tuple(origins.shape[:2])} / {uenv.num_envs}")
+            return
+        dev = terrain.terrain_levels.device
+        terrain.terrain_levels[:] = st["levels"].to(dev)
+        terrain.terrain_types[:] = st["types"].to(dev)
+        terrain.env_origins[:] = origins[terrain.terrain_levels, terrain.terrain_types]
+        print(f"[INFO] restored terrain levels: mean {terrain.terrain_levels.float().mean():.2f}")
+
     def save(self, path: str, infos=None) -> None:
         super().save(path, infos)
         xt = self._curriculum_state()
-        if not xt:
+        terr = self._terrain_state()
+        if not xt and terr is None:
             return
         ckpt = torch.load(path, map_location="cpu", weights_only=False)
-        ckpt["xt_curriculum"] = xt
+        if xt:
+            ckpt["xt_curriculum"] = xt
+        if terr is not None:
+            ckpt["xt_terrain"] = terr
         torch.save(ckpt, path)
 
     def load(
@@ -245,6 +281,8 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         xt = loaded.get("xt_curriculum") or {}
         if xt:
             self._restore_curriculum(xt)
+        if loaded.get("xt_terrain"):
+            self._restore_terrain(loaded["xt_terrain"])
         return infos
 
 

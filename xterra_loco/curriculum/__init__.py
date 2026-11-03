@@ -5,6 +5,8 @@ this package holds the logic so it can be unit-tested on CPU.
 """
 
 from .tracking import (
+    ATCAP_ERR_KEY,
+    ATCAP_STEPS_KEY,
     CMD_DIST_KEY,
     PROGRESS_KEY,
     accumulate_progress,
@@ -17,6 +19,8 @@ from .tracking import (
 )
 
 __all__ = [
+    "ATCAP_ERR_KEY",
+    "ATCAP_STEPS_KEY",
     "CMD_DIST_KEY",
     "PROGRESS_KEY",
     "accumulate_progress",

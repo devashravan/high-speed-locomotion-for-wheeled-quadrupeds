@@ -923,8 +923,14 @@ def directional_progress(
     command_threshold: float = 0.1,
     max_progress_rate: float = 1.5,
     asset_cfg: SceneEntityCfg = _ROBOT,
+    cmd_cap_factor: float | None = None,
 ) -> torch.Tensor:
     """Dense reward for NEW base displacement along the commanded direction.
+
+    ``cmd_cap_factor`` (default None = unchanged): also cap the paid rate at
+    ``cmd_cap_factor * |cmd_xy|`` per env. Without it the term pays up to
+    ``max_progress_rate`` whatever the command, so driving faster than
+    commanded out-earns tracking (measured: 1.0 m/s command -> 1.55 m/s).
 
     HIGH-WATER-MARK form: a ``clamp(rate, min=0)`` pays full rate on every
     approach while retreat is free, so oscillating against an obstacle re-earns
@@ -1018,6 +1024,8 @@ def directional_progress(
     env._xt_dirprog_psides = env._xt_dirprog_psides + wz_cmd * env.step_dt
 
     rate = torch.clamp(new_ground / env.step_dt, min=0.0, max=max_progress_rate)
+    if cmd_cap_factor is not None:
+        rate = torch.minimum(rate, cmd_cap_factor * cmd_norm)
     moving = (cmd_norm > command_threshold).float()
     return rate * moving
 

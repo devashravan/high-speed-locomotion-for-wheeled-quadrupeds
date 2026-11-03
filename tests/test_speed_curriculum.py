@@ -356,3 +356,91 @@ def test_width_matches_base_task_for_every_cap_up_to_one():
             assert torch.equal(ref, got), (cap, ratio)
     env = SimpleNamespace(_xt_cmd_cap=torch.tensor([3.0]))
     assert command_cap(env, 1.0).item() == 3.0  # above 1 m/s the width grows
+
+
+# ----------------------------------------- V2: flat-only + absolute error --
+from xterra_loco.curriculum import ATCAP_ERR_KEY, ATCAP_STEPS_KEY  # noqa: E402
+
+
+def _env_v2(n=16, flat_frac=0.5):
+    env = _env(n)
+    t = env.scene.terrain
+    k = int(n * flat_frac)
+    t.terrain_types = torch.tensor([0] * k + [1] * (n - k))  # column 0 = flat, 1 = drop
+    t.cfg = SimpleNamespace(terrain_generator=SimpleNamespace(sub_terrains={"flat": 0, "drop": 0}))
+    m = env.command_manager.get_term("twist").metrics
+    m[ATCAP_ERR_KEY] = torch.zeros(n)
+    m[ATCAP_STEPS_KEY] = torch.zeros(n)
+    return env
+
+
+def _sim_err(env, steps, score_fn, err_per_step, params, fall_fn=None):
+    """_sim plus a per-step at-cap |cmd - v| accumulator, as the command term does."""
+    m = env.command_manager.get_term("twist").metrics
+
+    def score(e):
+        m[ATCAP_ERR_KEY] += err_per_step(e)
+        m[ATCAP_STEPS_KEY] += 1.0
+        return score_fn(e)
+
+    # reset the error accumulators when an episode restarts (command-term reset)
+    orig = tag_episode_start
+
+    def tag(e, ids, *a, **k):
+        m[ATCAP_ERR_KEY][ids] = 0.0
+        m[ATCAP_STEPS_KEY][ids] = 0.0
+        orig(e, ids, *a, **k)
+
+    import sys
+    mod = sys.modules[__name__]
+    mod.tag_episode_start, saved = tag, mod.tag_episode_start
+    try:
+        return _sim(env, steps, score, fall_fn=fall_fn, params=params)
+    finally:
+        mod.tag_episode_start = saved
+
+
+V2 = dict(PARAMS, exam_terrains=("flat",), max_abs_err_up=0.35)
+
+
+def test_episode_column_is_tagged_at_start():
+    env = _env_v2(4)
+    _sim(env, 0, lambda e: torch.zeros(e.num_envs))
+    assert env._xt_ep_col.tolist() == [0, 0, 1, 1]
+    env.scene.terrain.terrain_types[:] = 1  # columns change later ...
+    assert env._xt_ep_col.tolist() == [0, 0, 1, 1]  # ... the tag does not
+
+
+def test_only_flat_column_episodes_count():
+    env = _env_v2(16, flat_frac=0.5)
+    falls_on_drop = lambda e: (e.scene.terrain.terrain_types == 1) & (e.episode_length_buf == 3)  # noqa: E731
+    out = _sim_err(env, 120, lambda e: torch.full((e.num_envs,), 0.95),
+                   lambda e: torch.full((e.num_envs,), 0.1), V2, fall_fn=falls_on_drop)
+    assert out["last_fall_rate"] == 0.0  # drop-column falls never reach the decision
+    assert out["cap"] > 0.5
+
+
+def test_all_columns_count_without_exam_filter():
+    env = _env_v2(16, flat_frac=0.5)
+    falls_on_drop = lambda e: (e.scene.terrain.terrain_types == 1) & (e.episode_length_buf == 3)  # noqa: E731
+    out = _sim_err(env, 120, lambda e: torch.full((e.num_envs,), 0.95),
+                   lambda e: torch.full((e.num_envs,), 0.1), PARAMS, fall_fn=falls_on_drop)
+    assert out["last_fall_rate"] > 0.05 and out["cap"] == 0.5  # original rule: drop falls block
+
+
+def test_abs_error_blocks_raise_when_too_large():
+    env = _env_v2(16, flat_frac=1.0)
+    out = _sim_err(env, 120, lambda e: torch.full((e.num_envs,), 0.95),
+                   lambda e: torch.full((e.num_envs,), 0.5), V2)
+    assert out["last_track"] > 0.8 and abs(out["last_abs_err"] - 0.5) < 1e-5
+    assert out["cap"] == 0.5  # good relative score, but 0.5 m/s off -> no raise
+    env = _env_v2(16, flat_frac=1.0)
+    out = _sim_err(env, 120, lambda e: torch.full((e.num_envs,), 0.95),
+                   lambda e: torch.full((e.num_envs,), 0.2), V2)
+    assert out["cap"] > 0.5 and abs(out["last_abs_err"] - 0.2) < 1e-5
+
+
+def test_abs_error_check_needs_a_measurement():
+    env = _env_v2(16, flat_frac=1.0)  # error metrics exist but never accumulate
+    out = _sim(env, 120, lambda e: torch.full((e.num_envs,), 0.95), params=V2)
+    assert out["cap"] == 0.5 and out["last_abs_err"] == -1.0
