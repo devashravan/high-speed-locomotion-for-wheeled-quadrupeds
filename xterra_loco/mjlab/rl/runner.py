@@ -73,6 +73,15 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
 
         self.logger.__class__ = OrganizedLogger
 
+        # Replace (and report) non-finite obs instead of letting rsl-rl's
+        # check_nan abort the run; see obs_guard.py. Bit-identical when finite.
+        from xterra_loco.mjlab.rl.obs_guard import guard_step, term_slices
+
+        _om = getattr(self.env, "unwrapped", self.env).observation_manager
+        self.env.step = guard_step(
+            self.env.step, term_slices(_om.active_terms, _om.group_obs_term_dim)
+        )
+
         # Deploy descriptor (shared deploy.yaml schema). Non-fatal: without it
         # the run simply has no deploy.yaml, and the eval suite says so.
         if log_dir is not None:

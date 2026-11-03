@@ -81,7 +81,7 @@ echo "[ablation] runs dir : $ROOT"
 # CPU unit tests first: a broken curriculum should not burn GPU hours.
 if "$PY" -c "import pytest" 2>/dev/null; then
   echo "[ablation] unit tests ..."
-  if ! "$PY" -m pytest tests/test_speed_curriculum.py tests/test_vpies.py -q -p no:cacheprovider; then
+  if ! "$PY" -m pytest tests/test_speed_curriculum.py tests/test_vpies.py tests/test_obs_guard.py -q -p no:cacheprovider; then
     echo "[ablation] unit tests FAILED, nothing trained"
     exit 1
   fi
