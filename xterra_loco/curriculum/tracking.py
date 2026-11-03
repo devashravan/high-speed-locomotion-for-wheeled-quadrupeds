@@ -341,6 +341,7 @@ def terrain_levels_progress(
     promote_ratio: float = 0.8,
     demote_ratio: float = 0.4,
     min_cmd_dist: float = 1.0,
+    per_column: bool = False,
 ) -> dict[str, torch.Tensor]:
     """Promote on progress along the command, not on straight-line distance.
 
@@ -348,6 +349,10 @@ def terrain_levels_progress(
     down: (fell or ``progress < demote_ratio * cmd_dist``) and not up
     Envs with ``cmd_dist < min_cmd_dist`` (told to stand) do not move. Levels
     are frozen on the very first reset, as in mjlab's ``terrain_levels_vel``.
+
+    ``per_column`` (opt-in) adds, per terrain column name: mean level of the
+    envs in it, and among the episodes ending now the fall fraction and mean
+    progress ratio (reported only on steps where one ended in that column).
     """
     terrain = env.scene.terrain
     assert terrain is not None
@@ -367,10 +372,28 @@ def terrain_levels_progress(
     levels = terrain.terrain_levels.float()
     vf = valid.float()
     ratio = (prog / cd.clamp(min=1e-6)) * vf
-    return {
+    out = {
         "mean": levels.mean(),
         "max": levels.max(),
         "progress_ratio": ratio.sum() / vf.sum().clamp(min=1.0),
         "promoted": up.float().sum(),
         "demoted": down.float().sum(),
     }
+    if per_column and getattr(terrain, "terrain_types", None) is not None:
+        names = list(terrain.cfg.terrain_generator.sub_terrains.keys())
+        col_all = terrain.terrain_types
+        col_now = col_all[env_ids]
+        fell_now = (env.reset_terminated[env_ids].float() if int(env.common_step_counter) > 0
+                    else torch.zeros_like(vf))
+        for c, name in enumerate(names):
+            in_col = (col_all == c).float()
+            out[f"level/{name}"] = (levels * in_col).sum() / in_col.sum().clamp(min=1.0)
+            # Only when an episode ended in this column now: the logger averages
+            # whatever is reported, so a placeholder would bias the mean.
+            m = (col_now == c).float()
+            if float(m.sum()) > 0:
+                out[f"fall/{name}"] = (fell_now * m).sum() / m.sum()
+            mv = m * vf
+            if float(mv.sum()) > 0:
+                out[f"progress/{name}"] = (ratio * mv).sum() / mv.sum()
+    return out

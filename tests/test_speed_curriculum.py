@@ -444,3 +444,20 @@ def test_abs_error_check_needs_a_measurement():
     env = _env_v2(16, flat_frac=1.0)  # error metrics exist but never accumulate
     out = _sim(env, 120, lambda e: torch.full((e.num_envs,), 0.95), params=V2)
     assert out["cap"] == 0.5 and out["last_abs_err"] == -1.0
+
+
+def test_per_column_terrain_stats():
+    env = _env_v2(4, flat_frac=0.5)  # columns [0, 0, 1, 1] = flat, drop
+    env.common_step_counter = 5
+    t = env.command_manager.get_term("twist")
+    t.metrics[CMD_DIST_KEY][:] = 10.0
+    t.metrics[PROGRESS_KEY][:] = torch.tensor([9.0, 9.0, 2.0, 2.0])
+    env.reset_terminated = torch.tensor([False, False, True, False])
+    out = terrain_levels_progress(env, torch.tensor([0, 2, 3]), "twist", per_column=True)
+    assert abs(float(out["fall/flat"]) - 0.0) < 1e-6 and abs(float(out["fall/drop"]) - 0.5) < 1e-6
+    assert abs(float(out["progress/flat"]) - 0.9) < 1e-6 and abs(float(out["progress/drop"]) - 0.2) < 1e-6
+    assert "level/flat" in out and "level/drop" in out
+    out = terrain_levels_progress(env, torch.tensor([0]), "twist", per_column=True)
+    assert "fall/drop" not in out  # nothing ended in that column: no placeholder logged
+    out = terrain_levels_progress(env, torch.tensor([0]), "twist")
+    assert not any(k.startswith(("fall/", "level/", "progress/")) for k in out)  # default: unchanged

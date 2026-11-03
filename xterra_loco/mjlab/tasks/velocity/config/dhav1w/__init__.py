@@ -22,6 +22,7 @@ from .rl_cfg import (
     dhav1w_phase1_ppo_runner_cfg,
     dhav1w_vpies_ppo_runner_cfg,
 )
+from .hard_terrain_cfg import apply_hard_terrain
 from .speed_curriculum_cfg import apply_tracking_curriculum
 from .v2_cfg import apply_v2
 from .vpies_env_cfg import dhav1w_vpies_env_cfg
@@ -98,6 +99,30 @@ register_mjlab_task(
     env_cfg=apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg())),
     play_env_cfg=apply_v2(
         apply_tracking_curriculum(dhav1w_vpies_env_cfg(play=True), play=True), play=True
+    ),
+    rl_cfg=dhav1w_vpies_ppo_runner_cfg(),
+    runner_cls=Dhav1wVpiesRunner,
+)
+
+# V2-Hard (hard_terrain_cfg.py, Batch B): V2 plus stepping terrain (curb rings,
+# separated blocks; the drop column removed) and the lift / air-dwell rewards.
+# Same obs/action/network, so a V2 checkpoint warm-starts here.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1-SpeedCurr-V2-Hard",
+    env_cfg=apply_hard_terrain(apply_v2(apply_tracking_curriculum(dhav1w_phase1_highspeed_env_cfg()))),
+    play_env_cfg=apply_hard_terrain(
+        apply_v2(apply_tracking_curriculum(dhav1w_phase1_highspeed_env_cfg(play=True), play=True), play=True),
+        play=True,
+    ),
+    rl_cfg=dhav1w_phase1_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-VPIES-SpeedCurr-V2-Hard",
+    env_cfg=apply_hard_terrain(apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg()))),
+    play_env_cfg=apply_hard_terrain(
+        apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg(play=True), play=True), play=True),
+        play=True,
     ),
     rl_cfg=dhav1w_vpies_ppo_runner_cfg(),
     runner_cls=Dhav1wVpiesRunner,
