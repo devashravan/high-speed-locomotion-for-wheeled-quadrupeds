@@ -123,6 +123,14 @@ def _build_parity_parser() -> argparse.ArgumentParser:
                              "--resume, which continues the SAME run and restores "
                              "the optimizer and iteration count too. Requires "
                              "identical obs and action widths.")
+    parser.add_argument("--resume_from", type=str, default=None,
+                        metavar="checkpoint.pt",
+                        help="Full resume from ANY checkpoint path (weights, "
+                             "optimizer, iteration, curriculum state), e.g. a "
+                             "kept run in runs/ or another task's log dir. Use "
+                             "when --resume/--load_run cannot find it (they "
+                             "only search this task's log folder). Requires "
+                             "identical obs and action widths.")
     parser.add_argument("--resume", type=_str2bool, default=None,
                         metavar="true|false", help="Resume from a checkpoint.")
     parser.add_argument("--load_run", type=str, default=None,
@@ -487,6 +495,17 @@ def _parity_main(argv: list[str]) -> None:
             )
         os.environ["XTERRA_WARM_START"] = ws
         print(f"[INFO] warm start requested: {ws}")
+    if args.resume_from:
+        import os
+        rf = os.path.abspath(os.path.expanduser(args.resume_from))
+        if not os.path.isfile(rf):
+            raise SystemExit(f"[ERROR] --resume_from: no such checkpoint: {rf}")
+        if args.resume or args.warm_start:
+            raise SystemExit(
+                "[ERROR] --resume_from cannot be combined with --resume or --warm_start."
+            )
+        os.environ["XTERRA_RESUME_FROM"] = rf
+        print(f"[INFO] full resume requested: {rf}")
 
     cfg = TrainConfig(env=env_cfg, agent=agent_cfg, gpu_ids=_parse_device(args))
     _launch(args.task, cfg)

@@ -235,3 +235,157 @@ resumed in stages: `p2_run1` → `p2_run2/3/4` → `p2_run5` (`model_3500`).
 - `deploy.yaml` recorded the curriculum's starting command box instead of the
   trained velocity range.
 - `--resume` reset the speed curriculum (terrain levels now persisted).
+
+---
+
+# Phase3 (on top of Phase2)
+
+New task `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3` (`phase3_env_cfg.py`),
+built on Phase2 so `runs/p2_run5/model_3500` stays reproducible. Stages are
+**cumulative**, chosen with the env var `XT_STAGE` (1–5, default 5). Observation
+and action widths are unchanged, so each stage resumes from the previous one.
+
+## Stage 1 — cheap fixes, PS envelope, energy
+
+**Overshoot fix** (`go2_parity_rewards.directional_progress`, new `cmd_cap_factor`):
+
+```
+baseline: rate = clamp(new_ground / dt, 0, max_progress_rate)                 (4.0 m/s for any command)
+ours:     rate = clamp(new_ground / dt, 0, min(max_progress_rate, 1.05 * |cmd_xy|))
+```
+
+Driving faster than commanded no longer earns more (model_3500: 2.0 → 2.32 m/s).
+
+**Energy** — new `rewards.mechanical_cot`, weight −0.05 (−0.1 at stage 5; −0.1/−0.2 in the
+first stage-1 run, halved with the slip change below), logged as
+`Episode_Reward/energy_cot` (= weight × CoT, so CoT is now tracked in training):
+
+```
+r = sum_{16 joints} max(0, tau_i * qdot_i) / (m * g * max(|v_cmd_xy|, 0.5)),   m = 22.9 kg
+```
+
+Same form as the PS's CoT = P / (m g v), with the **commanded** speed in the
+denominator: wasted power is charged, a fast command is not, and under-tracking
+cannot lower the cost. Covers the wheels (the baseline only charged leg torque²).
+
+**Wheel scrub** — new `rewards.wheel_slip`, weight −0.05, summed over wheels in contact,
+used with `lateral_only=True`:
+
+```
+scrub = |v_lat|                            axle velocity along the wheel axis (base y)
+(full form, unused: sqrt((v_fwd − ω·R)² + v_lat²),  ω = wheel speed, R = 0.086 m)
+```
+
+History, measured:
+1. The parity `feet_slide` sums the contact **site** speed — for a wheel axle that is
+   the vehicle speed, so it penalised driving fast (falls doubled); replaced after
+   200 iterations.
+2. The full-slip form also charges `v_fwd − ω·R`, which is how leg-assisted
+   propulsion shows up. model_3500 ran its body ~0.4 m/s faster than its wheels roll
+   (3.69 m/s at 38.3 rad/s, legs pushing, 409 W); after 800 iterations with full slip
+   + energy −0.1 that gait was gone (3.08 m/s, 309 W). Now sideways-only, energy halved.
+
+**Parity rewards added:** `joint_torque_rate_l2` (Σ (Δτ/dt)², −5e-8),
+`joint_pos_limits` (legs, −1.0).
+
+**Yaw precision:** `track_ang_vel_z` std fixed 0.5 → `clip(0.4*|cmd|, 0.1, 0.5)`
+(tight near zero; the linear yaw term keeps the gradient for large errors).
+Axis-only lane magnitude `U[0.4, 1.0]*cap` → `U[0.1, 1.0]*cap` (slow turns/sidesteps).
+
+**PS envelope:**
+
+| Setting | Phase2 | Phase3 |
+|---|---|---|
+| Push kick x/y | ±0.6 m/s | ±0.8 m/s at stage 1 (adaptation step; at ±1.1 falls doubled to ~31 %), ±1.1 m/s from stage 2 (250 N × 0.1 s / 22.9 kg ≈ 1.1 m/s) |
+| Payload COM x/y | ±0.025 m | ±0.07 m |
+| Payload COM z | −0.03 … +0.10 m | −0.03 … +0.14 m |
+
+**Wheel friction by terrain type** — new event `domain_randomization.wheel_friction_by_terrain`
+(mode `reset`, replaces `foot_friction`). Phase2: one draw 0.25–1.5 at startup, shared
+by all four wheels. Phase3: per wheel, re-drawn at every reset, from the range of the
+env's terrain column (in curriculum mode an env keeps its column; only the level changes):
+
+| Terrain | Wheel friction (absolute, tangential) |
+|---|---|
+| flat | 0.3 – 1.2 (keeps the slippery end: smooth/wet floors) |
+| random_rough | 0.5 – 1.5 |
+| slopes up / down | 0.6 – 1.5 (holding 25° needs μ > tan 25° = 0.47) |
+| obstacles, steps | 0.6 – 1.5 |
+| other / no terrain | 0.25 – 1.5 |
+
+**Wheel command delay** — wheel actuators get the legs' delay, 1–4 physics steps
+(5–20 ms), training only (play/eval have no delay). Phase3 builds its own entity and
+articulation cfgs: the articulation is a module-level object shared by all tasks, and
+editing it in place had leaked the delay into Phase1/Phase2 (caught in testing).
+
+**Speed gate** (`speed_from_tracking`, new `max_abs_err_up`, `max_abs_err_down`):
+
+```
+raise cap += 0.1  if (rel_err < 0.20 or abs_err < 0.15) and fall_frac < 0.08 and abs_err < 0.35
+lower cap -= 0.1  if (rel_err > 0.40 and abs_err > 0.30) or abs_err > 0.50 or fall_frac > 0.20
+```
+
+At 4 m/s a 15 % relative error still passed while 0.6 m/s short (cap 4.0 vs ~3.55
+reached); the cap now settles where the robot actually is.
+
+**Logging:** `terrain_levels/fall_frac/<column>` — fall fraction per terrain type.
+
+## Stage 2 — individual steps (1 → 11 cm)
+
+- New 6th terrain column `steps` (appended last, so existing column ids keep their
+  meaning): `BoxInvertedPyramidStairsTerrainCfg(step_height_range=(0.01, 0.11),
+  step_width=2.0, platform_width=3.0)` — spawn in the low centre, drive outward up
+  separate curbs 2 m apart; rise = 0.01 + 0.10 × difficulty. Proportions:
+  random_rough 0.30 → 0.20, obstacles 0.20 → 0.15, steps 0.15. Real stairs stay
+  evaluation-only (generalisation test).
+- `lift_limb_on_face_contact` (parity), weight +0.5: rewards upward wheel velocity
+  (relative to the base) on wheels whose contact force is horizontal-dominant
+  (pushing a step face) while stalled; stall = commanded but projected velocity
+  < clip(0.3·|cmd|, 0.10, 0.50).
+- `wheel_air_dwell`: `stall_relax` 0 → 0.8, `stall_relax_hold` 0 → 0.5 s (lifting a
+  wheel at a step is no longer taxed while stalled).
+- Runner: if the checkpoint's terrain column count differs, levels restart at 0
+  and the freshly sampled columns are kept (the speed cap still restores).
+
+## Stage 3 — sideways (stepping gait)
+
+- New `rewards.lateral_trot_sync`, weight +0.5, active when |vy_cmd| > 0.15:
+  `sync(FL,RR)·sync(FR,RL)·async(FL,FR)·async(RR,RL)·async(FL,RL)·async(FR,RR)`,
+  `sync = exp(-(Δair² + Δcontact²)/0.1)` (clipped at 0.2²) — the clock-free diagonal
+  trot kernel of `go2_parity_rewards.GaitReward`.
+- `wheel_contact_cycles` and `soft_landing` relaxed under lateral commands:
+  `penalty *= 1 − 0.9 · min(1, |vy_cmd| / 0.3)`.
+
+## Stage 4 — nominal wheel speeds (Yang et al., arXiv 2601.10723, Eq. 3)
+
+Inside `EstimatorMLPModel` (deploy input and 16-d output unchanged):
+
+```
+v_nom(left)  = (vx_cmd − d·wz_cmd) / R        d = 0.1976 m (MJCF), R = 0.086 m
+v_nom(right) = (vx_cmd + d·wz_cmd) / R
+wheel_action = mlp_wheel + alpha · v_nom / 5.0
+```
+
+Commands are read from the newest command frame of the actor vector (columns
+15, 17). `alpha` ramps 0 → 1 over 500 PPO updates (checkpointed as
+`wheel_ff_alpha`), so a warm start that already outputs full wheel speeds is not
+doubled. `deploy.yaml` records it under `estimator.wheel_feedforward`;
+sim2sim/eval and the JIT/ONNX export replicate it (verified: max |Δaction| = 0).
+
+## Stage 5 — hardware polish
+
+`entropy_coef` 0.005 → 0.001, action std cap 0.6 → 0.4, energy weight −0.1 → −0.2.
+
+## Tooling
+
+- `train.py --resume_from <checkpoint.pt>`: full resume (weights, optimizer,
+  iteration, curricula) from any path, e.g. `runs/p2_run5/model_3500.pt`.
+- Test suite: `step_10cm` (single 10 cm curb) scenario; `t_to_90pct_s` = seconds from
+  standing until forward speed holds ≥ 90 % of the command for 0.5 s
+  (model_3500: 1.16 s to 2.7 m/s on flat; stalls at the 10 cm curb).
+
+## Not done: full gait-selection paper
+
+Gait library + IK + 1 s power-prediction network + residual RL needs a stateful
+gait clock and a different action space. Held as a separate track pending
+xTerra's answer on whether their evaluator accepts such a model.

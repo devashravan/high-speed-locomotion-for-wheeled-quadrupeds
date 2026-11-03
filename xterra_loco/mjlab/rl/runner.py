@@ -39,6 +39,7 @@ from xterra_loco.deploy.mjlab_writer import dump_deploy_descriptor
 # device)`` with no route for extra arguments, so an env var is the only
 # channel available.
 _WARM_START_ENV = "XTERRA_WARM_START"
+_RESUME_FROM_ENV = "XTERRA_RESUME_FROM"
 
 # Weights only: a fresh optimizer, iteration 0, and no curriculum state. This
 # is what separates a warm start from a resume.
@@ -100,6 +101,12 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         warm = os.environ.get(_WARM_START_ENV)
         if warm:
             self.warm_start(warm)
+        # Full resume from an arbitrary path (train.py --resume_from): weights,
+        # optimizer, iteration counter, common_step_counter and curriculum.
+        resume_from = os.environ.get(_RESUME_FROM_ENV)
+        if resume_from:
+            print(f"[INFO] full resume from {resume_from}")
+            self.load(resume_from)
 
     # ----------------------------------------------------------- warm start
     def warm_start(self, path: str) -> None:
@@ -174,6 +181,7 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
                     slices.append((start, start + n))
             start += n
         actor_cfg["estimator_input_slices"] = [list(s) for s in slices]
+        wheel_ff = XTerraOnPolicyRunner._inject_wheel_ff(uenv, actor_cfg)
         return {
             "input_slices": [list(s) for s in slices],
             "input_dim": sum(b - a for a, b in slices),
@@ -181,7 +189,49 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
             "activation": actor_cfg.get("estimator_activation", "elu"),
             "output": "base_lin_vel_b",
             "excluded_terms": sorted(_ESTIMATOR_EXCLUDED_TERMS),
+            "wheel_feedforward": wheel_ff,
         }
+
+    @staticmethod
+    def _inject_wheel_ff(uenv, actor_cfg: dict) -> dict | None:
+        """Complete ``actor_cfg["wheel_ff"]`` with columns from the env layout.
+
+        cmd_cols: newest frame of the actor's ``command`` term (vx, wz); the
+        actor vector is term-major with each term's frames oldest-first.
+        wheel_cols: action indices of the ``Vel_*`` action terms; side = +1 for
+        right wheels (y < 0), -1 for left, from the joint name prefix.
+        """
+        ff = actor_cfg.get("wheel_ff")
+        if not ff:
+            return None
+        ff = dict(ff)
+        om = uenv.observation_manager
+        group_cfg = uenv.cfg.observations["actor"]
+        hist = int(getattr(group_cfg, "history_length", None) or 1)
+        start = 0
+        for name, dims in zip(om.active_terms["actor"], om.group_obs_term_dim["actor"]):
+            n = 1
+            for d in dims if isinstance(dims, (tuple, list)) else (dims,):
+                n *= int(d)
+            if name == "command":
+                per = n // hist
+                newest = start + (hist - 1) * per
+                ff["cmd_cols"] = [newest + 0, newest + 2]
+                break
+            start += n
+        else:
+            raise RuntimeError("wheel_ff: no 'command' term in the actor obs group.")
+        am = uenv.action_manager
+        cols, side, col = [], [], 0
+        for tname in am.active_terms:
+            dim = int(am.action_term_dim[am.active_terms.index(tname)])
+            if tname.startswith("Vel_"):
+                cols.append(col)
+                side.append(1.0 if tname.endswith(("FR", "RR")) else -1.0)
+            col += dim
+        ff["wheel_cols"], ff["side"] = cols, side
+        actor_cfg["wheel_ff"] = ff
+        return ff
 
     # ------------------------------------------------------------------ obs
     def _num_one_step_obs(self) -> int:
@@ -262,6 +312,7 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         return {
             "terrain_levels": terrain.terrain_levels.detach().cpu(),
             "terrain_types": terrain.terrain_types.detach().cpu(),
+            "num_cols": int(terrain.terrain_origins.shape[1]),
         }
 
     def _restore_terrain(self, state: dict) -> None:
@@ -281,6 +332,17 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
             )
             return
         num_rows, num_cols = terrain.terrain_origins.shape[:2]
+        # Old checkpoints carry no column count: infer it from the column ids.
+        saved_cols = int(state.get("num_cols", int(types.max()) + 1))
+        if saved_cols != num_cols:
+            # Restoring the old column ids would leave any new column empty, so
+            # keep the freshly sampled columns and restart levels at 0. The
+            # speed-curriculum state is restored separately and is kept.
+            print(
+                f"[WARN] terrain grid columns changed ({saved_cols} -> {num_cols}); "
+                "terrain levels restart at 0, speed cap kept."
+            )
+            return
         if int(levels.max()) >= num_rows or int(types.max()) >= num_cols:
             print("[WARN] terrain levels not restored: terrain grid changed.")
             return

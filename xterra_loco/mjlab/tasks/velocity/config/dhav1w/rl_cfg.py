@@ -183,6 +183,9 @@ class EstimatorModelCfg(RslRlModelCfg):
     estimator_target_group: str = "estimator_target"
     estimator_input_slices: list | None = None
     """Filled in by the runner from the env's actor obs layout."""
+    wheel_ff: dict | None = None
+    """Optional skid-steer wheel feed-forward (half_track, radius, scale,
+    ramp_updates); the runner adds the command/wheel columns."""
     class_name: str = "xterra_loco.mjlab.rl.estimator:EstimatorMLPModel"
 
 
@@ -218,4 +221,29 @@ def dhav1w_phase2_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
         **cfg.actor.distribution_cfg, "std_range": (1e-6, 0.6),
     }
     cfg.experiment_name = "mjlab/dhav1w_phase2_estimator"
+    return cfg
+
+
+def dhav1w_phase3_ppo_runner_cfg(stage: int = 5) -> RslRlOnPolicyRunnerCfg:
+    """Phase2's runner cfg plus the Phase3 stage-dependent pieces.
+
+    stage >= 4: wheel feed-forward in the actor, alpha ramped over 500 updates.
+                half_track = 0.1976 m (wheel y offset from the base in the MJCF),
+                R = 0.086 m, wheel action scale 5.0.
+    stage >= 5: hardware polish -- entropy 0.005 -> 0.001, std cap 0.6 -> 0.4.
+    """
+    cfg = dhav1w_phase2_ppo_runner_cfg()
+    if stage >= 4:
+        cfg.actor.wheel_ff = {
+            "half_track": 0.1976,
+            "radius": 0.086,
+            "scale": 5.0,
+            "ramp_updates": 500,
+        }
+    if stage >= 5:
+        cfg.algorithm.entropy_coef = 0.001
+        cfg.actor.distribution_cfg = {
+            **cfg.actor.distribution_cfg, "std_range": (1e-6, 0.4),
+        }
+    cfg.experiment_name = "mjlab/dhav1w_phase3"
     return cfg

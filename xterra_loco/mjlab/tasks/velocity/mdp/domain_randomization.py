@@ -216,3 +216,46 @@ class foot_impulse:
         )
         self._active[trigger_ids] = True
         self._interval_time_left[trigger_ids] = self._sample_cooldown(n)
+
+
+@requires_model_fields("geom_friction")
+def wheel_friction_by_terrain(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    ranges_by_terrain: dict[str, tuple[float, float]],
+    default_range: tuple[float, float],
+    asset_cfg: SceneEntityCfg,
+    shared_random: bool = False,
+) -> None:
+    """Wheel friction drawn from a range that depends on the env's terrain type.
+
+    In curriculum mode an env keeps its terrain column for the whole run (only
+    the level changes), so each env samples from its column's range at every
+    reset. Columns missing from ``ranges_by_terrain`` (and terrain-less scenes)
+    use ``default_range``. ``shared_random=False`` draws each wheel separately.
+    Delegates the write to mjlab's ``geom_friction`` (absolute, tangential axis).
+    """
+    from mjlab.envs.mdp.dr import geom_friction
+
+    if env_ids is None:
+        env_ids = torch.arange(env.num_envs, device=env.device)
+    terrain = env.scene.terrain
+    types = getattr(terrain, "terrain_types", None) if terrain is not None else None
+    gen = terrain.cfg.terrain_generator if terrain is not None else None
+    if types is None or gen is None:
+        geom_friction(env, env_ids, ranges=default_range, asset_cfg=asset_cfg,
+                      operation="abs", shared_random=shared_random)
+        return
+    t = types[env_ids]
+    names = list(gen.sub_terrains.keys())
+    handled = torch.zeros_like(t, dtype=torch.bool)
+    for i, name in enumerate(names):
+        m = t == i
+        if not bool(m.any()):
+            continue
+        handled |= m
+        geom_friction(env, env_ids[m], ranges=ranges_by_terrain.get(name, default_range),
+                      asset_cfg=asset_cfg, operation="abs", shared_random=shared_random)
+    if not bool(handled.all()):
+        geom_friction(env, env_ids[~handled], ranges=default_range, asset_cfg=asset_cfg,
+                      operation="abs", shared_random=shared_random)

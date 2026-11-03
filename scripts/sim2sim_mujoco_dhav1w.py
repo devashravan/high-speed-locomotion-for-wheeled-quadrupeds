@@ -641,20 +641,35 @@ class _MlpActor:
     carried for reporting only.
     """
 
-    def __init__(self, mlp, action_std=None, estimator=None, estimator_slices=None):
+    def __init__(self, mlp, action_std=None, estimator=None, estimator_slices=None,
+                 wheel_ff=None, wheel_ff_alpha=0.0):
         self.mlp = mlp
         self.action_std = action_std
         # Optional actor-internal velocity estimator (Phase2): the MLP reads
         # [obs, estimator(obs[slices])]. The external input is unchanged.
         self.estimator = estimator
         self.estimator_slices = estimator_slices or []
+        # Optional wheel feed-forward (Phase3): wheel action += alpha * v_nom / scale,
+        # v_nom = (vx + side * half_track * wz) / R from the newest command frame.
+        self.wheel_ff = wheel_ff
+        self.wheel_ff_alpha = float(wheel_ff_alpha)
 
     def act_inference(self, obs):
         if self.estimator is None:
-            return self.mlp(obs)
-        import torch
-        x = torch.cat([obs[..., a:b] for a, b in self.estimator_slices], dim=-1)
-        return self.mlp(torch.cat((obs, self.estimator(x)), dim=-1))
+            out = self.mlp(obs)
+        else:
+            import torch
+            x = torch.cat([obs[..., a:b] for a, b in self.estimator_slices], dim=-1)
+            out = self.mlp(torch.cat((obs, self.estimator(x)), dim=-1))
+        ff = self.wheel_ff
+        if ff and self.wheel_ff_alpha != 0.0:
+            vx, wz = obs[..., ff["cmd_cols"][0]], obs[..., ff["cmd_cols"][1]]
+            out = out.clone()
+            for col, side in zip(ff["wheel_cols"], ff["side"]):
+                out[..., col] = out[..., col] + self.wheel_ff_alpha * (
+                    vx + float(side) * float(ff["half_track"]) * wz
+                ) / float(ff["radius"]) / float(ff["scale"])
+        return out
 
     def __call__(self, obs):
         return self.act_inference(obs)
@@ -806,8 +821,16 @@ def _build_torch_policy(
     std = sd.get("distribution.std_param")
     if std is None and "distribution.log_std_param" in sd:
         std = sd["distribution.log_std_param"].exp()
+    wheel_ff, ff_alpha = None, 0.0
+    if estimator is not None:
+        wheel_ff = ((deploy_cfg or {}).get("estimator") or {}).get("wheel_feedforward")
+        ff_alpha = float(ckpt.get("wheel_ff_alpha", 0.0)) if wheel_ff else 0.0
+        if wheel_ff:
+            print(f"[INFO] wheel feed-forward: alpha={ff_alpha:.3f}, "
+                  f"half_track={wheel_ff['half_track']}, cols={wheel_ff['wheel_cols']}")
     actor = _MlpActor(mlp, action_std=std, estimator=estimator,
-                      estimator_slices=est_slices)
+                      estimator_slices=est_slices, wheel_ff=wheel_ff,
+                      wheel_ff_alpha=ff_alpha)
 
     n1, hist = _resolve_obs_split(obs_dim, deploy_cfg)
     std_txt = (

@@ -99,12 +99,22 @@ def terrain_levels_tracking(
 
     levels = terrain.terrain_levels.float()
     n = max(int(env_ids.numel()), 1)
-    return {
+    out = {
         "mean": levels.mean(),
         "max": levels.max(),
         "promoted_frac": move_up.float().sum() / n,
         "demoted_frac": move_down.float().sum() / n,
     }
+    # Per-column fall fraction of the episodes ending now (which terrain kills).
+    gen = terrain.cfg.terrain_generator
+    types = getattr(terrain, "terrain_types", None)
+    if gen is not None and types is not None and env_ids.numel() > 0:
+        t = types[env_ids]
+        for i, name in enumerate(gen.sub_terrains.keys()):
+            m = t == i
+            if bool(m.any()):
+                out[f"fall_frac/{name}"] = fell[m].float().mean()
+    return out
 
 
 def speed_from_tracking(
@@ -123,6 +133,8 @@ def speed_from_tracking(
     min_episodes: int = 1,
     promote_abs_err: float = 0.0,
     exam_terrains: tuple[str, ...] | None = None,
+    max_abs_err_up: float | None = None,
+    max_abs_err_down: float | None = None,
     cooldown_steps: int = 480,
 ) -> dict[str, torch.Tensor]:
     """Fleet-wide forward speed cap gated on tracking AT the cap.
@@ -149,6 +161,11 @@ def speed_from_tracking(
     is a large relative error only at low caps. ``exam_terrains`` restricts
     the exam to envs spawned on those sub-terrain columns (e.g. flat + rough),
     so slope/obstacle falls are charged to the terrain curriculum, not speed.
+
+    ``max_abs_err_up`` (m/s, None = off) additionally blocks a raise while the
+    mean absolute at-cap error is at or above it; ``max_abs_err_down`` (m/s,
+    None = off) lowers the cap while that error is above it, so a cap that
+    has run past what the robot reaches comes back down.
 
     State lives on ``env._xt_speed_*`` so the runner checkpoints it.
     """
@@ -209,6 +226,12 @@ def speed_from_tracking(
             cap = env._xt_speed_cap_x
             err_ok = rel_err < promote_err or abs_err < promote_abs_err
             err_bad = rel_err > demote_err and abs_err > 2.0 * promote_abs_err
+            # Optional absolute ceiling on raising: at high caps a small RELATIVE
+            # error is still a large shortfall (15% at 4 m/s = 0.6 m/s).
+            if max_abs_err_up is not None and abs_err >= max_abs_err_up:
+                err_ok = False
+            if max_abs_err_down is not None and abs_err > max_abs_err_down:
+                err_bad = True
             if err_ok and fall_frac < max_fall_frac_up:
                 cap += step
             elif err_bad or fall_frac > min_fall_frac_down:

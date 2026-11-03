@@ -474,6 +474,118 @@ def mechanical_power_pos(
     return torch.clamp(tau * w, min=0.0).sum(dim=1)
 
 
+def mechanical_cot(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    mass_kg: float = 22.9,
+    min_speed: float = 0.5,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Cost-of-transport-shaped energy term, normalised by the COMMANDED speed.
+
+    ``sum_j max(0, tau_j * qdot_j) / (m * g * max(|v_cmd_xy|, min_speed))`` over
+    the selected joints (all 16 by default, wheels included). The PS scores
+    CoT = P / (m g v); dividing by the commanded (not measured) speed charges
+    wasted power without making a fast command itself expensive, and gives the
+    policy no incentive to under-track to lower the denominator.
+    """
+    asset: Entity = env.scene[asset_cfg.name]
+    tau = asset.data.qfrc_actuator[:, asset_cfg.joint_ids]
+    w = asset.data.joint_vel[:, asset_cfg.joint_ids]
+    power = torch.clamp(tau * w, min=0.0).sum(dim=1)
+    v_cmd = torch.norm(env.command_manager.get_command(command_name)[:, :2], dim=1)
+    return power / (mass_kg * 9.81 * torch.clamp(v_cmd, min=min_speed))
+
+
+def wheel_slip(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    wheel_cfg: SceneEntityCfg,
+    wheel_radius: float = 0.086,
+    contact_force: float = 1.0,
+    max_slip: float = 5.0,
+    lateral_only: bool = False,
+) -> torch.Tensor:
+    """Wheel slip on the ground: sum over wheels in contact of
+
+        slip = sqrt((v_fwd - omega * R)^2 + v_lat^2)
+
+    with the axle site's velocity expressed in the base frame (v_fwd along base
+    x, v_lat along the wheel axis, base y) and omega the wheel joint speed
+    (positive = rolling forward). Zero for clean rolling; positive for wheel
+    spin, skid and sideways scrub.
+
+    Replaces ``go2_parity_rewards.feet_slide`` for this robot: that term sums the
+    contact SITE speed, which for a legged foot is slip but for a wheel axle is
+    the vehicle speed -- it penalised driving fast. Site and wheel orders must
+    match (FL, FR, RL, RR); ``max_slip`` bounds each wheel's contribution [m/s].
+
+    ``lateral_only=True`` charges only ``|v_lat|`` (sideways scrub). The
+    longitudinal mismatch ``v_fwd - omega*R`` is also how leg-assisted
+    propulsion shows up (legs pushing the body faster than the wheels roll);
+    charging it removed that gait and cost ~0.5 m/s of top speed.
+    """
+    from mjlab.utils.lab_api.math import quat_apply_inverse
+
+    asset: Entity = env.scene[site_cfg.name]
+    sensor: ContactSensor = env.scene[sensor_name]
+    fh = sensor.data.force_history
+    assert fh is not None
+    in_contact = torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > contact_force  # [B, W]
+    v_w = asset.data.site_lin_vel_w[:, site_cfg.site_ids, :]  # [B, W, 3]
+    B, W, _ = v_w.shape
+    quat = asset.data.root_link_quat_w.unsqueeze(1).expand(B, W, 4)
+    v_b = quat_apply_inverse(quat.reshape(-1, 4), v_w.reshape(-1, 3)).view(B, W, 3)
+    omega = asset.data.joint_vel[:, wheel_cfg.joint_ids]  # [B, W]
+    if lateral_only:
+        slip = torch.abs(v_b[..., 1])
+    else:
+        slip = torch.sqrt(
+            torch.square(v_b[..., 0] - omega * wheel_radius) + torch.square(v_b[..., 1])
+        )
+    slip = torch.clamp(slip, max=max_slip)
+    return torch.sum(slip * in_contact.float(), dim=1)
+
+
+def lateral_trot_sync(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    std: float = 0.1,
+    max_err: float = 0.2,
+    vy_threshold: float = 0.15,
+) -> torch.Tensor:
+    """Diagonal-trot guidance, active only under a lateral command.
+
+    Same kernel as ``go2_parity_rewards.GaitReward`` (clock-free): diagonal
+    pairs FL-RR and FR-RL synchronised in air/contact time, the two pairs
+    anti-synchronised. Fixed-axis wheels cannot roll sideways, so lateral motion
+    needs a stepping gait; end-to-end RL without guidance never found one.
+    Wheel order in the contact sensor: FL, FR, RL, RR.
+    """
+    contact: ContactSensor = env.scene[sensor_name]
+    air = contact.data.current_air_time
+    con = contact.data.current_contact_time
+    assert air is not None and con is not None
+    m2 = max_err ** 2
+
+    def _sync(a, b):
+        e = (torch.clip(torch.square(air[:, a] - air[:, b]), max=m2)
+             + torch.clip(torch.square(con[:, a] - con[:, b]), max=m2))
+        return torch.exp(-e / std)
+
+    def _async(a, b):
+        e = (torch.clip(torch.square(air[:, a] - con[:, b]), max=m2)
+             + torch.clip(torch.square(con[:, a] - air[:, b]), max=m2))
+        return torch.exp(-e / std)
+
+    sync = _sync(0, 3) * _sync(1, 2)
+    asyncr = _async(0, 1) * _async(3, 2) * _async(0, 2) * _async(1, 3)
+    vy = env.command_manager.get_command(command_name)[:, 1].abs()
+    return (sync * asyncr) * (vy > vy_threshold).float()
+
+
 def _reserve_bounds(env, asset, joint_ids):
     """Per-joint (velocity_limit, effort_limit) [static, cached] for the DcMotor
     torque-speed curve, mapped to ``joint_ids`` order. Returns (v_nl[J], eff[J])."""
@@ -1495,6 +1607,9 @@ def wheel_air_dwell(
 def wheel_touchdown_rate(
     env: ManagerBasedRlEnv,
     sensor_name: str,
+    command_name: str | None = None,
+    lateral_relax_max: float = 0.0,
+    vy_ref: float = 0.4,
 ) -> torch.Tensor:
     """Touchdown events per second, summed over wheels.
 
@@ -1505,7 +1620,12 @@ def wheel_touchdown_rate(
     each contact cycle closes that loophole.
     """
     sensor: ContactSensor = env.scene[sensor_name]
-    return sensor.compute_first_contact(env.step_dt).float().sum(dim=1) / env.step_dt
+    rate = sensor.compute_first_contact(env.step_dt).float().sum(dim=1) / env.step_dt
+    if command_name is not None and lateral_relax_max > 0.0:
+        # Sidestepping needs touchdowns (fixed-axis wheels cannot roll sideways).
+        vy = env.command_manager.get_command(command_name)[:, 1].abs()
+        rate = rate * (1.0 - lateral_relax_max * torch.clamp(vy / vy_ref, max=1.0))
+    return rate
 
 
 def _wheel_contact_force_mag(

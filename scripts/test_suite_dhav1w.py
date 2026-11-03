@@ -60,6 +60,8 @@ SCENARIOS = [
                                                         (1.5, 0.0, 0.0), 10.0, []),
     ("uneven_10cm", ("uneven", {"noise_height": 0.10, "half_extent": 16.0}),
                                                         (1.5, 0.0, 0.0), 10.0, []),
+    ("step_10cm",   ("stairs", {"step_height": 0.10, "n_steps": 1}),
+                                                        (1.0, 0.0, 0.0), 10.0, []),
     ("stairs_8cm",  ("stairs", {"step_height": 0.08}),  (1.0, 0.0, 0.0), 12.0, []),
     ("stairs_10cm", ("stairs", {"step_height": 0.10}),  (1.0, 0.0, 0.0), 12.0, []),
     ("drop_10cm",   ("drop", {"drop_height": 0.10}),    (1.5, 0.0, 0.0), 8.0, []),
@@ -115,6 +117,7 @@ def _run_one(job: dict) -> dict:
         "--duration", str(job["duration"]),
         "--analyze", "--analyze-dir", str(out), "--plot-format", "none",
         "--no-csv", "--no-analyze-rewards", "--analyze-settle", "2.0",
+        "--trace-out", str(out / "trace.csv"),
         *job["extra"],
     ]
     if job["spawn_surface_z"]:
@@ -150,9 +153,27 @@ def _run_one(job: dict) -> dict:
         "fell_at_s": st.get("fell_at_s"),
         "cot": (m.get("cost_of_transport") or {}).get("mech_cot"),
         "self_collision_frac": (m.get("self_collision") or {}).get("steps_frac"),
+        "t_to_90pct_s": _time_to_frac(out / "trace.csv", job["cmd"][0], 0.9),
         "video": str(out / "video.mp4") if job["video"] else "",
     })
     return row
+
+
+def _time_to_frac(trace: Path, cmd_vx: float, frac: float):
+    """Seconds from the standing start until forward speed first holds
+    >= frac * cmd_vx for 0.5 s (None if never, or cmd_vx <= 0)."""
+    if cmd_vx <= 0 or not trace.exists():
+        return None
+    import numpy as np
+    d = np.genfromtxt(trace, delimiter=",", names=True)
+    t, v = d["t"], d["vfwd_body"]
+    ok = v >= frac * cmd_vx
+    if len(t) < 2:
+        return None
+    win = max(1, int(round(0.5 / float(t[1] - t[0]))))
+    run = np.convolve(ok.astype(float), np.ones(win), "valid")
+    idx = np.flatnonzero(run >= win)
+    return float(t[idx[0]]) if idx.size else None
 
 
 def _fmt(v, nd=2):
@@ -212,20 +233,20 @@ def main() -> None:
 
     keys = ["scenario", "payload_kg", "status", "cmd_vx", "vx_mean", "vx_err_rms",
             "cmd_wz", "wz_mean", "distance_m", "max_roll_deg", "max_pitch_deg",
-            "climb_m", "fell_at_s", "cot", "self_collision_frac", "exit", "video"]
+            "climb_m", "fell_at_s", "cot", "self_collision_frac", "t_to_90pct_s", "exit", "video"]
     with open(out_root / "summary.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=keys, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
-    md = ["| scenario | payload | status | cmd vx | vx | cmd wz | wz | dist (m) | max roll | max pitch | CoT | self-coll |",
-          "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    md = ["| scenario | payload | status | cmd vx | vx | cmd wz | wz | dist (m) | max roll | max pitch | CoT | self-coll | t to 90% (s) |",
+          "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
         md.append(
             f"| {r['scenario']} | {r['payload_kg']:g} kg | {r['status']} | {r['cmd_vx']} | "
             f"{_fmt(r.get('vx_mean'))} | {r['cmd_wz']} | {_fmt(r.get('wz_mean'))} | "
             f"{_fmt(r.get('distance_m'), 1)} | {_fmt(r.get('max_roll_deg'), 0)} | "
             f"{_fmt(r.get('max_pitch_deg'), 0)} | {_fmt(r.get('cot'))} | "
-            f"{_fmt(r.get('self_collision_frac'), 3)} |")
+            f"{_fmt(r.get('self_collision_frac'), 3)} | {_fmt(r.get('t_to_90pct_s'))} |")
     (out_root / "summary.md").write_text(f"# Test suite: {policy}\n\n" + "\n".join(md) + "\n",
                                          encoding="utf-8")
     print(f"[suite] wrote {out_root / 'summary.csv'} and summary.md")
