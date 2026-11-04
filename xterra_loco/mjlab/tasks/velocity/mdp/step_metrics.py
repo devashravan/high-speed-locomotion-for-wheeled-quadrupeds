@@ -58,3 +58,8 @@ def long_air(
 ) -> torch.Tensor:
     air = env.scene[sensor_name].data.current_air_time  # [B, N] seconds
     return (air > min_air_s).float().mean(dim=1)
+
+
+def two_plus_airborne(env: "ManagerBasedRlEnv", sensor_name: str = "wheels_ground_contact") -> torch.Tensor:
+    """1 while two or more wheels are off the ground at the same time."""
+    return (_airborne(env, sensor_name).sum(dim=1) >= 2).float()

@@ -25,6 +25,7 @@ from .rl_cfg import (
 from .hard_terrain_cfg import apply_hard_terrain
 from .speed_curriculum_cfg import apply_tracking_curriculum
 from .mid_cfg import apply_mid
+from .mid2_cfg import apply_mid2
 from .stepping_cfg import apply_stepping
 from .v2_cfg import apply_v2
 from .vpies_env_cfg import dhav1w_vpies_env_cfg
@@ -218,6 +219,43 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-VPIES-SpeedCurr-V2-Yaw",
     env_cfg=apply_yaw(apply_mid(apply_hard_terrain(apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg()))))),
     play_env_cfg=apply_yaw(
+        apply_mid(
+            apply_hard_terrain(
+                apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg(play=True), play=True), play=True),
+                play=True,
+            ),
+            play=True,
+        ),
+        play=True,
+    ),
+    rl_cfg=dhav1w_vpies_ppo_runner_cfg(),
+    runner_cls=Dhav1wVpiesRunner,
+)
+
+# V2-Mid2 (mid2_cfg.py): V2-Mid with a firmer hip-abduction penalty (-0.5),
+# off_direction -1.0 (heading drift / side slip), 240-episode speed exams and
+# the speed cap set to 3.0. Same obs/action/network and terrain, so V2-Mid and
+# V2-Yaw checkpoints RESUME here.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1-SpeedCurr-V2-Mid2",
+    env_cfg=apply_mid2(apply_mid(apply_hard_terrain(apply_v2(apply_tracking_curriculum(dhav1w_phase1_highspeed_env_cfg()))))),
+    play_env_cfg=apply_mid2(
+        apply_mid(
+            apply_hard_terrain(
+                apply_v2(apply_tracking_curriculum(dhav1w_phase1_highspeed_env_cfg(play=True), play=True), play=True),
+                play=True,
+            ),
+            play=True,
+        ),
+        play=True,
+    ),
+    rl_cfg=dhav1w_phase1_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-VPIES-SpeedCurr-V2-Mid2",
+    env_cfg=apply_mid2(apply_mid(apply_hard_terrain(apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg()))))),
+    play_env_cfg=apply_mid2(
         apply_mid(
             apply_hard_terrain(
                 apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg(play=True), play=True), play=True),
