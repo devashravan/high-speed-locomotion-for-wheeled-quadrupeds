@@ -2142,3 +2142,25 @@ def track_ang_vel_z_lin_scaled(
     return torch.clamp(mag / full_cmd, max=1.0) * torch.clamp(
         1.0 - err / mag.clamp(min=full_cmd), min=0.0, max=1.0
     )
+
+
+def track_ang_vel_z_hold_exp(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    std: float = 0.08,
+    cmd_eps: float = 0.05,
+    moving_min: float = 0.3,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Heading-hold: ``exp(-w_z^2 / std^2)`` while commanded to MOVE STRAIGHT.
+
+    Active only when ``|cmd_w| < cmd_eps`` and ``|cmd_xy| > moving_min``;
+    0 otherwise. The general yaw kernel (std 0.5 in V2) charges ~2 % of its
+    reward for a 0.07 rad/s drift, which at 3 m/s is a ~40 m circle; this narrow
+    kernel makes that drift cost ~half of this term (std 0.08). Opt-in (V2-Yaw).
+    """
+    asset: Entity = env.scene[asset_cfg.name]
+    cmd = env.command_manager.get_command(command_name)
+    active = (cmd[:, 2].abs() < cmd_eps) & (torch.norm(cmd[:, :2], dim=1) > moving_min)
+    w = asset.data.root_link_ang_vel_b[:, 2]
+    return torch.exp(-torch.square(w) / (std * std)) * active.float()

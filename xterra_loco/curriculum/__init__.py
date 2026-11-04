@@ -7,6 +7,7 @@ this package holds the logic so it can be unit-tested on CPU.
 from .tracking import (
     ATCAP_ERR_KEY,
     ATCAP_STEPS_KEY,
+    ATCAP_YAW_KEY,
     CMD_DIST_KEY,
     PROGRESS_KEY,
     accumulate_progress,
@@ -17,10 +18,12 @@ from .tracking import (
     tag_episode_start,
     terrain_levels_progress,
 )
+from .yaw import yaw_from_tracking
 
 __all__ = [
     "ATCAP_ERR_KEY",
     "ATCAP_STEPS_KEY",
+    "ATCAP_YAW_KEY",
     "CMD_DIST_KEY",
     "PROGRESS_KEY",
     "accumulate_progress",
@@ -30,4 +33,5 @@ __all__ = [
     "tag_command_cap",
     "tag_episode_start",
     "terrain_levels_progress",
+    "yaw_from_tracking",
 ]

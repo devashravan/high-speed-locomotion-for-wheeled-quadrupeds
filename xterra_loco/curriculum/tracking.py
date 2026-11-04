@@ -40,6 +40,9 @@ CMD_DIST_KEY = "cmd_dist"
 # ``track_atcap_err`` flag is on (after ``atcap_settle_s`` of each episode).
 ATCAP_ERR_KEY = "atcap_abs_err_sum"
 ATCAP_STEPS_KEY = "atcap_err_steps"
+# Per-episode |yaw rate| over the same settled at-cap steps (``track_atcap_yaw``
+# on the command term); the opt-in heading-hold gate reads it.
+ATCAP_YAW_KEY = "atcap_abs_yaw_sum"
 
 _RING = 8  # live (not yet mature) buckets; at most 3 with interval = episode length
 
@@ -155,6 +158,8 @@ class SpeedCurriculumParams:
     # Opt-in (defaults keep the original decision rule):
     exam_terrains: tuple[str, ...] = ()  # only episodes SPAWNED in these columns count; () = all
     max_abs_err_up: float | None = None  # also require mean |cmd_x - v_x| [m/s] below this to raise
+    max_hold_yaw_up: float | None = None  # also require mean |yaw rate| [rad/s] over the dash below this
+    cap_override: float | None = None  # set the cap ONCE when this task first runs (e.g. on a resume)
 
 
 def _init_speed_state(env, p: SpeedCurriculumParams, interval: int) -> None:
@@ -171,9 +176,9 @@ def _init_speed_state(env, p: SpeedCurriculumParams, interval: int) -> None:
 
 
 def _clear_pool(env, counter: int, interval: int, valid_from: int) -> None:
-    # [n, sum_track, falls, sum_abs_err, n_with_abs_err]
-    env._xt_ep_ring = torch.zeros(_RING, 5, device=env.device)
-    env._xt_ep_acc = torch.zeros(5, device=env.device)
+    # [n, sum_track, falls, sum_abs_err, n_with_abs_err, sum_abs_yaw, n_with_abs_yaw]
+    env._xt_ep_ring = torch.zeros(_RING, 7, device=env.device)
+    env._xt_ep_acc = torch.zeros(7, device=env.device)
     env._xt_ep_fold_upto = counter // interval - 1
     env._xt_ep_ring_version = int(env._xt_speed_version)
     env._xt_ep_valid_from = int(valid_from)
@@ -225,6 +230,16 @@ def speed_from_tracking(env, env_ids, command_name: str, **kwargs) -> dict[str, 
     B = int(p.interval_steps) or L
     counter = int(env.common_step_counter)
     _init_speed_state(env, p, B)
+    if p.cap_override is not None and not getattr(env, "_xt_speed_override_done", False):
+        # Once per task lineage: the flag is saved with the speed state, so a
+        # later resume of THIS task keeps whatever the cap has become.
+        new = min(max(float(p.cap_override), p.cap_min), p.cap_max)
+        if new != float(env._xt_speed_cap):
+            env._xt_speed_cap = new
+            env._xt_speed_version = int(env._xt_speed_version) + 1
+            env._xt_speed_changes = int(env._xt_speed_changes) + 1
+        env._xt_speed_override_done = True
+        env._xt_ep_ring = None  # fresh pool under the new version
 
     # Pool reset: first call, a restored version, or a counter jump (resume).
     last = getattr(env, "_xt_ep_last_counter", None)
@@ -267,7 +282,15 @@ def speed_from_tracking(env, env_ids, command_name: str, **kwargs) -> dict[str, 
             has_err = torch.zeros_like(sel)
             err = torch.zeros_like(score)
         he = has_err.float()
-        rows = torch.stack([selc, score * selc, (fell & sel).float(), err * he, he], dim=1)
+        if ATCAP_YAW_KEY in metrics:  # opt-in (track_atcap_yaw); same settled steps as err
+            yaw = metrics[ATCAP_YAW_KEY][ids] / metrics[ATCAP_STEPS_KEY][ids].clamp(min=1.0)
+            hy = he
+        else:
+            yaw = torch.zeros_like(score)
+            hy = torch.zeros_like(score)
+        rows = torch.stack(
+            [selc, score * selc, (fell & sel).float(), err * he, he, yaw * hy, hy], dim=1
+        )
         env._xt_ep_ring.index_add_(0, (start // B) % _RING, rows)
 
     # ---- decide only at fixed boundaries ----
@@ -281,7 +304,7 @@ def speed_from_tracking(env, env_ids, command_name: str, **kwargs) -> dict[str, 
             env._xt_ep_ring[j % _RING] = 0.0
             j += 1
         env._xt_ep_fold_upto = j - 1
-        n, s, f, e_sum, e_n = env._xt_ep_acc.tolist()
+        n, s, f, e_sum, e_n, y_sum, y_n = env._xt_ep_acc.tolist()
         env._xt_ep_eligible = n
         env._xt_ep_pending = float(env._xt_ep_ring[:, 0].sum())
         if n >= p.min_episodes:
@@ -293,6 +316,11 @@ def speed_from_tracking(env, env_ids, command_name: str, **kwargs) -> dict[str, 
             env._xt_speed_last_abs_err = abs_err
             # nan (no measured dash) never passes the absolute-error check.
             abs_ok = p.max_abs_err_up is None or abs_err < p.max_abs_err_up
+            if p.max_hold_yaw_up is not None:
+                # nan (no measured dash) never passes, as with the abs-error check.
+                hold_yaw = y_sum / y_n if y_n > 0 else float("nan")
+                env._xt_speed_last_hold_yaw = hold_yaw
+                abs_ok = abs_ok and hold_yaw < p.max_hold_yaw_up
             cap = float(env._xt_speed_cap)
             if track >= p.promote_track and fall_rate <= p.max_fall_rate and abs_ok:
                 new = min(cap + p.cap_step, p.cap_max)
@@ -328,6 +356,8 @@ def speed_from_tracking(env, env_ids, command_name: str, **kwargs) -> dict[str, 
         # -1 until a decision has measured an at-cap dash (keeps plots finite).
         "last_abs_err": (lambda v: -1.0 if v != v else v)(
             float(getattr(env, "_xt_speed_last_abs_err", float("nan")))),
+        **({"last_hold_yaw": float(getattr(env, "_xt_speed_last_hold_yaw", float("nan")))}
+           if p.max_hold_yaw_up is not None else {}),
         "track_std_max": p.track_std_ratio * cap,
         "max_progress_rate": rate,
     }

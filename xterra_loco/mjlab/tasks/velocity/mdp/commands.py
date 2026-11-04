@@ -24,6 +24,7 @@ from mjlab.tasks.velocity.mdp.velocity_command import (
 from xterra_loco.curriculum import (
     ATCAP_ERR_KEY,
     ATCAP_STEPS_KEY,
+    ATCAP_YAW_KEY,
     CMD_DIST_KEY,
     PROGRESS_KEY,
     accumulate_progress,
@@ -216,6 +217,21 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         if getattr(cfg, "track_atcap_err", False):
             self.metrics[ATCAP_ERR_KEY] = z()
             self.metrics[ATCAP_STEPS_KEY] = z()
+        if getattr(cfg, "track_atcap_yaw", False):
+            if not getattr(cfg, "track_atcap_err", False):
+                raise ValueError("XTerraVelocityCommand: track_atcap_yaw requires track_atcap_err.")
+            self.metrics[ATCAP_YAW_KEY] = z()
+        if getattr(cfg, "track_yaw_stats", False):
+            for k in YAW_STAT_KEYS:
+                self.metrics[k] = z()
+        # Yaw lanes / ramp (opt-in, V2-Yaw). Disjoint from every other lane.
+        b = lambda: torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)  # noqa: E731
+        self.is_turn_speed_env = b()
+        self.is_turn_place_env = b()
+        self.is_straight_env = b()
+        self.is_yaw_ramp_env = b()
+        self.yaw_target = z()
+        self.yaw_applied = z()
         if getattr(cfg, "hold_atcap_episode", False) and not getattr(
             cfg, "track_episodes", False
         ):
@@ -314,6 +330,8 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 self.vel_command_w[ids] = self.vel_command_b[ids]
                 self.is_lowspeed_env[ids] = True
 
+        self._yaw_lanes(env_ids, caps)
+
         # ---- probe lane ----
         self.is_probe_env[env_ids] = False
         frac = float(getattr(self.cfg, "rel_probe_envs", 0.0))
@@ -350,6 +368,98 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self.is_probe_env[ids] = True
         self.probe_axis[ids] = ax
 
+    def _yaw_lanes(self, env_ids: torch.Tensor, caps) -> None:
+        """Opt-in V2-Yaw lanes: turn at speed, turn in place, straight at speed.
+
+        Each lane takes a disjoint share of the envs not already standing, at
+        cap or low-speed, and switches off heading/world/forward control for
+        them so the sampled yaw command is what the policy sees. Turn signs are
+        drawn 50/50. Then every non-heading env's yaw is clamped to the loose
+        friction bound |w| <= mu*g/|vx| (``yaw_feasible_mu`` > 0).
+        All fractions default to 0: nothing here runs for the existing tasks.
+        """
+        n = env_ids.numel()
+        f_ts = float(getattr(self.cfg, "rel_turn_speed_envs", 0.0))
+        f_tp = float(getattr(self.cfg, "rel_turn_place_envs", 0.0))
+        f_st = float(getattr(self.cfg, "rel_straight_envs", 0.0))
+        mu = float(getattr(self.cfg, "yaw_feasible_mu", 0.0))
+        if f_ts + f_tp + f_st <= 0.0 and mu <= 0.0:
+            return
+        self.is_turn_speed_env[env_ids] = False
+        self.is_turn_place_env[env_ids] = False
+        self.is_straight_env[env_ids] = False
+        if f_ts + f_tp + f_st > 0.0:
+            free = ~(
+                self.is_standing_env[env_ids]
+                | self.is_atcap_env[env_ids]
+                | self.is_lowspeed_env[env_ids]
+            )
+            u = torch.rand(n, device=self.device)
+            lanes = (
+                ("turn_speed", self.is_turn_speed_env, free & (u < f_ts)),
+                ("turn_place", self.is_turn_place_env, free & (u >= f_ts) & (u < f_ts + f_tp)),
+                ("straight", self.is_straight_env,
+                 free & (u >= f_ts + f_tp) & (u < f_ts + f_tp + f_st)),
+            )
+            cap_x, cap_yaw = caps[0][env_ids], caps[2][env_ids]
+            w_min = float(self.cfg.turn_min_yaw)
+            lo, hi = (float(v) for v in self.cfg.lane_speed_frac)
+            for kind, flag, sel in lanes:
+                ids = env_ids[sel]
+                if ids.numel() == 0:
+                    continue
+                flag[ids] = True
+                self.is_heading_env[ids] = False
+                self.is_world_env[ids] = False
+                self.is_forward_env[ids] = False
+                cx, cw = cap_x[sel], cap_yaw[sel]
+                sign = torch.where(torch.rand_like(cx) < 0.5, -1.0, 1.0)
+                w = sign * (w_min + torch.rand_like(cx) * (cw - w_min).clamp(min=0.0))
+                vx = cx * (lo + torch.rand_like(cx) * (hi - lo))
+                if kind == "turn_place":
+                    vx = torch.zeros_like(cx)
+                if kind == "straight":
+                    w = torch.zeros_like(cx)
+                self.vel_command_b[ids, 0] = vx
+                self.vel_command_b[ids, 1] = 0.0
+                self.vel_command_b[ids, 2] = w
+                self.vel_command_w[ids] = self.vel_command_b[ids]
+        if mu > 0.0:
+            ids = env_ids[~self.is_heading_env[env_ids]]
+            if ids.numel() > 0:
+                bound = mu * 9.81 / self.vel_command_b[ids, 0].abs().clamp(min=1e-3)
+                self.vel_command_b[ids, 2] = torch.maximum(
+                    torch.minimum(self.vel_command_b[ids, 2], bound), -bound
+                )
+                self.vel_command_w[ids] = self.vel_command_b[ids]
+
+    def _update_command(self) -> None:
+        super()._update_command()
+        if float(getattr(self.cfg, "yaw_ramp_frac", 0.0)) <= 0.0:
+            return
+        # Rate-limit the yaw command of ramp envs toward its sampled target
+        # (joystick-like). Heading envs keep their controller's command and
+        # standing envs stay at zero (both written by the base class above).
+        step = float(self.cfg.yaw_ramp_rate) * float(self._env.step_dt)
+        ramp = self.is_yaw_ramp_env & ~self.is_heading_env & ~self.is_standing_env
+        delta = (self.yaw_target - self.yaw_applied).clamp(-step, step)
+        new = torch.where(ramp, self.yaw_applied + delta, self.vel_command_b[:, 2])
+        self.vel_command_b[:, 2] = new
+        self.yaw_applied = new.clone()
+
+    def _start_yaw_ramp(self, env_ids: torch.Tensor) -> None:
+        frac = float(getattr(self.cfg, "yaw_ramp_frac", 0.0))
+        if frac <= 0.0 or env_ids.numel() == 0:
+            return
+        if self._episode_reset:
+            self.yaw_applied[env_ids] = 0.0  # every episode starts standing still
+        self.yaw_target[env_ids] = self.vel_command_b[env_ids, 2]
+        self.is_yaw_ramp_env[env_ids] = torch.rand(env_ids.numel(), device=self.device) < frac
+        ramp = env_ids[self.is_yaw_ramp_env[env_ids]]
+        self.vel_command_b[ramp, 2] = self.yaw_applied[ramp]
+        stepped = env_ids[~self.is_yaw_ramp_env[env_ids]]
+        self.yaw_applied[stepped] = self.vel_command_b[stepped, 2]
+
     def reset(self, env_ids: torch.Tensor | None) -> dict[str, float]:
         self._episode_reset = True
         try:
@@ -368,7 +478,10 @@ class XTerraVelocityCommand(UniformVelocityCommand):
 
     def _resample(self, env_ids: torch.Tensor) -> None:
         super()._resample(env_ids)
-        if len(env_ids) == 0 or not getattr(self.cfg, "track_episodes", False):
+        if len(env_ids) == 0:
+            return
+        if not getattr(self.cfg, "track_episodes", False):
+            self._start_yaw_ramp(env_ids)  # no-op unless yaw_ramp_frac > 0
             return
         # The cap this command was drawn under: the reward width reads it, so a
         # later cap change never alters the kernel of a running command.
@@ -382,6 +495,34 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 self.is_heading_env[held] = False
                 self.is_world_env[held] = False
                 self.time_left[held] = float(self._env.max_episode_length_s) + 1.0
+        self._start_yaw_ramp(env_ids)
+
+    def _accumulate_yaw_stats(self) -> None:
+        """Per-episode yaw sums by behaviour (V2-Yaw), read by the yaw curriculum.
+
+        * hold:  moving (|cmd_xy| > 0.3), |cmd_w| < 0.05: |w| and signed w.
+        * left / right: |cmd_x| >= ``yaw_stat_speed``, cmd_w > 0.3 / < -0.3:
+          |err| and |cmd| (relative error = sum|err| / sum|cmd|).
+        * place: |cmd_xy| < 0.1, |cmd_w| > 0.3.
+        Heading-controlled and standing envs are excluded.
+        """
+        w = self.robot.data.root_link_ang_vel_b[:, 2]
+        c = self.vel_command_b
+        cw, mag_xy = c[:, 2], torch.norm(c[:, :2], dim=1)
+        ok = ~self.is_heading_env & ~self.is_standing_env
+        err = (w - cw).abs()
+        hold = (ok & (mag_xy > 0.3) & (cw.abs() < 0.05)).float()
+        fast = ok & (c[:, 0].abs() >= float(self.cfg.yaw_stat_speed))
+        place = ok & (mag_xy < 0.1) & (cw.abs() > 0.3)
+        M = self.metrics
+        M["yaw_hold_abs"] += w.abs() * hold
+        M["yaw_hold_sgn"] += w * hold
+        M["yaw_hold_cnt"] += hold
+        for tag, sel in (("l", fast & (cw > 0.3)), ("r", fast & (cw < -0.3)), ("p", place)):
+            sf = sel.float()
+            M[f"yaw_{tag}_err"] += err * sf
+            M[f"yaw_{tag}_mag"] += cw.abs() * sf
+            M[f"yaw_{tag}_cnt"] += sf
 
     def _update_metrics(self) -> None:
         super()._update_metrics()
@@ -403,6 +544,10 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             err = (self.vel_command_b[:, 0] - self.robot.data.root_link_lin_vel_b[:, 0]).abs()
             self.metrics[ATCAP_ERR_KEY] += err * m
             self.metrics[ATCAP_STEPS_KEY] += m
+            if getattr(self.cfg, "track_atcap_yaw", False):
+                self.metrics[ATCAP_YAW_KEY] += self.robot.data.root_link_ang_vel_b[:, 2].abs() * m
+        if getattr(self.cfg, "track_yaw_stats", False):
+            self._accumulate_yaw_stats()
         yaw = self.robot.data.heading_w
         c, s = torch.cos(yaw), torch.sin(yaw)
         vx, vy = self.vel_command_b[:, 0], self.vel_command_b[:, 1]
@@ -463,6 +608,14 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 self.metrics[f"{tag}_{name}_cnt"] += sel.float()
 
 
+YAW_STAT_KEYS = (
+    "yaw_hold_abs", "yaw_hold_sgn", "yaw_hold_cnt",
+    "yaw_l_err", "yaw_l_mag", "yaw_l_cnt",
+    "yaw_r_err", "yaw_r_mag", "yaw_r_cnt",
+    "yaw_p_err", "yaw_p_mag", "yaw_p_cnt",
+)
+
+
 @dataclass(kw_only=True)
 class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     """``UniformVelocityCommandCfg`` bound to :class:`XTerraVelocityCommand`."""
@@ -521,6 +674,36 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     """Draw the at-cap lane only at episode start and hold it (x at the cap,
     y = yaw = 0, no heading or world-frame control) for the whole episode.
     Requires ``track_episodes``."""
+
+    # ---- V2-Yaw (all opt-in; the defaults leave the term exactly as before) ----
+    track_atcap_yaw: bool = False
+    """Accumulate |yaw rate| over the settled at-cap steps (heading-hold gate of
+    the speed curriculum). Requires ``track_atcap_err``."""
+    track_yaw_stats: bool = False
+    """Per-episode yaw sums by behaviour (hold / left / right / in place) for the
+    yaw curriculum and logs."""
+    yaw_stat_speed: float = 1.0
+    """|cmd_x| [m/s] from which a turn counts as 'at speed' in the yaw stats."""
+    rel_turn_speed_envs: float = 0.0
+    """Fraction of free envs in the turn-at-speed lane: vx in ``lane_speed_frac``
+    x cap, vy 0, yaw +-[turn_min_yaw, yaw cap] (sign 50/50)."""
+    rel_turn_place_envs: float = 0.0
+    """Fraction of free envs in the turn-in-place lane: vx = vy = 0, yaw as above."""
+    rel_straight_envs: float = 0.0
+    """Fraction of free envs in the straight lane: vx in ``lane_speed_frac`` x cap,
+    vy = yaw = 0, no heading control."""
+    lane_speed_frac: tuple[float, float] = (0.5, 1.0)
+    """Forward speed of the turn-at-speed and straight lanes, as a fraction of the cap."""
+    turn_min_yaw: float = 0.3
+    """Smallest |yaw| [rad/s] drawn in the turn lanes."""
+    yaw_feasible_mu: float = 0.0
+    """>0: clamp every non-heading env's yaw to mu*g/|vx| (loose friction bound
+    on lateral acceleration v*w). Not applied to heading envs."""
+    yaw_ramp_frac: float = 0.0
+    """Fraction of resamples whose yaw command ramps to the new value at
+    ``yaw_ramp_rate`` instead of stepping (0 disables)."""
+    yaw_ramp_rate: float = 2.0
+    """Yaw ramp rate [rad/s^2]."""
 
     def build(self, env: ManagerBasedRlEnv) -> XTerraVelocityCommand:
         return XTerraVelocityCommand(self, env)

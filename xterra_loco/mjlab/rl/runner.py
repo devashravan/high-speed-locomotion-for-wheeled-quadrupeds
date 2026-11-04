@@ -51,7 +51,7 @@ _WARM_START_LOAD_CFG = {
 # Env attributes that hold curriculum state. ``curriculums.py`` names
 # everything it persists with this prefix precisely so a checkpoint can
 # round-trip it without enumeration.
-_CURRICULUM_PREFIXES = ("_xt_speed",)
+_CURRICULUM_PREFIXES = ("_xt_speed", "_xt_yaw")  # _xt_yaw: opt-in yaw curriculum
 
 
 class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
@@ -201,6 +201,13 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
             elif torch.is_tensor(v):
                 v = v.to(self.device)
             setattr(uenv, k, v)
+        # Opt-in ``cap_override`` (speed curriculum): the env's first reset runs
+        # BEFORE this restore and already marked the override as applied. If the
+        # checkpoint comes from a task that never applied it, clear the mark so
+        # the restored cap is overridden on the next curriculum call. Old tasks
+        # never set this flag, so this is a no-op for them.
+        if "_xt_speed_override_done" not in xt and hasattr(uenv, "_xt_speed_override_done"):
+            delattr(uenv, "_xt_speed_override_done")
         shown = {
             k: (
                 float(v)
