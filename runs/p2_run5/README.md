@@ -7,7 +7,7 @@ trained with the code at commit `acb50e1` on branch `soumil`.
 | File | What it is |
 |---|---|
 | `model_3500.pt` | rsl_rl checkpoint, iteration 3500 (actor 360+3 -> 512-256-128 -> 16, ELU, + velocity estimator 324 -> 256-128 -> 3) |
-| `params/deploy.yaml` | obs/action/gain contract, including the `estimator` block |
+| `params/deploy.yaml` | obs/action/gain contract (xTerra's schema, nothing added) |
 | `params/agent.yaml` | runner config (activation, model classes) |
 | `params/env.yaml` | full env config it trained under |
 | `events.out.tfevents.*` | TensorBoard log of the run (iterations 900-3500) |
@@ -34,5 +34,7 @@ Videos of the test runs are not in git (too large); regenerate them with
 .\.venv\Scripts\python.exe scripts\mjlab\play.py xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase2 --checkpoint-file runs\p2_run5\model_3500.pt --num-envs 1 --viewer native
 ```
 
-Not yet copied to `submission/`: the evaluator must be able to load the
-custom estimator model (`xterra_loco/mjlab/rl/estimator.py`) first.
+Superseded in `submission/` by `runs/p3_s1d/model_4299` (climbs 10 cm steps,
+no falls in the suite, no overshoot; 3.08 m/s top speed vs 3.55 here). To
+submit this one instead:
+`python scripts/export_policy_jit.py runs/p2_run5/model_3500.pt --submission`.

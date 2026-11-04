@@ -497,6 +497,309 @@ def mechanical_cot(
     return power / (mass_kg * 9.81 * torch.clamp(v_cmd, min=min_speed))
 
 
+def cot_efficiency(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    mass_kg: float = 22.9,
+    min_speed: float = 0.5,
+    cot_scale: float = 0.4,
+    k: float = 0.4,
+    std_min: float = 0.25,
+    std_max: float = 1.6,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Bounded, tracking-gated efficiency BONUS (replaces :func:`mechanical_cot`).
+
+        P     = sum_16 |tau_j * qdot_j|            (xTerra's eval power, braking included)
+        CoT   = P / (m g max(|v_cmd_xy|, min_speed))
+        r     = K_track * exp(-CoT / cot_scale)
+        K_track = exp(-|v_xy - v_cmd_xy|^2 / std^2),  std = clip(k |v_cmd_xy|, std_min, std_max)
+
+    Bounded exp form after Liang et al. (AER, ICRA 2025). The tracking gate is
+    what keeps it from trading speed for energy: the linear penalty could
+    always be lowered by going slower (it cost 3.55 -> 3.08 m/s top speed);
+    here going slower lowers ``K_track`` and with it the whole bonus, so the
+    only way to earn more is to track AND spend less. ``P`` uses the absolute
+    power because that is what xTerra's evaluator scores (eval_policy_dhav1w:
+    ``sum |tau * jvel|``). In [0, 1].
+    """
+    asset: Entity = env.scene[asset_cfg.name]
+    tau = asset.data.qfrc_actuator[:, asset_cfg.joint_ids]
+    w = asset.data.joint_vel[:, asset_cfg.joint_ids]
+    power = torch.abs(tau * w).sum(dim=1)
+    cmd_xy = env.command_manager.get_command(command_name)[:, :2]
+    v_cmd = torch.norm(cmd_xy, dim=1)
+    cot = power / (mass_kg * 9.81 * torch.clamp(v_cmd, min=min_speed))
+    std = torch.clamp(k * v_cmd, min=std_min, max=std_max)
+    err2 = torch.sum(torch.square(asset.data.root_link_lin_vel_b[:, :2] - cmd_xy), dim=1)
+    return torch.exp(-err2 / torch.square(std)) * torch.exp(-cot / cot_scale)
+
+
+def wheel_stumble(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    ratio: float = 4.0,
+    force_threshold: float = 10.0,
+) -> torch.Tensor:
+    """Number of wheels pressed into a FACE: ``|F_xy| > ratio * |F_z|``, ``|F| > thr``.
+
+    The stumble indicator of MARG (arXiv 2509.20036, ratio 4) and ULC
+    (arXiv 2507.06905, ratio 5). Rolling, braking and turning load a wheel
+    mostly vertically; a force that is ``ratio`` times more horizontal than
+    vertical is the wheel scraping a riser instead of lifting over it. Pairs
+    with ``lift_limb_on_face_contact`` (the carrot for the same event).
+    """
+    contact: ContactSensor = env.scene[sensor_name]
+    f = contact.data.force  # [B, N, 3] world
+    assert f is not None
+    f_xy = torch.norm(f[..., :2], dim=-1)
+    f_z = torch.abs(f[..., 2])
+    hit = (torch.norm(f, dim=-1) > force_threshold) & (f_xy > ratio * f_z)
+    return hit.float().sum(dim=1)
+
+
+def contact_count(env: "ManagerBasedRlEnv", sensor_name: str) -> torch.Tensor:
+    """Number of the sensor's primaries currently in contact (``found``)."""
+    contact: ContactSensor = env.scene[sensor_name]
+    found = contact.data.found
+    assert found is not None
+    return (found > 0).float().sum(dim=1)
+
+
+
+# --------------------------------------------------------------------------- #
+# Riser trigger: stair stepping (Phase3 stage 3)                              #
+# --------------------------------------------------------------------------- #
+# A per-wheel flag, computed once per env step and cached on the env, that says
+# "this wheel is up against a riser". Rolling on the ground loads a wheel
+# mostly vertically; a riser pushes it back horizontally, so a horizontal-
+# dominant contact force (> ``force_threshold``, horizontal > vertical) is the
+# trigger -- taken over 3 consecutive steps and only while the robot is
+# STALLED (projected speed below ``stall_frac`` of the command): braking and
+# cornering on flat ground also load a wheel horizontally for a step or two
+# (measured: 3.3 % of flat contact samples beat a 1:1 ratio), and with a 0.5 s
+# hold that alone flagged 29 % of flat driving. The flag holds for ``hold_s``
+# after the last face contact, or until the wheel lands on ground higher than
+# where it was flagged (it made the step). Within a pair (front FL/FR, rear RL/RR) the
+# flagged wheel with the larger face force is the one allowed to lift; its
+# partner is allowed only after the leader has landed (CTBC, arXiv 2509.02986).
+# The policy never sees any of this: it exists only inside the rewards.
+_RISER_PAIRS = ((0, 1), (2, 3))   # wheel order in the contact sensor: FL, FR, RL, RR
+
+
+def riser_state(
+    env: ManagerBasedRlEnv,
+    sensor_name: str,
+    asset_cfg: SceneEntityCfg,
+    force_threshold: float = 15.0,
+    hold_s: float = 0.5,
+    landed_rise: float = 0.03,
+    ratio: float = 1.5,
+    trigger_steps: int = 3,
+    command_name: str = "twist",
+    stall_frac: float = 0.7,
+    command_threshold: float = 0.1,
+) -> dict:
+    """Per-wheel riser flags for this step (cached: later callers reuse it).
+
+    Returns ``face`` (in horizontal-dominant contact now), ``latch`` (flagged),
+    ``eligible`` (flagged and allowed to lift), ``face_t`` (seconds of
+    continuous face contact), ``f_h`` (horizontal force), ``limb_vz`` (axle z
+    velocity relative to the base), ``in_air``, ``air`` (current air time),
+    all ``[B, 4]``.
+    """
+    step = int(env.common_step_counter)
+    cache = getattr(env, "_xt_riser", None)
+    if cache is not None and cache.get("step") == step and cache.get("n") == env.num_envs:
+        return cache
+    contact: ContactSensor = env.scene[sensor_name]
+    asset: Entity = env.scene[asset_cfg.name]
+    f = contact.data.force
+    air = contact.data.current_air_time
+    assert f is not None and air is not None
+    B, dev, dt = env.num_envs, env.device, env.step_dt
+    f_h = torch.norm(f[..., :2], dim=-1)
+    f_v = torch.abs(f[..., 2])
+    face = (f_h > force_threshold) & (f_h > ratio * f_v)
+    in_air = air > 0.0
+    cmd = env.command_manager.get_command(command_name)
+    cmd_xy = cmd[:, :2]
+    cmd_n = torch.norm(cmd_xy, dim=1)
+    projected = torch.sum(asset.data.root_link_lin_vel_b[:, :2] * cmd_xy, dim=1) / cmd_n.clamp(min=1e-3)
+    stalled = (cmd_n > command_threshold) & (projected < stall_frac * cmd_n)
+    wheel_z = asset.data.site_pos_w[:, asset_cfg.site_ids, 2]
+    limb_vz = (asset.data.site_lin_vel_w[:, asset_cfg.site_ids, 2]
+               - asset.data.root_link_lin_vel_w[:, 2:3])
+
+    prev = cache if (cache is not None and cache.get("n") == B) else None
+    timer = prev["timer"].clone() if prev else torch.zeros(B, 4, device=dev)
+    z0 = prev["z0"].clone() if prev else torch.zeros(B, 4, device=dev)
+    face_t = prev["face_t"].clone() if prev else torch.zeros(B, 4, device=dev)
+    lead = prev["lead"].clone() if prev else torch.full((B, 2), -1, device=dev, dtype=torch.long)
+    streak = prev["streak"].clone() if prev else torch.zeros(B, 4, device=dev, dtype=torch.long)
+
+    fresh = env.episode_length_buf <= 1
+    timer[fresh] = 0.0
+    face_t[fresh] = 0.0
+    lead[fresh] = -1
+    streak[fresh] = 0
+
+    streak = torch.where(face, streak + 1, torch.zeros_like(streak))
+    trigger = (streak >= trigger_steps) & stalled.unsqueeze(1)
+    newly = trigger & (timer <= 0.0)
+    z0 = torch.where(newly, wheel_z, z0)
+    # Once flagged, any face contact keeps the flag alive; flagging needs the trigger.
+    refresh = trigger | (face & (timer > 0.0))
+    timer = torch.where(refresh, torch.full_like(timer, hold_s), torch.clamp(timer - dt, min=0.0))
+    # Landed higher than where it was flagged: the step is made, clear the flag.
+    made = (timer > 0.0) & ~in_air & ~face & (wheel_z > z0 + landed_rise)
+    timer = torch.where(made, torch.zeros_like(timer), timer)
+    latch = timer > 0.0
+    face_t = torch.where(face, face_t + dt, torch.zeros_like(face_t))
+
+    eligible = torch.zeros_like(latch)
+    for k, (a, b) in enumerate(_RISER_PAIRS):
+        la, lb = latch[:, a], latch[:, b]
+        cur = lead[:, k]
+        # The leader is done once its flag clears (landed higher or timed out).
+        cur = torch.where((cur == a) & ~la, torch.full_like(cur, -1), cur)
+        cur = torch.where((cur == b) & ~lb, torch.full_like(cur, -1), cur)
+        pick_a = (cur < 0) & la & (~lb | (f_h[:, a] >= f_h[:, b]))
+        pick_b = (cur < 0) & lb & ~pick_a
+        cur = torch.where(pick_a, torch.full_like(cur, a), cur)
+        cur = torch.where(pick_b, torch.full_like(cur, b), cur)
+        lead[:, k] = cur
+        eligible[:, a] = la & (cur == a)
+        eligible[:, b] = lb & (cur == b)
+
+    cache = {"step": step, "n": B, "timer": timer, "z0": z0, "face_t": face_t, "lead": lead,
+             "streak": streak, "face": face, "latch": latch, "eligible": eligible, "f_h": f_h,
+             "limb_vz": limb_vz, "in_air": in_air, "air": air}
+    env._xt_riser = cache
+    return cache
+
+
+def riser_any(env: ManagerBasedRlEnv) -> torch.Tensor:
+    """``[B]`` bool: any wheel flagged, from the latest riser_state (zeros before the first)."""
+    cache = getattr(env, "_xt_riser", None)
+    if cache is None or cache.get("n") != env.num_envs:
+        return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    return cache["latch"].any(dim=1)
+
+
+def riser_lift(
+    env: ManagerBasedRlEnv,
+    sensor_name: str,
+    asset_cfg: SceneEntityCfg,
+    swing_max_s: float = 0.4,
+    lift_vel_gain: float = 0.5,
+    max_lift_rate: float = 0.5,
+    force_threshold: float = 10.0,
+    hold_s: float = 0.5,
+) -> torch.Tensor:
+    """Pay a flagged, ELIGIBLE wheel for a real swing: 1 per step while airborne
+    (for up to ``swing_max_s``) plus ``lift_vel_gain`` x its upward speed relative
+    to the base. Replaces ``lift_limb_on_face_contact``: one wheel per pair at a
+    time, and the swing itself is paid, not just the first upward twitch."""
+    st = riser_state(env, sensor_name, asset_cfg, force_threshold, hold_s)
+    el = st["eligible"]
+    swing = el & st["in_air"] & (st["air"] <= swing_max_s)
+    lift = torch.clamp(st["limb_vz"], min=0.0, max=max_lift_rate) / max_lift_rate
+    return (swing.float() + lift_vel_gain * el.float() * lift).sum(dim=1)
+
+
+def riser_push(
+    env: ManagerBasedRlEnv,
+    sensor_name: str,
+    asset_cfg: SceneEntityCfg,
+    push_s: float = 0.3,
+    lift_vel: float = 0.05,
+    force_threshold: float = 10.0,
+    hold_s: float = 0.5,
+) -> torch.Tensor:
+    """Number of wheels that have been pressing on a riser for more than
+    ``push_s`` without lifting. Replaces ``wheel_stumble``: a brief face
+    contact (the trigger) is free, sustained pushing is charged."""
+    st = riser_state(env, sensor_name, asset_cfg, force_threshold, hold_s)
+    pushing = st["latch"] & st["face"] & (st["face_t"] > push_s) & (st["limb_vz"] < lift_vel)
+    return pushing.float().sum(dim=1)
+
+
+def pair_double_lift(
+    env: ManagerBasedRlEnv,
+    sensor_name: str,
+    asset_cfg: SceneEntityCfg,
+    min_air_s: float = 0.03,
+    force_threshold: float = 10.0,
+    hold_s: float = 0.5,
+) -> torch.Tensor:
+    """Both wheels of a pair (front or rear) airborne together while a riser is
+    flagged: the hop. Zero whenever no wheel is flagged."""
+    st = riser_state(env, sensor_name, asset_cfg, force_threshold, hold_s)
+    air = st["air"]
+    both = sum(((air[:, a] > min_air_s) & (air[:, b] > min_air_s)).float() for a, b in _RISER_PAIRS)
+    return both * st["latch"].any(dim=1).float()
+
+
+def terrain_rise(
+    env: ManagerBasedRlEnv,
+    height_sensor_name: str,
+    h_ref: float = 0.10,
+    max_rise: float = 0.05,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Rate at which the GROUND under the base rises, in risers of ``h_ref`` per
+    second, while a riser is flagged. Ground height = base z - terrain
+    clearance (the ``base_clearance`` sensor), so a hop -- which changes the
+    clearance, not the ground -- pays nothing; only getting the body onto the
+    next tread does. Weight w pays w per ``h_ref`` climbed, whatever the speed.
+    Gated on the riser flag so slopes (vertical wheel loads, never flagged)
+    earn nothing."""
+    asset: Entity = env.scene[asset_cfg.name]
+    sensor = env.scene[height_sensor_name]
+    ground = asset.data.root_link_pos_w[:, 2] - sensor.data.heights.mean(dim=1)
+    prev = getattr(env, "_xt_ground_z", None)
+    if prev is None or prev.shape[0] != env.num_envs:
+        prev = ground.clone()
+    fresh = env.episode_length_buf <= 1
+    prev = torch.where(fresh, ground, prev)
+    rise = torch.clamp(ground - prev, min=0.0, max=max_rise)
+    env._xt_ground_z = ground.clone()
+    return rise / env.step_dt / h_ref * riser_any(env).float()
+
+
+def heading_hold(
+    env: ManagerBasedRlEnv,
+    command_name: str,
+    max_err: float = 0.5,
+    max_yaw_cmd: float = 0.35,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """|heading - commanded heading|, clipped, for (near-)straight commands
+    (|wz_cmd| <= ``max_yaw_cmd``); the commanded heading integrates the small
+    commanded yaw rate from the last resample. Turning away from a riser and
+    driving on is then charged for as long as the heading is wrong -- what the
+    driver does on the dash. Envs commanded to turn faster are exempt: with an
+    integrated reference, ordinary yaw-tracking lag (~25 %) piled up ~1 rad per
+    segment and the first Stage 3 run yanked the robot round at speed
+    (flat falls 0.05 -> 0.34 within 20 iterations). Resets at every resample."""
+    asset: Entity = env.scene[asset_cfg.name]
+    yaw = asset.data.heading_w
+    term = env.command_manager.get_term(command_name)
+    wz = env.command_manager.get_command(command_name)[:, 2]
+    ref = getattr(env, "_xt_heading_ref", None)
+    if ref is None or ref.shape[0] != env.num_envs:
+        ref = yaw.clone()
+    since = getattr(term, "time_since_resample", None)
+    fresh = env.episode_length_buf <= 1
+    if since is not None:
+        fresh = fresh | (since <= env.step_dt * 0.5)
+    ref = torch.where(fresh, yaw, ref + wz * env.step_dt)
+    env._xt_heading_ref = ref
+    err = torch.atan2(torch.sin(yaw - ref), torch.cos(yaw - ref)).abs()
+    return torch.clamp(err, max=max_err) * (wz.abs() <= max_yaw_cmd).float()
+
+
 def wheel_slip(
     env: "ManagerBasedRlEnv",
     sensor_name: str,
@@ -1499,8 +1802,12 @@ def joint_pos_penalty(
     stand_still_scale: float,
     velocity_threshold: float,
     command_threshold: float,
+    riser_relax: float = 0.0,
 ) -> torch.Tensor:
     """L2 leg-pose deviation that scales differently while running vs standing.
+
+    ``riser_relax``: scaled by ``1 - riser_relax`` while a riser is flagged (a
+    raised knee is the point of stepping).
 
     Moving (cmd or body vel above threshold) pays ``||q − q_default||``; standing
     pays ``stand_still_scale ×`` that, so idle poses get an extra pull-back to
@@ -1521,6 +1828,8 @@ def joint_pos_penalty(
         stand_still_scale * running_reward,
     )
     reward *= torch.clamp(-asset.data.projected_gravity_b[:, 2], 0, 0.7) / 0.7
+    if riser_relax > 0.0:
+        reward = torch.where(riser_any(env), reward * (1.0 - riser_relax), reward)
     return reward
 
 
@@ -1540,8 +1849,15 @@ def wheel_air_dwell(
     stall_velocity_threshold: float = 0.10,
     command_threshold: float = 0.1,
     stall_relax_hold: float = 0.0,
+    riser_relax: float = 0.0,
+    riser_ramp: float = 0.30,
 ) -> torch.Tensor:
     """Bounded per-wheel airborne-dwell penalty (mean over wheels, 0..1).
+
+    ``riser_relax``: while any wheel is flagged against a riser
+    (:func:`riser_state`), the ramp becomes ``riser_ramp`` (a swing that long
+    is still free) and the result is scaled by ``1 - riser_relax``. The
+    default 0.0 keeps the term unchanged.
 
     ``clamp((current_air_time − grace)/ramp, 0, 1)`` per wheel: zero during a
     short grace window, saturating at 1 once the wheel has been airborne for
@@ -1571,6 +1887,10 @@ def wheel_air_dwell(
     air = sensor.data.current_air_time
     assert air is not None
     dwell = torch.clamp((air - grace) / ramp, min=0.0, max=1.0).mean(dim=1)
+    if riser_relax > 0.0:
+        on = riser_any(env)
+        slow = torch.clamp((air - grace) / riser_ramp, min=0.0, max=1.0).mean(dim=1)
+        dwell = torch.where(on, slow * (1.0 - riser_relax), dwell)
     if command_name is not None and relax_max > 0.0:
         cmd = env.command_manager.get_command(command_name)
         agility = torch.clamp(
@@ -1610,8 +1930,12 @@ def wheel_touchdown_rate(
     command_name: str | None = None,
     lateral_relax_max: float = 0.0,
     vy_ref: float = 0.4,
+    riser_relax: float = 0.0,
 ) -> torch.Tensor:
     """Touchdown events per second, summed over wheels.
+
+    ``riser_relax``: scaled by ``1 - riser_relax`` while a riser is flagged
+    (stepping needs touchdowns).
 
     The ``/step_dt`` makes the configured weight approximately a cost per
     touchdown event (the reward manager multiplies by ``step_dt``). Pairs
@@ -1625,6 +1949,8 @@ def wheel_touchdown_rate(
         # Sidestepping needs touchdowns (fixed-axis wheels cannot roll sideways).
         vy = env.command_manager.get_command(command_name)[:, 1].abs()
         rate = rate * (1.0 - lateral_relax_max * torch.clamp(vy / vy_ref, max=1.0))
+    if riser_relax > 0.0:
+        rate = torch.where(riser_any(env), rate * (1.0 - riser_relax), rate)
     return rate
 
 

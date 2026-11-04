@@ -234,6 +234,75 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         )
 
     def _resample_command(self, env_ids: torch.Tensor) -> None:
+        self._resample_lanes(env_ids)
+        self._apply_terrain_speed_caps(env_ids)
+
+    def _terrain_cap_table(self) -> torch.Tensor | None:
+        """Per-column ``||cmd_xy||`` cap (inf = none), or None when unused.
+
+        Resolved lazily: the terrain exists only after the scene is built.
+        Columns are the generator's sub-terrains in order, which holds only in
+        curriculum mode (one column per sub-terrain), so play/eval (random
+        tiles) is left uncapped.
+        """
+        caps = getattr(self.cfg, "terrain_speed_caps", None) or {}
+        ycaps = getattr(self.cfg, "terrain_yaw_caps", None) or {}
+        if not caps and not ycaps:
+            return None
+        if getattr(self, "_cap_table", None) is not None:
+            return self._cap_table
+        terrain = getattr(self._env.scene, "terrain", None)
+        gen = getattr(getattr(self._env.cfg.scene, "terrain", None), "terrain_generator", None)
+        if terrain is None or gen is None or not gen.curriculum:
+            return None
+        names = list(gen.sub_terrains.keys())
+        unknown = sorted((set(caps) | set(ycaps)) - set(names))
+        if unknown:
+            raise ValueError(f"terrain caps names {unknown} not in sub_terrains {names}")
+        table = torch.full((len(names), 2), float("inf"), device=self.device)
+        for name, cap in caps.items():
+            table[names.index(name), 0] = float(cap)
+        for name, cap in ycaps.items():
+            table[names.index(name), 1] = float(cap)
+        self._cap_table = table
+        return table
+
+    def _apply_terrain_speed_caps(self, env_ids: torch.Tensor) -> None:
+        """Scale ``cmd_xy`` down to the env's terrain-column cap (yaw untouched).
+
+        A 4 m/s command into an 11 cm staircase can never meet the terrain
+        promotion's 90%-of-commanded-displacement bar, so without this the
+        stairs column would hold its envs at level 0 forever.
+        """
+        table = self._terrain_cap_table()
+        if table is None or env_ids.numel() == 0:
+            return
+        cols = self._env.scene.terrain.terrain_types[env_ids].long()
+        cap = table[cols, 0]
+        ycap = table[cols, 1]
+        wz = self.vel_command_b[env_ids, 2]
+        self.vel_command_b[env_ids, 2] = torch.clamp(wz, -ycap, ycap)
+        self.vel_command_w[env_ids, 2] = self.vel_command_b[env_ids, 2]
+        xy = self.vel_command_b[env_ids, :2]
+        mag = torch.linalg.norm(xy, dim=1)
+        scale = torch.where(mag > cap, cap / mag.clamp_min(1e-6), torch.ones_like(mag))
+        self.vel_command_b[env_ids, :2] = xy * scale.unsqueeze(1)
+        # World-frame envs rebuild the body command from vel_command_w every
+        # step; a rotation keeps the norm, so the same factor applies.
+        self.vel_command_w[env_ids, :2] *= scale.unsqueeze(1)
+
+    def _update_command(self) -> None:
+        super()._update_command()
+        # Heading envs rewrite the yaw command every step (clipped to the cfg
+        # range only), so the per-column yaw cap must be re-applied here.
+        table = self._terrain_cap_table()
+        if table is None:
+            return
+        ycap = table[self._env.scene.terrain.terrain_types.long(), 1]
+        if torch.isfinite(ycap).any():
+            self.vel_command_b[:, 2] = torch.clamp(self.vel_command_b[:, 2], -ycap, ycap)
+
+    def _resample_lanes(self, env_ids: torch.Tensor) -> None:
         super()._resample_command(env_ids)
         self.time_since_resample[env_ids] = 0.0
         if env_ids.numel() == 0:
@@ -472,6 +541,11 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     yaw command each resample (50/50), magnitude uniform on
     ``[axis_only_min_frac * cap, cap]`` with random sign. 0.0 disables."""
     axis_only_min_frac: float = 0.4
+    terrain_speed_caps: dict[str, float] = field(default_factory=dict)
+    """``{sub_terrain name: max ||cmd_xy||}``, applied after every lane in
+    curriculum mode. Empty (default) caps nothing."""
+    terrain_yaw_caps: dict[str, float] = field(default_factory=dict)
+    """``{sub_terrain name: max |wz|}`` [rad/s], same mechanism."""
 
     def build(self, env: ManagerBasedRlEnv) -> XTerraVelocityCommand:
         return XTerraVelocityCommand(self, env)

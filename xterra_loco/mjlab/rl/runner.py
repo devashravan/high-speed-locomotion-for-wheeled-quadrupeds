@@ -56,10 +56,6 @@ _WARM_START_LOAD_CFG = {
 # round-trip it without enumeration.
 _CURRICULUM_PREFIXES = ("_xt_speed",)
 
-# Actor obs terms the velocity estimator must NOT see: given the command it
-# would learn "velocity ~= command" and be wrong exactly when tracking fails.
-_ESTIMATOR_EXCLUDED_TERMS = frozenset({"command", "pose_commands"})
-
 
 class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
     """Stock actor-critic runner + deploy descriptor + curriculum persistence."""
@@ -72,8 +68,22 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         device: str = "cpu",
         **kwargs,
     ) -> None:
-        estimator_spec = self._inject_estimator_slices(env, train_cfg)
+        self._check_estimator_layout(env, train_cfg)
+        self._resumed_iter: int | None = None
         super().__init__(env, train_cfg, log_dir, device, **kwargs)
+
+        # rsl-rl's check_nan aborts the whole run on the first non-finite obs
+        # (Stage 3 died at iteration 5853 with NaN in the CRITIC group only).
+        # Replace non-finite values (NaN -> 0, inf -> +-100), log how many
+        # envs were hit as Metrics/nonfinite_obs_envs and name the term; the
+        # env's own bad_root_state termination resets the robot. Bit-identical
+        # when every obs is finite. (obs_guard.py is shared with the umang branch.)
+        from xterra_loco.mjlab.rl.obs_guard import guard_step, term_slices
+
+        _om = getattr(self.env, "unwrapped", self.env).observation_manager
+        self.env.step = guard_step(
+            self.env.step, term_slices(_om.active_terms, _om.group_obs_term_dim)
+        )
 
         # State-preserving class swap: construction stays upstream's and every
         # TensorBoard / W&B tag is unchanged (see logging.py).
@@ -91,7 +101,6 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
                     log_dir,
                     num_one_step_obs=self._num_one_step_obs(),
                     raw_action_clip=_tc.get("clip_actions"),
-                    estimator=estimator_spec,
                 )
             except Exception as e:  # noqa: BLE001
                 print(f"[WARN] deploy.yaml not written: {e}")
@@ -157,81 +166,33 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
 
     # ------------------------------------------------------------ estimator
     @staticmethod
-    def _inject_estimator_slices(env: VecEnv, train_cfg: dict) -> dict | None:
-        """Fill ``estimator_input_slices`` for an estimator actor; return its spec.
+    def _check_estimator_layout(env: VecEnv, train_cfg: dict) -> None:
+        """Fail fast if the env's actor layout differs from the estimator model's.
 
-        The estimator reads the actor's own (term-major) obs vector minus the
-        command terms. The slices are derived from the env's obs layout here,
-        so an obs edit cannot leave the model reading the wrong columns.
+        ``EstimatorMLPModel`` derives its internal columns from the fixed
+        dhav1w actor layout (``estimator.ACTOR_TERMS``) so that nothing about
+        it has to live in deploy.yaml. An obs edit that changes that layout
+        must change ``ACTOR_TERMS`` too; this makes the mismatch an error.
         """
         actor_cfg = train_cfg.get("actor") if isinstance(train_cfg, dict) else None
         if not actor_cfg or "estimator" not in str(actor_cfg.get("class_name", "")):
-            return None
+            return
+        from xterra_loco.mjlab.rl.estimator import ACTOR_TERMS
+
         uenv = getattr(env, "unwrapped", env)
         om = uenv.observation_manager
-        slices, start = [], 0
+        hist = int(getattr(uenv.cfg.observations["actor"], "history_length", None) or 1)
+        got = []
         for name, dims in zip(om.active_terms["actor"], om.group_obs_term_dim["actor"]):
             n = 1
             for d in dims if isinstance(dims, (tuple, list)) else (dims,):
                 n *= int(d)
-            if name not in _ESTIMATOR_EXCLUDED_TERMS:
-                if slices and slices[-1][1] == start:
-                    slices[-1] = (slices[-1][0], start + n)
-                else:
-                    slices.append((start, start + n))
-            start += n
-        actor_cfg["estimator_input_slices"] = [list(s) for s in slices]
-        wheel_ff = XTerraOnPolicyRunner._inject_wheel_ff(uenv, actor_cfg)
-        return {
-            "input_slices": [list(s) for s in slices],
-            "input_dim": sum(b - a for a, b in slices),
-            "hidden_dims": list(actor_cfg.get("estimator_hidden_dims", ())),
-            "activation": actor_cfg.get("estimator_activation", "elu"),
-            "output": "base_lin_vel_b",
-            "excluded_terms": sorted(_ESTIMATOR_EXCLUDED_TERMS),
-            "wheel_feedforward": wheel_ff,
-        }
-
-    @staticmethod
-    def _inject_wheel_ff(uenv, actor_cfg: dict) -> dict | None:
-        """Complete ``actor_cfg["wheel_ff"]`` with columns from the env layout.
-
-        cmd_cols: newest frame of the actor's ``command`` term (vx, wz); the
-        actor vector is term-major with each term's frames oldest-first.
-        wheel_cols: action indices of the ``Vel_*`` action terms; side = +1 for
-        right wheels (y < 0), -1 for left, from the joint name prefix.
-        """
-        ff = actor_cfg.get("wheel_ff")
-        if not ff:
-            return None
-        ff = dict(ff)
-        om = uenv.observation_manager
-        group_cfg = uenv.cfg.observations["actor"]
-        hist = int(getattr(group_cfg, "history_length", None) or 1)
-        start = 0
-        for name, dims in zip(om.active_terms["actor"], om.group_obs_term_dim["actor"]):
-            n = 1
-            for d in dims if isinstance(dims, (tuple, list)) else (dims,):
-                n *= int(d)
-            if name == "command":
-                per = n // hist
-                newest = start + (hist - 1) * per
-                ff["cmd_cols"] = [newest + 0, newest + 2]
-                break
-            start += n
-        else:
-            raise RuntimeError("wheel_ff: no 'command' term in the actor obs group.")
-        am = uenv.action_manager
-        cols, side, col = [], [], 0
-        for tname in am.active_terms:
-            dim = int(am.action_term_dim[am.active_terms.index(tname)])
-            if tname.startswith("Vel_"):
-                cols.append(col)
-                side.append(1.0 if tname.endswith(("FR", "RR")) else -1.0)
-            col += dim
-        ff["wheel_cols"], ff["side"] = cols, side
-        actor_cfg["wheel_ff"] = ff
-        return ff
+            got.append((name, n // hist))
+        if tuple(got) != tuple(ACTOR_TERMS):
+            raise RuntimeError(
+                "actor obs layout does not match estimator.ACTOR_TERMS:\n"
+                f"  env:   {got}\n  model: {list(ACTOR_TERMS)}"
+            )
 
     # ------------------------------------------------------------------ obs
     def _num_one_step_obs(self) -> int:
@@ -369,7 +330,20 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
 
     # ----------------------------------------------------------- checkpoint
     def save(self, path: str, infos=None) -> None:
+        # Resuming at a multiple of save_interval makes rsl_rl save
+        # ``model_<N>.pt`` again after ONE update at the adaptive-LR floor. Such
+        # a checkpoint is not the policy that earned the number: the 06:12 resume
+        # of Stage 2 saved one (3.02 -> 2.58 m/s deterministic), the next resume
+        # picked it up as "newest", and training collapsed for ~80 iterations
+        # (falls 0 -> 95 %), while the same settings from the original
+        # ``model_4600`` trained cleanly. Keep the original file instead.
+        stem = os.path.splitext(os.path.basename(path))[0]
+        if self._resumed_iter is not None and stem == f"model_{self._resumed_iter}":
+            print(f"[INFO] not re-saving {stem}.pt right after resuming at iteration "
+                  f"{self._resumed_iter}; the next save is model_{self._resumed_iter + self.cfg['save_interval']}.pt")
+            return
         super().save(path, infos)
+        self._export_jit(path)
         xt = self._curriculum_state()
         terrain = self._terrain_state()
         if not xt and not terrain:
@@ -380,6 +354,22 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         if terrain:
             ckpt["xt_terrain"] = terrain
         torch.save(ckpt, path)
+
+    def _export_jit(self, ckpt_path: str) -> None:
+        """Write ``model_<N>_jit.pt`` next to ``model_<N>.pt``.
+
+        xTerra's evaluator rebuilds only plain MLPs from a state dict; any other
+        actor (our estimator model) must be submitted as TorchScript, which
+        their loader accepts directly. The jit file takes the flat actor
+        vector from deploy.yaml and returns the 16 actions, so it is what goes
+        to ``submission/final.pt``. Non-fatal: a failed export leaves the
+        state-dict checkpoint untouched and says so.
+        """
+        stem = os.path.splitext(os.path.basename(ckpt_path))[0]
+        try:
+            self.export_policy_to_jit(os.path.dirname(ckpt_path), f"{stem}_jit.pt")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[WARN] TorchScript export failed for {ckpt_path}: {exc}")
 
     def load(
         self,
@@ -393,6 +383,7 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         # (``iteration`` off) must start the ramp from the cfg floor.
         if load_cfg is not None and not load_cfg.get("iteration", True):
             return infos
+        self._resumed_iter = int(self.current_learning_iteration)
         loaded = torch.load(path, map_location="cpu", weights_only=False)
         xt = loaded.get("xt_curriculum") or {}
         if xt:

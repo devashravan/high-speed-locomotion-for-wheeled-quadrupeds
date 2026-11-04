@@ -52,8 +52,13 @@ def terrain_levels_tracking(
     promote_ratio: float = 0.8,
     demote_ratio: float = 0.4,
     min_expected_m: float = 4.0,
+    promote_ratio_by_terrain: dict[str, float] | None = None,
 ) -> dict[str, torch.Tensor]:
     """Promote/demote terrain level on how much of the COMMANDED run was done.
+
+    ``promote_ratio_by_terrain``: ``{sub-terrain name: ratio}`` overrides for
+    envs spawned on those columns (a robot stepping up stairs at 0.4 m/s
+    cannot cover 90 % of a 1 m/s command, but it did the job).
 
     mjlab's ``terrain_levels_vel`` promotes on a fixed net distance (half a
     tile). With short random-direction command segments net displacement is a
@@ -87,7 +92,15 @@ def terrain_levels_tracking(
 
     fell = env.termination_manager.terminated[env_ids]
     tested = exp_norm >= min_expected_m
-    move_up = ~fell & tested & (ratio >= promote_ratio)
+    up_bar = torch.full_like(ratio, float(promote_ratio))
+    gen0 = terrain.cfg.terrain_generator
+    types0 = getattr(terrain, "terrain_types", None)
+    if promote_ratio_by_terrain and gen0 is not None and types0 is not None:
+        names = list(gen0.sub_terrains.keys())
+        for name, r in promote_ratio_by_terrain.items():
+            if name in names:
+                up_bar = torch.where(types0[env_ids] == names.index(name), torch.full_like(ratio, float(r)), up_bar)
+    move_up = ~fell & tested & (ratio >= up_bar)
     move_down = fell | (tested & (ratio < demote_ratio))
 
     # First reset happens before any step: positions are spawn poses, not runs.

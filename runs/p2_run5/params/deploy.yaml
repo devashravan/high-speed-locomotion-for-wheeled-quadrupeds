@@ -335,16 +335,3 @@ twist_command:
   ang_vel_z:
   - -1.0
   - 1.0
-estimator:
-  input_slices:
-  - - 18
-    - 342
-  input_dim: 324
-  hidden_dims:
-  - 256
-  - 128
-  activation: elu
-  output: base_lin_vel_b
-  excluded_terms:
-  - command
-  - pose_commands

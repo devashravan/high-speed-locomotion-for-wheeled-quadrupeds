@@ -218,44 +218,60 @@ class foot_impulse:
         self._interval_time_left[trigger_ids] = self._sample_cooldown(n)
 
 
-@requires_model_fields("geom_friction")
-def wheel_friction_by_terrain(
-    env: "ManagerBasedRlEnv",
-    env_ids: torch.Tensor | None,
-    ranges_by_terrain: dict[str, tuple[float, float]],
-    default_range: tuple[float, float],
-    asset_cfg: SceneEntityCfg,
-    shared_random: bool = False,
-) -> None:
-    """Wheel friction drawn from a range that depends on the env's terrain type.
+from mjlab.envs.mdp.events import apply_body_impulse as _apply_body_impulse  # noqa: E402
 
-    In curriculum mode an env keeps its terrain column for the whole run (only
-    the level changes), so each env samples from its column's range at every
-    reset. Columns missing from ``ranges_by_terrain`` (and terrain-less scenes)
-    use ``default_range``. ``shared_random=False`` draws each wheel separately.
-    Delegates the write to mjlab's ``geom_friction`` (absolute, tangential axis).
+
+class horizontal_push_impulse(_apply_body_impulse):
+    """The PS push as a FORCE: ``|F|`` N in a random horizontal direction for
+    ``duration_s``, on the base COM, every ``cooldown_s``.
+
+    The PS disturbance is "a lateral push of 250 N for 0.1 s", i.e. 25 N*s of
+    impulse. ``push_by_setting_velocity`` instead adds a fixed velocity to the
+    root, the same whatever the robot weighs, so it cannot represent it: the
+    PS push changes the speed of the bare 22.9 kg robot by 1.09 m/s and of
+    the robot with 11 kg on top by 0.74 m/s. A force lets the physics (mass,
+    payload, contacts) set the response. mjlab's ``apply_body_impulse`` draws
+    every force COMPONENT from one range (z included), so this subclass draws
+    a magnitude and a horizontal heading instead; timers, reset and debug
+    arrows are inherited. Use with ``mode="step"``.
     """
-    from mjlab.envs.mdp.dr import geom_friction
 
-    if env_ids is None:
-        env_ids = torch.arange(env.num_envs, device=env.device)
-    terrain = env.scene.terrain
-    types = getattr(terrain, "terrain_types", None) if terrain is not None else None
-    gen = terrain.cfg.terrain_generator if terrain is not None else None
-    if types is None or gen is None:
-        geom_friction(env, env_ids, ranges=default_range, asset_cfg=asset_cfg,
-                      operation="abs", shared_random=shared_random)
-        return
-    t = types[env_ids]
-    names = list(gen.sub_terrains.keys())
-    handled = torch.zeros_like(t, dtype=torch.bool)
-    for i, name in enumerate(names):
-        m = t == i
-        if not bool(m.any()):
-            continue
-        handled |= m
-        geom_friction(env, env_ids[m], ranges=ranges_by_terrain.get(name, default_range),
-                      asset_cfg=asset_cfg, operation="abs", shared_random=shared_random)
-    if not bool(handled.all()):
-        geom_friction(env, env_ids[~handled], ranges=default_range, asset_cfg=asset_cfg,
-                      operation="abs", shared_random=shared_random)
+    def __call__(
+        self,
+        env: "ManagerBasedRlEnv",
+        env_ids: torch.Tensor | None,
+        force_magnitude: tuple[float, float],
+        duration_s: tuple[float, float],
+        cooldown_s: tuple[float, float],
+        asset_cfg: SceneEntityCfg,
+    ) -> None:
+        del env, env_ids, asset_cfg, cooldown_s  # cooldown is captured at init
+        dt = self._step_dt
+        self._time_remaining[self._active] -= dt
+        expired = self._active & (self._time_remaining <= 0)
+        if expired.any():
+            ids = expired.nonzero(as_tuple=False).squeeze(-1)
+            zeros = torch.zeros((len(ids), self._num_bodies, 3), device=self._device)
+            self._asset.write_external_wrench_to_sim(zeros, zeros, env_ids=ids, body_ids=self._body_ids)
+            self._active[ids] = False
+            self._time_remaining[ids] = 0.0
+            self._interval_time_left[ids] = self._sample_cooldown(len(ids))
+
+        self._interval_time_left -= dt
+        eligible = (~self._active) & (self._interval_time_left <= 0)
+        if not eligible.any():
+            return
+        ids = eligible.nonzero(as_tuple=False).squeeze(-1)
+        n = len(ids)
+        lo, hi = force_magnitude
+        mag = lo + torch.rand(n, device=self._device) * (hi - lo)
+        heading = torch.rand(n, device=self._device) * (2.0 * torch.pi)
+        forces = torch.zeros((n, self._num_bodies, 3), device=self._device)
+        forces[:, :, 0] = (mag * torch.cos(heading)).unsqueeze(1)
+        forces[:, :, 1] = (mag * torch.sin(heading)).unsqueeze(1)
+        torques = torch.zeros_like(forces)
+        self._asset.write_external_wrench_to_sim(forces, torques, env_ids=ids, body_ids=self._body_ids)
+        d_lo, d_hi = duration_s
+        self._time_remaining[ids] = d_lo + torch.rand(n, device=self._device) * (d_hi - d_lo)
+        self._active[ids] = True
+        self._interval_time_left[ids] = self._sample_cooldown(n)

@@ -632,47 +632,45 @@ def _policy_input(
 
 
 class _MlpActor:
-    """Inference-only wrapper around a stock rsl-rl ``MLPModel`` actor.
+    """Inference-only wrapper around a rebuilt actor.
 
-    At inference an rsl-rl Gaussian actor is just its MLP: ``obs_normalization``
-    is off for these runs (no normalizer buffers in the checkpoint) and
+    For a stock rsl-rl ``MLPModel`` the mean action is ``mlp(obs)``:
+    ``obs_normalization`` is off for these runs and
     ``GaussianDistribution.deterministic_output`` is the identity on the MLP
-    output, so the mean action is ``mlp(obs)``. ``distribution.std_param`` is
-    carried for reporting only.
+    output. For our ``EstimatorMLPModel`` the callable is the model's own
+    deterministic export (estimator + actor + optional wheel feed-forward), so
+    sim2sim runs exactly the training-time function. ``action_std`` is carried
+    for reporting only.
     """
 
-    def __init__(self, mlp, action_std=None, estimator=None, estimator_slices=None,
-                 wheel_ff=None, wheel_ff_alpha=0.0):
+    def __init__(self, mlp, action_std=None):
         self.mlp = mlp
         self.action_std = action_std
-        # Optional actor-internal velocity estimator (Phase2): the MLP reads
-        # [obs, estimator(obs[slices])]. The external input is unchanged.
-        self.estimator = estimator
-        self.estimator_slices = estimator_slices or []
-        # Optional wheel feed-forward (Phase3): wheel action += alpha * v_nom / scale,
-        # v_nom = (vx + side * half_track * wz) / R from the newest command frame.
-        self.wheel_ff = wheel_ff
-        self.wheel_ff_alpha = float(wheel_ff_alpha)
 
     def act_inference(self, obs):
-        if self.estimator is None:
-            out = self.mlp(obs)
-        else:
-            import torch
-            x = torch.cat([obs[..., a:b] for a, b in self.estimator_slices], dim=-1)
-            out = self.mlp(torch.cat((obs, self.estimator(x)), dim=-1))
-        ff = self.wheel_ff
-        if ff and self.wheel_ff_alpha != 0.0:
-            vx, wz = obs[..., ff["cmd_cols"][0]], obs[..., ff["cmd_cols"][1]]
-            out = out.clone()
-            for col, side in zip(ff["wheel_cols"], ff["side"]):
-                out[..., col] = out[..., col] + self.wheel_ff_alpha * (
-                    vx + float(side) * float(ff["half_track"]) * wz
-                ) / float(ff["radius"]) / float(ff["scale"])
-        return out
+        return self.mlp(obs)
 
     def __call__(self, obs):
-        return self.act_inference(obs)
+        return self.mlp(obs)
+
+
+def _actor_cfg_from_run(policy_path: str) -> dict | None:
+    """The ``actor`` section of the run's ``params/agent.yaml`` (None if absent)."""
+    for cand in (
+        Path(policy_path).parent / "params" / "agent.yaml",
+        Path(policy_path).parent.parent / "params" / "agent.yaml",
+    ):
+        if not cand.exists():
+            continue
+        import yaml
+        try:
+            with open(cand, encoding="utf-8") as f:
+                agent = yaml.unsafe_load(f) or {}
+        except Exception as exc:  # noqa: BLE001
+            print(f"[WARN] could not parse {cand}: {exc}")
+            return None
+        return dict(agent.get("actor") or {})
+    return None
 
 
 def _actor_activation_from_run(policy_path: str) -> str:
@@ -794,43 +792,63 @@ def _build_torch_policy(
 
     mlp = _rebuild_sequential(sd, "mlp.", act_mod, policy_path)
 
-    # Phase2 checkpoints carry a velocity estimator ("estimator.N." keys) that
-    # reads columns of the actor vector; its output is appended to the actor
-    # MLP's input, so the obs width is in_dim minus the estimate.
-    estimator, est_slices, obs_dim = None, None, in_dim
-    if any(k.startswith("estimator.") for k in sd):
-        spec = (deploy_cfg or {}).get("estimator")
-        if not spec or not spec.get("input_slices"):
-            raise ValueError(
-                f"{policy_path} has a velocity estimator but its deploy.yaml has "
-                "no 'estimator' block (input_slices) — cannot rebuild it."
-            )
-        est_act = {
-            "elu": nn.ELU, "relu": nn.ReLU, "tanh": nn.Tanh, "selu": nn.SELU,
-            "gelu": nn.GELU, "silu": nn.SiLU, "lrelu": nn.LeakyReLU,
-        }.get(str(spec.get("activation", "elu")).lower())
-        if est_act is None:
-            raise ValueError(f"unsupported estimator activation {spec.get('activation')!r}")
-        estimator = _rebuild_sequential(sd, "estimator.", est_act, policy_path)
-        est_slices = [(int(a), int(b)) for a, b in spec["input_slices"]]
-        est_out = int(estimator[-1].weight.shape[0])
-        obs_dim = in_dim - est_out
-        print(f"[INFO] velocity estimator: {sum(b - a for a, b in est_slices)}->"
-              f"{est_out} ({spec.get('activation', 'elu')}), slices {est_slices}")
-
     std = sd.get("distribution.std_param")
     if std is None and "distribution.log_std_param" in sd:
         std = sd["distribution.log_std_param"].exp()
-    wheel_ff, ff_alpha = None, 0.0
-    if estimator is not None:
-        wheel_ff = ((deploy_cfg or {}).get("estimator") or {}).get("wheel_feedforward")
-        ff_alpha = float(ckpt.get("wheel_ff_alpha", 0.0)) if wheel_ff else 0.0
-        if wheel_ff:
-            print(f"[INFO] wheel feed-forward: alpha={ff_alpha:.3f}, "
-                  f"half_track={wheel_ff['half_track']}, cols={wheel_ff['wheel_cols']}")
-    actor = _MlpActor(mlp, action_std=std, estimator=estimator,
-                      estimator_slices=est_slices, wheel_ff=wheel_ff,
-                      wheel_ff_alpha=ff_alpha)
+
+    # Phase2/3 checkpoints carry a velocity estimator ("estimator.N." keys). The
+    # model is self-contained (nothing about it is in deploy.yaml): rebuild our
+    # EstimatorMLPModel from agent.yaml + the state dict, exactly as training
+    # built it, and run its deterministic export.
+    obs_dim = in_dim
+    if any(k.startswith("estimator.") for k in sd):
+        from tensordict import TensorDict
+
+        from xterra_loco.mjlab.rl.estimator import (
+            DEFAULT_WHEEL_FF,
+            ESTIMATOR_OUTPUT_DIM,
+            EstimatorMLPModel,
+        )
+
+        obs_dim = in_dim - ESTIMATOR_OUTPUT_DIM
+        acfg = _actor_cfg_from_run(policy_path) or {}
+        est_idx = sorted({int(k.split(".")[1]) for k in sd
+                          if k.startswith("estimator.") and k.endswith(".weight")})
+        est_hidden = [int(sd[f"estimator.{i}.weight"].shape[0]) for i in est_idx[:-1]]
+        wheel_ff = acfg.get("wheel_ff")
+        if wheel_ff is None and "wheel_ff_alpha" in sd:
+            wheel_ff = dict(DEFAULT_WHEEL_FF)
+        model = EstimatorMLPModel(
+            TensorDict({"actor": torch.zeros(1, obs_dim)}, batch_size=[1]),
+            {"actor": ["actor"]}, "actor", out_dim,
+            hidden_dims=hidden,
+            activation=activation,
+            distribution_cfg={"class_name": "GaussianDistribution", "init_std": 1.0,
+                              "std_type": "scalar"},
+            estimator_hidden_dims=est_hidden,
+            estimator_activation=str(acfg.get("estimator_activation", "elu")),
+            wheel_ff=wheel_ff,
+        )
+        # Distribution params may be stored as std_param or log_std_param.
+        dist_keys = {k for k in model.state_dict() if k.startswith("distribution.")}
+        load_sd = {k: v for k, v in sd.items()
+                   if not k.startswith("distribution.") or k in dist_keys}
+        model.load_state_dict(load_sd, strict=False)
+        missing = [k for k in model.state_dict() if k not in load_sd
+                   and not k.startswith("distribution.") and k != "wheel_ff_alpha"]
+        if missing:
+            raise ValueError(f"estimator model rebuild does not match {policy_path}: missing={missing}")
+        model.eval()
+        export = model.as_jit()
+        export.eval()
+        for prm in export.parameters():
+            prm.requires_grad_(False)
+        mlp = export
+        print(f"[INFO] velocity estimator: {sum(b - a for a, b in model.estimator_input_slices)}->"
+              f"{ESTIMATOR_OUTPUT_DIM} ({acfg.get('estimator_activation', 'elu')}), "
+              f"slices {model.estimator_input_slices}"
+              + (f"; wheel feed-forward alpha={model.ff_alpha:.3f}" if wheel_ff else ""))
+    actor = _MlpActor(mlp, action_std=std)
 
     n1, hist = _resolve_obs_split(obs_dim, deploy_cfg)
     std_txt = (
@@ -1677,11 +1695,15 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
                 # pitch from projected gravity: g_b[0] = sin(pitch); nose-up < 0
                 _pitch = float(np.degrees(np.arcsin(np.clip(proj_grav[0], -1.0, 1.0))))
                 _wz = [float(data.xpos[wid][2]) for wid in _WHEEL_BODY_IDS] if _WHEEL_BODY_IDS else [0.0]
+                # Per-wheel axle heights (FL, FR, RL, RR) and base y let a gait be
+                # read off the trace: which wheels leave the ground, and together or not.
+                _wz4 = (_wz + [0.0] * 4)[:4]
                 trace_rows.append((
                     float(data.time), float(data.xpos[base_id][0]),
                     float(data.xpos[base_id][2]), float(_lv[0]),
                     float(cmd_vel[0]), _pitch,
                     float(np.mean(np.abs(jvel[WHEEL_COLUMN_IDX]))), float(min(_wz)),
+                    float(data.xpos[base_id][1]), *_wz4,
                 ))
             if ps % 25 == 0:
                 lin_vel = root_link_lin_vel_b(data, base_id, rot).astype(np.float32)
@@ -1772,7 +1794,8 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
         recorder.close()
     if args.trace_out is not None and trace_rows:
         os.makedirs(os.path.dirname(args.trace_out) or ".", exist_ok=True)
-        header = "t,base_x,base_z,vfwd_body,cmd_vx,pitch_deg,mean_wheel_speed,min_wheel_z"
+        header = ("t,base_x,base_z,vfwd_body,cmd_vx,pitch_deg,mean_wheel_speed,min_wheel_z,"
+                  "base_y,wheel_z_FL,wheel_z_FR,wheel_z_RL,wheel_z_RR")
         np.savetxt(args.trace_out, np.array(trace_rows, dtype=np.float32),
                    delimiter=",", header=header, comments="")
         print(f"[INFO] Trace written: {args.trace_out} ({len(trace_rows)} rows)")

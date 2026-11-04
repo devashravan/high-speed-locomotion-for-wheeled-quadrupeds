@@ -148,6 +148,12 @@ def dhav1w_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
         save_interval=100,
         num_steps_per_env=100,
         max_iterations=5_000,
+        # The runner writes a TorchScript ``model_<N>_jit.pt`` next to every
+        # ``model_<N>.pt`` (xTerra's evaluator loads non-MLP actors only that
+        # way). mjlab's default pattern ``model_.*.pt`` matches both and its
+        # sort puts the jit file on top, so ``--resume`` would try to load
+        # TorchScript as a checkpoint. Only digits before ``.pt`` resume.
+        load_checkpoint=r"model_\d+\.pt",
         # Raw-action bound at the vecenv wrapper, clamped BEFORE env.step so
         # last_action obs, rate penalties and physics all see the bounded value.
         # 100 is the IsaacLab/controller contract value and a numerical-stability
@@ -181,11 +187,9 @@ class EstimatorModelCfg(RslRlModelCfg):
     estimator_hidden_dims: tuple[int, ...] = (256, 128)
     estimator_activation: str = "elu"
     estimator_target_group: str = "estimator_target"
-    estimator_input_slices: list | None = None
-    """Filled in by the runner from the env's actor obs layout."""
     wheel_ff: dict | None = None
     """Optional skid-steer wheel feed-forward (half_track, radius, scale,
-    ramp_updates); the runner adds the command/wheel columns."""
+    ramp_updates); columns come from estimator.ACTOR_TERMS."""
     class_name: str = "xterra_loco.mjlab.rl.estimator:EstimatorMLPModel"
 
 
@@ -224,23 +228,35 @@ def dhav1w_phase2_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
     return cfg
 
 
-def dhav1w_phase3_ppo_runner_cfg(stage: int = 5) -> RslRlOnPolicyRunnerCfg:
+def dhav1w_phase3_ppo_runner_cfg(stage: int = 6) -> RslRlOnPolicyRunnerCfg:
     """Phase2's runner cfg plus the Phase3 stage-dependent pieces.
 
-    stage >= 4: wheel feed-forward in the actor, alpha ramped over 500 updates.
+    stage >= 5: wheel feed-forward in the actor, alpha ramped over 500 updates.
                 half_track = 0.1976 m (wheel y offset from the base in the MJCF),
                 R = 0.086 m, wheel action scale 5.0.
-    stage >= 5: hardware polish -- entropy 0.005 -> 0.001, std cap 0.6 -> 0.4.
+    stage >= 2: entropy 0.005 -> 0.003, std cap 0.6 -> 0.5. In the first Stage 2
+                run (4300-4694) the entropy rose 8.1 -> 8.9 and the leg std
+                0.416 -> 0.432 without stopping, with the wheel std pinned at
+                the 0.6 cap, while at-cap falls stayed at 11-14 % and the
+                speed cap sat at 3.3 m/s; the deterministic policy did not
+                fall at 3.3 m/s with the PS push, so the falls were noise.
+    stage >= 6: hardware polish -- entropy 0.003 -> 0.001, std cap 0.5 -> 0.4.
+    (Stage 3 = stair stepping and stage 4 = sideways live in the env cfg.)
     """
     cfg = dhav1w_phase2_ppo_runner_cfg()
-    if stage >= 4:
+    if stage >= 2:
+        cfg.algorithm.entropy_coef = 0.003
+        cfg.actor.distribution_cfg = {
+            **cfg.actor.distribution_cfg, "std_range": (1e-6, 0.5),
+        }
+    if stage >= 5:
         cfg.actor.wheel_ff = {
             "half_track": 0.1976,
             "radius": 0.086,
             "scale": 5.0,
             "ramp_updates": 500,
         }
-    if stage >= 5:
+    if stage >= 6:
         cfg.algorithm.entropy_coef = 0.001
         cfg.actor.distribution_cfg = {
             **cfg.actor.distribution_cfg, "std_range": (1e-6, 0.4),

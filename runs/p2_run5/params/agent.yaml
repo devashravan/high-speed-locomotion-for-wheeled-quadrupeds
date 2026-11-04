@@ -42,7 +42,6 @@ actor:
   - 128
   estimator_activation: elu
   estimator_target_group: estimator_target
-  estimator_input_slices: null
 critic:
   hidden_dims: !!python/tuple
   - 512

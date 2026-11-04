@@ -1,7 +1,9 @@
 # Train / resume the Phase3 task on Windows (PowerShell).
 #
 #   .\scripts\train_phase3.ps1                      # resume newest Phase3 checkpoint, stage 1, +400 iters
-#   .\scripts\train_phase3.ps1 -Stage 2 -Iters 800  # next stage, continuing from the newest checkpoint
+#   .\scripts\train_phase3.ps1 -Stage 2 -Iters 1500 -From runs\p3_s1d\model_4299.pt   # stairs stage, first launch
+#   .\scripts\train_phase3.ps1 -Stage 3 -Iters 1500 -Envs 2048 -From <run>\model_5800.pt   # stair stepping
+#   .\scripts\train_phase3.ps1 -Stage 2 -Iters 800  # after a crash: continue from the newest checkpoint
 #   .\scripts\train_phase3.ps1 -From runs\p2_run5\model_3500.pt   # start from a specific checkpoint
 #   .\scripts\train_phase3.ps1 -Envs 2560           # fewer envs if the GPU/laptop struggles
 #
@@ -24,11 +26,13 @@ Set-Location $repo
 
 if (-not $From) {
     $root = Join-Path $repo "logs\him_rsl_rl\mjlab\highspeed\phase3"
+    # model_<N>_jit.pt (TorchScript export for submission) is not a checkpoint.
     $run = Get-ChildItem $root -Directory -ErrorAction SilentlyContinue |
-        Where-Object { Get-ChildItem $_.FullName -Filter "model_*.pt" } |
+        Where-Object { Get-ChildItem $_.FullName -Filter "model_*.pt" | Where-Object { $_.BaseName -notmatch '_jit$' } } |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $run) { throw "No Phase3 checkpoints found; pass -From <checkpoint.pt>." }
     $ckpt = Get-ChildItem $run.FullName -Filter "model_*.pt" |
+        Where-Object { $_.BaseName -notmatch '_jit$' } |
         Sort-Object { [int]($_.BaseName -replace 'model_', '') } -Descending | Select-Object -First 1
     $From = $ckpt.FullName
 }
