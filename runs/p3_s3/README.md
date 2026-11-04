@@ -4,8 +4,8 @@ Task `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3` at `XT_STAGE=3` (stair
 stepping, see `CHANGES.md` § Stage 3), resumed from
 `p3_s2/model_5800` and trained 5800 -> 7299 (2048 envs).
 
-Not the submission yet: `submission/final.pt` is still `runs/p3_s1d/model_4299`.
-Two regressions block it (below).
+This is the submitted policy: `submission/final.pt` is the TorchScript export
+of `model_7299.pt`. Two known problems remain (below).
 
 | File | What it is |
 |---|---|
