@@ -24,6 +24,7 @@ from .rl_cfg import (
 )
 from .hard_terrain_cfg import apply_hard_terrain
 from .speed_curriculum_cfg import apply_tracking_curriculum
+from .stepping_cfg import apply_stepping
 from .v2_cfg import apply_v2
 from .vpies_env_cfg import dhav1w_vpies_env_cfg
 
@@ -122,6 +123,38 @@ register_mjlab_task(
     env_cfg=apply_hard_terrain(apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg()))),
     play_env_cfg=apply_hard_terrain(
         apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg(play=True), play=True), play=True),
+        play=True,
+    ),
+    rl_cfg=dhav1w_vpies_ppo_runner_cfg(),
+    runner_cls=Dhav1wVpiesRunner,
+)
+
+# V2-Step (stepping_cfg.py): V2-Hard with 70 % obstacles at 6 -> 14 cm, a
+# stronger face-contact lift, body_lift_when_stalled and hop-vs-step metrics.
+# Same obs/action/network, so a V2-Hard checkpoint warm-starts here.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1-SpeedCurr-V2-Step",
+    env_cfg=apply_stepping(
+        apply_hard_terrain(apply_v2(apply_tracking_curriculum(dhav1w_phase1_highspeed_env_cfg())))
+    ),
+    play_env_cfg=apply_stepping(
+        apply_hard_terrain(
+            apply_v2(apply_tracking_curriculum(dhav1w_phase1_highspeed_env_cfg(play=True), play=True), play=True),
+            play=True,
+        ),
+        play=True,
+    ),
+    rl_cfg=dhav1w_phase1_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-VPIES-SpeedCurr-V2-Step",
+    env_cfg=apply_stepping(apply_hard_terrain(apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg())))),
+    play_env_cfg=apply_stepping(
+        apply_hard_terrain(
+            apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg(play=True), play=True), play=True),
+            play=True,
+        ),
         play=True,
     ),
     rl_cfg=dhav1w_vpies_ppo_runner_cfg(),
