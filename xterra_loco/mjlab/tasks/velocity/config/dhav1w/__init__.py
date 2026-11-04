@@ -18,11 +18,14 @@ from mjlab.tasks.registry import register_mjlab_task
 from .phase1_highspeed_env_cfg import dhav1w_phase1_highspeed_env_cfg
 from .phase2_env_cfg import dhav1w_phase2_env_cfg
 from .phase3_env_cfg import dhav1w_phase3_env_cfg, phase3_stage
+from .phase4_env_cfg import dhav1w_phase4_env_cfg
 from .rl_cfg import (
     Dhav1wVelocityRunner,
     dhav1w_phase1_ppo_runner_cfg,
     dhav1w_phase2_ppo_runner_cfg,
     dhav1w_phase3_ppo_runner_cfg,
+    dhav1w_phase4_student_runner_cfg,
+    dhav1w_phase4_teacher_runner_cfg,
 )
 
 register_mjlab_task(
@@ -51,5 +54,30 @@ register_mjlab_task(
     env_cfg=dhav1w_phase3_env_cfg(stage=_P3_STAGE),
     play_env_cfg=dhav1w_phase3_env_cfg(play=True, stage=_P3_STAGE),
     rl_cfg=dhav1w_phase3_ppo_runner_cfg(stage=_P3_STAGE),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+# Phase4: privileged teacher -> blind student (see phase4_env_cfg.py and
+# rl/teacher_student.py). Same XT_STAGE as Phase3; the student's actor history
+# comes from XT_STUDENT_HISTORY (default 24) and its teacher from XTERRA_TEACHER.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Teacher",
+    env_cfg=dhav1w_phase4_env_cfg(stage=_P3_STAGE, role="teacher"),
+    play_env_cfg=dhav1w_phase4_env_cfg(play=True, stage=_P3_STAGE, role="teacher"),
+    rl_cfg=dhav1w_phase4_teacher_runner_cfg(stage=_P3_STAGE),
+    runner_cls=Dhav1wVelocityRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Student",
+    env_cfg=dhav1w_phase4_env_cfg(stage=_P3_STAGE, role="student"),
+    play_env_cfg=dhav1w_phase4_env_cfg(play=True, stage=_P3_STAGE, role="student"),
+    rl_cfg=dhav1w_phase4_student_runner_cfg(stage=_P3_STAGE),
+    runner_cls=Dhav1wVelocityRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Student-Finetune",
+    env_cfg=dhav1w_phase4_env_cfg(stage=_P3_STAGE, role="student"),
+    play_env_cfg=dhav1w_phase4_env_cfg(play=True, stage=_P3_STAGE, role="student"),
+    rl_cfg=dhav1w_phase4_student_runner_cfg(stage=_P3_STAGE, finetune=True),
     runner_cls=Dhav1wVelocityRunner,
 )

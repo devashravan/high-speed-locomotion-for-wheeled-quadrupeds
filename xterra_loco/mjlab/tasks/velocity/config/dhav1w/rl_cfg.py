@@ -14,6 +14,7 @@ the MJCF joint nesting (see env_cfgs.py docstring).
 """
 
 import dataclasses
+import os
 from dataclasses import dataclass
 
 from mjlab.rl import (
@@ -262,4 +263,121 @@ def dhav1w_phase3_ppo_runner_cfg(stage: int = 7) -> RslRlOnPolicyRunnerCfg:
             **cfg.actor.distribution_cfg, "std_range": (1e-6, 0.4),
         }
     cfg.experiment_name = "mjlab/dhav1w_phase3"
+    return cfg
+
+
+# --- Phase4: privileged teacher -> blind student (teacher_student.py) --------
+_SYMMETRY_FUNC = "xterra_loco.mjlab.rl.symmetry:dhav1w_symmetry"
+
+
+def _symmetry_cfg() -> dict | None:
+    """Left-right mirror augmentation of every PPO mini-batch (``XT_SYMMETRY=0`` disables)."""
+    if os.environ.get("XT_SYMMETRY", "1") == "0":
+        return None
+    return {
+        "use_data_augmentation": True,
+        "use_mirror_loss": False,
+        "mirror_loss_coeff": 0.0,
+        "data_augmentation_func": _SYMMETRY_FUNC,
+    }
+
+
+def _rebuild(new_cls, old, **overrides):
+    """``new_cls`` carrying every field of ``old`` it also has (class_name excluded)."""
+    names = {f.name for f in dataclasses.fields(new_cls)} - {"class_name"}
+    kw = {f.name: getattr(old, f.name) for f in dataclasses.fields(old) if f.name in names}
+    kw.update(overrides)
+    return new_cls(**kw)
+
+
+@dataclass
+class TeacherModelCfg(EstimatorModelCfg):
+    """Actor cfg for :class:`xterra_loco.mjlab.rl.teacher_student.TeacherModel`."""
+
+    latent_dim: int = 32
+    policy_frames: int = 6
+    privileged_groups: tuple[str, ...] = ("critic", "privileged")
+    encoder_hidden_dims: tuple[int, ...] = (256, 128)
+    encoder_activation: str = "elu"
+    class_name: str = "xterra_loco.mjlab.rl.teacher_student:TeacherModel"
+
+
+@dataclass
+class StudentModelCfg(EstimatorModelCfg):
+    """Actor cfg for :class:`xterra_loco.mjlab.rl.teacher_student.StudentModel`."""
+
+    latent_dim: int = 32
+    policy_frames: int = 6
+    conv_channels: tuple[int, ...] = (64, 64)
+    conv_kernels: tuple[int, ...] = (5, 3)
+    conv_strides: tuple[int, ...] = (2, 1)
+    encoder_activation: str = "elu"
+    class_name: str = "xterra_loco.mjlab.rl.teacher_student:StudentModel"
+
+
+@dataclass
+class SymmetricEstimatorPpoAlgorithmCfg(EstimatorPpoAlgorithmCfg):
+    """EstimatorPPO + rsl_rl's symmetry extension."""
+
+    symmetry_cfg: dict | None = None
+
+
+@dataclass
+class DistillPpoAlgorithmCfg(SymmetricEstimatorPpoAlgorithmCfg):
+    """Cfg for :class:`xterra_loco.mjlab.rl.teacher_student.DistillPPO`."""
+
+    teacher_checkpoint: str | None = None
+    teacher_cfg: dict | None = None
+    policy_gradient: bool = False
+    bc_coef: float = 1.0
+    bc_coef_end: float | None = None
+    bc_decay_updates: int = 0
+    latent_coef: float = 1.0
+    dagger_beta_start: float = 0.0
+    dagger_beta_updates: int = 0
+    bc_learning_rate: float = 5.0e-4
+    init_student_from_teacher: bool = True
+    class_name: str = "xterra_loco.mjlab.rl.teacher_student:DistillPPO"
+
+
+def dhav1w_phase4_teacher_runner_cfg(stage: int = 7) -> RslRlOnPolicyRunnerCfg:
+    """Phase3's runner cfg with the privileged teacher actor and symmetry.
+
+    Warm-start from a Phase3 checkpoint (``--warm_start runs/p3_s3/model_7299.pt``):
+    actor, estimator and critic load as-is, the 32 latent columns start at 0.
+    """
+    cfg = dhav1w_phase3_ppo_runner_cfg(stage=stage)
+    cfg.actor = _rebuild(TeacherModelCfg, cfg.actor)
+    cfg.algorithm = _rebuild(SymmetricEstimatorPpoAlgorithmCfg, cfg.algorithm, symmetry_cfg=_symmetry_cfg())
+    cfg.experiment_name = "mjlab/dhav1w_phase4_teacher"
+    return cfg
+
+
+def dhav1w_phase4_student_runner_cfg(stage: int = 7, finetune: bool = False) -> RslRlOnPolicyRunnerCfg:
+    """Student cfg: DAgger distillation, or (``finetune``) BC-regularised PPO.
+
+    distill : rollouts mix teacher actions at beta 0.5 -> 0 over 500 updates;
+              loss = |a_s - a_t|^2 + |z_hat - z|^2; the critic keeps fitting.
+    finetune: PPO + symmetry, BC weight 0.5 -> 0 over 1500 updates. Warm-start
+              it from the distilled student's ``model_N.pt``.
+    Both need ``XTERRA_TEACHER=<teacher model_N.pt>``.
+    """
+    teacher = dhav1w_phase4_teacher_runner_cfg(stage=stage)
+    cfg = dhav1w_phase3_ppo_runner_cfg(stage=stage)
+    cfg.actor = _rebuild(StudentModelCfg, cfg.actor)
+    common = dict(teacher_cfg=dataclasses.asdict(teacher.actor), latent_coef=1.0)
+    if finetune:
+        cfg.algorithm = _rebuild(
+            DistillPpoAlgorithmCfg, cfg.algorithm, symmetry_cfg=_symmetry_cfg(),
+            policy_gradient=True, bc_coef=0.5, bc_coef_end=0.0, bc_decay_updates=1500, **common,
+        )
+        cfg.max_iterations = 4000
+        cfg.experiment_name = "mjlab/dhav1w_phase4_student_ft"
+    else:
+        cfg.algorithm = _rebuild(
+            DistillPpoAlgorithmCfg, cfg.algorithm, symmetry_cfg=None,
+            policy_gradient=False, bc_coef=1.0, dagger_beta_start=0.5, dagger_beta_updates=500, **common,
+        )
+        cfg.max_iterations = 2500
+        cfg.experiment_name = "mjlab/dhav1w_phase4_student"
     return cfg

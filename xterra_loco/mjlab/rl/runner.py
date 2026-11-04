@@ -366,6 +366,8 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         state-dict checkpoint untouched and says so.
         """
         stem = os.path.splitext(os.path.basename(ckpt_path))[0]
+        if not getattr(self.alg.get_policy(), "deployable", True):
+            return  # Phase4 teacher: reads privileged obs, nothing to deploy
         try:
             self.export_policy_to_jit(os.path.dirname(ckpt_path), f"{stem}_jit.pt")
         except Exception as exc:  # noqa: BLE001

@@ -250,19 +250,64 @@ def payload_system_privileged(
 
     model = env.sim.model
     # Pristine (pre-randomization) masses, shape [nbody]; the live arrays are
-    # per-env, shape [num_envs, nbody].
+    # per-env, shape [num_envs, nbody] -- or shared [nbody] when no DR event
+    # declared the field (play/eval), hence _per_env.
     default_mass = env.sim.get_default_field("body_mass")
+    body_mass = _per_env(model.body_mass, env.num_envs, 1)
+    body_ipos = _per_env(model.body_ipos, env.num_envs, 2)
+    body_inertia = _per_env(model.body_inertia, env.num_envs, 2)
 
-    base_mass = model.body_mass[:, row]                       # [B]
+    base_mass = body_mass[:, row]                             # [B]
     payload = (base_mass - default_mass[row])[:, None] / mass_norm
 
     body_ids = asset.indexing.body_ids
-    system_mass = model.body_mass[:, body_ids].sum(dim=1, keepdim=True)
+    system_mass = body_mass[:, body_ids].sum(dim=1, keepdim=True)
     system_mass = system_mass / system_mass_norm
 
-    com = model.body_ipos[:, row, :] / torch.tensor(
+    com = body_ipos[:, row, :] / torch.tensor(
         com_norm, device=env.device, dtype=torch.float32
     )
-    inertia = model.body_inertia[:, row, :] / inertia_norm
+    inertia = body_inertia[:, row, :] / inertia_norm
 
     return torch.cat((payload, system_mass, com, inertia), dim=1)
+
+
+def _per_env(field: torch.Tensor, num_envs: int, item_ndim: int) -> torch.Tensor:
+    """A model field as ``[num_envs, ...]``: per-env once a DR event declared
+    it, otherwise the shared ``[...]`` array broadcast over the envs."""
+    if field.dim() == item_ndim:
+        return field.unsqueeze(0).expand(num_envs, *field.shape)
+    return field
+
+
+def wheel_friction_privileged(env: ManagerBasedRlEnv, asset_cfg: SceneEntityCfg) -> torch.Tensor:
+    """Sliding friction of the wheel collision geoms, ``[B, 4]`` in FL, FR, RL, RR
+    order (TEACHER-only privileged obs; ``foot_friction`` DR draws it)."""
+    asset: Entity = env.scene[asset_cfg.name]
+    geom_ids = asset.indexing.geom_ids[asset_cfg.geom_ids]
+    friction = _per_env(env.sim.model.geom_friction, env.num_envs, 2)
+    return friction[:, geom_ids, 0]
+
+
+def base_external_wrench_b(
+    env: ManagerBasedRlEnv,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=("base",)),
+    force_scale: float = 0.01,
+    torque_scale: float = 0.25,
+) -> torch.Tensor:
+    """External wrench on the base in the BASE frame, ``[B, 6]`` =
+    ``(force * 0.01, torque * 0.25)`` (TEACHER-only privileged obs).
+
+    Reads ``xfrc_applied``, where both the PS push (``horizontal_push_impulse``)
+    and the episode-constant ``constant_yaw_moment`` write, so the teacher sees
+    the disturbance the student must infer from its proprioceptive history.
+    """
+    from mjlab.utils.lab_api.math import quat_apply_inverse
+
+    asset: Entity = env.scene[asset_cfg.name]
+    row = asset.indexing.body_ids[asset_cfg.body_ids]
+    wrench_w = env.sim.data.xfrc_applied[:, row, :].reshape(env.num_envs, -1, 6)[:, 0, :]
+    quat = asset.data.root_link_quat_w
+    force_b = quat_apply_inverse(quat, wrench_w[:, 0:3])
+    torque_b = quat_apply_inverse(quat, wrench_w[:, 3:6])
+    return torch.cat((force_b * force_scale, torque_b * torque_scale), dim=1)

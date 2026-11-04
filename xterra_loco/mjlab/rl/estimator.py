@@ -299,8 +299,10 @@ class EstimatorPPO(PPO):
 
     def __init__(self, actor, critic, storage, *, estimator_learning_rate: float = 1e-3, **kwargs) -> None:
         super().__init__(actor, critic, storage, **kwargs)
-        if not isinstance(self._raw_actor, EstimatorMLPModel):
-            raise TypeError("EstimatorPPO requires an EstimatorMLPModel actor.")
+        # Duck-typed so the Phase4 teacher/student models (teacher_student.py),
+        # which carry the same estimator / wheel feed-forward API, reuse this.
+        if not all(hasattr(self._raw_actor, a) for a in ("estimator", "estimator_loss", "set_ff_alpha", "wheel_ff")):
+            raise TypeError("EstimatorPPO requires an actor with the EstimatorMLPModel estimator API.")
         self.estimator_optimizer = torch.optim.Adam(
             self._raw_actor.estimator.parameters(), lr=estimator_learning_rate
         )
@@ -314,7 +316,8 @@ class EstimatorPPO(PPO):
             self._ff_updates += 1
             self._raw_actor.set_ff_alpha(min(1.0, self._ff_updates / self._ff_ramp))
 
-    def update(self) -> dict[str, float]:
+    def _estimator_pass(self) -> float:
+        """Supervised epochs for the velocity estimator over the stored rollout."""
         est = self._raw_actor
         total, n = 0.0, 0
         for batch in self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs):
@@ -325,8 +328,12 @@ class EstimatorPPO(PPO):
             self.estimator_optimizer.step()
             total += loss.item()
             n += 1
+        return total / max(n, 1)
+
+    def update(self) -> dict[str, float]:
+        est_loss = self._estimator_pass()
         loss_dict = super().update()
-        loss_dict["estimator"] = total / max(n, 1)
+        loss_dict["estimator"] = est_loss
         # Alpha changes only BETWEEN updates, so a rollout and its PPO update see
         # the same feed-forward.
         self._advance_ff()
