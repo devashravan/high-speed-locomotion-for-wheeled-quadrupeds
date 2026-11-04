@@ -687,6 +687,26 @@ def riser_any(env: ManagerBasedRlEnv) -> torch.Tensor:
     return cache["latch"].any(dim=1)
 
 
+def stance_symmetry(
+    env: ManagerBasedRlEnv,
+    command_name: str,
+    max_cmd: float = 0.3,
+) -> torch.Tensor:
+    """L1 left/right mismatch of the raw leg targets (hip sign mirrored, thigh and
+    calf equal) for (near-)straight commands (|vy_cmd|, |wz_cmd| <= ``max_cmd``)
+    while no riser is flagged. Wheels are exempt: a wheel differential is how a
+    yaw disturbance is countered. model_7299 held a lopsided rear stance
+    (thigh RL -1.0 vs RR -0.53 raw) that is yaw-neutral in MuJoCo-Warp but turns
+    left in MuJoCo; this removes the cause, ``constant_yaw_moment`` teaches the
+    correction."""
+    a = env.action_manager.action
+    mirror = torch.tensor([-1.0, 1.0, 1.0], device=a.device)
+    err = (a[:, 0:3] - a[:, 4:7] * mirror).abs().sum(dim=1) + (a[:, 8:11] - a[:, 12:15] * mirror).abs().sum(dim=1)
+    cmd = env.command_manager.get_command(command_name)
+    straight = (cmd[:, 1].abs() <= max_cmd) & (cmd[:, 2].abs() <= max_cmd)
+    return err * straight.float() * (~riser_any(env)).float()
+
+
 def riser_lift(
     env: ManagerBasedRlEnv,
     sensor_name: str,

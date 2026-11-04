@@ -275,3 +275,52 @@ class horizontal_push_impulse(_apply_body_impulse):
         self._time_remaining[ids] = d_lo + torch.rand(n, device=self._device) * (d_hi - d_lo)
         self._active[ids] = True
         self._interval_time_left[ids] = self._sample_cooldown(n)
+
+
+class constant_yaw_moment:
+    """Episode-long torque about the base z axis: an unmodelled yaw moment.
+
+    Why: model_7299 drives with a lopsided rear stance (RL hip splayed, RR not;
+    RR wheel commanded ~0.8 raw faster). In MuJoCo-Warp that stance runs
+    straight, so training never had a steady yaw disturbance and the policy
+    never learned to null one; in plain MuJoCo (the evaluator's sim) the same
+    stance yaws +0.09 rad/s at 3 m/s and the policy leaves it uncorrected
+    (commanded -0.09 rad/s, it turned +0.03). A per-episode constant torque
+    forces the gyro loop to be closed with integral-like action.
+
+    Per episode: tau_z ~ U(torque_range), set to 0 in ``zero_frac`` of the
+    envs. Use with ``mode="step"`` AFTER the push event: it rewrites only the
+    torque part of the base wrench every step, so a push (which zeroes the
+    whole wrench when it expires) never switches it off, and the push force
+    is left untouched. World z ~ body z for small roll/pitch.
+    """
+
+    def __init__(self, cfg, env: "ManagerBasedRlEnv"):
+        params = cfg.params
+        self._asset = env.scene[params["asset_cfg"].name]
+        self._body_ids = params["asset_cfg"].body_ids
+        self._num_bodies = (
+            len(self._body_ids) if isinstance(self._body_ids, list) else self._asset.num_bodies
+        )
+        self._tz = torch.zeros(env.num_envs, device=env.device)
+
+    def __call__(
+        self,
+        env: "ManagerBasedRlEnv",
+        env_ids: torch.Tensor | None,
+        torque_range: tuple[float, float],
+        zero_frac: float,
+        asset_cfg: SceneEntityCfg,
+    ) -> None:
+        del env_ids, asset_cfg
+        fresh = env.episode_length_buf <= 1
+        if fresh.any():
+            n = int(fresh.sum())
+            lo, hi = torque_range
+            tz = lo + torch.rand(n, device=self._tz.device) * (hi - lo)
+            tz *= (torch.rand(n, device=self._tz.device) >= zero_frac).float()
+            self._tz[fresh] = tz
+        torques = torch.zeros((env.num_envs, self._num_bodies, 3), device=self._tz.device)
+        torques[:, :, 2] = self._tz.unsqueeze(1)
+        # forces=None: leave the push force alone, rewrite the torque only.
+        self._asset.write_external_wrench_to_sim(None, torques, body_ids=self._body_ids)  # type: ignore[arg-type]

@@ -5,7 +5,7 @@ Registered as ``xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3``. Builds on
 ``runs/p2_run5/model_3500`` it produced) stays reproducible. Observation and
 action widths are unchanged, so every stage resumes from the previous one.
 
-Stages are CUMULATIVE and chosen with the env var ``XT_STAGE`` (1-6, default 6),
+Stages are CUMULATIVE and chosen with the env var ``XT_STAGE`` (1-7, default 7),
 read when the task is registered (i.e. at import):
 
 1. Cheap fixes + match the PS envelope + energy:
@@ -52,10 +52,18 @@ read when the task is registered (i.e. at import):
      pushing), treads 0.40 m at level 0 -> 0.20 m at the top (+-10 %); stairs
      column promoted at 50 % of the
      commanded displacement, commands there capped at 1.0 m/s and 0.3 rad/s.
-4. Sideways: diagonal-trot guidance under lateral commands; touchdown and
+4. Yaw robustness (resume from model_7299, which climbs the stairs but turns
+   left at +0.09 rad/s on a straight 3 m/s command in MuJoCo while holding
+   +0.01 in MuJoCo-Warp: a lopsided rear stance that is yaw-neutral in Warp
+   only, and no steady disturbance in training to learn a correction from):
+   - constant_yaw_moment: per episode tau_z ~ U(-4, 4) N m on the base
+     (0 in 30 % of envs), every step, surviving the pushes.
+   - stance_symmetry (-0.05 per rad of L/R leg-target mismatch) for straight
+     commands while no riser is flagged; wheels exempt.
+5. Sideways: diagonal-trot guidance under lateral commands; touchdown and
    landing penalties relaxed under lateral commands.
-5. Nominal wheel speeds inside the actor (skid-steer feed-forward, ramped in).
-6. Hardware polish (runner cfg): entropy 0.001, std cap 0.4; energy bonus +0.75.
+6. Nominal wheel speeds inside the actor (skid-steer feed-forward, ramped in).
+7. Hardware polish (runner cfg): entropy 0.001, std cap 0.4; energy bonus +0.75.
 """
 
 import dataclasses
@@ -77,8 +85,8 @@ from .phase2_env_cfg import dhav1w_phase2_env_cfg
 
 
 def phase3_stage() -> int:
-    """The active stage, from ``XT_STAGE`` (default 6 = everything)."""
-    return max(1, min(6, int(os.environ.get("XT_STAGE", "6"))))
+    """The active stage, from ``XT_STAGE`` (default 7 = everything)."""
+    return max(1, min(7, int(os.environ.get("XT_STAGE", "7"))))
 
 
 _STEP_HEIGHT = (0.01, 0.11)   # m riser, terrain level 0 -> top
@@ -107,7 +115,7 @@ def dhav1w_phase3_env_cfg(play: bool = False, stage: int | None = None) -> Manag
         func=xr.mechanical_cot,
         # -0.1 in the first stage-1 run; halved with the slip change below
         # (energy + full slip together removed the leg-assisted gait).
-        weight=-0.1 if stage >= 6 else -0.05,
+        weight=-0.1 if stage >= 7 else -0.05,
         params={"command_name": "twist", "mass_kg": _ROBOT_MASS_KG, "min_speed": 0.5},
     )
     # Sideways wheel scrub only. (gpr.feet_slide summed the axle speed, i.e.
@@ -181,7 +189,7 @@ def dhav1w_phase3_env_cfg(play: bool = False, stage: int | None = None) -> Manag
         R.pop("energy_cot", None)
         R["energy_eff"] = RewardTermCfg(
             func=xr.cot_efficiency,
-            weight=0.75 if stage >= 6 else 0.5,
+            weight=0.75 if stage >= 7 else 0.5,
             params={"command_name": "twist", "mass_kg": _ROBOT_MASS_KG,
                     "min_speed": 0.5, "cot_scale": 0.4},
         )
@@ -314,8 +322,25 @@ def dhav1w_phase3_env_cfg(play: bool = False, stage: int | None = None) -> Manag
         R["joint_pos_penalty"].params = {**R["joint_pos_penalty"].params, "riser_relax": 0.6}
         R["wheel_contact_cycles"].params = {**R["wheel_contact_cycles"].params, "riser_relax": 0.8}
 
-    # ================= stage 4: sideways =================
+    # ================= stage 4: yaw robustness =================
     if stage >= 4:
+        if not play:
+            # After push_force in the dict, so it runs after it each step.
+            cfg.events["yaw_moment"] = EventTermCfg(
+                func=xdr.constant_yaw_moment,
+                mode="step",
+                params={
+                    "asset_cfg": SceneEntityCfg("robot", body_names=("base",)),
+                    "torque_range": (-4.0, 4.0),
+                    "zero_frac": 0.3,
+                },
+            )
+        R["stance_symmetry"] = RewardTermCfg(
+            func=xr.stance_symmetry, weight=-0.05, params={"command_name": "twist"},
+        )
+
+    # ================= stage 5: sideways =================
+    if stage >= 5:
         R["lateral_trot_sync"] = RewardTermCfg(
             func=xr.lateral_trot_sync, weight=0.5,
             params={"sensor_name": "wheels_ground_contact", "command_name": "twist"},
@@ -328,5 +353,5 @@ def dhav1w_phase3_env_cfg(play: bool = False, stage: int | None = None) -> Manag
             **R["soft_landing"].params, "lateral_relax_max": 0.9, "vy_ref": 0.3,
         }
 
-    # Stage 5 lives in the actor (rl_cfg); stage 6 in the PPO cfg and energy weight.
+    # Stage 6 lives in the actor (rl_cfg); stage 7 in the PPO cfg and energy weight.
     return cfg

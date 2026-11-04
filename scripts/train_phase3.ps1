@@ -3,6 +3,7 @@
 #   .\scripts\train_phase3.ps1                      # resume newest Phase3 checkpoint, stage 1, +400 iters
 #   .\scripts\train_phase3.ps1 -Stage 2 -Iters 1500 -From runs\p3_s1d\model_4299.pt   # stairs stage, first launch
 #   .\scripts\train_phase3.ps1 -Stage 3 -Iters 1500 -Envs 2048 -From <run>\model_5800.pt   # stair stepping
+#   .\scripts\train_phase3.ps1 -Stage 4 -Iters 600 -Envs 2048 -From runs\p3_s3\model_7299.pt   # yaw robustness
 #   .\scripts\train_phase3.ps1 -Stage 2 -Iters 800  # after a crash: continue from the newest checkpoint
 #   .\scripts\train_phase3.ps1 -From runs\p2_run5\model_3500.pt   # start from a specific checkpoint
 #   .\scripts\train_phase3.ps1 -Envs 2560           # fewer envs if the GPU/laptop struggles

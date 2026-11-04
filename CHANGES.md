@@ -491,7 +491,25 @@ Stage numbering: the former stages 3/4/5 are now 4/5/6.
 - Regression: left yaw drift on a straight 3 m/s command, +0.086 rad/s (model_5800
   +0.036, model_4299 ±0.03). The submission stays on model_4299 until it is fixed.
 
-## Stage 4 — sideways (stepping gait)
+## Stage 4 — yaw robustness (resume from model_7299)
+
+Why: on a straight 3 m/s command in MuJoCo, model_7299 turns left at +0.086 rad/s
+(14.6 m sideways over 31 m; model_5800 +0.036, model_4299 ±0.03) and answers a
+−0.09 rad/s command with +0.03. In MuJoCo-Warp the same policy holds +0.01. Its
+rear stance is lopsided in both sims (raw targets thigh RL −1.0 vs RR −0.53, hip RL
+−0.13 vs RR +0.02, wheel RR 0.8 faster): yaw-neutral in Warp, a steady left moment in
+MuJoCo. Training had no steady yaw disturbance (per-wheel friction DR hardly yaws a
+rolling wheel), so the policy never learned to null one — a proportional loop with a
+steady-state error. Motor saturation is not the cause (ideal motors: still +0.062).
+
+| change | rule |
+|---|---|
+| `constant_yaw_moment` event (step mode, after `push_force`) | per episode τ_z ~ U(−4, 4) N m on `base`, 0 in 30 % of envs; rewrites only the torque part of the wrench each step so pushes neither remove it nor are removed |
+| `stance_symmetry` reward, −0.05 | Σ \|a_L − mirror(a_R)\| over hip/thigh/calf raw targets (hip sign flipped) for \|vy_cmd\|, \|wz_cmd\| ≤ 0.3 while no riser is flagged; wheels exempt |
+
+Stage numbering: the former stages 4/5/6 are now 5/6/7.
+
+## Stage 5 — sideways (stepping gait)
 
 - New `rewards.lateral_trot_sync`, weight +0.5, active when |vy_cmd| > 0.15:
   `sync(FL,RR)·sync(FR,RL)·async(FL,FR)·async(RR,RL)·async(FL,RL)·async(FR,RR)`,
@@ -500,7 +518,7 @@ Stage numbering: the former stages 3/4/5 are now 4/5/6.
 - `wheel_contact_cycles` and `soft_landing` relaxed under lateral commands:
   `penalty *= 1 − 0.9 · min(1, |vy_cmd| / 0.3)`.
 
-## Stage 5 — nominal wheel speeds (Yang et al., arXiv 2601.10723, Eq. 3)
+## Stage 6 — nominal wheel speeds (Yang et al., arXiv 2601.10723, Eq. 3)
 
 Inside `EstimatorMLPModel` (deploy input and 16-d output unchanged):
 
@@ -518,7 +536,7 @@ buffer in `actor_state_dict`, the constants are in `agent.yaml` (`actor.wheel_ff
 sim2sim/eval and the JIT/ONNX export run the same function (verified at
 `alpha` = 0.8: max |Δaction| = 2.4e-6 against a hand-written forward).
 
-## Stage 6 — hardware polish
+## Stage 7 — hardware polish
 
 `entropy_coef` 0.003 → 0.001, action std cap 0.5 → 0.4, energy bonus +0.5 → +0.75.
 

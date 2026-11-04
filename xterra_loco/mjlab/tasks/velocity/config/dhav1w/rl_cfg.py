@@ -228,10 +228,10 @@ def dhav1w_phase2_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
     return cfg
 
 
-def dhav1w_phase3_ppo_runner_cfg(stage: int = 6) -> RslRlOnPolicyRunnerCfg:
+def dhav1w_phase3_ppo_runner_cfg(stage: int = 7) -> RslRlOnPolicyRunnerCfg:
     """Phase2's runner cfg plus the Phase3 stage-dependent pieces.
 
-    stage >= 5: wheel feed-forward in the actor, alpha ramped over 500 updates.
+    stage >= 6: wheel feed-forward in the actor, alpha ramped over 500 updates.
                 half_track = 0.1976 m (wheel y offset from the base in the MJCF),
                 R = 0.086 m, wheel action scale 5.0.
     stage >= 2: entropy 0.005 -> 0.003, std cap 0.6 -> 0.5. In the first Stage 2
@@ -240,8 +240,8 @@ def dhav1w_phase3_ppo_runner_cfg(stage: int = 6) -> RslRlOnPolicyRunnerCfg:
                 the 0.6 cap, while at-cap falls stayed at 11-14 % and the
                 speed cap sat at 3.3 m/s; the deterministic policy did not
                 fall at 3.3 m/s with the PS push, so the falls were noise.
-    stage >= 6: hardware polish -- entropy 0.003 -> 0.001, std cap 0.5 -> 0.4.
-    (Stage 3 = stair stepping and stage 4 = sideways live in the env cfg.)
+    stage >= 7: hardware polish -- entropy 0.003 -> 0.001, std cap 0.5 -> 0.4.
+    (Stages 3 = stair stepping, 4 = yaw robustness, 5 = sideways live in the env cfg.)
     """
     cfg = dhav1w_phase2_ppo_runner_cfg()
     if stage >= 2:
@@ -249,14 +249,14 @@ def dhav1w_phase3_ppo_runner_cfg(stage: int = 6) -> RslRlOnPolicyRunnerCfg:
         cfg.actor.distribution_cfg = {
             **cfg.actor.distribution_cfg, "std_range": (1e-6, 0.5),
         }
-    if stage >= 5:
+    if stage >= 6:
         cfg.actor.wheel_ff = {
             "half_track": 0.1976,
             "radius": 0.086,
             "scale": 5.0,
             "ramp_updates": 500,
         }
-    if stage >= 6:
+    if stage >= 7:
         cfg.algorithm.entropy_coef = 0.001
         cfg.actor.distribution_cfg = {
             **cfg.actor.distribution_cfg, "std_range": (1e-6, 0.4),
