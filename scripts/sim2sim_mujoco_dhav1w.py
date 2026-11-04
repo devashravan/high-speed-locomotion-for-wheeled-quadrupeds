@@ -418,9 +418,7 @@ def _resolve_deploy_cfg(policy_path: str, override: str | None) -> dict:
         cfg_path = next((p for p in candidates if p.exists()), candidates[-1])
 
     if not cfg_path.exists():
-        print(f"[WARN] No deploy.yaml found (looked at {cfg_path}); using DHAV1W_SPEC defaults — "
-              "this only works for very old checkpoints.")
-        return {}
+        raise SystemExit(f"[ERROR] No deploy.yaml found (looked at {cfg_path}).")
 
     import yaml
     print(f"[INFO] Reading deploy descriptor: {cfg_path}")
@@ -657,6 +655,7 @@ def _actor_activation_from_run(policy_path: str) -> str:
     keeps every weight and changes the function. Defaults to ``elu``.
     """
     for cand in (
+        Path(policy_path).parent / "agent.yaml",
         Path(policy_path).parent / "params" / "agent.yaml",
         Path(policy_path).parent.parent / "params" / "agent.yaml",
     ):
