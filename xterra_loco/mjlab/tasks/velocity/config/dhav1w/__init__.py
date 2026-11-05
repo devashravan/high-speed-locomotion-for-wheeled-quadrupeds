@@ -22,6 +22,16 @@ from .rl_cfg import (
 )
 from .vpies_env_cfg import dhav1w_vpies_env_cfg
 from .vpies_rl_cfg import Dhav1wVpiesRunner, dhav1w_vpies_ppo_runner_cfg
+from .cpg_rl_cfg import Dhav1wCpgRunner, dhav1w_cpg_ppo_runner_cfg
+from .e1_hs6_env_cfg import dhav1w_hs6_env_cfg
+from .e2_cpg_critic_env_cfg import dhav1w_cpg_critic_env_cfg
+from .e3_cpg_clearance_env_cfg import dhav1w_cpg_clearance_env_cfg
+from .e4_cpg_swing_force_env_cfg import dhav1w_cpg_swing_force_env_cfg
+from .e5_cpg_patch_slip_env_cfg import (
+    dhav1w_cpg_patch_slip_env_cfg,
+    dhav1w_cpg_scheduled_env_cfg,
+)
+from .new_env_cfg import dhav1w_new_env_cfg
 from .velocity_estimator_env_cfg import dhav1w_velocity_estimator_env_cfg
 from .velocity_estimator_rl_cfg import (
     Dhav1wVelocityEstimatorRunner,
@@ -57,3 +67,30 @@ register_mjlab_task(
     rl_cfg=dhav1w_velocity_estimator_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )
+
+# CPG ablation (CPG_IMPLEMENTATION_REPORT.md). All log under
+# mjlab/dhav1w_cpg_hybrid; pick the run with --run_name e<k>_s<seed>.
+#   E0  new_env_cfg as is (4.0 m/s ceiling)       critic 414
+#   E1  E0 + speed curriculum to 6 m/s (stages)    critic 414
+#   E2  E1 + CPG contact states, critic only       critic 418
+#   E3  E2 + CPG swing clearance
+#   E4  E3 + CPG swing contact force
+#   E5  E4 + CPG stance contact-patch slip
+#   E5s E5 with the gait scheduled from the commanded speed
+_CPG_ABLATION = (
+    ("E0", dhav1w_new_env_cfg, Dhav1wVelocityRunner),
+    ("E1", dhav1w_hs6_env_cfg, Dhav1wVelocityRunner),
+    ("E2", dhav1w_cpg_critic_env_cfg, Dhav1wCpgRunner),
+    ("E3", dhav1w_cpg_clearance_env_cfg, Dhav1wCpgRunner),
+    ("E4", dhav1w_cpg_swing_force_env_cfg, Dhav1wCpgRunner),
+    ("E5", dhav1w_cpg_patch_slip_env_cfg, Dhav1wCpgRunner),
+    ("E5s", dhav1w_cpg_scheduled_env_cfg, Dhav1wCpgRunner),
+)
+for _tag, _env_fn, _runner in _CPG_ABLATION:
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeedCpg{_tag}-Dhav1w-Phase1",
+        env_cfg=_env_fn(),
+        play_env_cfg=_env_fn(play=True),
+        rl_cfg=dhav1w_cpg_ppo_runner_cfg(),
+        runner_cls=_runner,
+    )

@@ -2673,3 +2673,121 @@ def wheel_overspeed(
     asset: Entity = env.scene[asset_cfg.name]
     w = asset.data.joint_vel[:, asset_cfg.joint_ids].abs()
     return torch.clamp(w - limit, min=0.0).sum(dim=1)
+
+
+# ---------------------------------------------------------------------------
+# CPG-gated wheel terms (critic-only CPG, mdp/cpg_command.py).
+#
+# Each term is a pure kernel on tensors (unit-tested for sign in
+# tests/test_cpg_rewards.py) plus a thin env wrapper. All three return a
+# non-negative cost: register them with a NEGATIVE weight. ``C`` is the CPG
+# contact state [B, 4] in [0, 1] (1 = stance), legs FL, FR, RL, RR.
+# ---------------------------------------------------------------------------
+def cpg_swing_clearance_kernel(
+    contact: torch.Tensor, clearance: torch.Tensor, z_des: float
+) -> torch.Tensor:
+    """``sum_i (1 - C_i) * relu(z_des - z_i)^2``; ``clearance`` [B, 4] is the
+    wheel's lowest point above the terrain [m]."""
+    return torch.sum((1.0 - contact) * torch.square(torch.relu(z_des - clearance)), dim=1)
+
+
+def cpg_swing_contact_force_kernel(
+    contact: torch.Tensor, force: torch.Tensor, f_ref: float
+) -> torch.Tensor:
+    """``sum_i (1 - C_i) * (|F_i| / f_ref)^2``; ``force`` [B, 4, 3] is the
+    wheel-terrain contact force. ``f_ref`` (weight per wheel) keeps it O(1)."""
+    return torch.sum((1.0 - contact) * torch.square(torch.norm(force, dim=-1) / f_ref), dim=1)
+
+
+def contact_patch_velocity(
+    v_axle: torch.Tensor,
+    omega_wheel: torch.Tensor,
+    up: torch.Tensor,
+    wheel_radius: float,
+) -> torch.Tensor:
+    """World velocity of the wheel material at the contact patch [..., 3].
+
+    ``v_patch = v_axle + omega x (p_patch - p_axle)`` with
+    ``p_patch - p_axle = -R * up``. ``omega_wheel`` is the wheel body's
+    world angular velocity (spin plus leg / body rotation); ``up`` the
+    terrain normal (world z on flat ground). Zero for pure rolling.
+    """
+    r = -wheel_radius * up
+    return v_axle + torch.cross(omega_wheel, r.expand_as(omega_wheel), dim=-1)
+
+
+def cpg_stance_patch_slip_kernel(
+    contact: torch.Tensor,
+    in_contact: torch.Tensor,
+    v_patch: torch.Tensor,
+    max_slip: float = 5.0,
+) -> torch.Tensor:
+    """``sum_i C_i * found_i * |v_patch,xy|^2`` (tangential sliding of the
+    patch, each wheel's speed clamped at ``max_slip`` m/s)."""
+    slip = torch.clamp(torch.norm(v_patch[..., :2], dim=-1), max=max_slip)
+    return torch.sum(contact * in_contact.float() * torch.square(slip), dim=1)
+
+
+def _cpg_contact(env: "ManagerBasedRlEnv", command_name: str) -> torch.Tensor:
+    return env.command_manager.get_command(command_name)
+
+
+def cpg_swing_clearance(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    height_sensor_name: str,
+    z_des: float = 0.06,
+    wheel_radius: float = 0.086,
+) -> torch.Tensor:
+    """Lift the wheel when the CPG says swing. Clearance is the axle height
+    above the terrain under it (``foot_terrain_patch``, axle-site frames; the
+    patch's highest hit, so a step edge counts) minus the wheel radius."""
+    heights = env.scene[height_sensor_name].data.heights  # [B, 4] or [B, 4, P]
+    axle_clear = heights.amin(dim=-1) if heights.ndim == 3 else heights
+    clearance = axle_clear - wheel_radius
+    return cpg_swing_clearance_kernel(_cpg_contact(env, command_name), clearance, z_des)
+
+
+def cpg_swing_contact_force(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    sensor_name: str,
+    mass_kg: float = 22.9,
+) -> torch.Tensor:
+    """Penalise wheel-terrain force while the CPG says swing."""
+    sensor: ContactSensor = env.scene[sensor_name]
+    force = sensor.data.force
+    assert force is not None
+    f_ref = mass_kg * 9.81 / 4.0
+    return cpg_swing_contact_force_kernel(_cpg_contact(env, command_name), force, f_ref)
+
+
+def cpg_stance_patch_slip(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    wheel_body_cfg: SceneEntityCfg,
+    wheel_radius: float = 0.086,
+    contact_force: float = 1.0,
+    max_slip: float = 5.0,
+) -> torch.Tensor:
+    """Penalise sliding of the TRUE contact patch while the CPG says stance.
+
+    Uses the axle site velocity plus the wheel body's world angular velocity
+    (not the wheel-centre speed, not the joint speed alone), so a leg that
+    sweeps the axle backwards while the wheel turns is credited correctly.
+    Site and body orders must match the sensor (FL, FR, RL, RR).
+    """
+    asset: Entity = env.scene[site_cfg.name]
+    sensor: ContactSensor = env.scene[sensor_name]
+    fh = sensor.data.force_history
+    assert fh is not None
+    in_contact = torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > contact_force  # [B, 4]
+    v_axle = asset.data.site_lin_vel_w[:, site_cfg.site_ids, :]
+    omega = asset.data.body_link_ang_vel_w[:, wheel_body_cfg.body_ids, :]
+    up = torch.tensor([0.0, 0.0, 1.0], device=v_axle.device)
+    v_patch = contact_patch_velocity(v_axle, omega, up, wheel_radius)
+    return cpg_stance_patch_slip_kernel(
+        _cpg_contact(env, command_name), in_contact, v_patch, max_slip
+    )

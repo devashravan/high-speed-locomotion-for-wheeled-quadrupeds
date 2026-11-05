@@ -239,6 +239,105 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         return infos
 
 
+def widen_appended_inputs(
+    donor_sd: dict,
+    target_sd: dict,
+    n_appended: int,
+    first_weight_key: str = "mlp.0.weight",
+) -> tuple[dict, str]:
+    """Fit a donor network whose input is ``n_appended`` columns narrower.
+
+    Every tensor must match the target exactly except ``first_weight_key``,
+    which may be ``[H, D]`` in the donor and ``[H, D + n_appended]`` in the
+    target. The donor columns are copied into ``[:, :D]`` and the appended
+    columns are ZEROED, so the widened network outputs exactly what the donor
+    did for any value of the new inputs. Anything else raises ``ValueError``:
+    a silently half-loaded network is worse than a fresh one.
+
+    Returns ``(state_dict, report)``.
+    """
+    if set(donor_sd) != set(target_sd):
+        raise ValueError(
+            f"key sets differ: donor-only {sorted(set(donor_sd) - set(target_sd))}, "
+            f"target-only {sorted(set(target_sd) - set(donor_sd))}"
+        )
+    out = {}
+    report = "shapes identical, nothing widened"
+    for k, t in target_sd.items():
+        d = donor_sd[k]
+        if tuple(d.shape) == tuple(t.shape):
+            out[k] = d.clone()
+            continue
+        if (
+            k == first_weight_key
+            and d.ndim == 2
+            and t.ndim == 2
+            and d.shape[0] == t.shape[0]
+            and t.shape[1] - d.shape[1] == n_appended
+        ):
+            w = torch.zeros(t.shape, dtype=d.dtype)
+            w[:, : d.shape[1]] = d
+            out[k] = w
+            report = (
+                f"{k}: {tuple(d.shape)} -> {tuple(t.shape)}, donor columns "
+                f"[0:{d.shape[1]}] copied, appended [{d.shape[1]}:{t.shape[1]}] zeroed"
+            )
+            continue
+        raise ValueError(
+            f"{k}: donor {tuple(d.shape)} vs target {tuple(t.shape)} is not an "
+            f"append of exactly {n_appended} input columns"
+        )
+    return out, report
+
+
+class XTerraAppendedCriticRunner(XTerraOnPolicyRunner):
+    """Runner whose critic takes ``CRITIC_APPENDED_DIMS`` more inputs than the
+    donors it warm-starts from (the critic-only CPG contact states, appended
+    LAST to the critic group).
+
+    ``--warm_start`` from a donor with the same widths behaves as before. From
+    a donor whose critic is exactly ``CRITIC_APPENDED_DIMS`` inputs narrower,
+    the critic's first layer is widened by :func:`widen_appended_inputs`
+    (new columns zeroed, so the critic's initial values equal the donor's).
+    The actor is always loaded strictly. Any other mismatch exits.
+    ``--resume`` is untouched (same architecture).
+    """
+
+    CRITIC_APPENDED_DIMS = 4
+
+    def warm_start(self, path: str) -> None:
+        if not os.path.isfile(path):
+            raise SystemExit(f"[ERROR] --warm_start: no such checkpoint: {path}")
+        donor = torch.load(path, map_location="cpu", weights_only=False)
+        if "critic_state_dict" not in donor:
+            raise SystemExit(
+                f"[ERROR] --warm_start: {path} has no critic_state_dict "
+                "(legacy or non-rsl-rl checkpoint)"
+            )
+        raw_critic = getattr(self.alg, "_raw_critic", None) or self.alg.critic
+        target = {k: v.detach().cpu() for k, v in raw_critic.state_dict().items()}
+        try:
+            widened, report = widen_appended_inputs(
+                donor["critic_state_dict"], target, self.CRITIC_APPENDED_DIMS
+            )
+        except ValueError as e:
+            raise SystemExit(f"[ERROR] --warm_start critic: {e}") from e
+        if report.startswith("shapes identical"):
+            super().warm_start(path)
+            return
+        print(f"[INFO] warm start: widening critic input -- {report}")
+        donor["critic_state_dict"] = widened
+        import tempfile
+
+        fd, tmp = tempfile.mkstemp(suffix=".pt")
+        os.close(fd)
+        try:
+            torch.save(donor, tmp)
+            super().warm_start(tmp)
+        finally:
+            os.remove(tmp)
+
+
 class XTerraVpiesRunner(XTerraOnPolicyRunner):
     """XTerra runner for the VPIES actor (``xterra_loco/mjlab/rl/vpies.py``).
 

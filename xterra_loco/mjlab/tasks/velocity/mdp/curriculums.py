@@ -130,6 +130,13 @@ def terrain_levels_tracking(
     return out
 
 
+_STAGE_KEYS = frozenset({
+    "step", "promote_err", "demote_err", "promote_abs_err", "max_abs_err_up",
+    "max_abs_err_down", "min_count", "min_episodes", "max_fall_frac_up",
+    "min_fall_frac_down", "cooldown_steps",
+})
+
+
 def speed_from_tracking(
     env: "ManagerBasedRlEnv",
     env_ids: torch.Tensor,
@@ -149,6 +156,7 @@ def speed_from_tracking(
     max_abs_err_up: float | None = None,
     max_abs_err_down: float | None = None,
     cooldown_steps: int = 480,
+    stages: tuple[dict, ...] | None = None,
 ) -> dict[str, torch.Tensor]:
     """Fleet-wide forward speed cap gated on tracking AT the cap.
 
@@ -180,8 +188,41 @@ def speed_from_tracking(
     None = off) lowers the cap while that error is above it, so a cap that
     has run past what the robot reaches comes back down.
 
+    ``stages`` (None = off, the behaviour above) splits the ramp into named
+    stages, each a dict with ``"upto"`` (the stage holds while
+    ``cap < upto``; the last stage also covers ``cap == x_max``) and any of
+    ``step``, ``promote_err``, ``demote_err``, ``promote_abs_err``,
+    ``max_abs_err_up``, ``max_abs_err_down``, ``min_count``, ``min_episodes``,
+    ``max_fall_frac_up``, ``min_fall_frac_down``, ``cooldown_steps``, which
+    override the arguments while that stage is active. One curriculum, one
+    cap: stages only change how the next step is judged. Logged as
+    ``speed_stage`` (0-based).
+
     State lives on ``env._xt_speed_*`` so the runner checkpoints it.
     """
+    stage_idx = -1
+    if stages:
+        cap_now = float(getattr(env, "_xt_speed_cap_x", x_min))
+        stage_idx = len(stages) - 1
+        for i, st in enumerate(stages):
+            if cap_now < float(st["upto"]) - 1e-9:
+                stage_idx = i
+                break
+        ov = {k: v for k, v in stages[stage_idx].items() if k != "upto"}
+        unknown = set(ov) - _STAGE_KEYS
+        if unknown:
+            raise ValueError(f"speed_from_tracking: unknown stage keys {sorted(unknown)}")
+        step = ov.get("step", step)
+        promote_err = ov.get("promote_err", promote_err)
+        demote_err = ov.get("demote_err", demote_err)
+        promote_abs_err = ov.get("promote_abs_err", promote_abs_err)
+        max_abs_err_up = ov.get("max_abs_err_up", max_abs_err_up)
+        max_abs_err_down = ov.get("max_abs_err_down", max_abs_err_down)
+        min_count = ov.get("min_count", min_count)
+        min_episodes = ov.get("min_episodes", min_episodes)
+        max_fall_frac_up = ov.get("max_fall_frac_up", max_fall_frac_up)
+        min_fall_frac_down = ov.get("min_fall_frac_down", min_fall_frac_down)
+        cooldown_steps = ov.get("cooldown_steps", cooldown_steps)
     term = env.command_manager.get_term(command_name)
     assert term is not None
     if exam_terrains and env_ids.numel() > 0:
@@ -262,4 +303,5 @@ def speed_from_tracking(
         "atcap_rel_err": torch.tensor(env._xt_speed_rel_err),
         "atcap_abs_err": torch.tensor(getattr(env, "_xt_speed_abs_err", float("nan"))),
         "atcap_fall_frac": torch.tensor(env._xt_speed_fall_frac),
+        **({"speed_stage": torch.tensor(float(stage_idx))} if stages else {}),
     }
