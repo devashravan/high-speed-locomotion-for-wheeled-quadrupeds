@@ -81,3 +81,6 @@ register_mjlab_task(
     rl_cfg=dhav1w_phase4_student_runner_cfg(stage=_P3_STAGE, finetune=True),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+# Phase5 (speed above the rolling limit): registered in phase5_tasks.py.
+from . import phase5_tasks  # noqa: E402,F401
