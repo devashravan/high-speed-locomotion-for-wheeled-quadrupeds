@@ -31,6 +31,7 @@ _NON_LOSS_LABELS = {
     "disturber/mean_energy": "mean applied energy",
     "disturber/nonfinite_skips": "non-finite skips",
     "diag/obs_clip_saturation": "obs clip saturation (peak)",
+    "diag/cuda_peak_mem_gb": "CUDA peak memory (GB)",
     "diag/obs_abs_max": "obs |max| (post-clip)",
 }
 _EXTRA_GROUPS = (
