@@ -22,6 +22,7 @@ from .rl_cfg import (
     dhav1w_phase1_ppo_runner_cfg,
     dhav1w_vpies_ppo_runner_cfg,
 )
+from .fast_cfg import apply_fast
 from .hard_terrain_cfg import apply_hard_terrain
 from .speed_curriculum_cfg import apply_tracking_curriculum
 from .mid_cfg import apply_mid
@@ -259,6 +260,53 @@ register_mjlab_task(
         apply_mid(
             apply_hard_terrain(
                 apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg(play=True), play=True), play=True),
+                play=True,
+            ),
+            play=True,
+        ),
+        play=True,
+    ),
+    rl_cfg=dhav1w_vpies_ppo_runner_cfg(),
+    runner_cls=Dhav1wVpiesRunner,
+)
+
+# V2-Fast (fast_cfg.py): V2-Mid2 with wheel friction 0.25-1.5, pushes every
+# 5-10 s, 0.1 m/s cap steps, <= 8 % exam falls to raise and lowering on > 20 %
+# falls or |err| > 0.50 m/s. Same obs/action/network and terrain, so V2-Mid2
+# checkpoints RESUME here.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1-SpeedCurr-V2-Fast",
+    env_cfg=apply_fast(
+        apply_mid2(apply_mid(apply_hard_terrain(apply_v2(apply_tracking_curriculum(dhav1w_phase1_highspeed_env_cfg())))))
+    ),
+    play_env_cfg=apply_fast(
+        apply_mid2(
+            apply_mid(
+                apply_hard_terrain(
+                    apply_v2(apply_tracking_curriculum(dhav1w_phase1_highspeed_env_cfg(play=True), play=True), play=True),
+                    play=True,
+                ),
+                play=True,
+            ),
+            play=True,
+        ),
+        play=True,
+    ),
+    rl_cfg=dhav1w_phase1_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-VPIES-SpeedCurr-V2-Fast",
+    env_cfg=apply_fast(
+        apply_mid2(apply_mid(apply_hard_terrain(apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg())))))
+    ),
+    play_env_cfg=apply_fast(
+        apply_mid2(
+            apply_mid(
+                apply_hard_terrain(
+                    apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg(play=True), play=True), play=True),
+                    play=True,
+                ),
                 play=True,
             ),
             play=True,

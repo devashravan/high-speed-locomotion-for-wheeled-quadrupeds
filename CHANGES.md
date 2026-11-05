@@ -17,6 +17,7 @@ Branch: `umang` (pushed from local `umang-updated`). Latest: `e8ea289`.
 | `Phase1-SpeedCurr[-Open]`, `VPIES-SpeedCurr[-Open]` | MLP / VPIES | tracking-gated (§2) | per-command reward width; `-Open` = open-ground terrain mix | `c969747` |
 | `Phase1-SpeedCurr-V2`, `VPIES-SpeedCurr-V2` | MLP / VPIES | + flat-only, absolute-error gate | + Batch A (§6) | `3d86794` |
 | `Phase1-SpeedCurr-V2-Hard`, `VPIES-SpeedCurr-V2-Hard` | MLP / VPIES | + 120-episode decisions | + Batch B terrain and rewards (§7) | `e8ea289` |
+| `Phase1-SpeedCurr-V2-Fast`, `VPIES-SpeedCurr-V2-Fast` | MLP / VPIES | V2-Mid2 + 0.1 m/s steps, ≤ 8 % falls to raise, lowers on > 20 % falls or \|err\| > 0.50 | V2-Mid2 + wheel friction 0.25–1.5, pushes every 5–10 s (§8) | this commit |
 
 All variants share the same observations, actions, robot, actuators, decimation and PPO
 settings as their base (verified by building every config with real mjlab and diffing),
@@ -133,6 +134,32 @@ To reproduce a run trained before this commit exactly, check out a commit before
   speed decisions at ≥ 120 episodes.
 - `tests/test_obstacle_terrains.py` (geometry: clear spawn, spacing, every heading crosses
   every ring, block gaps, height ramp, compiles).
+
+## 8. V2-Fast (`-V2-Fast` tasks)
+
+On top of V2-Mid2. Mid2 held the cap at 3.0: its exams passed tracking (≈ 0.87) and
+|err| (≈ 0.30 m/s) but failed the 5 % fall bar (6–8 % falls), and those falls came from
+1–3 s velocity kicks and ice-level wheel friction rather than the dash itself.
+
+- `config/dhav1w/fast_cfg.py` (`apply_fast`): wheel friction (0.04, 1.5) → (0.25, 1.5);
+  push interval 1–3 s → 5–10 s (kick size unchanged); speed curriculum `cap_step`
+  0.25 → 0.1, `max_fall_rate` 0.05 → 0.08, `max_fall_rate_down` 0.20,
+  `max_abs_err_down` 0.50. Mid2's one-time `cap_override` 3.0 is kept (fires only for
+  checkpoints that never applied it). Play config unchanged.
+- `xterra_loco/curriculum/tracking.py`: opt-in `max_fall_rate_down` / `max_abs_err_down`
+  (default `None` = old rule: lower only on track < 0.6; nan |err| never lowers); new
+  caps rounded to 1e-6 so 0.1 steps stay exact.
+- `tests/test_fast_curriculum.py`: 6 tests (lowering on falls / |err| only when opted in,
+  8 % raise bar, exact 3.0 → 3.1 / 2.9 steps, hold band, unmeasured |err|).
+- Verified: 68 tests pass; Mid2 vs Fast configs differ only in the fields above (rewards,
+  obs, terrain, terminations, other events, push size and play cfg identical); resuming
+  `v2M_1200/model_1200.pt` into the VPIES task restores cap 3.0 and trains.
+
+Obs, actions and network are unchanged, so V2-Mid2 checkpoints **resume** here (same
+`--num_envs` and log bucket keep the terrain levels).
+
+V2-Step, V2-Mid, V2-Yaw and V2-Mid2 are not written up here yet (see their config
+docstrings: `stepping_cfg.py`, `mid_cfg.py`, `yaw_cfg.py`, `mid2_cfg.py`).
 
 ## Not changed (by us)
 
