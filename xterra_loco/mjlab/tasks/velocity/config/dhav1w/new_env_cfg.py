@@ -156,6 +156,7 @@ def dhav1w_new_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
             fields=("found", "force"),
             reduce="netforce",
             num_slots=1,
+            history_length=4,
         ),
     )
 

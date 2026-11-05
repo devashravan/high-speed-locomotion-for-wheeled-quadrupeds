@@ -372,6 +372,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         if ax_frac > 0.0:
             sel = (torch.rand(n, device=self.device) <= ax_frac)
             sel &= ~self.is_standing_env[env_ids] & ~self.is_heading_env[env_ids]
+            sel &= ~self.is_forward_env[env_ids]  # forward-only envs keep y = yaw = 0
             sel &= ~self.is_atcap_env[env_ids] & ~self.is_lowspeed_env[env_ids]
             ids = env_ids[sel]
             if ids.numel() > 0:
