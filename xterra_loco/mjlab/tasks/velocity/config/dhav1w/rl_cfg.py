@@ -230,11 +230,14 @@ def dhav1w_phase2_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
     return cfg
 
 
-def dhav1w_phase3_ppo_runner_cfg(stage: int = 7) -> RslRlOnPolicyRunnerCfg:
+def dhav1w_phase3_ppo_runner_cfg(stage: int = 8) -> RslRlOnPolicyRunnerCfg:
     """Phase2's runner cfg plus the Phase3 stage-dependent pieces.
 
     stage >= 4: mirror-symmetric actor (mean action equivariant under left/right).
-    stage >= 6: wheel feed-forward in the actor, alpha ramped over 500 updates.
+    stage >= 7: wheel feed-forward in the actor, alpha ramped over 500 updates.
+                NOTE: above the rolling limit a running stance needs the wheel
+                HELD, while the feed-forward drives its target to the clip, so
+                this stage is not meant to be combined with speed training.
                 half_track = 0.1976 m (wheel y offset from the base in the MJCF),
                 R = 0.086 m, wheel action scale 5.0.
     stage >= 2: entropy 0.005 -> 0.003, std cap 0.6 -> 0.5. In the first Stage 2
@@ -243,8 +246,9 @@ def dhav1w_phase3_ppo_runner_cfg(stage: int = 7) -> RslRlOnPolicyRunnerCfg:
                 the 0.6 cap, while at-cap falls stayed at 11-14 % and the
                 speed cap sat at 3.3 m/s; the deterministic policy did not
                 fall at 3.3 m/s with the PS push, so the falls were noise.
-    stage >= 7: hardware polish -- entropy 0.003 -> 0.001, std cap 0.5 -> 0.4.
-    (Stages 3 = stair stepping, 4 = yaw robustness, 5 = sideways live in the env cfg.)
+    stage >= 8: hardware polish -- entropy 0.003 -> 0.001, std cap 0.5 -> 0.4.
+    (Stages 3 = stair stepping, 4 = yaw robustness, 5 = speed, 6 = sideways
+    live in the env cfg.)
     """
     cfg = dhav1w_phase2_ppo_runner_cfg()
     if stage >= 2:
@@ -254,14 +258,14 @@ def dhav1w_phase3_ppo_runner_cfg(stage: int = 7) -> RslRlOnPolicyRunnerCfg:
         }
     if stage >= 4:
         cfg.actor.mirror = True
-    if stage >= 6:
+    if stage >= 7:
         cfg.actor.wheel_ff = {
             "half_track": 0.1976,
             "radius": 0.086,
             "scale": 5.0,
             "ramp_updates": 500,
         }
-    if stage >= 7:
+    if stage >= 8:
         cfg.algorithm.entropy_coef = 0.001
         cfg.actor.distribution_cfg = {
             **cfg.actor.distribution_cfg, "std_range": (1e-6, 0.4),

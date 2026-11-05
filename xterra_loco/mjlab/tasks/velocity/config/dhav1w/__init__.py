@@ -44,7 +44,7 @@ register_mjlab_task(
 )
 
 # Phase3: stairs, energy, stepping, sideways (see phase3_env_cfg.py). The stage
-# (1-7, cumulative) comes from the env var XT_STAGE, read here at registration.
+# (1-8, cumulative) comes from the env var XT_STAGE, read here at registration.
 _P3_STAGE = phase3_stage()
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3",

@@ -5,7 +5,7 @@ Registered as ``xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3``. Builds on
 ``runs/p2_run5/model_3500`` it produced) stays reproducible. Observation and
 action widths are unchanged, so every stage resumes from the previous one.
 
-Stages are CUMULATIVE and chosen with the env var ``XT_STAGE`` (1-7, default 7),
+Stages are CUMULATIVE and chosen with the env var ``XT_STAGE`` (1-8, default 8),
 read when the task is registered (i.e. at import):
 
 1. Cheap fixes + match the PS envelope + energy:
@@ -62,10 +62,29 @@ read when the task is registered (i.e. at import):
      COM up to 7 cm off-centre, motor spread). The first Stage 4 run used
      +-4 N m plus a stance_symmetry penalty: the drift swung between
      checkpoints (+14 m .. -20 m) and 10 kg stair climbing was lost.
-5. Sideways: diagonal-trot guidance under lateral commands; touchdown and
+5. Speed (resume from the mirrored model_7800; leaderboard: ours 3.7 m/s,
+   1st 5.15, xTerra's baseline 5.54). The wheels roll out at 3.44 m/s and a
+   grounded wheel above 45 rad/s is FORCED to brake (mjlab's dc_motor_clip
+   torque ceiling goes negative past the no-load speed, and the velocity
+   target is clipped at 45), while a rolling wheel can only push with tau/R.
+   So past ~3.9 m/s the robot has to run: wheel held in stance, leg pushing
+   through it, flight phases.
+   - speed cap 4.0 -> 6.0 m/s (tracking stds and the progress cap scale with it).
+   - speed gate g = clip((|vx_cmd| - 3.2) / 1.0, 0, 1) relaxes what charged a
+     stride: joint_pos_penalty x0.1, wheel_air_dwell and wheel_contact_cycles
+     off, lin_vel_z x0.1, ang_vel_xy x0.2, flat_orientation / base_height /
+     action_rate / smoothness x0.5, energy bonus off (all at g = 1).
+   - bound_gait (+0.5 * g): FL-FR and RL-RR share air/contact times, both
+     pairs down together for > 50 ms pays nothing (rolling = 0), flight free.
+   - wheel_overspeed (-0.005 per rad/s over 44): a wheel that fast can only
+     brake, so hold it or lift it.
+   Stairs, pushes, payload, the yaw moment and the 70 deg fall stay as they
+   are; the stairs column is still capped at 1.0 m/s, so nothing there changes.
+6. Sideways: diagonal-trot guidance under lateral commands; touchdown and
    landing penalties relaxed under lateral commands.
-6. Nominal wheel speeds inside the actor (skid-steer feed-forward, ramped in).
-7. Hardware polish (runner cfg): entropy 0.001, std cap 0.4; energy bonus +0.75.
+7. Nominal wheel speeds inside the actor (skid-steer feed-forward, ramped in).
+   Not for use with the speed stage: a running stance holds the wheel.
+8. Hardware polish (runner cfg): entropy 0.001, std cap 0.4; energy bonus +0.75.
 """
 
 import dataclasses
@@ -87,8 +106,8 @@ from .phase2_env_cfg import dhav1w_phase2_env_cfg
 
 
 def phase3_stage() -> int:
-    """The active stage, from ``XT_STAGE`` (default 7 = everything)."""
-    return max(1, min(7, int(os.environ.get("XT_STAGE", "7"))))
+    """The active stage, from ``XT_STAGE`` (default 8 = everything)."""
+    return max(1, min(8, int(os.environ.get("XT_STAGE", "8"))))
 
 
 _STEP_HEIGHT = (0.01, 0.11)   # m riser, terrain level 0 -> top
@@ -100,6 +119,23 @@ _STAIRS_SPEED_CAP_S3 = 1.0
 _STAIRS_YAW_CAP_S3 = 0.3
 _ROBOT_MASS_KG = 22.9
 _LEGS = ("FL", "FR", "RL", "RR")
+_X_MAX_S5 = 6.0     # stage 5: speed-curriculum ceiling (Phase2: 4.0)
+_SPEED_V0 = 3.2     # stage 5: speed gate 0 at this commanded |vx| ...
+_SPEED_V1 = 4.2     # ... and 1 from here on (the wheels roll out at 3.44)
+
+
+def _speed_relax(R: dict, name: str, relax: float) -> None:
+    """Wrap ``R[name]`` in :func:`xr.speed_relaxed` so it fades by ``relax`` with
+    the commanded speed (gate ``_SPEED_V0 -> _SPEED_V1``). Params stay at the top
+    level (the manager resolves SceneEntityCfg values there)."""
+    t = R[name]
+    assert "_inner" not in t.params, f"{name} is already speed-relaxed"
+    t.params = {
+        "_inner": f"{t.func.__module__}.{t.func.__qualname__}",
+        "_cmd": "twist", "_v0": _SPEED_V0, "_v1": _SPEED_V1, "_relax": relax,
+        **t.params,
+    }
+    t.func = xr.speed_relaxed
 
 
 
@@ -117,7 +153,7 @@ def dhav1w_phase3_env_cfg(play: bool = False, stage: int | None = None) -> Manag
         func=xr.mechanical_cot,
         # -0.1 in the first stage-1 run; halved with the slip change below
         # (energy + full slip together removed the leg-assisted gait).
-        weight=-0.1 if stage >= 7 else -0.05,
+        weight=-0.1 if stage >= 8 else -0.05,
         params={"command_name": "twist", "mass_kg": _ROBOT_MASS_KG, "min_speed": 0.5},
     )
     # Sideways wheel scrub only. (gpr.feet_slide summed the axle speed, i.e.
@@ -191,7 +227,7 @@ def dhav1w_phase3_env_cfg(play: bool = False, stage: int | None = None) -> Manag
         R.pop("energy_cot", None)
         R["energy_eff"] = RewardTermCfg(
             func=xr.cot_efficiency,
-            weight=0.75 if stage >= 7 else 0.5,
+            weight=0.75 if stage >= 8 else 0.5,
             params={"command_name": "twist", "mass_kg": _ROBOT_MASS_KG,
                     "min_speed": 0.5, "cot_scale": 0.4},
         )
@@ -338,8 +374,58 @@ def dhav1w_phase3_env_cfg(play: bool = False, stage: int | None = None) -> Manag
                 },
             )
 
-    # ================= stage 5: sideways =================
+    # ================= stage 5: speed (legs past the rolling limit) =================
     if stage >= 5:
+        x_max = _X_MAX_S5
+        for term, std_max in (("track_lin_vel_x", 0.4 * x_max),
+                              ("track_avg_lin_vel_xy", 0.27 * x_max)):
+            R[term].params = {**R[term].params, "std_max": std_max}
+        R["directional_progress"].params = {
+            **R["directional_progress"].params, "max_progress_rate": x_max,
+        }
+        if play:
+            cfg.commands["twist"].ranges.lin_vel_x = (-1.0, x_max)
+        else:
+            cfg.curriculum["speed_levels"].params = {
+                **cfg.curriculum["speed_levels"].params, "x_max": x_max,
+            }
+        # What charged a stride fades with the commanded speed.
+        gate = {"speed_v0": _SPEED_V0, "speed_v1": _SPEED_V1}
+        R["joint_pos_penalty"].params = {
+            **R["joint_pos_penalty"].params, "speed_relax": 0.9, **gate,
+        }
+        R["wheel_air_dwell"].params = {
+            **R["wheel_air_dwell"].params, "command_name": "twist",
+            "speed_relax": 1.0, **gate,
+        }
+        R["wheel_contact_cycles"].params = {
+            **R["wheel_contact_cycles"].params, "command_name": "twist",
+            "speed_relax": 1.0, **gate,
+        }
+        for name, relax in (("lin_vel_z", 0.9), ("ang_vel_xy", 0.8),
+                            ("flat_orientation", 0.5), ("base_height", 0.5),
+                            ("action_rate", 0.5), ("smoothness", 0.5),
+                            ("energy_eff", 1.0)):
+            _speed_relax(R, name, relax)
+        R["bound_gait"] = RewardTermCfg(
+            func=xr.bound_gait, weight=0.5,
+            params={"sensor_name": "wheels_ground_contact", "command_name": "twist",
+                    "v0": _SPEED_V0, "v1": _SPEED_V1},
+        )
+        R["wheel_overspeed"] = RewardTermCfg(
+            func=xr.wheel_overspeed, weight=-0.005,
+            params={
+                "asset_cfg": SceneEntityCfg(
+                    "robot",
+                    joint_names=tuple(f"{leg}_wheel_joint" for leg in _LEGS),
+                    preserve_order=True,
+                ),
+                "limit": 44.0,
+            },
+        )
+
+    # ================= stage 6: sideways =================
+    if stage >= 6:
         R["lateral_trot_sync"] = RewardTermCfg(
             func=xr.lateral_trot_sync, weight=0.5,
             params={"sensor_name": "wheels_ground_contact", "command_name": "twist"},
@@ -352,5 +438,5 @@ def dhav1w_phase3_env_cfg(play: bool = False, stage: int | None = None) -> Manag
             **R["soft_landing"].params, "lateral_relax_max": 0.9, "vy_ref": 0.3,
         }
 
-    # Stage 6 lives in the actor (rl_cfg); stage 7 in the PPO cfg and energy weight.
+    # Stage 7 lives in the actor (rl_cfg); stage 8 in the PPO cfg and energy weight.
     return cfg

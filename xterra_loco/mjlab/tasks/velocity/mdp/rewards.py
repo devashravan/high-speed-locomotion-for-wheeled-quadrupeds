@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import importlib
 import math
 
 import torch
@@ -1823,11 +1824,16 @@ def joint_pos_penalty(
     velocity_threshold: float,
     command_threshold: float,
     riser_relax: float = 0.0,
+    speed_relax: float = 0.0,
+    speed_v0: float = 3.2,
+    speed_v1: float = 4.2,
 ) -> torch.Tensor:
     """L2 leg-pose deviation that scales differently while running vs standing.
 
     ``riser_relax``: scaled by ``1 - riser_relax`` while a riser is flagged (a
-    raised knee is the point of stepping).
+    raised knee is the point of stepping). ``speed_relax``: scaled by
+    ``1 - speed_relax * speed_gate(speed_v0, speed_v1)`` (a stride is the point
+    of running).
 
     Moving (cmd or body vel above threshold) pays ``||q − q_default||``; standing
     pays ``stand_still_scale ×`` that, so idle poses get an extra pull-back to
@@ -1850,6 +1856,8 @@ def joint_pos_penalty(
     reward *= torch.clamp(-asset.data.projected_gravity_b[:, 2], 0, 0.7) / 0.7
     if riser_relax > 0.0:
         reward = torch.where(riser_any(env), reward * (1.0 - riser_relax), reward)
+    if speed_relax > 0.0:
+        reward = reward * (1.0 - speed_relax * speed_gate(env, command_name, speed_v0, speed_v1))
     return reward
 
 
@@ -1871,8 +1879,15 @@ def wheel_air_dwell(
     stall_relax_hold: float = 0.0,
     riser_relax: float = 0.0,
     riser_ramp: float = 0.30,
+    speed_relax: float = 0.0,
+    speed_v0: float = 3.2,
+    speed_v1: float = 4.2,
 ) -> torch.Tensor:
     """Bounded per-wheel airborne-dwell penalty (mean over wheels, 0..1).
+
+    ``speed_relax`` (needs ``command_name``): scaled by
+    ``1 - speed_relax * speed_gate(speed_v0, speed_v1)``; running past the
+    wheels' rolling limit needs flight phases.
 
     ``riser_relax``: while any wheel is flagged against a riser
     (:func:`riser_state`), the ramp becomes ``riser_ramp`` (a swing that long
@@ -1941,6 +1956,8 @@ def wheel_air_dwell(
             env._xt_wheel_dwell_hold = hold
             stalled = stalled | (hold > 0.0)
         dwell = torch.where(stalled, dwell * (1.0 - stall_relax), dwell)
+    if command_name is not None and speed_relax > 0.0:
+        dwell = dwell * (1.0 - speed_relax * speed_gate(env, command_name, speed_v0, speed_v1))
     return dwell
 
 
@@ -1951,11 +1968,16 @@ def wheel_touchdown_rate(
     lateral_relax_max: float = 0.0,
     vy_ref: float = 0.4,
     riser_relax: float = 0.0,
+    speed_relax: float = 0.0,
+    speed_v0: float = 3.2,
+    speed_v1: float = 4.2,
 ) -> torch.Tensor:
     """Touchdown events per second, summed over wheels.
 
     ``riser_relax``: scaled by ``1 - riser_relax`` while a riser is flagged
-    (stepping needs touchdowns).
+    (stepping needs touchdowns). ``speed_relax`` (needs ``command_name``):
+    scaled by ``1 - speed_relax * speed_gate(speed_v0, speed_v1)`` (so does
+    running).
 
     The ``/step_dt`` makes the configured weight approximately a cost per
     touchdown event (the reward manager multiplies by ``step_dt``). Pairs
@@ -1971,6 +1993,8 @@ def wheel_touchdown_rate(
         rate = rate * (1.0 - lateral_relax_max * torch.clamp(vy / vy_ref, max=1.0))
     if riser_relax > 0.0:
         rate = torch.where(riser_any(env), rate * (1.0 - riser_relax), rate)
+    if command_name is not None and speed_relax > 0.0:
+        rate = rate * (1.0 - speed_relax * speed_gate(env, command_name, speed_v0, speed_v1))
     return rate
 
 
@@ -2540,3 +2564,112 @@ def terminated_after_iters(
     if it < start_iter:
         return torch.zeros(env.num_envs, device=env.device)
     return env.termination_manager.terminated.float()
+
+
+# --------------------------------------------------------------------------- #
+# Speed stage: leg propulsion past the wheels' rolling limit                  #
+# --------------------------------------------------------------------------- #
+def speed_gate(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+) -> torch.Tensor:
+    """``[B]`` in [0, 1]: 0 up to a commanded |vx| of ``v0``, 1 from ``v1`` on.
+
+    Keyed on the COMMAND, not the body speed, so the policy can see the regime
+    it is paid for. The wheels roll out at 40 rad/s x 0.086 m = 3.44 m/s and
+    above 45 rad/s a grounded wheel is forced to brake (``dc_motor_clip``'s
+    torque ceiling goes negative past the no-load speed), so from ~3.9 m/s the
+    legs have to carry the robot: wheels held in stance, flight phases.
+    """
+    vx = env.command_manager.get_command(command_name)[:, 0].abs()
+    return torch.clamp((vx - v0) / max(v1 - v0, 1e-6), min=0.0, max=1.0)
+
+
+_SPEED_RELAXED_INNER: dict[str, object] = {}
+
+
+def speed_relaxed(
+    env: "ManagerBasedRlEnv",
+    _inner: str,
+    _cmd: str = "twist",
+    _v0: float = 3.2,
+    _v1: float = 4.2,
+    _relax: float = 0.5,
+    **inner_params,
+) -> torch.Tensor:
+    """``inner(env, **inner_params) * (1 - _relax * speed_gate)``.
+
+    Wraps an existing reward term so it fades by ``_relax`` as the commanded
+    speed crosses ``_v0 -> _v1`` (``_relax = 1`` switches it off at speed).
+    ``_inner`` is the dotted ``module.function`` of the wrapped term; the
+    remaining params are passed through untouched, so the config helper only
+    has to swap ``func`` and prepend the underscore keys (SceneEntityCfg values
+    stay at the top level, where the manager resolves them).
+    """
+    fn = _SPEED_RELAXED_INNER.get(_inner)
+    if fn is None:
+        mod, name = _inner.rsplit(".", 1)
+        fn = getattr(importlib.import_module(mod), name)
+        _SPEED_RELAXED_INNER[_inner] = fn
+    return fn(env, **inner_params) * (1.0 - _relax * speed_gate(env, _cmd, _v0, _v1))
+
+
+def bound_gait(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    std: float = 0.1,
+    max_err: float = 0.2,
+    overlap_tol: float = 0.05,
+) -> torch.Tensor:
+    """Clock-free bound guidance, paid in proportion to :func:`speed_gate`.
+
+    ``sync``: the two wheels of a pair (FL-FR, RL-RR) share their air and
+    contact times (the :func:`lateral_trot_sync` kernel on the other pairing;
+    the mirror actor makes this the natural fast gait). ``overlap``: how long
+    BOTH pairs have been on the ground together, ``min over the four contact
+    times / overlap_tol`` clamped to 1. Rolling keeps all four down for seconds
+    (overlap 1, reward 0); a bound has at most a short front/rear hand-over;
+    flight (all four up) is free, since it is how the swing pair gets forward.
+    Nothing here says how often to stride: tracking and the actuators decide.
+    Wheel order in the contact sensor: FL, FR, RL, RR. In [0, 1].
+    """
+    contact: ContactSensor = env.scene[sensor_name]
+    air = contact.data.current_air_time
+    con = contact.data.current_contact_time
+    assert air is not None and con is not None
+    m2 = max_err ** 2
+
+    def _sync(a, b):
+        e = (torch.clip(torch.square(air[:, a] - air[:, b]), max=m2)
+             + torch.clip(torch.square(con[:, a] - con[:, b]), max=m2))
+        return torch.exp(-e / std)
+
+    sync = _sync(0, 1) * _sync(2, 3)
+    both_down = torch.minimum(torch.minimum(con[:, 0], con[:, 1]),
+                              torch.minimum(con[:, 2], con[:, 3]))
+    overlap = torch.clamp(both_down / overlap_tol, max=1.0)
+    return speed_gate(env, command_name, v0, v1) * sync * (1.0 - overlap)
+
+
+def wheel_overspeed(
+    env: "ManagerBasedRlEnv",
+    asset_cfg: SceneEntityCfg,
+    limit: float = 44.0,
+) -> torch.Tensor:
+    """``sum_wheels max(0, |omega_joint| - limit)`` [rad/s].
+
+    Past the no-load speed (45 rad/s) the wheel motor can only brake, so a
+    wheel spinning that fast against its calf is either being dragged along the
+    ground above 3.8 m/s (braking the body) or spun up in the air for a rolling
+    touchdown (which then brakes). Both are the opposite of holding the wheel in
+    stance. Small weight: a nudge for credit assignment, the physics does the
+    rest.
+    """
+    asset: Entity = env.scene[asset_cfg.name]
+    w = asset.data.joint_vel[:, asset_cfg.joint_ids].abs()
+    return torch.clamp(w - limit, min=0.0).sum(dim=1)

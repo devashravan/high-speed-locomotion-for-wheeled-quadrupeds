@@ -542,9 +542,62 @@ the actor lets the policy relearn stepping inside the symmetric structure.
 | `constant_yaw_moment` event (step mode, after `push_force`) | per episode τ_z ~ U(−1.5, 1.5) N m on `base`, 0 in 30 % of envs; rewrites only the torque part of the wrench each step. Teaches nulling REAL asymmetry (payload COM up to ±7 cm in y, motor spread), which a symmetric policy cannot remove by itself |
 | `stance_symmetry` reward | removed (redundant with the mirror; kept in `rewards.py`) |
 
-Stage numbering: the former stages 4/5/6 are now 5/6/7.
+Stage numbering: the former stages 4/5/6 are now 5/6/7 (and 6/7/8 after the
+speed stage below was inserted as stage 5).
 
-## Stage 5 — sideways (stepping gait)
+### Result (run `2026-11-05_11-05-00_p3_s4m`, model_7300–7898)
+
+Mirrored actor, ±1.5 N m yaw moment. Drift at 3 m/s over 12 s (0 / 10 kg):
+7800 −0.1 / +0.4 m, 7898 0.0 / −0.2 m (model_7299: 14.6 m). model_7800 climbs
+8/8 stairs, finishes the obstacle course without payload, 3.06 m/s flat.
+Top speed at a 4.0 command: 7800 3.68 m/s against 3.77 for model_7299, so
+model_7299 stayed on the leaderboard (2nd, 3.7 m/s; 1st 5.15 m/s; xTerra's
+baseline 5.54 m/s).
+
+## Stage 5 — speed: leg propulsion past the rolling limit (resume from model_7800)
+
+Why the cap at 4.0 could never give 5 m/s, from the simulator itself:
+
+- `WHEEL_MAX_SPEED` 40 rad/s × 0.086 m = 3.44 m/s is where the wheel's surplus
+  torque reaches its own losses.
+- mjlab's `dc_motor_clip` draws the torque ceiling `sat·(1 − ω/45)` and does
+  **not** clamp it at zero: above 45 rad/s a grounded wheel is *forced* to brake
+  (≥ 4 N m at 58 rad/s = 5 m/s), and the velocity target is clipped at ±45, so
+  the policy cannot cancel it. Skating on the wheels past 3.9 m/s is impossible.
+- A non-slipping wheel transmits only `τ_wheel / R` of horizontal force (wheel
+  moment balance), so the leg cannot "push" through a free wheel either.
+
+Hence past ~3.9 m/s the robot has to **run**: wheel held in stance (the joint
+counter-rotates against the calf, ≈ −11 rad/s, where the full 14 N m is
+available → up to 163 N per wheel), leg pushing through it, flight phases to
+reposition the swing pair. The mirror actor makes the bound the natural gait.
+Literature (Hound 6.5 m/s, BlackPanther2 13 m/s, Margolis 3.9 m/s) reaches
+running with a speed curriculum plus an optional clock-free gait reward and no
+clock input; no wheeled quadruped has published leg propulsion past its rolling
+limit, so this regime is unexplored.
+
+| change | value |
+|---|---|
+| speed curriculum ceiling `x_max` | 4.0 → 6.0 m/s; `track_lin_vel_x` std_max 2.4, `track_avg_lin_vel_xy` std_max 1.62, `directional_progress` cap 6.0 |
+| speed gate `g` | `clip((|vx_cmd| − 3.2) / 1.0, 0, 1)` on the COMMAND (`rewards.speed_gate`) |
+| `joint_pos_penalty` | × (1 − 0.9 g) (`speed_relax`) |
+| `wheel_air_dwell`, `wheel_contact_cycles` | × (1 − g): off at speed |
+| `lin_vel_z` / `ang_vel_xy` | × (1 − 0.9 g) / × (1 − 0.8 g) via `rewards.speed_relaxed` (a wrapper that keeps the original params at the top level) |
+| `flat_orientation`, `base_height`, `action_rate`, `smoothness` | × (1 − 0.5 g) |
+| `energy_eff` | × (1 − g): the efficiency bonus is off at speed (AER: a strong energy term collapses top speed) |
+| `bound_gait` (+0.5 · g) | FL–FR and RL–RR share air/contact times (the `lateral_trot_sync` kernel on the lateral pairing); `× (1 − min(contact times of all four) / 0.05 s)`, so rolling (all four down for seconds) pays 0 and flight is free. Clock-free. |
+| `wheel_overspeed` (−0.005) | Σ max(0, \|ω_wheel\| − 44) rad/s: a wheel that fast can only brake, so hold it or lift it |
+| unchanged | stairs (column still capped at 1.0 m/s), PS push, payload, yaw moment, mirror actor, 70° fall, self-collisions |
+
+Probe: `scripts/top_speed.py <ckpts> --cmds 4 5 6 [--payloads 0 10]` prints
+mean / peak speed, flight fraction, strides per second, mean wheel speed and
+falls per checkpoint and command, from a sim2sim trace on flat ground.
+
+Not done here: sampling the next command near the current body speed
+(BlackPanther2) and resuming episodes from their end state (Hound); the
+existing `speed_from_tracking` box plus the flat-column exam is the curriculum.
+
+## Stage 6 — sideways (stepping gait)
 
 - New `rewards.lateral_trot_sync`, weight +0.5, active when |vy_cmd| > 0.15:
   `sync(FL,RR)·sync(FR,RL)·async(FL,FR)·async(RR,RL)·async(FL,RL)·async(FR,RR)`,
@@ -553,7 +606,10 @@ Stage numbering: the former stages 4/5/6 are now 5/6/7.
 - `wheel_contact_cycles` and `soft_landing` relaxed under lateral commands:
   `penalty *= 1 − 0.9 · min(1, |vy_cmd| / 0.3)`.
 
-## Stage 6 — nominal wheel speeds (Yang et al., arXiv 2601.10723, Eq. 3)
+## Stage 7 — nominal wheel speeds (Yang et al., arXiv 2601.10723, Eq. 3)
+
+Not meant to be combined with the speed stage: a running stance holds the
+wheel, while this feed-forward drives its target to the clip.
 
 Inside `EstimatorMLPModel` (deploy input and 16-d output unchanged):
 
@@ -571,9 +627,11 @@ buffer in `actor_state_dict`, the constants are in `agent.yaml` (`actor.wheel_ff
 sim2sim/eval and the JIT/ONNX export run the same function (verified at
 `alpha` = 0.8: max |Δaction| = 2.4e-6 against a hand-written forward).
 
-## Stage 7 — hardware polish
+## Stage 8 — hardware polish
 
 `entropy_coef` 0.003 → 0.001, action std cap 0.5 → 0.4, energy bonus +0.5 → +0.75.
+Last, after the running gait exists: the energy bonus is speed-gated from
+stage 5 on, so the +0.75 only applies below 3.2 m/s.
 
 ## Tooling
 
@@ -586,5 +644,10 @@ sim2sim/eval and the JIT/ONNX export run the same function (verified at
 ## Not done: full gait-selection paper
 
 Gait library + IK + 1 s power-prediction network + residual RL needs a stateful
-gait clock and a different action space. Held as a separate track pending
-xTerra's answer on whether their evaluator accepts such a model.
+gait clock and a different action space, which the stateless 360 → 16
+TorchScript contract rules out. Its minimum-power selector would also always
+pick rolling, which caps at 3.44 m/s. What survives of it is in stage 5: one
+gait (the bound) selected by the command through a clock-free reward, with the
+whole policy as the "correction". Plan B if the bound does not emerge from
+rewards: a clock-conditioned teacher with a nominal bound, distilled into the
+stateless student (no published quadruped precedent).
