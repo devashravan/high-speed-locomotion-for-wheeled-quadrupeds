@@ -9,6 +9,9 @@ transient per-foot force disturbance.
 
 Domain-randomisation magnitudes here are NOT scheduled on the training
 iteration: every band applies in full from step 0.
+
+It also holds the two events that let an episode restart at speed
+(:func:`record_continue_state`, :func:`continue_from_recorded_state`).
 """
 
 from __future__ import annotations
@@ -324,3 +327,96 @@ class constant_yaw_moment:
         torques[:, :, 2] = self._tz.unsqueeze(1)
         # forces=None: leave the push force alone, rewrite the torque only.
         self._asset.write_external_wrench_to_sim(None, torques, body_ids=self._body_ids)  # type: ignore[arg-type]
+
+
+# --------------------------------------------------------------------------- #
+# Restart at speed                                                            #
+# --------------------------------------------------------------------------- #
+def record_continue_state(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    asset_cfg: SceneEntityCfg,
+) -> None:
+    """Snapshot every env's state for :func:`continue_from_recorded_state`.
+
+    Use with ``mode="step"``. A reset event cannot read the state the episode
+    ended in: ``ManagerBasedRlEnv._reset_idx`` calls ``sim.reset`` before the
+    reset events. Step events run after the step's single ``sim.forward()``, so
+    the snapshot is consistent and at most one policy step (20 ms) older than
+    the final state. Stored on ``env._xt_cont_*``. ``asset_cfg.site_ids`` selects
+    the wheel-axle sites; the lowest one fixes the spawn height on restore.
+    """
+    del env_ids  # step events always see every env
+    asset = env.scene[asset_cfg.name]
+    d = asset.data
+    pos = d.root_link_pos_w
+    env._xt_cont_pos = pos.clone()
+    env._xt_cont_quat = d.root_link_quat_w.clone()
+    env._xt_cont_lin_vel_w = d.root_link_lin_vel_w.clone()
+    env._xt_cont_ang_vel_w = d.root_link_ang_vel_w.clone()
+    env._xt_cont_vx_b = d.root_link_lin_vel_b[:, 0].clone()
+    env._xt_cont_joint_pos = d.joint_pos.clone()
+    env._xt_cont_joint_vel = d.joint_vel.clone()
+    # Base height over the lowest wheel axle (world z), for the restore height.
+    env._xt_cont_rise = pos[:, 2] - d.site_pos_w[:, asset_cfg.site_ids, 2].min(dim=1).values
+
+
+def continue_from_recorded_state(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    asset_cfg: SceneEntityCfg,
+    prob: float = 0.25,
+    xy_range: tuple[float, float] = (-0.5, 0.5),
+    wheel_radius: float = 0.086,
+    z_margin: float = 0.02,
+) -> None:
+    """Restart a share of timed-out episodes from the state they ended in.
+
+    Use with ``mode="reset"``, AFTER ``reset_base`` / ``reset_robot_joints`` (it
+    overwrites what they wrote), with :func:`record_continue_state` as a step
+    event. Hound (Shin et al.) starts 25 % of its episodes from the previous
+    episode's final state, so the policy keeps meeting the running state
+    instead of spending most of its experience accelerating from rest.
+
+    Per resetting env: if the episode timed out (not a failure) and
+    ``U(0, 1) < prob``, the recorded orientation, root velocities and joint
+    state are written back unchanged; only the position moves, to the new spawn
+    (``env_origins`` + ``U(xy_range)`` in x and y, as ``reset_base`` draws it)
+    with the lowest wheel ``z_margin`` above the spawn origin's ground. On flat
+    ground this is an exact translation of the old state.
+
+    Writes ``env._xt_continued`` (bool) and ``env._xt_continue_vx`` (forward
+    body speed, m/s) for every resetting env; :class:`XTerraRunVelocityCommand`
+    reads them in the same reset to keep the first command near that speed.
+    """
+    n = env.num_envs
+    if getattr(env, "_xt_continued", None) is None:
+        env._xt_continued = torch.zeros(n, dtype=torch.bool, device=env.device)
+        env._xt_continue_vx = torch.zeros(n, device=env.device)
+    env._xt_continued[env_ids] = False
+    env._xt_continue_vx[env_ids] = 0.0
+    if getattr(env, "_xt_cont_pos", None) is None or env.common_step_counter == 0:
+        return
+
+    tm = env.termination_manager
+    pick = tm.time_outs[env_ids] & ~tm.terminated[env_ids]
+    pick &= torch.rand(env_ids.numel(), device=env.device) < prob
+    ids = env_ids[pick]
+    if ids.numel() == 0:
+        return
+
+    asset = env.scene[asset_cfg.name]
+    m = ids.numel()
+    lo, hi = xy_range
+    pos = env.scene.env_origins[ids].clone()
+    pos[:, :2] += lo + torch.rand(m, 2, device=env.device) * (hi - lo)
+    pos[:, 2] += env._xt_cont_rise[ids] + wheel_radius + z_margin
+    pose = torch.cat([pos, env._xt_cont_quat[ids]], dim=-1)
+    vel = torch.cat([env._xt_cont_lin_vel_w[ids], env._xt_cont_ang_vel_w[ids]], dim=-1)
+    asset.write_root_link_pose_to_sim(pose, env_ids=ids)
+    asset.write_root_link_velocity_to_sim(vel, env_ids=ids)
+    asset.write_joint_state_to_sim(
+        env._xt_cont_joint_pos[ids], env._xt_cont_joint_vel[ids], env_ids=ids
+    )
+    env._xt_continued[ids] = True
+    env._xt_continue_vx[ids] = env._xt_cont_vx_b[ids]

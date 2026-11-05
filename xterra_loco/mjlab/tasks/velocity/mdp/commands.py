@@ -551,6 +551,169 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
         return XTerraVelocityCommand(self, env)
 
 
+class XTerraRunVelocityCommand(XTerraVelocityCommand):
+    """:class:`XTerraVelocityCommand` + three command-side pieces for running.
+
+    Sampling order per resample: the parent's lanes, then the DASH lane, then the
+    terrain caps, then (episode starts only) the CONTINUE clamp or the START ramp.
+
+    * **Dash lane** (``rel_dash_envs``): a share of the non-standing envs on the
+      ``dash_terrains`` columns get a straight forward command
+      ``vx ~ U(dash_range)``, ``vy = wz = 0``, whatever the speed cap is. The
+      tracking curriculum only raises the cap once the fleet tracks AT it, and a
+      rolling policy never gets there, so without this the robot is never asked
+      for a running speed. Dash envs are flagged as probe envs: like the probe
+      lane they train normally but never certify (the parent's band
+      accumulators skip ``is_probe_env``).
+    * **Continue clamp** (``continue_max_jump``): an episode that the
+      ``continue_from_recorded_state`` reset event restarted at speed gets a
+      first command within ``+-continue_max_jump`` of its forward speed (read
+      from ``env._xt_continue_vx``, written by that event). A standing command
+      is turned into a forward one (a stop from 5 m/s is the same jump).
+    * **Start ramp** (``start_ramp_s``): every other episode start ramps the
+      ``xy`` command linearly from 0 to the sampled value over ``start_ramp_s``
+      seconds (yaw and heading untouched), so a robot at rest is not paid to
+      jump to 6 m/s in one step. Keep ``band_settle_s >= start_ramp_s`` so the
+      ramp never enters the speed exam.
+    """
+
+    cfg: "XTerraRunVelocityCommandCfg"
+
+    def __init__(self, cfg: "XTerraRunVelocityCommandCfg", env: ManagerBasedRlEnv):
+        super().__init__(cfg, env)
+        self.is_dash_env = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        self.ramp_target_xy = torch.zeros(self.num_envs, 2, device=self.device)
+        self.ramp_time_left = torch.zeros(self.num_envs, device=self.device)
+
+    def _resample_command(self, env_ids: torch.Tensor) -> None:
+        # command_counter is 0 only on the resample made by reset() (it is
+        # incremented after _resample_command returns).
+        start = self.command_counter[env_ids] == 0
+        self._resample_lanes(env_ids)
+        self._apply_dash_lane(env_ids)
+        self._apply_terrain_speed_caps(env_ids)
+        cont = self._apply_continue_clamp(env_ids, start)
+        self._start_ramp(env_ids, start & ~cont)
+
+    def _dash_column_mask(self, env_ids: torch.Tensor) -> torch.Tensor:
+        """True for envs on a ``dash_terrains`` column (all envs when the tuple is
+        empty or the terrain is not in curriculum mode, e.g. play)."""
+        names = tuple(self.cfg.dash_terrains)
+        every = torch.ones(env_ids.numel(), dtype=torch.bool, device=self.device)
+        terrain = getattr(self._env.scene, "terrain", None)
+        gen = getattr(getattr(self._env.cfg.scene, "terrain", None), "terrain_generator", None)
+        if not names or terrain is None or gen is None or not gen.curriculum:
+            return every
+        sub = list(gen.sub_terrains.keys())
+        unknown = sorted(set(names) - set(sub))
+        if unknown:
+            raise ValueError(f"dash_terrains {unknown} not in sub_terrains {sub}")
+        types = terrain.terrain_types[env_ids]
+        mask = torch.zeros_like(every)
+        for n in names:
+            mask |= types == sub.index(n)
+        return mask
+
+    def _apply_dash_lane(self, env_ids: torch.Tensor) -> None:
+        self.is_dash_env[env_ids] = False
+        frac = float(self.cfg.rel_dash_envs)
+        if frac <= 0.0 or env_ids.numel() == 0:
+            return
+        sel = torch.rand(env_ids.numel(), device=self.device) <= frac
+        sel &= ~self.is_standing_env[env_ids]
+        sel &= self._dash_column_mask(env_ids)
+        ids = env_ids[sel]
+        if ids.numel() == 0:
+            return
+        lo, hi = self.cfg.dash_range
+        cmd = torch.zeros(ids.numel(), 3, device=self.device)
+        cmd[:, 0] = lo + torch.rand(ids.numel(), device=self.device) * (hi - lo)
+        self.vel_command_b[ids] = cmd
+        self.vel_command_w[ids] = cmd
+        # Straight dash: no heading chase, no world-frame rotation.
+        self.is_heading_env[ids] = False
+        self.is_world_env[ids] = False
+        # A dash replaces whatever lane the env drew; it never certifies.
+        self.is_atcap_env[ids] = False
+        self.is_lowspeed_env[ids] = False
+        self.is_axis_only_env[ids] = False
+        self.is_probe_env[ids] = True
+        self.probe_axis[ids] = 0
+        self.is_dash_env[ids] = True
+
+    def _apply_continue_clamp(self, env_ids: torch.Tensor, start: torch.Tensor) -> torch.Tensor:
+        """Clamp the first command of continued episodes; returns their mask."""
+        flags = getattr(self._env, "_xt_continued", None)
+        jump = float(self.cfg.continue_max_jump)
+        if flags is None or jump <= 0.0:
+            return torch.zeros_like(start)
+        cont = start & flags[env_ids]
+        ids = env_ids[cont]
+        if ids.numel() == 0:
+            return cont
+        v = self._env._xt_continue_vx[ids]
+        self.is_standing_env[ids] = False
+        self.vel_command_b[ids, 0] = torch.clamp(self.vel_command_b[ids, 0], v - jump, v + jump)
+        self.vel_command_w[ids] = self.vel_command_b[ids]
+        return cont
+
+    def _start_ramp(self, env_ids: torch.Tensor, ramp: torch.Tensor) -> None:
+        # Any resample cancels a ramp in progress; only fresh at-rest starts get one.
+        self.ramp_time_left[env_ids] = 0.0
+        ramp_s = float(self.cfg.start_ramp_s)
+        if ramp_s <= 0.0:
+            return
+        # Standing envs are zeroed every step by the parent, world envs rebuild
+        # their body command every step: neither holds a ramp.
+        ramp &= ~self.is_standing_env[env_ids] & ~self.is_world_env[env_ids]
+        ids = env_ids[ramp]
+        if ids.numel() == 0:
+            return
+        self.ramp_target_xy[ids] = self.vel_command_b[ids, :2]
+        self.ramp_time_left[ids] = ramp_s
+        self.vel_command_b[ids, :2] = 0.0
+
+    def compute(self, dt: float) -> None:
+        # The ramp advances by the dt the manager passes: ``env.reset()`` calls
+        # ``compute(dt=0.0)``, so a fresh episode's first observation sees 0.
+        super().compute(dt)
+        ramp_s = float(self.cfg.start_ramp_s)
+        if ramp_s <= 0.0:
+            return
+        active = self.ramp_time_left > 0.0   # no host sync: masked update below
+        self.ramp_time_left = torch.clamp(self.ramp_time_left - dt, min=0.0)
+        frac = 1.0 - self.ramp_time_left / ramp_s
+        self.vel_command_b[:, :2] = torch.where(
+            active.unsqueeze(1),
+            self.ramp_target_xy * frac.unsqueeze(1),
+            self.vel_command_b[:, :2],
+        )
+
+
+@dataclass(kw_only=True)
+class XTerraRunVelocityCommandCfg(XTerraVelocityCommandCfg):
+    """``XTerraVelocityCommandCfg`` bound to :class:`XTerraRunVelocityCommand`.
+    Every new field defaults to off."""
+
+    rel_dash_envs: float = 0.0
+    """Fraction of non-standing envs on ``dash_terrains`` given a straight dash
+    command each resample (replacing the lane they drew). 0.0 disables."""
+    dash_range: tuple[float, float] = (4.5, 7.0)
+    """Dash forward command range [m/s], independent of the speed cap."""
+    dash_terrains: tuple[str, ...] = ("flat",)
+    """Sub-terrain columns that get dashes; empty = every column. The terrain
+    speed caps are applied after the dash, so a capped column caps it anyway."""
+    continue_max_jump: float = 0.0
+    """Max |first command - forward speed| [m/s] of an episode restarted at speed
+    by ``continue_from_recorded_state``. 0.0 disables the clamp."""
+    start_ramp_s: float = 0.0
+    """Seconds over which an at-rest episode start ramps its xy command up from
+    0. 0.0 disables the ramp."""
+
+    def build(self, env: ManagerBasedRlEnv) -> XTerraRunVelocityCommand:
+        return XTerraRunVelocityCommand(self, env)
+
+
 def upgrade_twist_command_cfg(env_cfg) -> None:
     """Swap an inherited ``UniformVelocityCommandCfg`` twist term for the XTerra
     subclass IN PLACE, preserving every configured field. The subclass's own

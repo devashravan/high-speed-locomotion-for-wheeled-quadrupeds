@@ -15,6 +15,14 @@ subclass only asserts the interleaved deploy contract at startup (see
 
 from mjlab.tasks.registry import register_mjlab_task
 
+from .highspeed_run_env_cfg import (
+    dhav1w_highspeed_run_bound_env_cfg,
+    dhav1w_highspeed_run_trot_env_cfg,
+)
+from .highspeed_run_rl_cfg import (
+    dhav1w_highspeed_run_bound_ppo_runner_cfg,
+    dhav1w_highspeed_run_trot_ppo_runner_cfg,
+)
 from .phase1_highspeed_env_cfg import dhav1w_phase1_highspeed_env_cfg
 from .rl_cfg import (
     Dhav1wVelocityRunner,
@@ -55,5 +63,23 @@ register_mjlab_task(
     env_cfg=dhav1w_velocity_estimator_env_cfg(),
     play_env_cfg=dhav1w_velocity_estimator_env_cfg(play=True),
     rl_cfg=dhav1w_velocity_estimator_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# High-speed running (highspeed_run_env_cfg.py, highspeed_run_rl_cfg.py): the
+# ``new`` env + soumil_old's Stage 5 (speed) + the Hound recipe, velocity-
+# estimator actor, trained from scratch. Two gait variants.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedRunTrot-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_run_trot_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_run_trot_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_run_trot_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedRunBound-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_run_bound_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_run_bound_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_run_bound_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

@@ -2673,3 +2673,123 @@ def wheel_overspeed(
     asset: Entity = env.scene[asset_cfg.name]
     w = asset.data.joint_vel[:, asset_cfg.joint_ids].abs()
     return torch.clamp(w - limit, min=0.0).sum(dim=1)
+
+
+def speed_gated(
+    env: "ManagerBasedRlEnv",
+    _inner: str,
+    _cmd: str = "twist",
+    _v0: float = 3.2,
+    _v1: float = 4.2,
+    **inner_params,
+) -> torch.Tensor:
+    """``inner(env, **inner_params) * speed_gate``: the inner term only counts in
+    the running regime (0 up to a commanded |vx| of ``_v0``, full from ``_v1``).
+
+    Counterpart of :func:`speed_relaxed` (which fades a term with speed): terms
+    that shape a running stride should not reach into the rolling and stair
+    behaviour below ``_v0``. Same ``_inner`` convention and resolver cache.
+    """
+    fn = _SPEED_RELAXED_INNER.get(_inner)
+    if fn is None:
+        mod, name = _inner.rsplit(".", 1)
+        fn = getattr(importlib.import_module(mod), name)
+        _SPEED_RELAXED_INNER[_inner] = fn
+    return fn(env, **inner_params) * speed_gate(env, _cmd, _v0, _v1)
+
+
+def trot_gait(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    std: float = 0.1,
+    max_err: float = 0.2,
+    overlap_tol: float = 0.05,
+) -> torch.Tensor:
+    """Clock-free diagonal-trot guidance, paid in proportion to :func:`speed_gate`.
+
+    The :func:`lateral_trot_sync` kernel (FL-RR and FR-RL synchronised in
+    air/contact time, the two pairs anti-synchronised) gated on the forward
+    command instead of the lateral one, times :func:`bound_gait`'s
+    ``1 - overlap`` (all four wheels down together for more than
+    ``overlap_tol`` pays nothing, so rolling earns 0). Hound (Shin et al.) adds
+    a diagonal-trot reward for its 6.5 m/s run. Wheel order in the contact
+    sensor: FL, FR, RL, RR. In [0, 1].
+    """
+    contact: ContactSensor = env.scene[sensor_name]
+    air = contact.data.current_air_time
+    con = contact.data.current_contact_time
+    assert air is not None and con is not None
+    m2 = max_err ** 2
+
+    def _sync(a, b):
+        e = (torch.clip(torch.square(air[:, a] - air[:, b]), max=m2)
+             + torch.clip(torch.square(con[:, a] - con[:, b]), max=m2))
+        return torch.exp(-e / std)
+
+    def _async(a, b):
+        e = (torch.clip(torch.square(air[:, a] - con[:, b]), max=m2)
+             + torch.clip(torch.square(con[:, a] - air[:, b]), max=m2))
+        return torch.exp(-e / std)
+
+    sync = _sync(0, 3) * _sync(1, 2)
+    asyncr = _async(0, 1) * _async(3, 2) * _async(0, 2) * _async(1, 3)
+    all_down = torch.minimum(torch.minimum(con[:, 0], con[:, 1]),
+                             torch.minimum(con[:, 2], con[:, 3]))
+    overlap = torch.clamp(all_down / overlap_tol, max=1.0)
+    return speed_gate(env, command_name, v0, v1) * sync * asyncr * (1.0 - overlap)
+
+
+class wheel_swing_height:
+    """Per-touchdown swing-height error in the running regime.
+
+    While a wheel is airborne its peak clearance is tracked (wheel bottom over
+    the highest ground in its terrain patch: ``min`` over the patch rays of the
+    axle clearance, minus ``wheel_radius``). At touchdown it pays
+    ``min((peak / target_height - 1)^2, max_cost)`` and the peak is cleared;
+    the sum over wheels is scaled by :func:`speed_gate`. Same shape as mjlab's
+    ``feet_swing_height``, evaluated once per landing so it cannot be
+    integrated into a per-step incentive; Hound (Shin et al.) adds a swing
+    clearance term for the same reason: above ~3.9 m/s a wheel that scuffs
+    the ground spinning at its 45 rad/s limit brakes the robot.
+
+    ``height_sensor_name``: a ``TerrainHeightSensor`` framed on the four axle
+    sites (FL, FR, RL, RR), any reduction. ``sensor_name``: the wheel contact
+    sensor (same wheel order).
+    """
+
+    def __init__(self, cfg: RewardTermCfg, env: "ManagerBasedRlEnv"):
+        del cfg
+        self.peak = torch.zeros(env.num_envs, 4, device=env.device)
+        self.step_dt = env.step_dt
+
+    def reset(self, env_ids: torch.Tensor | slice | None = None) -> None:
+        self.peak[slice(None) if env_ids is None else env_ids] = 0.0
+
+    def __call__(
+        self,
+        env: "ManagerBasedRlEnv",
+        sensor_name: str,
+        height_sensor_name: str,
+        command_name: str,
+        target_height: float = 0.08,
+        wheel_radius: float = 0.086,
+        max_cost: float = 1.0,
+        v0: float = 3.2,
+        v1: float = 4.2,
+    ) -> torch.Tensor:
+        contact: ContactSensor = env.scene[sensor_name]
+        air = contact.data.current_air_time
+        assert air is not None
+        h = env.scene[height_sensor_name].data.heights
+        if h.dim() == 3:
+            h = h.min(dim=-1).values
+        clearance = torch.clamp(h - wheel_radius, min=0.0, max=1.0)
+        self.peak = torch.where(air > 0.0, torch.maximum(self.peak, clearance), self.peak)
+        first = contact.compute_first_contact(self.step_dt)
+        err = torch.clamp(torch.square(self.peak / target_height - 1.0), max=max_cost)
+        cost = torch.sum(err * first.float(), dim=1)
+        self.peak = torch.where(first, torch.zeros_like(self.peak), self.peak)
+        return cost * speed_gate(env, command_name, v0, v1)
