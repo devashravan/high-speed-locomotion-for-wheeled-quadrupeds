@@ -160,8 +160,6 @@ class SpeedCurriculumParams:
     max_abs_err_up: float | None = None  # also require mean |cmd_x - v_x| [m/s] below this to raise
     max_hold_yaw_up: float | None = None  # also require mean |yaw rate| [rad/s] over the dash below this
     cap_override: float | None = None  # set the cap ONCE when this task first runs (e.g. on a resume)
-    max_fall_rate_down: float | None = None  # also LOWER the cap when the exam fall rate is above this
-    max_abs_err_down: float | None = None  # also LOWER the cap when mean |cmd_x - v_x| [m/s] is above this
 
 
 def _init_speed_state(env, p: SpeedCurriculumParams, interval: int) -> None:
@@ -324,20 +322,12 @@ def speed_from_tracking(env, env_ids, command_name: str, **kwargs) -> dict[str, 
                 env._xt_speed_last_hold_yaw = hold_yaw
                 abs_ok = abs_ok and hold_yaw < p.max_hold_yaw_up
             cap = float(env._xt_speed_cap)
-            # Opt-in extra lowering triggers (None = original rule: track only).
-            # nan abs_err (no measured dash) never triggers a lowering.
-            demote = track < p.demote_track
-            if p.max_fall_rate_down is not None:
-                demote = demote or fall_rate > p.max_fall_rate_down
-            if p.max_abs_err_down is not None:
-                demote = demote or abs_err > p.max_abs_err_down
             if track >= p.promote_track and fall_rate <= p.max_fall_rate and abs_ok:
                 new = min(cap + p.cap_step, p.cap_max)
-            elif demote:
+            elif track < p.demote_track:
                 new = max(cap - p.cap_step, p.cap_min)
             else:
                 new = cap
-            new = round(new, 6)  # keep 0.1 steps exact (3.0 + 0.1 -> 3.1, not 3.1000000000000001)
             if new != cap:
                 env._xt_speed_cap = new
                 env._xt_speed_version = int(env._xt_speed_version) + 1
