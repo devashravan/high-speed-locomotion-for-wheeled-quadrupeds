@@ -828,6 +828,10 @@ def _build_torch_policy(
             estimator_hidden_dims=est_hidden,
             estimator_activation=str(acfg.get("estimator_activation", "elu")),
             wheel_ff=wheel_ff,
+            # Left/right mirror-symmetric mean (Phase3 stage 4); a run's
+            # agent.yaml records it. Not in the state dict, so it MUST come
+            # from here or a mirrored policy would replay un-mirrored.
+            mirror=bool(acfg.get("mirror", False)),
         )
         # Distribution params may be stored as std_param or log_std_param.
         dist_keys = {k for k in model.state_dict() if k.startswith("distribution.")}
@@ -847,7 +851,8 @@ def _build_torch_policy(
         print(f"[INFO] velocity estimator: {sum(b - a for a, b in model.estimator_input_slices)}->"
               f"{ESTIMATOR_OUTPUT_DIM} ({acfg.get('estimator_activation', 'elu')}), "
               f"slices {model.estimator_input_slices}"
-              + (f"; wheel feed-forward alpha={model.ff_alpha:.3f}" if wheel_ff else ""))
+              + (f"; wheel feed-forward alpha={model.ff_alpha:.3f}" if wheel_ff else "")
+              + ("; MIRROR-SYMMETRIC" if model.mirror else ""))
     actor = _MlpActor(mlp, action_std=std)
 
     n1, hist = _resolve_obs_split(obs_dim, deploy_cfg)

@@ -42,6 +42,22 @@ read from the newest command frame of the actor vector. ``alpha`` ramps
 0 -> 1 over ``ramp_updates`` PPO updates (so a warm start from a policy that
 already outputs full wheel speeds is not knocked off) and is stored as the
 ``wheel_ff_alpha`` buffer in the actor's state dict.
+
+Optional left/right mirror symmetry (``mirror``, Phase3 stage 4): the mean
+action is made exactly equivariant under the robot's x-z mirror,
+
+    mu(s) = 0.5 * [ f(s) + M_a f(M_s s) ]
+
+where f is the estimator + MLP (+ feed-forward) and M_s / M_a swap the left
+and right legs (hip sign flipped: x-axis joint; thigh, calf, wheel kept:
+y-axis joints) and flip vy, wz, gyro roll and yaw, gravity y and pose roll.
+Then mu(M_s s) = M_a mu(s) for any weights, so the policy cannot carry a
+built-in turn: model_7299 drove +0.089 rad/s left on a straight 3 m/s command
+in MuJoCo from a lopsided rear stance. The construction follows the
+odd/even split of RMSSummerProject exp 14 (parity-equivariant Neural ODE).
+The maps are buffers that are not saved (rebuilt from ``ACTOR_TERMS``), so a
+checkpoint loads with or without ``mirror``; with no observation normaliser
+the mirror point is the zero vector (the default pose is symmetric).
 """
 
 from __future__ import annotations
@@ -108,6 +124,38 @@ def actor_layout(obs_dim: int) -> tuple[list[tuple[int, int]], tuple[int, int]]:
     return slices, cmd_cols
 
 
+# Left/right mirror, per term: (permutation, sign) within one frame.
+_LEG_PERM = (4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15, 8, 9, 10, 11)  # FL<->FR, RL<->RR
+_LEG_SIGN = (-1.0, 1.0, 1.0, 1.0) * 4                                # hip flips
+_TERM_MIRROR = {
+    "command": ((0, 1, 2), (1.0, -1.0, -1.0)),          # vx, vy, wz
+    "base_ang_vel": ((0, 1, 2), (-1.0, 1.0, -1.0)),     # roll, pitch, yaw rate
+    "projected_gravity": ((0, 1, 2), (1.0, -1.0, 1.0)),
+    "joint_pos": (_LEG_PERM, _LEG_SIGN),
+    "joint_vel": (_LEG_PERM, _LEG_SIGN),
+    "actions": (_LEG_PERM, _LEG_SIGN),
+    "pose_commands": ((0, 1, 2), (1.0, 1.0, -1.0)),     # height, pitch, roll
+}
+_EST_TARGET_SIGN = (1.0, -1.0, 1.0)                       # body (vx, vy, vz)
+
+
+def mirror_maps(obs_dim: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """(obs index, obs sign, action index, action sign): mirrored = x[..., idx] * sign."""
+    hist = obs_dim // ONE_STEP_WIDTH
+    idx: list[int] = []
+    sgn: list[float] = []
+    off = 0
+    for name, dim in ACTOR_TERMS:
+        perm, sign = _TERM_MIRROR[name]
+        for f in range(hist):
+            idx += [off + f * dim + p for p in perm]
+            sgn += list(sign)
+        off += dim * hist
+    assert sorted(idx) == list(range(obs_dim))
+    return (torch.tensor(idx, dtype=torch.long), torch.tensor(sgn),
+            torch.tensor(_LEG_PERM, dtype=torch.long), torch.tensor(_LEG_SIGN))
+
+
 def _gather(x: torch.Tensor, slices: list[tuple[int, int]]) -> torch.Tensor:
     return torch.cat([x[..., a:b] for a, b in slices], dim=-1)
 
@@ -140,6 +188,7 @@ class EstimatorMLPModel(MLPModel):
         estimator_activation: str = "elu",
         estimator_target_group: str = "estimator_target",
         wheel_ff: dict | None = None,
+        mirror: bool = False,
         **kwargs,
     ) -> None:
         super().__init__(
@@ -154,6 +203,15 @@ class EstimatorMLPModel(MLPModel):
         self.wheel_ff = {**DEFAULT_WHEEL_FF, **dict(wheel_ff)} if wheel_ff else None
         if self.wheel_ff is not None:
             self.register_buffer("wheel_ff_alpha", torch.zeros(()))
+        self.mirror = bool(mirror)
+        if self.mirror:
+            if obs_normalization:
+                raise ValueError("mirror=True needs obs_normalization=False (the mirror point must be 0)")
+            oi, os_, ai, as_ = mirror_maps(self.obs_dim)
+            self.register_buffer("mirror_obs_idx", oi, persistent=False)
+            self.register_buffer("mirror_obs_sgn", os_, persistent=False)
+            self.register_buffer("mirror_act_idx", ai, persistent=False)
+            self.register_buffer("mirror_act_sgn", as_, persistent=False)
 
     @property
     def ff_alpha(self) -> float:
@@ -176,19 +234,30 @@ class EstimatorMLPModel(MLPModel):
         hidden_state: HiddenState = None,
         stochastic_output: bool = False,
     ) -> torch.Tensor:
-        # MLPModel.forward with the wheel feed-forward added to the mean.
+        # MLPModel.forward with the wheel feed-forward added to the mean and,
+        # with ``mirror``, the mean made left/right equivariant.
         obs = unpad_trajectories(obs, masks) if masks is not None and not self.is_recurrent else obs
-        latent = self.get_latent(obs, masks, hidden_state)
-        mlp_output = self.mlp(latent)
-        if self.wheel_ff is not None:
-            actor_obs = torch.cat([obs[g] for g in self.obs_groups], dim=-1)
-            mlp_output = mlp_output + self.wheel_feedforward(actor_obs)
+        actor_obs = torch.cat([obs[g] for g in self.obs_groups], dim=-1)
+        if self.mirror:
+            x_m = actor_obs.index_select(-1, self.mirror_obs_idx) * self.mirror_obs_sgn
+            both = self._mean(torch.cat([actor_obs, x_m], dim=0))
+            n = actor_obs.shape[0]
+            mlp_output = 0.5 * (both[:n] + both[n:].index_select(-1, self.mirror_act_idx) * self.mirror_act_sgn)
+        else:
+            mlp_output = self._mean(actor_obs)
         if self.distribution is not None:
             if stochastic_output:
                 self.distribution.update(mlp_output)
                 return self.distribution.sample()
             return self.distribution.deterministic_output(mlp_output)
         return mlp_output
+
+    def _mean(self, actor_obs: torch.Tensor) -> torch.Tensor:
+        v_hat = self.estimate(actor_obs).detach()
+        out = self.mlp(torch.cat((self.obs_normalizer(actor_obs), v_hat), dim=-1))
+        if self.wheel_ff is not None:
+            out = out + self.wheel_feedforward(actor_obs)
+        return out
 
     def _get_latent_dim(self) -> int:
         # Called inside MLPModel.__init__ to size the actor MLP.
@@ -207,7 +276,14 @@ class EstimatorMLPModel(MLPModel):
     def estimator_loss(self, obs: TensorDict) -> torch.Tensor:
         actor_obs = torch.cat([obs[g] for g in self.obs_groups], dim=-1)
         target = obs[self.estimator_target_group]
-        return nn.functional.mse_loss(self.estimate(actor_obs), target)
+        loss = nn.functional.mse_loss(self.estimate(actor_obs), target)
+        if self.mirror:
+            # The mirrored branch feeds the estimator mirrored histories; teach
+            # it those too (mirrored velocity = vy flipped).
+            x_m = actor_obs.index_select(-1, self.mirror_obs_idx) * self.mirror_obs_sgn
+            t_m = target * target.new_tensor(_EST_TARGET_SIGN)
+            loss = 0.5 * (loss + nn.functional.mse_loss(self.estimate(x_m), t_m))
+        return loss
 
     def load_state_dict(self, state_dict, strict: bool = True, assign: bool = False):
         # A checkpoint from before the wheel feed-forward has no blend buffer:
@@ -257,12 +333,18 @@ class _ExportEstimatorModel(nn.Module):
         self.register_buffer("ff_weight", ff_w)
         self.register_buffer("cmd_cols", torch.tensor(list(model._cmd_cols), dtype=torch.long))
         self.register_buffer("ff_alpha", torch.tensor(float(model.ff_alpha)))
+        self.has_mirror: bool = bool(getattr(model, "mirror", False))
+        oi, os_, ai, as_ = mirror_maps(int(model.obs_dim))
+        self.register_buffer("mirror_obs_idx", oi)
+        self.register_buffer("mirror_obs_sgn", os_)
+        self.register_buffer("mirror_act_idx", ai)
+        self.register_buffer("mirror_act_sgn", as_)
         if model.distribution is not None:
             self.deterministic_output = model.distribution.as_deterministic_output_module()
         else:
             self.deterministic_output = nn.Identity()
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def _mean(self, x: torch.Tensor) -> torch.Tensor:
         parts: list[torch.Tensor] = []
         for a, b in self.slices:
             parts.append(x[..., a:b])
@@ -271,6 +353,16 @@ class _ExportEstimatorModel(nn.Module):
         if self.has_ff:
             cmd = x.index_select(-1, self.cmd_cols)
             out = out + self.ff_alpha * torch.matmul(cmd, self.ff_weight.t())
+        return out
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.has_mirror:
+            x_m = x.index_select(-1, self.mirror_obs_idx) * self.mirror_obs_sgn
+            n = x.shape[0]
+            both = self._mean(torch.cat([x, x_m], dim=0))
+            out = 0.5 * (both[:n] + both[n:].index_select(-1, self.mirror_act_idx) * self.mirror_act_sgn)
+        else:
+            out = self._mean(x)
         return self.deterministic_output(out)
 
     @torch.jit.export

@@ -52,14 +52,16 @@ read when the task is registered (i.e. at import):
      pushing), treads 0.40 m at level 0 -> 0.20 m at the top (+-10 %); stairs
      column promoted at 50 % of the
      commanded displacement, commands there capped at 1.0 m/s and 0.3 rad/s.
-4. Yaw robustness (resume from model_7299, which climbs the stairs but turns
-   left at +0.09 rad/s on a straight 3 m/s command in MuJoCo while holding
-   +0.01 in MuJoCo-Warp: a lopsided rear stance that is yaw-neutral in Warp
-   only, and no steady disturbance in training to learn a correction from):
-   - constant_yaw_moment: per episode tau_z ~ U(-4, 4) N m on the base
-     (0 in 30 % of envs), every step, surviving the pushes.
-   - stance_symmetry (-0.05 per rad of L/R leg-target mismatch) for straight
-     commands while no riser is flagged; wheels exempt.
+4. Yaw (resume from model_7299, which climbs the stairs but turns left at
+   +0.09 rad/s on a straight 3 m/s command in MuJoCo from a lopsided rear
+   stance):
+   - mirror-symmetric actor (rl_cfg: actor.mirror) removes any built-in turn
+     by construction (post-hoc on model_7299: 14.6 m -> 0.4 m drift over 31 m).
+   - constant_yaw_moment: per episode tau_z ~ U(-1.5, 1.5) N m on the base
+     (0 in 30 % of envs) so the policy learns to null REAL asymmetry (payload
+     COM up to 7 cm off-centre, motor spread). The first Stage 4 run used
+     +-4 N m plus a stance_symmetry penalty: the drift swung between
+     checkpoints (+14 m .. -20 m) and 10 kg stair climbing was lost.
 5. Sideways: diagonal-trot guidance under lateral commands; touchdown and
    landing penalties relaxed under lateral commands.
 6. Nominal wheel speeds inside the actor (skid-steer feed-forward, ramped in).
@@ -331,13 +333,10 @@ def dhav1w_phase3_env_cfg(play: bool = False, stage: int | None = None) -> Manag
                 mode="step",
                 params={
                     "asset_cfg": SceneEntityCfg("robot", body_names=("base",)),
-                    "torque_range": (-4.0, 4.0),
+                    "torque_range": (-1.5, 1.5),
                     "zero_frac": 0.3,
                 },
             )
-        R["stance_symmetry"] = RewardTermCfg(
-            func=xr.stance_symmetry, weight=-0.05, params={"command_name": "twist"},
-        )
 
     # ================= stage 5: sideways =================
     if stage >= 5:

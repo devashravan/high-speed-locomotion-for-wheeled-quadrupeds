@@ -502,10 +502,45 @@ MuJoCo. Training had no steady yaw disturbance (per-wheel friction DR hardly yaw
 rolling wheel), so the policy never learned to null one — a proportional loop with a
 steady-state error. Motor saturation is not the cause (ideal motors: still +0.062).
 
+**First attempt** (run `2026-11-05_00-22-07_p3_s4`, 7299 → 7898, 2048 envs, RTX 4070 SUPER):
+τ_z ~ U(−4, 4) N m yaw-moment DR plus a `stance_symmetry` penalty (−0.05). The penalty
+never fell (−0.12/s throughout) and the drift did not go away; it changed sign from
+checkpoint to checkpoint (sideways after 12 s at 3 m/s: 7500 +14.3 m, 7600 +1.3, 7700
+−19.8, 7800 +0.9, 7898 −4.3), and 10 kg stair climbing on 10 cm risers was lost from
+7600 on. None of it was kept.
+
+**Second attempt: a mirror-symmetric actor.** The mean action is made exactly
+equivariant under the robot's left/right mirror (`EstimatorMLPModel(mirror=True)`,
+`rl_cfg` `actor.mirror` for stage ≥ 4):
+
+    μ(s) = ½ · [ f(s) + M_a · f(M_s · s) ]
+
+f = estimator + MLP. M_s swaps FL↔FR and RL↔RR in joint pos / vel / last action, flips
+the hip sign (x-axis joint; thigh, calf and wheel are y-axis joints on both sides),
+flips vy, ωz, gyro roll and yaw (angular velocity is a pseudovector), gravity y and
+pose roll; M_a is the same leg map on the 16 actions. Both are linear and their own
+inverse, so μ(M_s s) = M_a μ(s) for any weights: on a straight command from a
+symmetric state the action is symmetric and the policy cannot carry a built-in turn.
+The maps are built from `ACTOR_TERMS` (which the runner checks against the env) and
+are not saved, so checkpoints load with or without the mirror. The estimator is also
+trained on the mirrored history with the mirrored target (vy flipped). Same idea as the
+odd/even parity split of RMSSummerProject exp 14. The TorchScript export carries it
+(two forward passes per step); `scripts/mirror_policy.py` wraps an existing export
+after the fact.
+
+Post-hoc test on model_7299 (no training), noise-free MuJoCo: sideways drift after
+12 s at 3 m/s 14.6 m → 0.4 m (+0.089 → +0.001 rad/s), 10 kg 8.1 → 0.7 m, 2 m/s 5.3 →
+0.04 m; ±0.6 rad/s turns exact mirror images; top speed 3.10 m/s; obstacle course
+without payload FINISHED for the first time (heading drift 47° → 4°); 20-step stairs
+7/8 runs climbed (model_7299 8/8: one run was knocked ~20° off course at a riser and
+climbed diagonally off the side of the 8 m stairs). Fine-tuning with the mirror in
+the actor lets the policy relearn stepping inside the symmetric structure.
+
 | change | rule |
 |---|---|
-| `constant_yaw_moment` event (step mode, after `push_force`) | per episode τ_z ~ U(−4, 4) N m on `base`, 0 in 30 % of envs; rewrites only the torque part of the wrench each step so pushes neither remove it nor are removed |
-| `stance_symmetry` reward, −0.05 | Σ \|a_L − mirror(a_R)\| over hip/thigh/calf raw targets (hip sign flipped) for \|vy_cmd\|, \|wz_cmd\| ≤ 0.3 while no riser is flagged; wheels exempt |
+| mirror-symmetric actor | as above, `actor.mirror: true` |
+| `constant_yaw_moment` event (step mode, after `push_force`) | per episode τ_z ~ U(−1.5, 1.5) N m on `base`, 0 in 30 % of envs; rewrites only the torque part of the wrench each step. Teaches nulling REAL asymmetry (payload COM up to ±7 cm in y, motor spread), which a symmetric policy cannot remove by itself |
+| `stance_symmetry` reward | removed (redundant with the mirror; kept in `rewards.py`) |
 
 Stage numbering: the former stages 4/5/6 are now 5/6/7.
 

@@ -190,6 +190,8 @@ class EstimatorModelCfg(RslRlModelCfg):
     wheel_ff: dict | None = None
     """Optional skid-steer wheel feed-forward (half_track, radius, scale,
     ramp_updates); columns come from estimator.ACTOR_TERMS."""
+    mirror: bool = False
+    """Left/right mirror-equivariant mean action (estimator.mirror_maps)."""
     class_name: str = "xterra_loco.mjlab.rl.estimator:EstimatorMLPModel"
 
 
@@ -231,6 +233,7 @@ def dhav1w_phase2_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
 def dhav1w_phase3_ppo_runner_cfg(stage: int = 7) -> RslRlOnPolicyRunnerCfg:
     """Phase2's runner cfg plus the Phase3 stage-dependent pieces.
 
+    stage >= 4: mirror-symmetric actor (mean action equivariant under left/right).
     stage >= 6: wheel feed-forward in the actor, alpha ramped over 500 updates.
                 half_track = 0.1976 m (wheel y offset from the base in the MJCF),
                 R = 0.086 m, wheel action scale 5.0.
@@ -249,6 +252,8 @@ def dhav1w_phase3_ppo_runner_cfg(stage: int = 7) -> RslRlOnPolicyRunnerCfg:
         cfg.actor.distribution_cfg = {
             **cfg.actor.distribution_cfg, "std_range": (1e-6, 0.5),
         }
+    if stage >= 4:
+        cfg.actor.mirror = True
     if stage >= 6:
         cfg.actor.wheel_ff = {
             "half_track": 0.1976,
