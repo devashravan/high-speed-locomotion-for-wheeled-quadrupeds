@@ -70,6 +70,8 @@ register_mjlab_task(
 
 # CPG ablation (CPG_IMPLEMENTATION_REPORT.md). All log under
 # mjlab/dhav1w_cpg_hybrid; pick the run with --run_name e<k>_s<seed>.
+# Every E task uses Dhav1wCpgRunner (NaN obs guard; critic widening on
+# --warm_start is a no-op when the critic widths already match).
 #   E0  new_env_cfg as is (4.0 m/s ceiling)       critic 414
 #   E1  E0 + speed curriculum to 6 m/s (stages)    critic 414
 #   E2  E1 + CPG contact states, critic only       critic 418
@@ -78,8 +80,8 @@ register_mjlab_task(
 #   E5  E4 + CPG stance contact-patch slip
 #   E5s E5 with the gait scheduled from the commanded speed
 _CPG_ABLATION = (
-    ("E0", dhav1w_new_env_cfg, Dhav1wVelocityRunner),
-    ("E1", dhav1w_hs6_env_cfg, Dhav1wVelocityRunner),
+    ("E0", dhav1w_new_env_cfg, Dhav1wCpgRunner),
+    ("E1", dhav1w_hs6_env_cfg, Dhav1wCpgRunner),
     ("E2", dhav1w_cpg_critic_env_cfg, Dhav1wCpgRunner),
     ("E3", dhav1w_cpg_clearance_env_cfg, Dhav1wCpgRunner),
     ("E4", dhav1w_cpg_swing_force_env_cfg, Dhav1wCpgRunner),

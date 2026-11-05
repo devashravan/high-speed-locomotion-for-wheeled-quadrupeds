@@ -305,6 +305,27 @@ class XTerraAppendedCriticRunner(XTerraOnPolicyRunner):
 
     CRITIC_APPENDED_DIMS = 4
 
+    def __init__(
+        self,
+        env: VecEnv,
+        train_cfg: dict,
+        log_dir: str | None = None,
+        device: str = "cpu",
+        **kwargs,
+    ) -> None:
+        super().__init__(env, train_cfg, log_dir, device, **kwargs)
+        # Same non-finite obs guard as XTerraVelocityEstimatorRunner: rsl-rl's
+        # check_nan aborts the run on the first NaN, which in this env comes
+        # from critic-only sensor terms. NaN -> 0, inf -> +-100, the culprit
+        # term is printed and Metrics/nonfinite_obs_envs logged. Bit-identical
+        # when every obs is finite.
+        from xterra_loco.mjlab.rl.obs_guard import guard_step, term_slices
+
+        _om = getattr(self.env, "unwrapped", self.env).observation_manager
+        self.env.step = guard_step(
+            self.env.step, term_slices(_om.active_terms, _om.group_obs_term_dim)
+        )
+
     def warm_start(self, path: str) -> None:
         if not os.path.isfile(path):
             raise SystemExit(f"[ERROR] --warm_start: no such checkpoint: {path}")

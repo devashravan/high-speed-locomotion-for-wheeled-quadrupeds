@@ -78,7 +78,7 @@ def test_rl_cfg_same_networks_and_clip(cfgs):
         assert rl.clip_actions == 100.0
         assert repr(rl.actor) == repr(ref.actor) and repr(rl.critic) == repr(ref.critic)
         assert rl.experiment_name == "mjlab/dhav1w_cpg_hybrid"
-    for t in CPG_TAGS:
+    for t in TAGS:  # every E task gets the NaN obs guard
         assert load_runner_cls(_task(t)).__name__ == "Dhav1wCpgRunner"
 
 
