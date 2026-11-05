@@ -73,6 +73,19 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
 
         self.logger.__class__ = OrganizedLogger
 
+        # rsl-rl's check_nan aborts the whole run on the first non-finite obs
+        # (runs have died with NaN in the CRITIC group only). Replace
+        # non-finite values (NaN -> 0, inf -> +-100), log how many envs were
+        # hit as Metrics/nonfinite_obs_envs and name the term; the env's own
+        # bad_root_state termination resets the robot. Bit-identical when
+        # every obs is finite.
+        from xterra_loco.mjlab.rl.obs_guard import guard_step, term_slices
+
+        _om = self.env.unwrapped.observation_manager
+        self.env.step = guard_step(
+            self.env.step, term_slices(_om.active_terms, _om.group_obs_term_dim)
+        )
+
         # Deploy descriptor (shared deploy.yaml schema). Non-fatal: without it
         # the run simply has no deploy.yaml, and the eval suite says so.
         if log_dir is not None:
@@ -290,7 +303,6 @@ class XTerraVelocityEstimatorRunner(XTerraOnPolicyRunner):
 
     * startup check that the env's actor layout matches
       ``velocity_estimator.ACTOR_TERMS``;
-    * non-finite observation guard (``obs_guard.py``) around ``env.step``;
     * a TorchScript ``model_<N>_jit.pt`` next to every checkpoint (the eval
       scripts rebuild only plain MLPs from state dicts);
     * per-env terrain levels and columns carried through save/load, so a resume
@@ -309,19 +321,6 @@ class XTerraVelocityEstimatorRunner(XTerraOnPolicyRunner):
         self._check_estimator_layout(env, train_cfg)
         self._resumed_iter: int | None = None
         super().__init__(env, train_cfg, log_dir, device, **kwargs)
-
-        # rsl-rl's check_nan aborts the whole run on the first non-finite obs
-        # (Stage 3 died at iteration 5853 with NaN in the CRITIC group only).
-        # Replace non-finite values (NaN -> 0, inf -> +-100), log how many
-        # envs were hit as Metrics/nonfinite_obs_envs and name the term; the
-        # env's own bad_root_state termination resets the robot. Bit-identical
-        # when every obs is finite. (obs_guard.py is shared with the umang branch.)
-        from xterra_loco.mjlab.rl.obs_guard import guard_step, term_slices
-
-        _om = getattr(self.env, "unwrapped", self.env).observation_manager
-        self.env.step = guard_step(
-            self.env.step, term_slices(_om.active_terms, _om.group_obs_term_dim)
-        )
 
     # ------------------------------------------------------------ estimator
     @staticmethod
