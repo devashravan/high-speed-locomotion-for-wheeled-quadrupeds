@@ -736,8 +736,15 @@ def soft_landing(
     command_name: str,
     command_threshold: float = 0.1,
     max_force: float | None = None,
+    lateral_relax_max: float = 0.0,
+    vy_ref: float = 0.4,
 ) -> torch.Tensor:
-    """Penalise peak impact force at first contact (gated on a moving command)."""
+    """Penalise peak impact force at first contact (gated on a moving command).
+
+    ``lateral_relax_max`` > 0 scales the penalty by
+    ``1 - lateral_relax_max * min(1, |vy_cmd| / vy_ref)``: sidestepping needs
+    touchdowns, so a lateral command should not be taxed for them.
+    """
     sensor: ContactSensor = env.scene[sensor_name]
     first_contact = sensor.compute_first_contact(env.step_dt).float()
     fh = sensor.data.force_history
@@ -749,6 +756,9 @@ def soft_landing(
         # Clamping per foot bounds it while keeping the gradient below the cap.
         force_mag = torch.clamp(force_mag, max=max_force)
     penalty = torch.sum(force_mag * first_contact, dim=1)
+    if lateral_relax_max > 0.0:
+        vy = env.command_manager.get_command(command_name)[:, 1].abs()
+        penalty = penalty * (1.0 - lateral_relax_max * torch.clamp(vy / vy_ref, max=1.0))
     return penalty * (_cmd_norm(env, command_name) > command_threshold).float()
 
 
@@ -923,8 +933,14 @@ def directional_progress(
     command_threshold: float = 0.1,
     max_progress_rate: float = 1.5,
     asset_cfg: SceneEntityCfg = _ROBOT,
+    cmd_cap_factor: float | None = None,
 ) -> torch.Tensor:
     """Dense reward for NEW base displacement along the commanded direction.
+
+    ``cmd_cap_factor`` (None = off): cap the paid rate at
+    ``cmd_cap_factor * |cmd_xy|`` as well as ``max_progress_rate``. Without it the
+    term pays progress up to ``max_progress_rate`` whatever the command, so
+    driving faster than commanded earns more (measured: 2.0 -> 2.32 m/s).
 
     HIGH-WATER-MARK form: a ``clamp(rate, min=0)`` pays full rate on every
     approach while retreat is free, so oscillating against an obstacle re-earns
@@ -1018,6 +1034,8 @@ def directional_progress(
     env._xt_dirprog_psides = env._xt_dirprog_psides + wz_cmd * env.step_dt
 
     rate = torch.clamp(new_ground / env.step_dt, min=0.0, max=max_progress_rate)
+    if cmd_cap_factor is not None:
+        rate = torch.minimum(rate, float(cmd_cap_factor) * cmd_norm)
     moving = (cmd_norm > command_threshold).float()
     return rate * moving
 
