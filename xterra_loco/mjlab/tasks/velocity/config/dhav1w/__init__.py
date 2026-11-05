@@ -20,6 +20,8 @@ from .rl_cfg import (
     Dhav1wVelocityRunner,
     dhav1w_phase1_ppo_runner_cfg,
 )
+from .vpies_env_cfg import dhav1w_vpies_env_cfg
+from .vpies_rl_cfg import Dhav1wVpiesRunner, dhav1w_vpies_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -27,4 +29,15 @@ register_mjlab_task(
     play_env_cfg=dhav1w_phase1_highspeed_env_cfg(play=True),
     rl_cfg=dhav1w_phase1_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
+)
+
+# VPIES without scaffold (vpies_env_cfg.py, vpies_rl_cfg.py): the same env,
+# rewards and curriculum as Phase1, with 50-frame actor history, a dual
+# short/long history encoder and a velocity estimator in front of the MLP head.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedVpies-Dhav1w-Phase1",
+    env_cfg=dhav1w_vpies_env_cfg(),
+    play_env_cfg=dhav1w_vpies_env_cfg(play=True),
+    rl_cfg=dhav1w_vpies_ppo_runner_cfg(),
+    runner_cls=Dhav1wVpiesRunner,
 )
