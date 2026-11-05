@@ -194,9 +194,16 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self.is_atcap_env = torch.zeros(
             self.num_envs, dtype=torch.bool, device=self.device
         )
+        self.is_axis_only_env = torch.zeros(
+            self.num_envs, dtype=torch.bool, device=self.device
+        )
         self.probe_axis = torch.zeros(
             self.num_envs, dtype=torch.long, device=self.device
         )
+        # Seconds since this env's twist command was last resampled. The band
+        # accumulators skip the first ``band_settle_s`` of every segment, so the
+        # speed gate scores steady-state tracking, not the catch-up transient.
+        self.time_since_resample = torch.zeros(self.num_envs, device=self.device)
         if float(getattr(cfg, "rel_probe_envs", 0.0)) > 0.0 and cfg.init_velocity_prob:
             # Desync: the probe (and the per-env rescale) rewrite vel_command_b
             # after super()._resample_command seeded the root velocity in sim.
@@ -227,7 +234,77 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         )
 
     def _resample_command(self, env_ids: torch.Tensor) -> None:
+        self._resample_lanes(env_ids)
+        self._apply_terrain_speed_caps(env_ids)
+
+    def _terrain_cap_table(self) -> torch.Tensor | None:
+        """Per-column ``||cmd_xy||`` cap (inf = none), or None when unused.
+
+        Resolved lazily: the terrain exists only after the scene is built.
+        Columns are the generator's sub-terrains in order, which holds only in
+        curriculum mode (one column per sub-terrain), so play/eval (random
+        tiles) is left uncapped.
+        """
+        caps = getattr(self.cfg, "terrain_speed_caps", None) or {}
+        ycaps = getattr(self.cfg, "terrain_yaw_caps", None) or {}
+        if not caps and not ycaps:
+            return None
+        if getattr(self, "_cap_table", None) is not None:
+            return self._cap_table
+        terrain = getattr(self._env.scene, "terrain", None)
+        gen = getattr(getattr(self._env.cfg.scene, "terrain", None), "terrain_generator", None)
+        if terrain is None or gen is None or not gen.curriculum:
+            return None
+        names = list(gen.sub_terrains.keys())
+        unknown = sorted((set(caps) | set(ycaps)) - set(names))
+        if unknown:
+            raise ValueError(f"terrain caps names {unknown} not in sub_terrains {names}")
+        table = torch.full((len(names), 2), float("inf"), device=self.device)
+        for name, cap in caps.items():
+            table[names.index(name), 0] = float(cap)
+        for name, cap in ycaps.items():
+            table[names.index(name), 1] = float(cap)
+        self._cap_table = table
+        return table
+
+    def _apply_terrain_speed_caps(self, env_ids: torch.Tensor) -> None:
+        """Scale ``cmd_xy`` down to the env's terrain-column cap (yaw untouched).
+
+        A 4 m/s command into an 11 cm staircase can never meet the terrain
+        promotion's 90%-of-commanded-displacement bar, so without this the
+        stairs column would hold its envs at level 0 forever.
+        """
+        table = self._terrain_cap_table()
+        if table is None or env_ids.numel() == 0:
+            return
+        cols = self._env.scene.terrain.terrain_types[env_ids].long()
+        cap = table[cols, 0]
+        ycap = table[cols, 1]
+        wz = self.vel_command_b[env_ids, 2]
+        self.vel_command_b[env_ids, 2] = torch.clamp(wz, -ycap, ycap)
+        self.vel_command_w[env_ids, 2] = self.vel_command_b[env_ids, 2]
+        xy = self.vel_command_b[env_ids, :2]
+        mag = torch.linalg.norm(xy, dim=1)
+        scale = torch.where(mag > cap, cap / mag.clamp_min(1e-6), torch.ones_like(mag))
+        self.vel_command_b[env_ids, :2] = xy * scale.unsqueeze(1)
+        # World-frame envs rebuild the body command from vel_command_w every
+        # step; a rotation keeps the norm, so the same factor applies.
+        self.vel_command_w[env_ids, :2] *= scale.unsqueeze(1)
+
+    def _update_command(self) -> None:
+        super()._update_command()
+        # Heading envs rewrite the yaw command every step (clipped to the cfg
+        # range only), so the per-column yaw cap must be re-applied here.
+        table = self._terrain_cap_table()
+        if table is None:
+            return
+        ycap = table[self._env.scene.terrain.terrain_types.long(), 1]
+        if torch.isfinite(ycap).any():
+            self.vel_command_b[:, 2] = torch.clamp(self.vel_command_b[:, 2], -ycap, ycap)
+
+    def _resample_lanes(self, env_ids: torch.Tensor) -> None:
         super()._resample_command(env_ids)
+        self.time_since_resample[env_ids] = 0.0
         if env_ids.numel() == 0:
             return
         caps = self._axis_caps()
@@ -284,6 +361,33 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 self.vel_command_w[ids] = self.vel_command_b[ids]
                 self.is_lowspeed_env[ids] = True
 
+        # ---- axis-only lane ----
+        # Pure lateral or pure yaw commands. Mixed with a forward command, y and
+        # yaw are cheap to ignore (p2_run1-3 never turned or stepped sideways);
+        # a segment that asks ONLY for a turn or a sidestep makes that axis the
+        # whole reward. Non-heading envs only (heading envs' yaw is overwritten
+        # by the heading controller every step). Disjoint from the other lanes.
+        self.is_axis_only_env[env_ids] = False
+        ax_frac = float(getattr(self.cfg, "rel_axis_only_envs", 0.0))
+        if ax_frac > 0.0:
+            sel = (torch.rand(n, device=self.device) <= ax_frac)
+            sel &= ~self.is_standing_env[env_ids] & ~self.is_heading_env[env_ids]
+            sel &= ~self.is_atcap_env[env_ids] & ~self.is_lowspeed_env[env_ids]
+            ids = env_ids[sel]
+            if ids.numel() > 0:
+                m = ids.numel()
+                use_yaw = torch.rand(m, device=self.device) < 0.5
+                lo_f = float(getattr(self.cfg, "axis_only_min_frac", 0.4))
+                cap_sel = torch.where(use_yaw, caps[2][ids], caps[1][ids])
+                mag = cap_sel * (lo_f + torch.rand(m, device=self.device) * (1.0 - lo_f))
+                sign = torch.where(torch.rand(m, device=self.device) < 0.5, -1.0, 1.0)
+                cmd = torch.zeros(m, 3, device=self.device)
+                cmd[:, 2] = torch.where(use_yaw, sign * mag, 0.0)
+                cmd[:, 1] = torch.where(use_yaw, 0.0, sign * mag)
+                self.vel_command_b[ids] = cmd
+                self.vel_command_w[ids] = cmd
+                self.is_axis_only_env[ids] = True
+
         # ---- probe lane ----
         self.is_probe_env[env_ids] = False
         frac = float(getattr(self.cfg, "rel_probe_envs", 0.0))
@@ -293,6 +397,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         sel &= ~self.is_standing_env[env_ids]
         sel &= ~self.is_lowspeed_env[env_ids]   # every lane is disjoint
         sel &= ~self.is_atcap_env[env_ids]
+        sel &= ~self.is_axis_only_env[env_ids]
         axis = torch.randint(0, 3, (n,), device=self.device)
         # Forward-only envs zero y and yaw, so only an x probe survives them.
         sel &= ~(self.is_forward_env[env_ids] & (axis != 0))
@@ -341,7 +446,9 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         # are excluded everywhere: they are commanded beyond their cap, so
         # scoring them would keep the gate shut.
         cap_x, cap_y, cap_yaw = self._axis_caps()
-        certifies = ~self.is_probe_env
+        self.time_since_resample += dt
+        settle = float(getattr(self.cfg, "band_settle_s", 0.0))
+        certifies = ~self.is_probe_env & (self.time_since_resample >= settle)
         for name, cmd_a, v_a, cap_a, ok in (
             ("x", self.vel_command_b[:, 0], v_xy[:, 0], cap_x, certifies),
             ("y", self.vel_command_b[:, 1], v_xy[:, 1], cap_y, certifies),
@@ -424,6 +531,21 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     """Upper edge of the LOW band [m/s] -- ABSOLUTE, not a fraction of the cap.
     Disjoint from the high band at every cap because that band carries its own
     0.5 absolute floor (``max(0.75*cap, 0.5)``)."""
+    band_settle_s: float = 0.0
+    """Seconds after each twist resample that the band/lo accumulators ignore,
+    so the speed gate scores steady-state tracking rather than the transient
+    of chasing a new command. 0.0 (phase1) scores every step."""
+
+    rel_axis_only_envs: float = 0.0
+    """Fraction of non-standing, non-heading envs given a PURE lateral or PURE
+    yaw command each resample (50/50), magnitude uniform on
+    ``[axis_only_min_frac * cap, cap]`` with random sign. 0.0 disables."""
+    axis_only_min_frac: float = 0.4
+    terrain_speed_caps: dict[str, float] = field(default_factory=dict)
+    """``{sub_terrain name: max ||cmd_xy||}``, applied after every lane in
+    curriculum mode. Empty (default) caps nothing."""
+    terrain_yaw_caps: dict[str, float] = field(default_factory=dict)
+    """``{sub_terrain name: max |wz|}`` [rad/s], same mechanism."""
 
     def build(self, env: ManagerBasedRlEnv) -> XTerraVelocityCommand:
         return XTerraVelocityCommand(self, env)
