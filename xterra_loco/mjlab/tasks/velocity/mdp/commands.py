@@ -557,14 +557,17 @@ class XTerraRunVelocityCommand(XTerraVelocityCommand):
     Sampling order per resample: the parent's lanes, then the DASH lane, then the
     terrain caps, then (episode starts only) the CONTINUE clamp or the START ramp.
 
-    * **Dash lane** (``rel_dash_envs``): a share of the non-standing envs on the
-      ``dash_terrains`` columns get a straight forward command
-      ``vx ~ U(dash_range)``, ``vy = wz = 0``, whatever the speed cap is. The
-      tracking curriculum only raises the cap once the fleet tracks AT it, and a
-      rolling policy never gets there, so without this the robot is never asked
-      for a running speed. Dash envs are flagged as probe envs: like the probe
-      lane they train normally but never certify (the parent's band
-      accumulators skip ``is_probe_env``).
+    * **Dash episodes** (``rel_dash_envs``): at each episode start, a share of
+      the envs on the ``dash_terrains`` columns become DASH episodes for the
+      whole episode: every segment is a straight forward command
+      ``vx ~ U(dash_range)``, ``vy = wz = 0``, whatever the speed cap is. Only
+      once the cap has reached ``dash_min_cap`` (a robot that cannot yet run at
+      2.5 m/s learns nothing from a 6 m/s command but falling). The tracking
+      curriculum only raises the cap once the fleet tracks AT it, and a rolling
+      policy never gets there, so without this the robot is never asked for a
+      running speed. Dash envs are flagged as probe envs, so they never enter the
+      band accumulators; being whole episodes, their falls never reach the speed
+      exam either (it judges an episode only if it spent steps in the band).
     * **Continue clamp** (``continue_max_jump``): an episode that the
       ``continue_from_recorded_state`` reset event restarted at speed gets a
       first command within ``+-continue_max_jump`` of its forward speed (read
@@ -582,6 +585,7 @@ class XTerraRunVelocityCommand(XTerraVelocityCommand):
     def __init__(self, cfg: "XTerraRunVelocityCommandCfg", env: ManagerBasedRlEnv):
         super().__init__(cfg, env)
         self.is_dash_env = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        self.is_dash_episode = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
         self.ramp_target_xy = torch.zeros(self.num_envs, 2, device=self.device)
         self.ramp_time_left = torch.zeros(self.num_envs, device=self.device)
 
@@ -590,7 +594,7 @@ class XTerraRunVelocityCommand(XTerraVelocityCommand):
         # incremented after _resample_command returns).
         start = self.command_counter[env_ids] == 0
         self._resample_lanes(env_ids)
-        self._apply_dash_lane(env_ids)
+        self._apply_dash_lane(env_ids, start)
         self._apply_terrain_speed_caps(env_ids)
         cont = self._apply_continue_clamp(env_ids, start)
         self._start_ramp(env_ids, start & ~cont)
@@ -614,15 +618,20 @@ class XTerraRunVelocityCommand(XTerraVelocityCommand):
             mask |= types == sub.index(n)
         return mask
 
-    def _apply_dash_lane(self, env_ids: torch.Tensor) -> None:
+    def _apply_dash_lane(self, env_ids: torch.Tensor, start: torch.Tensor) -> None:
         self.is_dash_env[env_ids] = False
         frac = float(self.cfg.rel_dash_envs)
         if frac <= 0.0 or env_ids.numel() == 0:
             return
-        sel = torch.rand(env_ids.numel(), device=self.device) <= frac
-        sel &= ~self.is_standing_env[env_ids]
-        sel &= self._dash_column_mask(env_ids)
-        ids = env_ids[sel]
+        # Dash is drawn once per EPISODE; mid-episode resamples keep it.
+        start_ids = env_ids[start]
+        if start_ids.numel() > 0:
+            pick = torch.rand(start_ids.numel(), device=self.device) <= frac
+            pick &= self._dash_column_mask(start_ids)
+            if float(self.cfg.ranges.lin_vel_x[1]) < float(self.cfg.dash_min_cap):
+                pick = torch.zeros_like(pick)
+            self.is_dash_episode[start_ids] = pick
+        ids = env_ids[self.is_dash_episode[env_ids]]
         if ids.numel() == 0:
             return
         lo, hi = self.cfg.dash_range
@@ -630,7 +639,8 @@ class XTerraRunVelocityCommand(XTerraVelocityCommand):
         cmd[:, 0] = lo + torch.rand(ids.numel(), device=self.device) * (hi - lo)
         self.vel_command_b[ids] = cmd
         self.vel_command_w[ids] = cmd
-        # Straight dash: no heading chase, no world-frame rotation.
+        # Straight dash: never standing, no heading chase, no world-frame rotation.
+        self.is_standing_env[ids] = False
         self.is_heading_env[ids] = False
         self.is_world_env[ids] = False
         # A dash replaces whatever lane the env drew; it never certifies.
@@ -696,8 +706,11 @@ class XTerraRunVelocityCommandCfg(XTerraVelocityCommandCfg):
     Every new field defaults to off."""
 
     rel_dash_envs: float = 0.0
-    """Fraction of non-standing envs on ``dash_terrains`` given a straight dash
-    command each resample (replacing the lane they drew). 0.0 disables."""
+    """Fraction of episodes on ``dash_terrains`` that are DASH episodes (every
+    segment a straight dash, replacing the lane drawn). 0.0 disables."""
+    dash_min_cap: float = 0.0
+    """Dash episodes start only once the forward speed cap
+    (``ranges.lin_vel_x[1]``, owned by the speed curriculum) is at least this."""
     dash_range: tuple[float, float] = (4.5, 7.0)
     """Dash forward command range [m/s], independent of the speed cap."""
     dash_terrains: tuple[str, ...] = ("flat",)

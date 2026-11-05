@@ -30,10 +30,11 @@ A2. Restart at speed: 25 % of timed-out episodes restart from the state they
     events + the twist term's continue clamp).
 A3. Every other episode start ramps the xy command from 0 over 1 s.
 A4. Speed ceiling 7 m/s (Stage 5: 6; tracking std caps and the progress cap
-    scale with it), plus a DASH lane: 35 % of the non-standing flat-column envs
-    get a straight vx ~ U(4.5, 7) command whatever the cap is, and never
-    certify, so the tracking curriculum is not the only way to meet running
-    speeds.
+    scale with it), plus DASH episodes: once the speed cap has reached
+    2.5 m/s, 35 % of the flat-column episodes are dash episodes (every segment a
+    straight vx ~ U(4.5, 7) command whatever the cap is). They never enter the
+    speed exam, so the tracking curriculum is not the only way to meet running
+    speeds and dash falls cannot hold the cap back.
 A5. Forward tracking weighted x(1 + g): the stride penalties fade with g, the
     tracking pay grows with it.
 A6. Gait guidance at speed: TROT (``trot_gait`` +1.0 * g, replaces
@@ -73,7 +74,8 @@ _SPEED_V0 = 3.2                # Stage 5: speed gate 0 at this commanded |vx| ..
 _SPEED_V1 = 4.2                # ... and 1 from here on (the wheels roll out at 3.44)
 _X_MAX_RUN = 7.0               # A4: speed-curriculum ceiling (Stage 5: 6.0)
 _DASH_RANGE = (4.5, 7.0)       # A4: dash lane forward command [m/s]
-_REL_DASH_ENVS = 0.35          # A4: share of non-standing flat-column envs
+_REL_DASH_ENVS = 0.35          # A4: share of flat-column episodes that dash
+_DASH_MIN_CAP = 2.5            # A4: no dashes until the speed cap reaches this
 _CONTINUE_PROB = 0.25          # A2: share of time-outs restarted at speed
 _CONTINUE_MAX_JUMP = 2.0       # A2: first command within +-this of the speed
 _START_RAMP_S = 1.0            # A3: at-rest command ramp
@@ -175,6 +177,7 @@ def _highspeed_run_env_cfg(play: bool, gait: str) -> ManagerBasedRlEnvCfg:
         twist.rel_dash_envs = _REL_DASH_ENVS
         twist.dash_range = _DASH_RANGE
         twist.dash_terrains = ("flat",)
+        twist.dash_min_cap = _DASH_MIN_CAP
         twist.continue_max_jump = _CONTINUE_MAX_JUMP
         twist.start_ramp_s = _START_RAMP_S
         assert twist.band_settle_s >= _START_RAMP_S, "the ramp would enter the speed exam"

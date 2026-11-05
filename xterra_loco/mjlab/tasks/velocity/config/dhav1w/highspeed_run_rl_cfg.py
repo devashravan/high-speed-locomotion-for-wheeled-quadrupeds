@@ -5,10 +5,11 @@ the same velocity-estimator actor, widths, activation, critic and PPO constants,
 so the network is the velocity-estimator one. Trained from scratch; register
 with ``Dhav1wVelocityEstimatorRunner``.
 
-C1. Exploration for a gait the policy has never seen: entropy 0.005 and action
-    std cap 1.0 (soumil_old Stage 5: 0.003 and 0.5). On the wheels 1.0 is
-    +-5 rad/s of target noise, still inside the +-45 rad/s clip; the legs sit
-    well under the cap.
+C1. Exploration for a gait the policy has never seen: entropy 0.005
+    (soumil_old Stage 5: 0.003). The action std cap stays at Stage 5's 0.5: the
+    first run used 1.0, the wheel std sat at that cap for 1100 iterations
+    (+-5 rad/s of target noise) and the at-cap falls (13-27 %) held the speed
+    cap at 0.5 m/s. The legs (~0.4) never reached either cap.
 
 Mirror (soumil_old Stage 4: mirror-equivariant mean action): ON for the bound,
 OFF for the trot. The mirrored mean action is exactly left/right symmetric at a
@@ -30,7 +31,7 @@ def _highspeed_run_ppo_runner_cfg(gait: str) -> RslRlOnPolicyRunnerCfg:
     cfg = copy.deepcopy(dhav1w_velocity_estimator_ppo_runner_cfg())
     cfg.algorithm.entropy_coef = 0.005
     cfg.actor.distribution_cfg = {
-        **cfg.actor.distribution_cfg, "std_range": (1e-6, 1.0),
+        **cfg.actor.distribution_cfg, "std_range": (1e-6, 0.5),
     }
     cfg.actor.mirror = gait == "bound"
     cfg.max_iterations = 6_000
