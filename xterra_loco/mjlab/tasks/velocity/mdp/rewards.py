@@ -2673,3 +2673,77 @@ def wheel_overspeed(
     asset: Entity = env.scene[asset_cfg.name]
     w = asset.data.joint_vel[:, asset_cfg.joint_ids].abs()
     return torch.clamp(w - limit, min=0.0).sum(dim=1)
+
+
+def stance_retraction(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    max_rate: float = 2.0,
+    contact_force: float = 10.0,
+) -> torch.Tensor:
+    """Leg propulsion, paid in proportion to :func:`speed_gate`: how much faster
+    the body moves than the axles of the wheels on the ground.
+
+    ``mean over contact wheels of clamp(v_base_x - v_axle_x, 0, max_rate)``,
+    both along the base x axis. A non-slipping wheel pushes with only
+    ``tau/R``, and above 45 rad/s it can only brake, so past ~3.9 m/s the body
+    can outrun its wheels only if a stance leg sweeps the axle BACKWARD while
+    the wheel rolls slower than the body (that is what lowers the joint speed
+    and frees up torque). Pure rolling scores 0. A leg that sweeps forward on
+    the ground has to over-spin its wheel, which brakes, so the gradient leads
+    to lifting the leg for the forward swing: a stride, with no clock.
+    """
+    from mjlab.utils.lab_api.math import quat_apply_inverse
+
+    asset: Entity = env.scene[site_cfg.name]
+    sensor: ContactSensor = env.scene[sensor_name]
+    fh = sensor.data.force_history
+    assert fh is not None
+    in_contact = torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > contact_force  # [B, W]
+    v_w = asset.data.site_lin_vel_w[:, site_cfg.site_ids, :]  # [B, W, 3]
+    B, W, _ = v_w.shape
+    quat = asset.data.root_link_quat_w.unsqueeze(1).expand(B, W, 4)
+    v_b = quat_apply_inverse(quat.reshape(-1, 4), v_w.reshape(-1, 3)).view(B, W, 3)
+    v_base = asset.data.root_link_lin_vel_b[:, 0:1]
+    retract = torch.clamp(v_base - v_b[..., 0], min=0.0, max=max_rate) * in_contact.float()
+    n = in_contact.float().sum(dim=1).clamp(min=1.0)
+    return speed_gate(env, command_name, v0, v1) * retract.sum(dim=1) / n
+
+
+def wheel_air_time(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    max_air: float = 0.25,
+) -> torch.Tensor:
+    """Mean wheel air time, clamped at ``max_air`` s, paid in proportion to
+    :func:`speed_gate`: the swing half of a stride (the counterpart of
+    :func:`stance_retraction`). Bounded so holding wheels up earns nothing
+    extra past ``max_air``. In [0, max_air]."""
+    sensor: ContactSensor = env.scene[sensor_name]
+    air = sensor.data.current_air_time
+    assert air is not None
+    return speed_gate(env, command_name, v0, v1) * torch.clamp(air, max=max_air).mean(dim=1)
+
+
+def sprint_speed(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    cmd_min: float = 3.5,
+    v_floor: float = 3.0,
+    v_ceiling: float = 6.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Forward speed above ``v_floor`` [m/s], clamped at ``v_ceiling``, on envs
+    commanded at least ``cmd_min``: every 0.1 m/s past the rolling limit pays,
+    whatever the tracking kernel thinks of the shortfall to a 6 m/s command."""
+    asset: Entity = env.scene[asset_cfg.name]
+    cmd = env.command_manager.get_command(command_name)[:, 0]
+    v = asset.data.root_link_lin_vel_b[:, 0]
+    return (cmd >= cmd_min).float() * torch.clamp(v - v_floor, min=0.0, max=v_ceiling - v_floor)

@@ -62,24 +62,30 @@ read when the task is registered (i.e. at import):
      COM up to 7 cm off-centre, motor spread). The first Stage 4 run used
      +-4 N m plus a stance_symmetry penalty: the drift swung between
      checkpoints (+14 m .. -20 m) and 10 kg stair climbing was lost.
-5. Speed (resume from the mirrored model_7800; leaderboard: ours 3.7 m/s,
+5. Sprint (resume from the mirrored model_7800; leaderboard: ours 3.7 m/s,
    1st 5.15, xTerra's baseline 5.54). The wheels roll out at 3.44 m/s and a
    grounded wheel above 45 rad/s is FORCED to brake (mjlab's dc_motor_clip
    torque ceiling goes negative past the no-load speed, and the velocity
    target is clipped at 45), while a rolling wheel can only push with tau/R.
-   So past ~3.9 m/s the robot has to run: wheel held in stance, leg pushing
-   through it, flight phases.
-   - speed cap 4.0 -> 6.0 m/s (tracking stds and the progress cap scale with it).
+   So past ~3.9 m/s the legs have to propel: a stance leg sweeps its axle
+   backward (the wheel rolls slower than the body, freeing torque), then
+   lifts for the forward swing.
+   The first run (x_max 6 on the speed exam) never got a command above 4.2:
+   the exam needs |v - cap| < 0.35 at the cap, impossible by rolling.
+   - sprint lane: 70 % of the eligible flat/rough envs (~19 % of all) commanded 3.5-6 m/s straight
+     ahead, whatever the cap; never certify. Exam ceiling stays 4.0.
+   - terrain mix: flat 0.30, rough 0.20 (capped 4.5 m/s), slopes 0.05 + 0.05,
+     obstacles 0.20, stairs 0.20.
    - speed gate g = clip((|vx_cmd| - 3.2) / 1.0, 0, 1) relaxes what charged a
      stride: joint_pos_penalty x0.1, wheel_air_dwell and wheel_contact_cycles
      off, lin_vel_z x0.1, ang_vel_xy x0.2, flat_orientation / base_height /
      action_rate / smoothness x0.5, energy bonus off (all at g = 1).
-   - bound_gait (+0.5 * g): FL-FR and RL-RR share air/contact times, both
-     pairs down together for > 50 ms pays nothing (rolling = 0), flight free.
-   - wheel_overspeed (-0.005 per rad/s over 44): a wheel that fast can only
-     brake, so hold it or lift it.
-   Stairs, pushes, payload, the yaw moment and the 70 deg fall stay as they
-   are; the stairs column is still capped at 1.0 m/s, so nothing there changes.
+   - sprint_speed (+1 per m/s above 3.0, sprint commands only),
+     stance_retraction (+0.5 x g, body outruns the stance axles),
+     wheel_air_time (+0.3 x g, swing), bound_gait (+0.25 x g),
+     wheel_overspeed (-0.005 per rad/s over 44).
+   Stairs (still capped at 1.0 m/s), pushes, payload, yaw moment and the
+   70 deg fall stay as they are.
 6. Sideways: diagonal-trot guidance under lateral commands; touchdown and
    landing penalties relaxed under lateral commands.
 7. Nominal wheel speeds inside the actor (skid-steer feed-forward, ramped in).
@@ -119,7 +125,9 @@ _STAIRS_SPEED_CAP_S3 = 1.0
 _STAIRS_YAW_CAP_S3 = 0.3
 _ROBOT_MASS_KG = 22.9
 _LEGS = ("FL", "FR", "RL", "RR")
-_X_MAX_S5 = 6.0     # stage 5: speed-curriculum ceiling (Phase2: 4.0)
+_X_SPRINT = 6.0               # stage 5: top of the sprint lane / progress cap
+_SPRINT_RANGE = (3.5, 6.0)    # stage 5: sprint-lane command range [m/s]
+_SPRINT_TERRAINS = ("flat", "random_rough")
 _SPEED_V0 = 3.2     # stage 5: speed gate 0 at this commanded |vx| ...
 _SPEED_V1 = 4.2     # ... and 1 from here on (the wheels roll out at 3.44)
 
@@ -374,21 +382,43 @@ def dhav1w_phase3_env_cfg(play: bool = False, stage: int | None = None) -> Manag
                 },
             )
 
-    # ================= stage 5: speed (legs past the rolling limit) =================
+    # ================= stage 5: sprint (legs past the rolling limit) =================
+    # The first Stage 5 run raised the speed-exam ceiling to 6 m/s and relaxed
+    # stride penalties above 3.2 m/s. The exam never raised the cap past 4.2:
+    # raising needs |v - cap| < 0.35 m/s at the cap, and rolling tops out at
+    # ~3.6-3.8, so the policy never saw a 5-6 m/s command and the fastest
+    # checkpoint rolled at 3.59 m/s with all four wheels down. This version:
+    #   - SPRINT LANE: 70 % of the eligible flat/rough envs are commanded 3.5-6 m/s
+    #     straight ahead whatever the cap (never certify); the exam keeps its
+    #     4.0 m/s ceiling for everything else.
+    #   - speed pays directly: sprint_speed (+1 per m/s above 3.0) on top of
+    #     directional_progress (cap 6), and the two halves of a stride get
+    #     clock-free shaping: stance_retraction (body outruns the stance
+    #     axles) and wheel_air_time (swing).
+    #   - the stride penalties fade with the commanded speed as before.
     if stage >= 5:
-        x_max = _X_MAX_S5
-        for term, std_max in (("track_lin_vel_x", 0.4 * x_max),
-                              ("track_avg_lin_vel_xy", 0.27 * x_max)):
+        for term, std_max in (("track_lin_vel_x", 0.4 * _X_SPRINT),
+                              ("track_avg_lin_vel_xy", 0.27 * _X_SPRINT)):
             R[term].params = {**R[term].params, "std_max": std_max}
         R["directional_progress"].params = {
-            **R["directional_progress"].params, "max_progress_rate": x_max,
+            **R["directional_progress"].params, "max_progress_rate": _X_SPRINT,
         }
         if play:
-            cfg.commands["twist"].ranges.lin_vel_x = (-1.0, x_max)
+            cfg.commands["twist"].ranges.lin_vel_x = (-1.0, _X_SPRINT)
         else:
-            cfg.curriculum["speed_levels"].params = {
-                **cfg.curriculum["speed_levels"].params, "x_max": x_max,
-            }
+            twist = cfg.commands["twist"]
+            twist.rel_sprint_envs = 0.7
+            twist.sprint_range = _SPRINT_RANGE
+            twist.sprint_terrains = _SPRINT_TERRAINS
+            twist.terrain_speed_caps = {**twist.terrain_speed_caps, "random_rough": 4.5}
+            # More flat ground to sprint on; the stairs column keeps its share.
+            subs = cfg.scene.terrain.terrain_generator.sub_terrains
+            subs["flat"].proportion = 0.30
+            subs["random_rough"].proportion = 0.20
+            subs["hf_pyramid_slope"].proportion = 0.05
+            subs["hf_pyramid_slope_inv"].proportion = 0.05
+            subs["obstacles"].proportion = 0.20
+            subs["stairs"].proportion = 0.20
         # What charged a stride fades with the commanded speed.
         gate = {"speed_v0": _SPEED_V0, "speed_v1": _SPEED_V1}
         R["joint_pos_penalty"].params = {
@@ -407,8 +437,27 @@ def dhav1w_phase3_env_cfg(play: bool = False, stage: int | None = None) -> Manag
                             ("action_rate", 0.5), ("smoothness", 0.5),
                             ("energy_eff", 1.0)):
             _speed_relax(R, name, relax)
+        # Speed itself, past the rolling limit.
+        R["sprint_speed"] = RewardTermCfg(
+            func=xr.sprint_speed, weight=1.0,
+            params={"command_name": "twist", "cmd_min": 3.5, "v_floor": 3.0,
+                    "v_ceiling": _X_SPRINT},
+        )
+        # The two halves of a stride, clock-free.
+        R["stance_retraction"] = RewardTermCfg(
+            func=xr.stance_retraction, weight=0.5,
+            params={"sensor_name": "wheels_ground_contact",
+                    "site_cfg": SceneEntityCfg("robot", site_names=AXLE_SITES, preserve_order=True),
+                    "command_name": "twist", "v0": _SPEED_V0, "v1": _SPEED_V1,
+                    "max_rate": 2.0},
+        )
+        R["wheel_air_time"] = RewardTermCfg(
+            func=xr.wheel_air_time, weight=0.3,
+            params={"sensor_name": "wheels_ground_contact", "command_name": "twist",
+                    "v0": _SPEED_V0, "v1": _SPEED_V1, "max_air": 0.25},
+        )
         R["bound_gait"] = RewardTermCfg(
-            func=xr.bound_gait, weight=0.5,
+            func=xr.bound_gait, weight=0.25,
             params={"sensor_name": "wheels_ground_contact", "command_name": "twist",
                     "v0": _SPEED_V0, "v1": _SPEED_V1},
         )
