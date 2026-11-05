@@ -22,6 +22,11 @@ from .rl_cfg import (
 )
 from .vpies_env_cfg import dhav1w_vpies_env_cfg
 from .vpies_rl_cfg import Dhav1wVpiesRunner, dhav1w_vpies_ppo_runner_cfg
+from .velocity_estimator_env_cfg import dhav1w_velocity_estimator_env_cfg
+from .velocity_estimator_rl_cfg import (
+    Dhav1wVelocityEstimatorRunner,
+    dhav1w_velocity_estimator_ppo_runner_cfg,
+)
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -40,4 +45,15 @@ register_mjlab_task(
     play_env_cfg=dhav1w_vpies_env_cfg(play=True),
     rl_cfg=dhav1w_vpies_ppo_runner_cfg(),
     runner_cls=Dhav1wVpiesRunner,
+)
+
+# Velocity estimator (velocity_estimator_env_cfg.py, velocity_estimator_rl_cfg.py):
+# the same env, rewards and curriculum as Phase1, plus the estimator_target
+# label group; a concurrent body-velocity estimator feeds the actor MLP.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedVelocityEstimator-Dhav1w-Phase1",
+    env_cfg=dhav1w_velocity_estimator_env_cfg(),
+    play_env_cfg=dhav1w_velocity_estimator_env_cfg(play=True),
+    rl_cfg=dhav1w_velocity_estimator_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
 )
