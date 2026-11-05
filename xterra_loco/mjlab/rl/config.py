@@ -34,3 +34,27 @@ class VpiesActorCfg(RslRlModelCfg):
 class VpiesPpoCfg(RslRlPpoAlgorithmCfg):
     class_name: str = "xterra_loco.mjlab.rl.vpies_ppo:VpiesPPO"
     est_learning_rate: float = 1.0e-3
+
+
+# --- Velocity estimator (concurrent body-velocity estimator, IROS 2025) -------
+@dataclass
+class VelocityEstimatorModelCfg(RslRlModelCfg):
+    """Actor cfg for :class:`xterra_loco.mjlab.rl.velocity_estimator.VelocityEstimatorMLPModel`."""
+
+    estimator_hidden_dims: tuple[int, ...] = (256, 128)
+    estimator_activation: str = "elu"
+    estimator_target_group: str = "estimator_target"
+    wheel_ff: dict | None = None
+    """Optional skid-steer wheel feed-forward (half_track, radius, scale,
+    ramp_updates); columns come from velocity_estimator.ACTOR_TERMS."""
+    mirror: bool = False
+    """Left/right mirror-equivariant mean action (velocity_estimator.mirror_maps)."""
+    class_name: str = "xterra_loco.mjlab.rl.velocity_estimator:VelocityEstimatorMLPModel"
+
+
+@dataclass
+class VelocityEstimatorPpoCfg(RslRlPpoAlgorithmCfg):
+    """PPO cfg for :class:`xterra_loco.mjlab.rl.velocity_estimator_ppo.VelocityEstimatorPPO`."""
+
+    estimator_learning_rate: float = 1.0e-3
+    class_name: str = "xterra_loco.mjlab.rl.velocity_estimator_ppo:VelocityEstimatorPPO"

@@ -281,3 +281,197 @@ class XTerraVpiesRunner(XTerraOnPolicyRunner):
             self.export_policy_to_jit(os.path.dirname(path), f"{stem}_jit.pt")
         except Exception as e:  # noqa: BLE001
             print(f"[WARN] VPIES jit export failed for {path}: {e}")
+
+
+class XTerraVelocityEstimatorRunner(XTerraOnPolicyRunner):
+    """XTerra runner for the velocity-estimator actor (``rl/velocity_estimator.py``).
+
+    On top of :class:`XTerraOnPolicyRunner`:
+
+    * startup check that the env's actor layout matches
+      ``velocity_estimator.ACTOR_TERMS``;
+    * non-finite observation guard (``obs_guard.py``) around ``env.step``;
+    * a TorchScript ``model_<N>_jit.pt`` next to every checkpoint (the eval
+      scripts rebuild only plain MLPs from state dicts);
+    * per-env terrain levels and columns carried through save/load, so a resume
+      keeps the terrain curriculum;
+    * no re-save of ``model_<N>.pt`` right after resuming at iteration N.
+    """
+
+    def __init__(
+        self,
+        env: VecEnv,
+        train_cfg: dict,
+        log_dir: str | None = None,
+        device: str = "cpu",
+        **kwargs,
+    ) -> None:
+        self._check_estimator_layout(env, train_cfg)
+        self._resumed_iter: int | None = None
+        super().__init__(env, train_cfg, log_dir, device, **kwargs)
+
+        # rsl-rl's check_nan aborts the whole run on the first non-finite obs
+        # (Stage 3 died at iteration 5853 with NaN in the CRITIC group only).
+        # Replace non-finite values (NaN -> 0, inf -> +-100), log how many
+        # envs were hit as Metrics/nonfinite_obs_envs and name the term; the
+        # env's own bad_root_state termination resets the robot. Bit-identical
+        # when every obs is finite. (obs_guard.py is shared with the umang branch.)
+        from xterra_loco.mjlab.rl.obs_guard import guard_step, term_slices
+
+        _om = getattr(self.env, "unwrapped", self.env).observation_manager
+        self.env.step = guard_step(
+            self.env.step, term_slices(_om.active_terms, _om.group_obs_term_dim)
+        )
+
+    # ------------------------------------------------------------ estimator
+    @staticmethod
+    def _check_estimator_layout(env: VecEnv, train_cfg: dict) -> None:
+        """Fail fast if the env's actor layout differs from the estimator model's.
+
+        ``VelocityEstimatorMLPModel`` derives its internal columns from the fixed
+        dhav1w actor layout (``velocity_estimator.ACTOR_TERMS``) so that nothing about
+        it has to live in deploy.yaml. An obs edit that changes that layout
+        must change ``ACTOR_TERMS`` too; this makes the mismatch an error.
+        """
+        actor_cfg = train_cfg.get("actor") if isinstance(train_cfg, dict) else None
+        if not actor_cfg or "estimator" not in str(actor_cfg.get("class_name", "")):
+            return
+        from xterra_loco.mjlab.rl.velocity_estimator import ACTOR_TERMS
+
+        uenv = getattr(env, "unwrapped", env)
+        om = uenv.observation_manager
+        hist = int(getattr(uenv.cfg.observations["actor"], "history_length", None) or 1)
+        got = []
+        for name, dims in zip(om.active_terms["actor"], om.group_obs_term_dim["actor"]):
+            n = 1
+            for d in dims if isinstance(dims, (tuple, list)) else (dims,):
+                n *= int(d)
+            got.append((name, n // hist))
+        if tuple(got) != tuple(ACTOR_TERMS):
+            raise RuntimeError(
+                "actor obs layout does not match velocity_estimator.ACTOR_TERMS:\n"
+                f"  env:   {got}\n  model: {list(ACTOR_TERMS)}"
+            )
+
+    # ----------------------------------------------------------- curriculum
+    def _terrain_state(self) -> dict:
+        """Per-env terrain level and column, for curriculum-mode terrains."""
+        uenv = getattr(self.env, "unwrapped", self.env)
+        terrain = getattr(getattr(uenv, "scene", None), "terrain", None)
+        if terrain is None or getattr(terrain, "terrain_origins", None) is None:
+            return {}
+        return {
+            "terrain_levels": terrain.terrain_levels.detach().cpu(),
+            "terrain_types": terrain.terrain_types.detach().cpu(),
+            "num_cols": int(terrain.terrain_origins.shape[1]),
+        }
+
+    def _restore_terrain(self, state: dict) -> None:
+        uenv = getattr(self.env, "unwrapped", self.env)
+        terrain = getattr(getattr(uenv, "scene", None), "terrain", None)
+        if terrain is None or getattr(terrain, "terrain_origins", None) is None:
+            return
+        if not uenv.cfg.curriculum:  # play/eval: no curriculum to resume
+            return
+        levels = state["terrain_levels"]
+        types = state["terrain_types"]
+        if levels.shape[0] != uenv.num_envs:
+            print(
+                "[WARN] terrain levels not restored (num_envs changed "
+                f"{levels.shape[0]} -> {uenv.num_envs}); the speed curriculum "
+                "restarts from its floor."
+            )
+            return
+        num_rows, num_cols = terrain.terrain_origins.shape[:2]
+        # Old checkpoints carry no column count: infer it from the column ids.
+        saved_cols = int(state.get("num_cols", int(types.max()) + 1))
+        if saved_cols != num_cols:
+            # Restoring the old column ids would leave any new column empty, so
+            # keep the freshly sampled columns and restart levels at 0. The
+            # speed-curriculum state is restored separately and is kept.
+            print(
+                f"[WARN] terrain grid columns changed ({saved_cols} -> {num_cols}); "
+                "terrain levels restart at 0, speed cap kept."
+            )
+            return
+        if int(levels.max()) >= num_rows or int(types.max()) >= num_cols:
+            print("[WARN] terrain levels not restored: terrain grid changed.")
+            return
+        terrain.terrain_levels[:] = levels.to(terrain.terrain_levels.device)
+        terrain.terrain_types[:] = types.to(terrain.terrain_types.device)
+        terrain.env_origins[:] = terrain.terrain_origins[
+            terrain.terrain_levels, terrain.terrain_types
+        ]
+        # Re-derive the speed cap now, not at the next reset, so the first
+        # resumed rollouts are not sampled from the floor.
+        term = uenv.cfg.curriculum.get("speed_levels")
+        cap = None
+        if term is not None:
+            # No env finished an episode here: pass an empty id set so a
+            # tracking-gated curriculum does not pool half-run episodes.
+            no_ids = torch.zeros(0, dtype=torch.long, device=uenv.device)
+            out = term.func(uenv, no_ids, **term.params)
+            cap = float(out["speed_cap_x"]) if isinstance(out, dict) else None
+        print(
+            "[INFO] restored terrain curriculum: mean level "
+            f"{float(levels.float().mean()):.2f}"
+            + (f", speed cap {cap:.2f} m/s" if cap is not None else "")
+        )
+
+    # ----------------------------------------------------------- checkpoint
+    def save(self, path: str, infos=None) -> None:
+        # Resuming at a multiple of save_interval makes rsl_rl save
+        # ``model_<N>.pt`` again after ONE update at the adaptive-LR floor. Such
+        # a checkpoint is not the policy that earned the number: the 06:12 resume
+        # of Stage 2 saved one (3.02 -> 2.58 m/s deterministic), the next resume
+        # picked it up as "newest", and training collapsed for ~80 iterations
+        # (falls 0 -> 95 %), while the same settings from the original
+        # ``model_4600`` trained cleanly. Keep the original file instead.
+        stem = os.path.splitext(os.path.basename(path))[0]
+        if self._resumed_iter is not None and stem == f"model_{self._resumed_iter}":
+            print(f"[INFO] not re-saving {stem}.pt right after resuming at iteration "
+                  f"{self._resumed_iter}; the next save is model_{self._resumed_iter + self.cfg['save_interval']}.pt")
+            return
+        super().save(path, infos)
+        self._export_jit(path)
+        terrain = self._terrain_state()
+        if not terrain:
+            return
+        ckpt = torch.load(path, map_location="cpu", weights_only=False)
+        ckpt["xt_terrain"] = terrain
+        torch.save(ckpt, path)
+
+    def _export_jit(self, ckpt_path: str) -> None:
+        """Write ``model_<N>_jit.pt`` next to ``model_<N>.pt``.
+
+        xTerra's evaluator rebuilds only plain MLPs from a state dict; any other
+        actor (our estimator model) must be submitted as TorchScript, which
+        their loader accepts directly. The jit file takes the flat actor
+        vector from deploy.yaml and returns the 16 actions, so it is what goes
+        to ``submission/final.pt``. Non-fatal: a failed export leaves the
+        state-dict checkpoint untouched and says so.
+        """
+        stem = os.path.splitext(os.path.basename(ckpt_path))[0]
+        try:
+            self.export_policy_to_jit(os.path.dirname(ckpt_path), f"{stem}_jit.pt")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[WARN] TorchScript export failed for {ckpt_path}: {exc}")
+
+    def load(
+        self,
+        path: str,
+        load_cfg: dict | None = None,
+        strict: bool = True,
+        map_location: str | None = None,
+    ) -> dict:
+        infos = super().load(path, load_cfg, strict, map_location)
+        # Only a true resume restores the curriculum; a policy-only warm start
+        # (``iteration`` off) must start the ramp from the cfg floor.
+        if load_cfg is not None and not load_cfg.get("iteration", True):
+            return infos
+        self._resumed_iter = int(self.current_learning_iteration)
+        loaded = torch.load(path, map_location="cpu", weights_only=False)
+        terrain = loaded.get("xt_terrain") or {}
+        if terrain:
+            self._restore_terrain(terrain)
+        return infos
