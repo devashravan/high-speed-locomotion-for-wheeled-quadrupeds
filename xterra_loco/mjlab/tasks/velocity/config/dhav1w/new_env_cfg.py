@@ -98,7 +98,7 @@ from .phase1_highspeed_env_cfg import dhav1w_phase1_highspeed_env_cfg
 _EPISODE_LENGTH_S = 30.0
 _TWIST_RESAMPLE_S = 4.5
 _X_MIN = 0.5
-_X_MAX = 4.0
+_X_MAX = 6.0
 _X_REVERSE = 1.0
 _TRACK_K = 0.4  # std = clip(k*|cmd|, std_min, std_max) in the percmd kernels
 _FALL_ANGLE_DEG = 70.0

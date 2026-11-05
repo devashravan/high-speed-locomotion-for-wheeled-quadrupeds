@@ -18,7 +18,7 @@ from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs import mdp as envs_mdp
 from mjlab.managers.observation_manager import ObservationGroupCfg, ObservationTermCfg
 
-from .phase1_highspeed_env_cfg import dhav1w_phase1_highspeed_env_cfg
+from .new_env_cfg import dhav1w_new_env_cfg
 
 VPIES_HISTORY_LONG = 50
 
@@ -26,7 +26,7 @@ _OBS_CLIP = (-100.0, 100.0)  # repo-wide obs bound, see env_cfgs.py
 
 
 def dhav1w_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
-    cfg = dhav1w_phase1_highspeed_env_cfg(play=play)
+    cfg = dhav1w_new_env_cfg(play=play)
 
     cfg.observations["actor"].history_length = VPIES_HISTORY_LONG
 
