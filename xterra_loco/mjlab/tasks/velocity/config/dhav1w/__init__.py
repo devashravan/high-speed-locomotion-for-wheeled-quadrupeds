@@ -23,6 +23,7 @@ from .rl_cfg import (
     dhav1w_vpies_ppo_runner_cfg,
 )
 from .hard_terrain_cfg import apply_hard_terrain
+from .legprop_cfg import apply_legprop
 from .speed_curriculum_cfg import apply_tracking_curriculum
 from .mid_cfg import apply_mid
 from .mid2_cfg import apply_mid2
@@ -256,6 +257,43 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-VPIES-SpeedCurr-V2-Mid2",
     env_cfg=apply_mid2(apply_mid(apply_hard_terrain(apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg()))))),
     play_env_cfg=apply_mid2(
+        apply_mid(
+            apply_hard_terrain(
+                apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg(play=True), play=True), play=True),
+                play=True,
+            ),
+            play=True,
+        ),
+        play=True,
+    ),
+    rl_cfg=dhav1w_vpies_ppo_runner_cfg(),
+    runner_cls=Dhav1wVpiesRunner,
+)
+
+# V2-LegProp (legprop_cfg.py): leg-propulsion study, run 0 = baseline + logging.
+# V2-Mid plus off_direction -1.0, the speed cap set once to 3.5 m/s and log-only
+# gait / thrust / power metrics (no reward change). Same obs/action/network and
+# terrain as V2-Mid, so V2-Mid checkpoints (model_1200) RESUME here.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1-SpeedCurr-V2-LegProp",
+    env_cfg=apply_legprop(apply_mid(apply_hard_terrain(apply_v2(apply_tracking_curriculum(dhav1w_phase1_highspeed_env_cfg()))))),
+    play_env_cfg=apply_legprop(
+        apply_mid(
+            apply_hard_terrain(
+                apply_v2(apply_tracking_curriculum(dhav1w_phase1_highspeed_env_cfg(play=True), play=True), play=True),
+                play=True,
+            ),
+            play=True,
+        ),
+        play=True,
+    ),
+    rl_cfg=dhav1w_phase1_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-VPIES-SpeedCurr-V2-LegProp",
+    env_cfg=apply_legprop(apply_mid(apply_hard_terrain(apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg()))))),
+    play_env_cfg=apply_legprop(
         apply_mid(
             apply_hard_terrain(
                 apply_v2(apply_tracking_curriculum(dhav1w_vpies_env_cfg(play=True), play=True), play=True),

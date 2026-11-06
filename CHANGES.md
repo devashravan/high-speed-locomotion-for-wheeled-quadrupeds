@@ -17,6 +17,7 @@ Branch: `umang` (pushed from local `umang-updated`). Latest: `e8ea289`.
 | `Phase1-SpeedCurr[-Open]`, `VPIES-SpeedCurr[-Open]` | MLP / VPIES | tracking-gated (§2) | per-command reward width; `-Open` = open-ground terrain mix | `c969747` |
 | `Phase1-SpeedCurr-V2`, `VPIES-SpeedCurr-V2` | MLP / VPIES | + flat-only, absolute-error gate | + Batch A (§6) | `3d86794` |
 | `Phase1-SpeedCurr-V2-Hard`, `VPIES-SpeedCurr-V2-Hard` | MLP / VPIES | + 120-episode decisions | + Batch B terrain and rewards (§7) | `e8ea289` |
+| `Phase1-SpeedCurr-V2-LegProp`, `VPIES-SpeedCurr-V2-LegProp` | MLP / VPIES | V2-Mid rules, cap set once to 3.5 | V2-Mid + `off_direction` −1.0 + log-only gait / thrust metrics (§8) | this commit |
 
 All variants share the same observations, actions, robot, actuators, decimation and PPO
 settings as their base (verified by building every config with real mjlab and diffing),
@@ -133,6 +134,33 @@ To reproduce a run trained before this commit exactly, check out a commit before
   speed decisions at ≥ 120 episodes.
 - `tests/test_obstacle_terrains.py` (geometry: clear spawn, spacing, every heading crosses
   every ring, block gaps, height ramp, compiles).
+
+## 8. Leg-propulsion study, run 0 (`-V2-LegProp` tasks): baseline + logging
+
+Every evaluated model tops out at ~3.0 m/s in sim2sim with the wheel motors saturated and no
+leg use (1200 3.06, Mid2 2299 3.03, the reverted V2-Fast 2.97–3.10). Run 0 measures how the
+robot moves at high commands before any propulsion reward is added (runs 1 and 2 add the
+reward and diagonal sync, from the same start).
+
+- `config/dhav1w/legprop_cfg.py` (`apply_legprop`, on top of **V2-Mid**, not Mid2):
+  `off_direction` −0.5 → −1.0 (Mid2's heading fix only; Mid2's hip −0.5 is not taken);
+  speed cap set once to 3.5 m/s via the existing `cap_override` (V2-Mid lineages never applied
+  one) and twist x range (−1, 3.5); exam rules unchanged; no other reward change. Play cfg
+  unchanged.
+- `mdp/gait_metrics.py`: log-only `MetricsTermCfg` funcs, each over all steps and over
+  high-speed steps (forward command ≥ 2.8 m/s; `hs_command` logs the gate, read
+  `<metric>_hs / hs_command` for the high-speed mean): loaded-wheel contact thrust along the
+  heading (`thrust_pos` / `thrust_neg` / `thrust_net`, N), `wheel_power` (Σ τω, W), leg power
+  with the wheel loaded (`leg_power_loaded_pos/neg`) and unloaded (`leg_power_unloaded_pos`),
+  `body_minus_wheel` (v − mean |ω|R over loaded wheels, approximate under slip),
+  `leg_stroke_loaded` (F_z-weighted backward axle speed relative to the base),
+  `trot_pattern`, `diag_agree`, `contact_frac`, `touchdowns`, `swing_time_td`; plus
+  `two_plus_airborne`. Loaded = in contact and F_z > 20 N; τ = `qfrc_actuator`.
+- `tests/test_gait_metrics.py`: 13 tests (thrust split and heading projection, load
+  threshold, power signs and load split, body-minus-wheel, stroke under load only, trot /
+  diagonal patterns, swing time, forward-command gate incl. fast reverse).
+
+Start: resume `model_1200` (`--num_envs 1536`, same log bucket, `--checkpoint model_1200.pt`).
 
 ## Not changed (by us)
 
