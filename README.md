@@ -370,11 +370,6 @@ the real run is 60%. A great top speed with one fall scores zero on that run.
 | change the network architecture | `xterra_loco/mjlab/rl/` and `rl_cfg.py` |
 | change robot masses / actuators | `assets/dhav1w/dhav1w_constants.py`, `assets/dhav1w/xmls/dhav1w.xml` |
 | understand the obs/action contract | `scripts/sim2sim_mujoco_dhav1w.py` (module docstring) |
-| add a gait to the clock library (stage 5c) | `tasks/velocity/mdp/commands.py` → `GAIT_TABLE`, `GaitClockCommand` |
-| change the teacher's privileged obs (stage 5c) | `config/dhav1w/phase3_env_cfg.py` → `dhav1w_phase3_teacher_env_cfg`, pinned by `rl/teacher.py::TEACHER_TERMS` |
-| change how the student is distilled | `rl/distill.py` (`MixedDistillation`), `rl/runner.py` (`XTerraDistillationRunner`), `rl_cfg.py` (`DistillationAlgorithmCfg`) |
-| pick the gait / frequency for the student | `scripts/probe_teacher.py` (speed, flight, strides, CoT per gait × f) |
-| change what the teacher is paid for a gait (stage 5c) | `mdp/rewards.py` → `clock_swing_clear` / `clock_swing_unload` / `clock_stance_load`, weights in `dhav1w_phase3_teacher_env_cfg` |
 
 ## 10. Read the papers — recent ones
 

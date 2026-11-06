@@ -40,8 +40,6 @@ from xterra_loco.deploy.mjlab_writer import dump_deploy_descriptor
 # channel available.
 _WARM_START_ENV = "XTERRA_WARM_START"
 _RESUME_FROM_ENV = "XTERRA_RESUME_FROM"
-# "1": a warm start also restores the donor curriculum + terrain state.
-_WARM_START_CURRICULUM_ENV = "XTERRA_WARM_START_CURRICULUM"
 
 # Weights only: a fresh optimizer, iteration 0, and no curriculum state. This
 # is what separates a warm start from a resume.
@@ -161,18 +159,6 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         if hasattr(uenv, "common_step_counter"):
             uenv.common_step_counter = 0
 
-        # Opt-in: carry the donor's speed-curriculum / terrain state across the
-        # warm start (stage 5c teacher: a widened 9799 should not re-certify
-        # the exam cap from 0.5 m/s). Per-env buffers are dropped when
-        # num_envs differs; the scalar cap and windows survive.
-        if os.environ.get(_WARM_START_CURRICULUM_ENV) == "1":
-            ckpt = torch.load(path, map_location=self.device, weights_only=False)
-            self._restore_curriculum(ckpt.get("xt_curriculum") or {}, rebase_clock=True)
-            xt_terrain = ckpt.get("xt_terrain") or {}
-            if xt_terrain:
-                self._restore_terrain(xt_terrain)
-            print("[INFO] warm start: curriculum restored")
-
         print(
             "[INFO] warm start: actor + critic transferred; optimizer, "
             "iteration counter and curriculum start fresh"
@@ -246,17 +232,7 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
             and (not torch.is_tensor(v) or v.ndim <= 1)
         }
 
-    def _restore_curriculum(self, xt: dict, rebase_clock: bool = False) -> None:
-        """Restore ``_xt_speed*`` env attributes from a checkpoint.
-
-        ``rebase_clock``: the donor's ``_xt_speed_last_change`` is in ITS step
-        units; a warm start (or a teacher load into a fresh student run) resets
-        ``common_step_counter`` to 0, and ``speed_from_tracking`` only moves the
-        cap once ``common_step_counter - _xt_speed_last_change >= cooldown``, so
-        without a rebase the curriculum is frozen for the donor's whole step
-        count (~9.8k iterations for model_9799). A true resume restores the
-        counter too and keeps the value.
-        """
+    def _restore_curriculum(self, xt: dict) -> None:
         uenv = getattr(self.env, "unwrapped", self.env)
         skipped = []
         for k, v in xt.items():
@@ -270,9 +246,6 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
             elif torch.is_tensor(v):
                 v = v.to(self.device)
             setattr(uenv, k, v)
-        if rebase_clock and "_xt_speed_last_change" in xt:
-            uenv._xt_speed_last_change = int(getattr(uenv, "common_step_counter", 0))
-            xt = {**xt, "_xt_speed_last_change": uenv._xt_speed_last_change}
         shown = {
             k: (
                 float(v)
@@ -419,82 +392,3 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         if terrain:
             self._restore_terrain(terrain)
         return infos
-
-
-# ------------------------------------------------------------- distillation
-_TEACHER_CKPT_ENV = "XTERRA_TEACHER_CKPT"
-_STUDENT_INIT_ENV = "XTERRA_STUDENT_INIT"
-
-
-class XTerraDistillationRunner(XTerraOnPolicyRunner):
-    """rsl_rl ``Distillation`` (our ``MixedDistillation``) with the xTerra
-    runner's save / deploy.yaml / jit export / curriculum persistence.
-
-    ``train_cfg`` carries ``student`` / ``teacher`` model cfgs instead of
-    ``actor`` / ``critic``. The teacher's weights come from
-    ``XTERRA_TEACHER_CKPT`` (a teacher PPO checkpoint: ``actor_state_dict``, or a
-    distillation checkpoint: ``teacher_state_dict``); its curriculum / terrain
-    state is restored too. ``XTERRA_STUDENT_INIT`` seeds the student from an
-    actor checkpoint (model_9799). ``learn`` refuses to run without a teacher.
-    """
-
-    def __init__(
-        self,
-        env: VecEnv,
-        train_cfg: dict,
-        log_dir: str | None = None,
-        device: str = "cpu",
-        **kwargs,
-    ) -> None:
-        for key in ("student", "teacher"):
-            if key in train_cfg:
-                for opt in ("cnn_cfg", "distribution_cfg"):
-                    if train_cfg[key].get(opt) is None:
-                        train_cfg[key].pop(opt, None)
-                if train_cfg[key].get("rnn_type") is None:
-                    for opt in ("rnn_type", "rnn_hidden_dim", "rnn_num_layers"):
-                        train_cfg[key].pop(opt, None)
-        # The student IS the deploy actor: same layout contract as the PPO runs.
-        self._check_estimator_layout(env, {"actor": train_cfg["student"]})
-        super().__init__(env, train_cfg, log_dir, device, **kwargs)
-
-        teacher, student = self._init_sources()
-        if teacher:
-            if not os.path.isfile(teacher):
-                raise SystemExit(f"[ERROR] {_TEACHER_CKPT_ENV}: no such checkpoint: {teacher}")
-            ckpt = torch.load(teacher, map_location=self.device, weights_only=False)
-            self.alg.load(ckpt, {"teacher": True}, strict=True)
-            self._restore_curriculum(ckpt.get("xt_curriculum") or {}, rebase_clock=True)
-            xt_terrain = ckpt.get("xt_terrain") or {}
-            if xt_terrain:
-                self._restore_terrain(xt_terrain)
-            print(f"[INFO] teacher loaded from {teacher}")
-        if student:
-            if not os.path.isfile(student):
-                raise SystemExit(f"[ERROR] {_STUDENT_INIT_ENV}: no such checkpoint: {student}")
-            ckpt = torch.load(student, map_location=self.device, weights_only=False)
-            sd = ckpt.get("actor_state_dict") or ckpt.get("student_state_dict")
-            if sd is None:
-                raise SystemExit(f"[ERROR] {_STUDENT_INIT_ENV}: {student} has neither actor_state_dict nor student_state_dict")
-            self.alg._raw_student.load_state_dict(sd, strict=True)
-            print(f"[INFO] student initialised from {student}")
-
-    @staticmethod
-    def _init_sources() -> tuple[str | None, str | None]:
-        """(teacher ckpt, student init) from the env, or (None, None) on a full
-        resume: ``XTERRA_RESUME_FROM`` already restored student, teacher,
-        optimizer, beta and curriculum, and reloading the env-var sources would
-        silently restart distillation from model_9799 on a resumed Adam state."""
-        if os.environ.get(_RESUME_FROM_ENV):
-            if os.environ.get(_TEACHER_CKPT_ENV) or os.environ.get(_STUDENT_INIT_ENV):
-                print(f"[INFO] {_RESUME_FROM_ENV} set: ignoring {_TEACHER_CKPT_ENV} / {_STUDENT_INIT_ENV}")
-            return None, None
-        return os.environ.get(_TEACHER_CKPT_ENV), os.environ.get(_STUDENT_INIT_ENV)
-
-    def learn(self, num_learning_iterations: int, init_at_random_ep_len: bool = False) -> None:
-        if not getattr(self.alg, "teacher_loaded", False):
-            raise ValueError(
-                f"teacher not loaded: set {_TEACHER_CKPT_ENV}=<teacher model_N.pt> "
-                "(or --resume_from a distillation checkpoint)"
-            )
-        super().learn(num_learning_iterations, init_at_random_ep_len)

@@ -6,8 +6,6 @@
 #   .\scripts\train_phase3.ps1 -Stage 4 -Iters 600 -Envs 2048 -From runs\p3_s3\model_7299.pt   # yaw robustness
 #   .\scripts\train_phase3.ps1 -Stage 5 -Iters 1500 -Envs 2048 -From <s4m run>\model_7800.pt   # speed: cap 6 m/s, bound gait
 #   .\scripts\train_phase3.ps1 -Stage 2 -Iters 800  # after a crash: continue from the newest checkpoint
-#   Stage 5c (clock teacher -> distilled student) is a different task: see scripts/train_teacher.sh,
-#   scripts/train_student.sh (cluster) or the smoke commands in CHANGES.md "Stage 5c".
 #   .\scripts\train_phase3.ps1 -From runs\p2_run5\model_3500.pt   # start from a specific checkpoint
 #   .\scripts\train_phase3.ps1 -Envs 2560           # fewer envs if the GPU/laptop struggles
 #
