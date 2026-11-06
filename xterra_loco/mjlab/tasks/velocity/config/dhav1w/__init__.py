@@ -27,6 +27,8 @@ from .highspeed_stride2_env_cfg import dhav1w_highspeed_stride2_env_cfg
 from .highspeed_stride2_rl_cfg import dhav1w_highspeed_stride2_ppo_runner_cfg
 from .highspeed_stride_stability_env_cfg import dhav1w_highspeed_stride_stability_env_cfg
 from .highspeed_stride_stability_rl_cfg import dhav1w_highspeed_stride_stability_ppo_runner_cfg
+from .highspeed_stride_stability2_env_cfg import dhav1w_highspeed_stride_stability2_env_cfg
+from .highspeed_stride_stability2_rl_cfg import dhav1w_highspeed_stride_stability2_ppo_runner_cfg
 from .highspeed_stride_env_cfg import (
     dhav1w_highspeed_stride_env_cfg,
     dhav1w_highspeed_stride_warm_env_cfg,
@@ -138,5 +140,19 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride_stability_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride_stability_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride_stability_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# High-speed stride stability 2 (highspeed_stride_stability2_env_cfg.py,
+# highspeed_stride_stability2_rl_cfg.py): ``highspeed_stride_stability`` with the
+# face-contact wheel-lift stall bar scaled to the command (0.5 |cmd|, max 1.5 m/s
+# instead of 0.5), its weight 0.6 -> 1.0, and curb-ring / block heights up to
+# 20 cm (the course's range). ``--warm_start`` from a ``highspeed_stride_stability``
+# checkpoint.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStrideStability2-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride_stability2_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride_stability2_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride_stability2_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

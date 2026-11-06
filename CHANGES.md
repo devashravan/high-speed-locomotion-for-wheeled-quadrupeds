@@ -168,6 +168,31 @@ Task: `xTerra-Mjlab-Velocity-HighSpeedStrideStability-Dhav1w-Phase3`, experiment
 - 100 m dash time every ~500 iterations: it must stay at about 20–21 s.
 - Course at 2.5 / 3.0 m/s with `--corridor-speed 1.0`.
 
+**Run 1 (Tinkering, 1536 envs, from stride2 `model_3500`), at about iteration 2,760:**
+- The speed cap fell 6.0 → 5.6, then recovered to 6.0.
+- The terrain mean rose 0 → 7.6 (max 19).
+- Block falls went 14% → 6%; curb rings ~24% and stairs ~21% are flat.
+- `flight` holds at ~0.054 and `base_high` rose to ~0.03.
+- `model_800`'s 100 m dash took 22.6 / 22.2 s at 6.0 / 6.5.
+- **M3 and M4 barely fire** (`lift_limb_on_face` ~0.001, `body_lift_when_stalled` ~0.0005 per episode, against ~0.75 for `track_lin_vel_x`). The stall bar `clip(0.5 |cmd|, 0.10, 0.50)` is V2-Mid's, trained near 1 m/s. At 2.5–3.0 m/s the robot climbs over, steers around or falls, and almost never drops below 0.5 m/s. That leads to §5.
+
+## 5. `highspeed_stride_stability2` (branch `umang-x-rith`)
+
+New files: `config/dhav1w/highspeed_stride_stability2_env_cfg.py`, `highspeed_stride_stability2_rl_cfg.py`. Builds on `highspeed_stride_stability`.
+
+| | Change |
+|---|---|
+| S1 | `lift_limb_on_face` stall bar `clip(0.5 \|cmd\|, 0.10, 1.5)`. The max goes 0.50 → 0.5 × the 3.0 m/s obstacle-column cap, so on every column where crossing is trained the gate is exactly "lost half the commanded speed". Above 3 m/s (heightfield obstacles / rough) it stays at 1.5 m/s, so wheels that brush a bump while the robot accelerates toward a fresh 6 m/s command are not paid. The face-contact gate keeps it off flat ground. Weight 0.6 → 1.0 |
+| S2 | `body_lift_when_stalled` unchanged (absolute 0.15 m/s). It has no face gate, so a relative bar would pay the trunk bobbing during every acceleration |
+| S3 | `curb_rings` / `blocks` height 2–14 → 2–20 cm, the course's block range (`_course_builder.py`: 10–20 cm) |
+
+Task: `xTerra-Mjlab-Velocity-HighSpeedStrideStability2-Dhav1w-Phase3`, experiment `mjlab/dhav1w_highspeed_stride_stability2`, `--warm_start` from `highspeed_stride_stability` ~`model_3000.pt`. The runner cfg is unchanged (6000 iterations).
+
+**What to watch:**
+- `Episode_Reward/lift_limb_on_face` should rise clearly above 0.001 (~0.01–0.05), together with falling `fall_frac/{blocks,curb_rings}`. If it rises without those falling, it is leaking on rough ground.
+- The terrain levels on curb_rings and blocks (same row = taller now).
+- The 100 m dash at ~21–22 s.
+
 ## Next (planned, not implemented): `highspeed_stride3`
 
 See the project doc `claude/beyond-4p8-plan.md`.
