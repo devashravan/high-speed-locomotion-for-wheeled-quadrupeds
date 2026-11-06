@@ -308,8 +308,8 @@ observations:
 policy_dt: 0.02
 decimation: 4
 sim_dt: 0.005
-history_size: 6
-history_length: 5
+history_size: 24
+history_length: 23
 history_layout: term_major_oldest_first
 history_backfill_first_frame: true
 num_one_step_obs: 60
