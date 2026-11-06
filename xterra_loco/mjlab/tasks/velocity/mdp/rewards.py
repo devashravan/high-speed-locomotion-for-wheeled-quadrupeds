@@ -2656,6 +2656,47 @@ def bound_gait(
     return speed_gate(env, command_name, v0, v1) * sync * (1.0 - overlap)
 
 
+def planned_stance(clock: torch.Tensor) -> torch.Tensor:
+    """``[B, 4]`` bool: which legs the gait clock plans on the ground.
+
+    ``clock`` is the 10-column ``gait_clock`` command (``[sin, cos] x FL, FR,
+    RL, RR, duty, f/4``). Phase ``phi_i = atan2(sin, cos) / 2pi mod 1``; stance
+    iff ``phi_i < 1 - duty``. With the clock off (all zeros) ``atan2(0, 0) = 0``
+    reads as "phase 0 = stance" — callers must mask on ``duty == 0``.
+    """
+    s = clock[:, 0:8:2]
+    c = clock[:, 1:8:2]
+    phi = torch.remainder(torch.atan2(s, c) / (2.0 * math.pi), 1.0)
+    return phi < (1.0 - clock[:, 8:9])
+
+
+def clock_gait(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    clock_name: str = "gait_clock",
+    command_name: str = "twist",
+    v0: float = 3.2,
+    v1: float = 4.2,
+    sigma: float = 25.0,
+) -> torch.Tensor:
+    """Clock-locked contact pattern, paid in proportion to :func:`speed_gate`.
+
+    Per leg, ``F = |contact force|``: a planned-stance leg scores
+    ``1 - exp(-F^2 / sigma^2)``, a planned-swing leg ``exp(-F^2 / sigma^2)``;
+    mean over the four legs, in [0, 1]. Exactly 0 wherever the clock is off
+    (``duty == 0``), so the teacher is not paid for standing on a zero clock.
+    """
+    clock = env.command_manager.get_command(clock_name)
+    contact: ContactSensor = env.scene[sensor_name]
+    force = contact.data.force
+    assert force is not None
+    k = torch.exp(-torch.square(force.norm(dim=-1)) / (sigma ** 2))  # [B, 4], 1 = no load
+    stance = planned_stance(clock)
+    score = torch.where(stance, 1.0 - k, k).mean(dim=1)
+    on = (clock[:, 8] > 0.0).float()
+    return score * on * speed_gate(env, command_name, v0, v1)
+
+
 def wheel_overspeed(
     env: "ManagerBasedRlEnv",
     asset_cfg: SceneEntityCfg,
