@@ -14,15 +14,17 @@ the MJCF joint nesting (see env_cfgs.py docstring).
 """
 
 import dataclasses
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from mjlab.rl import (
+    RslRlBaseRunnerCfg,
     RslRlModelCfg,
     RslRlOnPolicyRunnerCfg,
     RslRlPpoAlgorithmCfg,
 )
 
 from xterra_loco.mjlab.rl import XTerraOnPolicyRunner
+from xterra_loco.mjlab.rl.runner import XTerraDistillationRunner
 
 # 3 command + 3 base_ang_vel + 3 projected_gravity + 16 joint_pos (wheels
 # zeroed) + 16 joint_vel + 16 actions + 3 pose_commands. The runner derives
@@ -272,3 +274,108 @@ def dhav1w_phase3_ppo_runner_cfg(stage: int = 8) -> RslRlOnPolicyRunnerCfg:
         }
     cfg.experiment_name = "mjlab/dhav1w_phase3"
     return cfg
+
+
+# --- Phase3 stage 5c: clock-conditioned teacher ------------------------------
+@dataclass
+class TeacherModelCfg(RslRlModelCfg):
+    """Actor cfg for :class:`xterra_loco.mjlab.rl.teacher.TeacherMLPModel`
+    (377-d ``teacher`` group: actor layout + true velocity + contacts + clock)."""
+
+    mirror: bool = True
+    class_name: str = "xterra_loco.mjlab.rl.teacher:TeacherMLPModel"
+
+
+def dhav1w_phase3_teacher_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    """Stage-5 runner cfg with the teacher actor on the ``teacher`` obs group.
+
+    Plain PPO (no estimator loss: the teacher sees the true velocity), the
+    stage-5 entropy / std cap, the same widths as the student so model_9799's
+    weights widen into it (``scripts/make_teacher_init.py``).
+    """
+    cfg = dhav1w_phase3_ppo_runner_cfg(stage=5)
+    cfg.actor = TeacherModelCfg(
+        **{f.name: getattr(cfg.actor, f.name)
+           for f in dataclasses.fields(RslRlModelCfg) if f.name != "class_name"},
+        mirror=True,
+    )
+    cfg.algorithm = RslRlPpoAlgorithmCfg(
+        **{f.name: getattr(cfg.algorithm, f.name)
+           for f in dataclasses.fields(RslRlPpoAlgorithmCfg) if f.name != "class_name"}
+    )
+    cfg.obs_groups = {"actor": ("teacher",), "critic": ("critic",)}
+    cfg.experiment_name = "mjlab/dhav1w_phase3_teacher"
+    return cfg
+
+
+class Dhav1wTeacherRunner(Dhav1wVelocityRunner):
+    """Teacher PPO runner: deploy contract + teacher obs layout asserted at startup."""
+
+    def __init__(self, env, train_cfg, log_dir=None, device="cpu", **kwargs):
+        from xterra_loco.mjlab.rl.teacher import check_teacher_layout
+
+        check_teacher_layout(env, train_cfg)
+        super().__init__(env, train_cfg, log_dir, device, **kwargs)
+
+
+# --- Phase3 stage 5c: teacher -> student distillation -------------------------
+@dataclass
+class DistillationAlgorithmCfg:
+    """Cfg for :class:`xterra_loco.mjlab.rl.distill.MixedDistillation`."""
+
+    class_name: str = "xterra_loco.mjlab.rl.distill:MixedDistillation"
+    num_learning_epochs: int = 1
+    gradient_length: int = 8
+    learning_rate: float = 1.0e-3
+    max_grad_norm: float = 1.0
+    loss_type: str = "mse"
+    optimizer: str = "adam"
+    beta_iters: int = 300
+    """Updates over which the teacher-action share of the rollouts decays 1 -> 0."""
+    estimator_coef: float = 1.0
+    """Weight of the student's velocity-estimator loss next to the behaviour loss."""
+    rnd_cfg: dict | None = None
+    symmetry_cfg: dict | None = None
+
+
+@dataclass
+class RslRlDistillationRunnerCfg(RslRlBaseRunnerCfg):
+    """Runner cfg for :class:`xterra_loco.mjlab.rl.runner.XTerraDistillationRunner`."""
+
+    class_name: str = "DistillationRunner"
+    student: EstimatorModelCfg = field(default_factory=EstimatorModelCfg)
+    teacher: TeacherModelCfg = field(default_factory=TeacherModelCfg)
+    algorithm: DistillationAlgorithmCfg = field(default_factory=DistillationAlgorithmCfg)
+    obs_groups: dict[str, tuple[str, ...]] = field(
+        default_factory=lambda: {"student": ("actor",), "teacher": ("teacher",)}
+    )
+
+
+def dhav1w_phase3_student_runner_cfg() -> RslRlDistillationRunnerCfg:
+    """Distil the clock teacher into the stage-5 student (model_9799's actor:
+    360 -> 16, mirror, velocity estimator, no wheel feed-forward)."""
+    base = dhav1w_phase3_ppo_runner_cfg(stage=5)
+    common = {f.name: getattr(base, f.name) for f in dataclasses.fields(RslRlBaseRunnerCfg)}
+    common.pop("obs_groups", None)
+    cfg = RslRlDistillationRunnerCfg(
+        **common,
+        student=base.actor,
+        teacher=dhav1w_phase3_teacher_ppo_runner_cfg().actor,
+        algorithm=DistillationAlgorithmCfg(),
+    )
+    cfg.experiment_name = "mjlab/dhav1w_phase3_student"
+    cfg.save_interval = 50
+    cfg.num_steps_per_env = 24
+    cfg.max_iterations = 1500
+    return cfg
+
+
+class Dhav1wStudentRunner(XTerraDistillationRunner):
+    """Distillation runner that asserts the dhav1w deploy contract + teacher layout."""
+
+    def __init__(self, env, train_cfg, log_dir=None, device="cpu", **kwargs):
+        from xterra_loco.mjlab.rl.teacher import check_teacher_layout
+
+        _assert_dhav1w_deploy_contract(env)
+        check_teacher_layout(env, {"actor": train_cfg["teacher"]})
+        super().__init__(env, train_cfg, log_dir, device, **kwargs)

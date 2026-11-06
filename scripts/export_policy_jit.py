@@ -47,10 +47,32 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _as_actor_checkpoint(ckpt: Path) -> Path | None:
+    """A distillation checkpoint (stage 5c student) stores the policy under
+    ``student_state_dict``; sim2sim's loader wants ``actor_state_dict``. Write a
+    sibling copy with that key (same dir, so ``params/`` resolves) and return
+    it; None when ``ckpt`` already is an actor checkpoint (or TorchScript)."""
+    try:
+        ck = torch.load(ckpt, map_location="cpu", weights_only=False)
+    except Exception:  # noqa: BLE001  (a TorchScript file: let the sim2sim loader handle it)
+        return None
+    if not isinstance(ck, dict) or "actor_state_dict" in ck or "student_state_dict" not in ck:
+        return None
+    tmp = ckpt.parent / f".{ckpt.stem}_student_as_actor.pt"
+    torch.save({**ck, "actor_state_dict": ck["student_state_dict"]}, tmp)
+    return tmp
+
+
 def export(ckpt: Path, out: Path) -> tuple[int, float]:
     """Script the rebuilt actor to ``out``; returns (input width, max |jit - eager|)."""
-    deploy_cfg = drv._resolve_deploy_cfg(str(ckpt), None)
-    kind, actor, n1, hist = drv._build_torch_policy(str(ckpt), deploy_cfg=deploy_cfg)
+    tmp = _as_actor_checkpoint(ckpt)
+    try:
+        src = tmp or ckpt
+        deploy_cfg = drv._resolve_deploy_cfg(str(src), None)
+        kind, actor, n1, hist = drv._build_torch_policy(str(src), deploy_cfg=deploy_cfg)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
     if kind != "mlp":
         raise SystemExit(f"{ckpt} is already a TorchScript policy (kind={kind!r}); nothing to export")
     module = actor.mlp  # _ExportEstimatorModel for our actor, nn.Sequential for a stock MLP
