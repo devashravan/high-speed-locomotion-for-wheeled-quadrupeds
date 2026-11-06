@@ -58,3 +58,28 @@ class VelocityEstimatorPpoCfg(RslRlPpoAlgorithmCfg):
 
     estimator_learning_rate: float = 1.0e-3
     class_name: str = "xterra_loco.mjlab.rl.velocity_estimator_ppo:VelocityEstimatorPPO"
+
+
+@dataclass
+class SymmetricVelocityEstimatorPpoCfg(VelocityEstimatorPpoCfg):
+    """PPO cfg for :class:`xterra_loco.mjlab.rl.symmetric_ppo.SymmetricVelocityEstimatorPPO`:
+    rsl-rl symmetry (mirror loss, then data augmentation) on a staged schedule."""
+
+    symmetry_cfg: dict | None = None
+    """rsl-rl ``Symmetry`` kwargs (``data_augmentation_func``); the flags and the
+    coefficient are set every update by the schedule below."""
+    mirror_loss_coeff_max: float = 0.5
+    mirror_loss_ramp: int = 200
+    augment_start: int = 300
+    mirror_loss_coeff_hold: float = 0.1
+    class_name: str = "xterra_loco.mjlab.rl.symmetric_ppo:SymmetricVelocityEstimatorPPO"
+
+
+@dataclass
+class CaTSymmetricVelocityEstimatorPpoCfg(SymmetricVelocityEstimatorPpoCfg):
+    """PPO cfg for :class:`xterra_loco.mjlab.rl.cat_ppo.CaTSymmetricVelocityEstimatorPPO`:
+    the staged symmetry PPO + Constraints-as-Terminations soft terminations."""
+
+    cat_group: str = "cat"
+    """Observation group holding the per-step termination probability."""
+    class_name: str = "xterra_loco.mjlab.rl.cat_ppo:CaTSymmetricVelocityEstimatorPPO"

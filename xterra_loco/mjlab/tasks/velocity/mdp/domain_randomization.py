@@ -482,3 +482,91 @@ class speed_scaled_push_impulse(horizontal_push_impulse):
         self._time_remaining[ids] = d_lo + torch.rand(n, device=self._device) * (d_hi - d_lo)
         self._active[ids] = True
         self._interval_time_left[ids] = self._sample_cooldown(n)
+
+
+class ramped_speed_push_impulse(speed_scaled_push_impulse):
+    """:class:`speed_scaled_push_impulse` whose running-push relaxation is
+    walked back to 0 during training: ``push_relax`` starts at
+    ``push_relax_start`` and drops linearly to 0 over ``ramp_steps`` env steps,
+    counted only while the speed exam's at-cap fall fraction
+    (``env._xt_speed_fall_frac``) is below ``max_fall_frac`` (or not measured
+    yet). The stability gate pushes 250 N at standing, mid and high speed;
+    stride2 trained its running pushes at half size (75-125 N).
+    ``env._xt_push_relax`` holds the current value (logged as
+    ``speed_levels/push_relax`` by :func:`curriculums.speed_from_tracking_stride3`)."""
+
+    def __call__(
+        self,
+        env: "ManagerBasedRlEnv",
+        env_ids: torch.Tensor | None,
+        force_magnitude: tuple[float, float],
+        duration_s: tuple[float, float],
+        cooldown_s: tuple[float, float],
+        asset_cfg: SceneEntityCfg,
+        command_name: str = "twist",
+        push_relax: float = 0.5,
+        v0: float = 3.2,
+        v1: float = 4.2,
+        push_relax_start: float = 0.5,
+        ramp_steps: int = 1_000_000,
+        max_fall_frac: float = 0.10,
+    ) -> None:
+        del push_relax
+        done = getattr(env, "_xt_push_ramp_steps", 0)
+        ff = getattr(env, "_xt_speed_fall_frac", float("nan"))
+        if not (ff == ff) or ff < max_fall_frac:  # NaN = not measured yet
+            done += 1
+        env._xt_push_ramp_steps = done
+        relax = float(push_relax_start) * max(0.0, 1.0 - done / max(int(ramp_steps), 1))
+        env._xt_push_relax = relax
+        super().__call__(env, env_ids, force_magnitude, duration_s, cooldown_s, asset_cfg,
+                         command_name=command_name, push_relax=relax, v0=v0, v1=v1)
+
+
+def motor_strength_scale(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    scale_range: tuple[float, float] = (0.9, 1.1),
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> None:
+    """Per env and joint, scale every DC motor's stall torque AND torque cap by
+    ``U(scale_range)`` (the leaderboard proxy's Monte-Carlo worlds do the same:
+    +-10 %). The no-load speed and the PD gains are untouched (deploy
+    contract). Use with ``mode="reset"``."""
+    asset = env.scene[asset_cfg.name]
+    if env_ids is None:
+        env_ids = torch.arange(env.num_envs, device=env.device)
+    env_ids = env_ids.to(env.device, dtype=torch.long)
+    lo, hi = scale_range
+    for a in asset.actuators:
+        sat = getattr(a, "saturation_effort", None)
+        if sat is None or getattr(a, "default_force_limit", None) is None:
+            continue
+        n = sat.shape[1]
+        s = lo + torch.rand(env_ids.numel(), n, device=env.device) * (hi - lo)
+        sat[env_ids] = float(a.cfg.saturation_effort) * s
+        a.set_effort_limit(env_ids, effort_limit=a.default_force_limit[env_ids] * s)
+
+
+@requires_model_fields("geom_solref", "geom_friction")
+def wheel_contact_softness(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    timeconst_range: tuple[float, float] = (0.02, 0.04),
+    rolling_range: tuple[float, float] = (0.005, 0.02),
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> None:
+    """Ground softness and rolling resistance for grass / turf, set on the WHEEL
+    geoms: they carry ``priority="1"``, so their solref and friction are the
+    contact's. ``solref[0]`` (time constant, MuJoCo default 0.02 = stiff) ~
+    ``U(timeconst_range)``; rolling friction ``friction[2]`` [m] (MJCF 0.01) ~
+    ``U(rolling_range)``. Sliding friction is left to ``foot_friction``.
+    ``asset_cfg.geom_names``: the wheel collision geoms."""
+    from mjlab.envs.mdp.dr._core import _randomize_model_field
+
+    _randomize_model_field(env, env_ids, "geom_solref", entity_type="geom",
+                           ranges=timeconst_range, operation="abs", asset_cfg=asset_cfg,
+                           axes=[0], default_axes=[0], valid_axes=[0, 1])
+    _randomize_model_field(env, env_ids, "geom_friction", entity_type="geom",
+                           ranges=rolling_range, operation="abs", asset_cfg=asset_cfg,
+                           axes=[2], default_axes=[0], valid_axes=[0, 1, 2])

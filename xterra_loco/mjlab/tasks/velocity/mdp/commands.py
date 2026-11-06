@@ -727,6 +727,127 @@ class XTerraRunVelocityCommandCfg(XTerraVelocityCommandCfg):
         return XTerraRunVelocityCommand(self, env)
 
 
+class XTerraStrideVelocityCommand(XTerraRunVelocityCommand):
+    """:class:`XTerraRunVelocityCommand` + steering at running speed.
+
+    * **Yaw safety envelope.** Lateral acceleration is ``v * wz``; the trunk
+      tips over at roughly ``g * 0.198 / 0.43 ~ 4.5 m/s^2`` (half track over
+      running COM height, less with a raised payload or two wheels down), so
+      ``wz = 1 rad/s`` at 6 m/s cannot be tracked safely. ``yaw_target`` is the
+      commanded yaw rate clipped to ``+-lat_acc_max / max(|vx_cmd|, 0.1)``,
+      recomputed every step for every env (heading envs included). Rewards
+      that read ``yaw_target`` (``rewards.track_ang_vel_z_*_safe``) pay for
+      turning as much as is safe; the policy observes the raw command, so an
+      over-envelope command (as an RC stick at full deflection sends) teaches
+      "turn up to the envelope and stay up", not "fall".
+    * **Turning dashes.** Every segment of a non-heading dash draws its yaw:
+      ``dash_straight_frac`` straight, ``dash_over_frac`` beyond the envelope
+      (up to ``dash_wz_max``), the rest uniform inside it.
+    * **Heading dashes.** ``dash_heading_frac`` of the dash EPISODES hold a
+      heading instead (target = current heading + U(+-dash_heading_range)),
+      like the evaluator's driver holding the start line.
+    * **Rough-ground dashes.** ``dash_terrain_ranges`` overrides the dash
+      forward range per sub-terrain column (e.g. slower on ``random_rough``);
+      list the column in ``dash_terrains`` too.
+    * **Launch window.** An at-rest dash start opens a ``launch_window_s``
+      window (``launch_time_left``) read by ``rewards.launch_accel``.
+    """
+
+    def __init__(self, cfg: "XTerraStrideVelocityCommandCfg", env: ManagerBasedRlEnv):
+        super().__init__(cfg, env)
+        z = lambda: torch.zeros(self.num_envs, device=self.device)  # noqa: E731
+        self.yaw_target = z()
+        self.launch_time_left = z()
+        self.is_heading_dash = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+
+    def yaw_envelope(self, vx: torch.Tensor) -> torch.Tensor:
+        """Largest safe |wz| [rad/s] at forward speed ``vx``."""
+        return float(self.cfg.lat_acc_max) / vx.abs().clamp(min=0.1)
+
+    def _apply_dash_lane(self, env_ids: torch.Tensor, start: torch.Tensor) -> None:
+        super()._apply_dash_lane(env_ids, start)
+        cfg = self.cfg
+        start_ids = env_ids[start]
+        if start_ids.numel() > 0:
+            pick = torch.rand(start_ids.numel(), device=self.device) < float(cfg.dash_heading_frac)
+            self.is_heading_dash[start_ids] = pick & self.is_dash_episode[start_ids]
+        ids = env_ids[self.is_dash_env[env_ids]]
+        n = ids.numel()
+        if n == 0:
+            return
+        # Per-column forward range (e.g. slower dashes on rough ground).
+        ranges = dict(cfg.dash_terrain_ranges or {})
+        if ranges:
+            terrain = getattr(self._env.scene, "terrain", None)
+            gen = getattr(getattr(self._env.cfg.scene, "terrain", None), "terrain_generator", None)
+            if terrain is not None and gen is not None and gen.curriculum:
+                sub = list(gen.sub_terrains.keys())
+                types = terrain.terrain_types[ids]
+                for name, (lo, hi) in ranges.items():
+                    m = types == sub.index(name)
+                    if bool(m.any()):
+                        k = int(m.sum())
+                        self.vel_command_b[ids[m], 0] = lo + torch.rand(k, device=self.device) * (hi - lo)
+        # Yaw for non-heading dashes: straight / inside the envelope / beyond it.
+        vx = self.vel_command_b[ids, 0]
+        env_lim = torch.clamp(self.yaw_envelope(vx), max=float(cfg.dash_wz_max))
+        u = torch.rand(n, device=self.device)
+        sign = torch.where(torch.rand(n, device=self.device) < 0.5, -1.0, 1.0)
+        wz_in = sign * torch.rand(n, device=self.device) * env_lim
+        wz_over = sign * (env_lim + torch.rand(n, device=self.device)
+                          * (float(cfg.dash_wz_max) - env_lim).clamp(min=0.0))
+        straight = u < float(cfg.dash_straight_frac)
+        over = u >= 1.0 - float(cfg.dash_over_frac)
+        wz = torch.where(straight, torch.zeros_like(vx), torch.where(over, wz_over, wz_in))
+        self.vel_command_b[ids, 2] = wz
+        # Heading dashes: the heading controller sets wz every step.
+        hd = self.is_heading_dash[ids]
+        if bool(hd.any()):
+            h_ids = ids[hd]
+            rng = float(cfg.dash_heading_range)
+            self.is_heading_env[h_ids] = True
+            self.heading_target[h_ids] = self.robot.data.heading_w[h_ids] + (
+                torch.rand(h_ids.numel(), device=self.device) * 2.0 - 1.0) * rng
+        self.vel_command_w[ids] = self.vel_command_b[ids]
+
+    def _start_ramp(self, env_ids: torch.Tensor, ramp: torch.Tensor) -> None:
+        super()._start_ramp(env_ids, ramp)
+        self.launch_time_left[env_ids] = 0.0
+        ids = env_ids[ramp & self.is_dash_env[env_ids]]
+        if ids.numel() > 0:
+            self.launch_time_left[ids] = float(self.cfg.launch_window_s)
+
+    def compute(self, dt: float) -> None:
+        super().compute(dt)
+        self.launch_time_left = torch.clamp(self.launch_time_left - dt, min=0.0)
+        lim = self.yaw_envelope(self.vel_command_b[:, 0])
+        self.yaw_target = torch.maximum(torch.minimum(self.vel_command_b[:, 2], lim), -lim)
+
+
+@dataclass(kw_only=True)
+class XTerraStrideVelocityCommandCfg(XTerraRunVelocityCommandCfg):
+    """``XTerraRunVelocityCommandCfg`` bound to :class:`XTerraStrideVelocityCommand`."""
+
+    lat_acc_max: float = 2.5
+    """Yaw safety envelope: largest lateral acceleration ``|vx * wz|`` [m/s^2]
+    the yaw rewards pay for."""
+    dash_wz_max: float = 1.0
+    """Largest dash yaw command [rad/s] (beyond-envelope segments go up to it)."""
+    dash_straight_frac: float = 0.3
+    dash_over_frac: float = 0.2
+    dash_heading_frac: float = 0.25
+    """Share of dash EPISODES that hold a heading instead of a yaw rate."""
+    dash_heading_range: float = 0.5236
+    """Heading-dash target offset from the current heading, +- [rad] (30 deg)."""
+    dash_terrain_ranges: dict[str, tuple[float, float]] = field(default_factory=dict)
+    """``{sub_terrain: (lo, hi)}`` dash forward range override per column."""
+    launch_window_s: float = 0.0
+    """Seconds after an at-rest dash start during which ``launch_time_left > 0``."""
+
+    def build(self, env: ManagerBasedRlEnv) -> XTerraStrideVelocityCommand:
+        return XTerraStrideVelocityCommand(self, env)
+
+
 def upgrade_twist_command_cfg(env_cfg) -> None:
     """Swap an inherited ``UniformVelocityCommandCfg`` twist term for the XTerra
     subclass IN PLACE, preserving every configured field. The subclass's own

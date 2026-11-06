@@ -2955,3 +2955,295 @@ def beyond_roll_speed(
     excess = torch.clamp((v_x - v_roll) / (cmd_x - v_roll).clamp(min=0.1), 0.0, 1.0)
     fade = torch.clamp((cmd_x - v_roll) / max(ramp, 1e-6), 0.0, 1.0)
     return excess * fade
+
+
+# --------------------------------------------------------------------------- #
+# Stride3 stage: steering, symmetry, touchdown and safety terms at speed       #
+# --------------------------------------------------------------------------- #
+def _yaw_target(env: "ManagerBasedRlEnv", command_name: str) -> torch.Tensor:
+    """The yaw rate the rewards pay for: ``yaw_target`` of an
+    ``XTerraStrideVelocityCommand`` (the command clipped to its lateral
+    acceleration envelope), else the raw yaw command."""
+    term = env.command_manager.get_term(command_name)
+    target = getattr(term, "yaw_target", None)
+    if target is None:
+        return env.command_manager.get_command(command_name)[:, 2]
+    return target
+
+
+def track_ang_vel_z_percmd_safe_exp(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    k: float = 0.4,
+    std_min: float = 0.25,
+    std_max: float = 2.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """:func:`track_ang_vel_z_percmd_exp` against the envelope-clipped yaw target
+    (``XTerraStrideVelocityCommand.yaw_target``): an RC stick at full deflection
+    at 5 m/s pays for turning at the safe rate, not for tipping over."""
+    asset: Entity = env.scene[asset_cfg.name]
+    cmd_yaw = _yaw_target(env, command_name)
+    err2 = torch.square(cmd_yaw - asset.data.root_link_ang_vel_b[:, 2])
+    k_eff = (
+        k
+        if getattr(env, "_xt_speed_stdk_yaw", None) is None
+        else _axis_band_k(env, "yaw", cmd_yaw.abs())
+    )
+    std = torch.clamp(k_eff * cmd_yaw.abs(), std_min, std_max)
+    return torch.exp(-err2 / (std * std))
+
+
+def track_ang_vel_z_safe_lin(
+    env: "ManagerBasedRlEnv",
+    scale: float,
+    command_name: str,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """:func:`track_ang_vel_z_lin` against the envelope-clipped yaw target."""
+    asset: Entity = env.scene[asset_cfg.name]
+    err = torch.abs(_yaw_target(env, command_name) - asset.data.root_link_ang_vel_b[:, 2])
+    return torch.clamp(1.0 - err / scale, min=0.0, max=1.0)
+
+
+class roll_lowpass:
+    """Squared low-pass roll: ``ema(g_y)^2``, ``g_y`` the base-frame gravity y
+    component (``sin(roll)`` for small pitch), ``ema`` with time constant
+    ``tau_s``.
+
+    A stride rolls the trunk inside every period; that oscillation averages
+    out of the EMA and costs ~nothing. A CONSTANT lean (stride2 model_3500:
+    -7.1 deg, right legs splayed 0.3 rad more than the left) survives the
+    filter and is charged in full, at every speed. Not speed-relaxed on
+    purpose: ``flat_orientation`` is relaxed x(1 - 0.5g) at speed, which is
+    where the lean grew.
+    """
+
+    def __init__(self, cfg: RewardTermCfg, env: "ManagerBasedRlEnv"):
+        self.ema = torch.zeros(env.num_envs, device=env.device)
+        self.alpha = min(1.0, env.step_dt / max(float(cfg.params.get("tau_s", 0.5)), 1e-6))
+
+    def reset(self, env_ids: torch.Tensor | slice | None = None) -> None:
+        self.ema[slice(None) if env_ids is None else env_ids] = 0.0
+
+    def __call__(
+        self,
+        env: "ManagerBasedRlEnv",
+        tau_s: float = 0.5,
+        asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+    ) -> torch.Tensor:
+        del tau_s  # read at construction
+        asset: Entity = env.scene[asset_cfg.name]
+        gy = asset.data.projected_gravity_b[:, 1]
+        self.ema = (1.0 - self.alpha) * self.ema + self.alpha * gy
+        return torch.square(self.ema)
+
+
+class touchdown_rim_match:
+    """Per touchdown: ``|omega R - v_axle,fwd|``, the wheel rim speed against the
+    axle's forward ground speed, at each wheel's first contact (clipped at
+    ``max_mismatch``), summed over wheels, times :func:`speed_gate`.
+
+    At 5.2 m/s the swing axle lands faster than the wheel can ever spin (45
+    rad/s x 0.086 m = 3.87 m/s), so the landing skids (stride2 model_3500:
+    0.36-0.47 m/s mean at first contact, p90 up to 1.13 m/s on the rear
+    wheels) unless the leg is already sweeping back when it lands (swing-leg
+    retraction): the axle then touches down at about the rim speed. Charged
+    once per landing, longitudinal only: a whole-stance slip penalty is what
+    killed the leg push before (``wheel_slip`` is sideways-only for that
+    reason). ``pre_contact_height`` > 0 adds the same mismatch, times
+    ``pre_weight``, for airborne wheels closer than that to the ground
+    (``height_sensor_name``: a terrain sensor on the axle sites), so the
+    signal arrives before the skid.
+    """
+
+    def __init__(self, cfg: RewardTermCfg, env: "ManagerBasedRlEnv"):
+        del cfg
+        self.step_dt = env.step_dt
+
+    def __call__(
+        self,
+        env: "ManagerBasedRlEnv",
+        sensor_name: str,
+        command_name: str,
+        asset_cfg: SceneEntityCfg,
+        wheel_cfg: SceneEntityCfg,
+        wheel_radius: float = 0.086,
+        max_mismatch: float = 2.0,
+        height_sensor_name: str | None = None,
+        pre_contact_height: float = 0.0,
+        pre_weight: float = 0.0,
+        v0: float = 3.2,
+        v1: float = 4.2,
+    ) -> torch.Tensor:
+        asset: Entity = env.scene[asset_cfg.name]
+        contact: ContactSensor = env.scene[sensor_name]
+        f = _heading_forward_xy(asset)
+        v_axle = torch.sum(asset.data.site_lin_vel_w[:, asset_cfg.site_ids, :2] * f.unsqueeze(1), dim=-1)
+        rim = asset.data.joint_vel[:, wheel_cfg.joint_ids] * wheel_radius
+        mis = torch.clamp(torch.abs(rim - v_axle), max=max_mismatch)
+        first = contact.compute_first_contact(self.step_dt).float()
+        cost = torch.sum(mis * first, dim=1)
+        if pre_weight > 0.0 and pre_contact_height > 0.0 and height_sensor_name:
+            h = env.scene[height_sensor_name].data.heights
+            if h.dim() == 3:
+                h = h.min(dim=-1).values
+            air = contact.data.current_air_time
+            assert air is not None
+            near = (air > 0.0) & ((h - wheel_radius) < pre_contact_height)
+            cost = cost + pre_weight * torch.sum(mis * near.float(), dim=1)
+        return cost * speed_gate(env, command_name, v0, v1)
+
+
+def tilt_margin(
+    env: "ManagerBasedRlEnv",
+    limit_deg: float = 25.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """``clamp(|roll| - lim, 0)^2 + clamp(|pitch| - lim, 0)^2`` [rad^2].
+
+    The hardware cuts out (and the run is over) at 70 deg of roll or pitch. On
+    10 cm uneven ground at 5-6 m/s stride2 model_3500 reached 20-21 deg; this
+    keeps a margin, at every speed, without touching the stride's normal
+    +-10 deg."""
+    asset: Entity = env.scene[asset_cfg.name]
+    g = asset.data.projected_gravity_b
+    roll = torch.atan2(g[:, 1].abs(), -g[:, 2])
+    pitch = torch.asin(torch.clamp(g[:, 0].abs(), max=1.0))
+    lim = math.radians(limit_deg)
+    return (torch.square(torch.clamp(roll - lim, min=0.0))
+            + torch.square(torch.clamp(pitch - lim, min=0.0)))
+
+
+class launch_accel:
+    """Forward acceleration off the line: ``clamp(a_x / a_ref, -1, 1)`` while an
+    at-rest dash start's launch window is open
+    (``XTerraStrideVelocityCommand.launch_time_left > 0``) and the trunk is
+    still below ``frac`` of the forward command.
+
+    stride2 model_3500 reaches 3 m/s at 2 m but 5 m/s only at 12 m: ~0.5-1
+    m/s^2 over the 3 -> 5 m/s stretch, against a ~7.7 m/s^2 tip-back limit.
+    Tracking kernels give little gradient that far from the command and
+    gamma = 0.99 sees ~2 s ahead, so the gait transition is slow; this pays
+    for making it sooner. Slowing down inside the window costs.
+    """
+
+    def __init__(self, cfg: RewardTermCfg, env: "ManagerBasedRlEnv"):
+        del cfg
+        self.prev = torch.zeros(env.num_envs, device=env.device)
+        self.dt = env.step_dt
+
+    def reset(self, env_ids: torch.Tensor | slice | None = None) -> None:
+        self.prev[slice(None) if env_ids is None else env_ids] = 0.0
+
+    def __call__(
+        self,
+        env: "ManagerBasedRlEnv",
+        command_name: str,
+        a_ref: float = 2.0,
+        frac: float = 0.9,
+        asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+    ) -> torch.Tensor:
+        asset: Entity = env.scene[asset_cfg.name]
+        vx = asset.data.root_link_lin_vel_b[:, 0]
+        a = (vx - self.prev) / self.dt
+        self.prev = vx.clone()
+        term = env.command_manager.get_term(command_name)
+        left = getattr(term, "launch_time_left", None)
+        if left is None:
+            return torch.zeros_like(vx)
+        cmd_x = env.command_manager.get_command(command_name)[:, 0]
+        active = (left > 0.0) & (vx < frac * cmd_x)
+        return torch.clamp(a / a_ref, min=-1.0, max=1.0) * active.float()
+
+
+def motor_speed_reserve(
+    env: "ManagerBasedRlEnv",
+    u0: float = 0.8,
+    max_excess: float = 1.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Speed shoulder against each MOTOR's no-load speed: ``u = |qd| / w_nl``,
+    ``sum ((u - u0) / (1 - u0))^2`` over the selected joints, excess clamped at
+    ``max_excess``. Uses ``velocity_limit_motor`` (the ``dc_motor_clip``
+    intercept: 19.03 rad/s hip/thigh, 9.52 rad/s calf), not the actuator's
+    ``cfg.velocity_limit`` that :func:`joint_velocity_reserve` reads. At
+    ``u = 0.8`` only 20 % of stall torque is left; stride2 model_3500 runs its
+    calves above that 25 % of the time (mostly in swing)."""
+    asset: Entity = env.scene[asset_cfg.name]
+    jids = asset_cfg.joint_ids
+    n = asset.data.joint_vel.shape[1]
+    sel = torch.zeros(n, dtype=torch.bool, device=env.device)
+    sel[jids] = True
+    total = torch.zeros(env.num_envs, device=env.device)
+    for a in asset.actuators:
+        vnl = getattr(a, "velocity_limit_motor", None)
+        if vnl is None:
+            continue
+        ids = a.target_ids
+        keep = sel[ids]
+        if not bool(keep.any()):
+            continue
+        u = asset.data.joint_vel[:, ids].abs() / vnl
+        ex = torch.clamp((u - u0) / (1.0 - u0), min=0.0, max=max_excess)
+        total = total + torch.sum(torch.square(ex) * keep.float(), dim=1)
+    return total
+
+
+def all_airborne_excess(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    max_air_s: float = 0.12,
+) -> torch.Tensor:
+    """Seconds by which the current all-wheels-airborne phase exceeds
+    ``max_air_s`` (0 while any wheel is down). A support knob: stride2
+    model_3500 has no wheel down 43 % of the time at 5.2 m/s."""
+    contact: ContactSensor = env.scene[sensor_name]
+    air = contact.data.current_air_time
+    con = contact.data.current_contact_time
+    assert air is not None and con is not None
+    all_air = (con <= 0.0).all(dim=1)
+    return torch.clamp(air.min(dim=1).values - max_air_s, min=0.0) * all_air.float()
+
+
+def joint_end_stop(
+    env: "ManagerBasedRlEnv",
+    margin: float = 0.05,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """``sum clamp(q - (q_max - margin), 0) + clamp((q_min + margin) - q, 0)``
+    [rad] against the HARD joint range (the MJCF limit the joint stops on).
+
+    stride2 model_3500 drives its calves into their extension stop (-0.86 rad)
+    in stance: RL calf past it 12 % of the time at 5 m/s, up to 0.07 rad deep
+    (MuJoCo's soft limit constraint), the leaderboard proxy's negative
+    joint-limit margin on every high-speed rollout. ``joint_pos_limits`` only
+    charges linearly from 0.9 of the range at weight -1, which the stride pays
+    happily; this keeps ``margin`` off the stop itself."""
+    asset: Entity = env.scene[asset_cfg.name]
+    lim = asset.data.joint_pos_limits[:, asset_cfg.joint_ids]
+    q = asset.data.joint_pos[:, asset_cfg.joint_ids]
+    over = torch.clamp(q - (lim[..., 1] - margin), min=0.0)
+    under = torch.clamp((lim[..., 0] + margin) - q, min=0.0)
+    return torch.sum(over + under, dim=1)
+
+
+def hip_tuck(
+    env: "ManagerBasedRlEnv",
+    limit: float = 0.25,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """``sum clamp(inward hip angle - limit, 0)^2`` over the four hips
+    (``asset_cfg.joint_names``: FL, FR, RL, RR hips in that order). Inward =
+    toward the body's mid-plane: ``-q`` for the left hips, ``+q`` for the right
+    (all hips rotate about the same +x axis).
+
+    stride2 model_3500 runs with its right legs tucked ~0.3-0.4 rad under the
+    body (left ~0.1): the -7 deg lean, and in two of the proxy's Monte-Carlo
+    worlds (right turn at 3.6-4 m/s, 7-10 kg) the FR thigh hits the trunk,
+    which fails "no self-collisions"."""
+    asset: Entity = env.scene[asset_cfg.name]
+    q = asset.data.joint_pos[:, asset_cfg.joint_ids]
+    side = q.new_tensor((-1.0, 1.0, -1.0, 1.0))
+    inward = q * side
+    return torch.sum(torch.square(torch.clamp(inward - limit, min=0.0)), dim=1)

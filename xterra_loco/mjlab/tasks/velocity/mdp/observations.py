@@ -266,3 +266,77 @@ def payload_system_privileged(
     inertia = model.body_inertia[:, row, :] / inertia_norm
 
     return torch.cat((payload, system_mass, com, inertia), dim=1)
+
+
+def cat_constraint_delta(
+    env: "ManagerBasedRlEnv",
+    p_max: float = 0.05,
+    mor_tol: float = 0.3,
+    calf_u0: float = 0.9,
+    calf_stop_margin: float = 0.02,
+    tilt_deg: float = 35.0,
+    tilt_band_deg: float = 20.0,
+    hip_tuck_limit: float = 0.3,
+    hip_tuck_band: float = 0.15,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """``[B, 1]`` termination probability of Constraints-as-Terminations (CaT,
+    Chane-Sane et al., 2024): ``delta = p_max * clip(max_i c_i, 0, 1)`` over
+    normalised constraint violations ``c_i``:
+
+    * motor operating region: largest PD torque demand outside the leg motor's
+      torque-speed region, as a fraction of stall torque, over ``mor_tol``;
+    * calf speed: ``(|qd| / w_nl - calf_u0) / (1 - calf_u0)``;
+    * calf extension stop: depth past ``q_max - calf_stop_margin`` over
+      ``calf_stop_margin``;
+    * tilt: ``(max(|roll|, |pitch|) - tilt_deg) / tilt_band_deg``;
+    * hip tuck: inward hip angle past ``hip_tuck_limit`` over ``hip_tuck_band``.
+
+    Privileged and training-only: it goes in its own observation group, which
+    neither the actor nor the critic reads; ``rl/cat_ppo.py`` takes it from the
+    rollout observations. Joint order assumed FL, FR, RL, RR x (hip, thigh,
+    calf, wheel) by name lookup."""
+    import math
+
+    asset: Entity = env.scene[asset_cfg.name]
+    names = list(asset.joint_names)
+    legs = ("FL", "FR", "RL", "RR")
+    calf = [names.index(f"{l}_calf_joint") for l in legs]
+    hip = [names.index(f"{l}_hip_joint") for l in legs]
+    q = asset.data.joint_pos
+    qd = asset.data.joint_vel
+    c = []
+    # MOR excess over the leg motors (same law as rewards.motor_operating_region).
+    worst = torch.zeros(env.num_envs, device=env.device)
+    for a in asset.actuators:
+        sat = getattr(a, "saturation_effort", None)
+        vnl = getattr(a, "velocity_limit_motor", None)
+        if sat is None or vnl is None or a.cfg.velocity_limit > 40.0:  # skip wheels
+            continue
+        ids = a.target_ids
+        tau = a.stiffness * (asset.data.joint_pos_target[:, ids] - q[:, ids])
+        tau = tau + a.damping * (asset.data.joint_vel_target[:, ids] - qd[:, ids])
+        v = qd[:, ids]
+        top = torch.clamp(sat * (1.0 - v / vnl), max=a.force_limit)
+        bot = torch.clamp(sat * (-1.0 - v / vnl), min=-a.force_limit)
+        ex = (torch.clamp(tau - top, min=0.0) + torch.clamp(bot - tau, min=0.0)) / sat
+        worst = torch.maximum(worst, ex.max(dim=1).values)
+    c.append(worst / mor_tol)
+    vnl_calf = None
+    for a in asset.actuators:
+        vl = getattr(a, "velocity_limit_motor", None)
+        if vl is not None and calf[0] in list(a.target_ids):
+            vnl_calf = vl[:, [list(a.target_ids).index(j) for j in calf]]
+    if vnl_calf is not None:
+        u = qd[:, calf].abs() / vnl_calf
+        c.append(((u - calf_u0) / (1.0 - calf_u0)).max(dim=1).values)
+    qmax = asset.data.joint_pos_limits[:, calf, 1]
+    c.append(((q[:, calf] - (qmax - calf_stop_margin)) / calf_stop_margin).max(dim=1).values)
+    g = asset.data.projected_gravity_b
+    roll = torch.atan2(g[:, 1].abs(), -g[:, 2])
+    pitch = torch.asin(torch.clamp(g[:, 0].abs(), max=1.0))
+    c.append((torch.maximum(roll, pitch) - math.radians(tilt_deg)) / math.radians(tilt_band_deg))
+    inward = q[:, hip] * q.new_tensor((-1.0, 1.0, -1.0, 1.0))
+    c.append(((inward - hip_tuck_limit) / hip_tuck_band).max(dim=1).values)
+    viol = torch.stack(c, dim=1).max(dim=1).values
+    return (p_max * torch.clamp(viol, min=0.0, max=1.0)).unsqueeze(1)

@@ -419,3 +419,201 @@ Risk: the softer running pushes and the looser fall bar trade some robustness fo
 - Training: cap 6.3, rel_err ~0.22, at-cap falls ~0.18. The faster gait is less stable, and the roll lean grew (−4° on stride_warm 2000 → −7.5°).
 - The launch is slow: ~3 m/s in 2 m, then ~15 m to reach cruise. A faster 3 → 5 m/s ramp would cut the 100 m time.
 - Next: full stability suite on 3500 (and on stride_warm 2000 as fallback), then Phase A (`claude/beyond-4p8-plan.md`) with mirror augmentation as the priority.
+
+---
+
+## 11. Phase 0: measurements of `stride2/model_3500` and `stride_warm/model_2000`
+
+Run 6 Nov evening, before any stride3 training. Cloud CPU, MuJoCo 3.10.0, the JIT checkpoints in `logs/cluster_trot/`. Two tools:
+
+- the leaderboard proxy `scripts/leaderboard_eval_dhav1w.py` (full suite at a 5.5 m/s throttle; the speed, payload, push, friction and Monte-Carlo scenarios again at 5.0 and 4.8; 8 MC worlds; `--workers 1`);
+- a new gait diagnostic, `scripts/stride_diag_dhav1w.py`. It runs the proxy's own rollouts with a physics-rate hook. It records:
+  - per-wheel contact, axle velocity and wheel speed;
+  - slip split into stance / touchdown / sideways;
+  - stroke, gait shares and per-leg posture;
+  - launch profile, yaw steps at 3 / 4 / 5 m/s, and 10 cm uneven ground at 4 and 5 m/s.
+
+Results: `analysis/leaderboard/{stride2_3500,stridewarm_2000}_v{5.5,5.0,4.8}/` and `analysis/stride_diag/{stride2_3500,stridewarm_2000}/diag.json`.
+
+### 11.1 Leaderboard proxy
+
+| | 3500 @ 5.5 | 3500 @ 5.0 | 3500 @ 4.8 | 2000 @ 5.5 | 2000 @ 5.0 |
+|---|---|---|---|---|---|
+| top speed, 1 s (m/s) | **5.20** | 5.07 | 4.99 | 4.84 | 4.66 |
+| 100 m (s) | **20.8** | 21.3 | 21.5 | 22.0 | 22.7 |
+| 100 m with 10 kg (s) | 22.7 | 23.6 | 24.1 | 23.5 | 24.5 |
+| gate scenarios without a fall | 23/23 | 18/18 | 15/15 | 23/23 | 15/15 |
+| MC worlds without a fall | 8/8 | 8/8 | 8/8 | 8/8 | 8/8 |
+| **self-collision contacts** | **180** | **252** | **240** | **182** | **206** |
+| stability | **FAIL** | **FAIL** | **FAIL** | **FAIL** | **FAIL** |
+| min joint-limit margin (rad) | −0.072 | −0.072 | −0.071 | −0.071 | −0.070 |
+| CoT (dash) | 0.78 | 0.75 | 0.73 | 0.78 | 0.75 |
+| lateral deviation over 100 m (m) | 1.19 | 0.81 | 0.64 | 0.50 | 0.41 |
+
+- **No falls anywhere.** Every gate scenario passes for both checkpoints at every throttle:
+  - 250 N pushes at 4.4 m/s recover in ~0.5 s (tilt ≤ 15°);
+  - μ 0.4–1.2, 10 kg at the COM corners, curbs, blocks, 10 cm uneven ground, yaw steps and the slalom all pass.
+- **Stability fails only on self-collision:** `FR_thigh_collision1 | trunk_front_right_collision`, in MC worlds 02 and 05. Both are right turns (wz −0.26 / −0.59 rad/s) at 3.6–4.1 m/s with 7.4–10.5 kg and the COM 4.5–5.8 cm back.
+  - Same pair, same worlds, in both checkpoints.
+  - **Lowering the deploy cap does not help** (still there at 4.8). No operating point of these checkpoints passes, so **keep `model_7299` submitted** until a stride3 checkpoint passes.
+- **The calves run into their extension stop:**
+  - At 5 m/s the RL calf is past its −0.86 rad hard limit 12% of the time, up to 0.07 rad deep (FR 4%, RR 4%, FL 2%).
+  - This is the negative joint-limit margin on every high-speed rollout, a hardware risk.
+  - `joint_pos_limits` (linear, from 0.9 of the range, weight −1) does not stop it.
+
+### 11.2 Gait (100 m dash at a 5.5 throttle, steady part)
+
+| | 3500 | 2000 |
+|---|---|---|
+| cruise | 5.18 m/s, 3.68 Hz | 4.82 m/s, 3.48 Hz |
+| wheels down: 0 / 1 / 2 / 3+ | 43% / 32% / 25% / 0 | 37% / 41% / 22% / 0 |
+| duty FL / FR / RL / RR | 0.21 / **0.14** / 0.23 / 0.24 | 0.16 / 0.21 / 0.22 / 0.25 |
+| contact correlation FL–RR / FR–RL | 0.54 / 0.51 | 0.64 / 0.16 |
+| mean roll | **−7.1°** | −4.7° |
+| hip offset from default, FL / FR / RL / RR (rad) | −0.10 / **+0.40** / −0.13 / **+0.34** | −0.01 / +0.25 / −0.13 / +0.26 |
+| stroke (trunk − axle) in stance | 1.6–1.9 m/s | 1.3–1.7 m/s |
+| calf above 80% of no-load speed | 25% | 32% |
+
+- **The lean is the right legs tucked under the body.**
+  - Hip sign check (MuJoCo kinematics): +0.35 rad on the FR hip moves the FR wheel from y = −0.198 to −0.027 m, almost onto the centre line. −q does the same on the left.
+  - So the right legs are tucked 0.3–0.4 rad, the left only 0.1. The roll lean follows, and so does the FR thigh–trunk contact when the robot turns right with a payload.
+  - 3500's diagonals are balanced now (0.54 / 0.51). The asymmetry is in posture, not timing.
+
+### 11.3 Slip: the "1.7 m/s" is not stance slip
+
+Per wheel, at 5.18 m/s (3500):
+
+| | FL | FR | RL | RR |
+|---|---|---|---|---|
+| stance longitudinal slip `\|v_axle − ωR\|` | 0.09 | 0.11 | 0.18 | 0.11 |
+| sideways scrub | 0.07 | 0.09 | 0.06 | 0.08 |
+| first-contact mismatch, mean | 0.40 | 0.36 | 0.39 | 0.47 |
+| first-contact mismatch, p90 | 0.70 | 0.47 | **1.09** | **1.13** |
+
+- The course eval's `wheel_slip_mean` (1.7) is not what the wheels do in stance.
+- The loss is at **touchdown**: up to 1.1 m/s on the rear wheels.
+- This confirms the plan: a **touchdown-only** term (A3), and no whole-stance slip penalty (that killed the leg push in Soumil's Stage 1).
+
+### 11.4 Yaw at speed (yaw steps ±w, tracked share left / right)
+
+| speed | 3500, w = 0.3 / 0.5 / 1.0 | 2000, w = 0.3 / 0.5 / 1.0 |
+|---|---|---|
+| 3 m/s | 0.67/0.51, 0.61/0.60, 0.71/0.62 | 0.86/0.49, 0.86/0.74, 0.78/0.65 |
+| 4 m/s | 0.63/0.69, 0.59/0.67, 0.49/0.56 | 0.59/0.47, 0.58/0.48, 0.63/0.46 |
+| 5 m/s | **0.45/0.55, 0.42/0.56, 0.39/0.43** | 0.40/0.41, 0.40/0.32, 0.45/0.37 |
+
+- No falls.
+- 3500 tilts up to 14.7° in a 1 rad/s step at 5 m/s, and keeps a constant yaw drift (−0.05 rad/s at 3 m/s, +0.03 at 5).
+- At 5 m/s about 40–55% of the command is tracked: the "weak yaw at speed".
+
+### 11.5 Launch and uneven ground
+
+| | 3500 | 2000 |
+|---|---|---|
+| 3 m/s reached at | 2.1 m (1.3 s) | 2.4 m (1.4 s) |
+| 4 m/s | 4.9 m (2.1 s) | 4.6 m (2.0 s) |
+| 5 m/s | **12.2 m (3.7 s)** | never |
+| 10 kg: 4.5 m/s at | 14.5 m (4.8 s) | 14.1 m (4.6 s) |
+| 10 cm uneven at 4 / 5 m/s: speed, roll max, lateral deviation | 4.28 / 4.94 m/s, 8.7 / 15.9°, 0.64 / 0.75 m | 4.01 / 4.59 m/s, 9.0 / 9.8°, 0.56 / 0.55 m |
+
+- The proxy's uneven scene with its line-holding driver shows no ±1.8 m swing. The swing in the course eval comes partly from that course's driver. Weak yaw at speed is still the lever.
+
+### 11.6 What this changed in the plan
+
+- **New top priority: hardware margins** (both fail the proxy's stability):
+  - `hip_tuck`: inward hip beyond 0.2 rad, quadratic, −20;
+  - `calf_end_stop`: calves 0.05 rad off the hard stop, −10;
+  - `self_collision` −1 → −3.
+- Mirror symmetry stays essential. The asymmetry is posture (right legs tucked), so symmetry plus `hip_tuck` attack the same root cause.
+- **Correction to the plan doc:** rsl-rl's augmentation reusing the original old log-prob is the *correct* importance weight for the mirrored behaviour policy, not a bug. The real problem is a large policy/behaviour mismatch at a lopsided warm start, so the symmetry is staged (mirror loss first, then augmentation).
+- A deploy cap of 4.8 does not fix stability. The fix has to come from training.
+
+---
+
+## 12. stride3 Phases A / B / C: implemented (not trained yet)
+
+All additive: no existing task or term changes behaviour. Verified on CPU:
+
+- config builds;
+- 3–4 iteration `train.py` runs of every new task, warm-started (A from a stride2 checkpoint; B from it extended to 16 frames; C from the B run);
+- a mechanism check on a built env (yaw envelope, dash lanes, reward signs and values, exam filter, DR ranges, CaT range);
+- `tests/test_stride3.py` (4 tests), plus the existing suite (19 pass);
+- a 16-frame JIT through the leaderboard harness.
+
+### Phase A: `highspeed_stride3` (`highspeed_stride3_{env,rl}_cfg.py`)
+
+Builds on `highspeed_stride2`. Same network: `--warm_start` from stride2 `model_3500.pt`.
+
+| | Change |
+|---|---|
+| Y1 | twist → `XTerraStrideVelocityCommand`; yaw rewards track the command clipped to \|vx·wz\| ≤ 2.5 m/s² (`yaw_target`, ~0.5 rad/s at 5 m/s); dash segments 30% straight / 50% inside the envelope / 20% beyond it (target clipped); 25% of dash episodes hold a heading (±30°); dashes also on `random_rough` (4.0–5.5 m/s); yaw tracking ×(1+g) |
+| Y2 | `roll_lowpass` −25 (0.5 s EMA of gravity_y, squared, never relaxed) + staged mirror symmetry (runner cfg) |
+| Y3 | `touchdown_rim_match` −1.5·g: \|ωR − v_axle\| at each first contact |
+| Y4 | `stance_stroke` clip 2 → 3 m/s (weight ×1.5); `calf_speed_reserve` −1.0·g (u0 0.8 of the motor no-load speed); swing 5 → 3 cm |
+| Y5 | speed exam on μ ≥ 0.5 and payload ≤ 10 kg robots (`speed_from_tracking_stride3`; falls logged by bucket); fall bars 10% / 20%; ceiling 6 m/s; start cap 5.0 |
+| Y6 | running pushes back from half to full size over ~30k env steps while at-cap falls < 10% (`ramped_speed_push_impulse`) |
+| Y7 | `tilt_margin` −10: roll/pitch beyond 25° |
+| Y8 | at-rest start ramp 1.0 → 0.5 s; `launch_accel` +1.0 in the first 6 s of an at-rest dash |
+| Y9 | `hip_tuck` −20, `calf_end_stop` −10, `self_collision` −3 (from 11.1–11.2) |
+| Dash | 4.5–6.5 m/s |
+
+RL: `SymmetricVelocityEstimatorPPO` (`rl/symmetric_ppo.py`, mirror maps `rl/symmetry.py` from Manit):
+
+- mirror loss ramped 0 → 0.5 over 200 updates;
+- data augmentation from update 300, mirror loss held at 0.1;
+- mirrored batches also train the estimator.
+
+`...Stride3NoMirror` is the same env with stock PPO (the ablation).
+
+### Phase B: `highspeed_stride3_hist` (`highspeed_stride3_hist_{env,rl}_cfg.py`)
+
+- **Actor history 6 → 16 frames.** This is an architecture change: input 360 → 960, estimator input 324 → 864.
+  - `scripts/mjlab/extend_history.py <ckpt> --to 16` copies the trained first-layer columns onto the newest 6 frames and zeroes the rest.
+  - The extended policy is identical: max output difference 1.5e-7 with the real model class.
+- **Ground DR:** wheel-contact solref time constant 0.02–0.04 s and rolling friction 0.005–0.02 m (the wheels have `priority="1"`, so theirs are the contact's).
+- **Motor strength** ×0.9–1.1 per joint (stall torque and cap).
+- **Terrain:** flat 0.30, rough 0.25.
+- Symmetry schedule shortened (augmentation from update 50).
+- `deploy.yaml` records `history_size: 16`; the leaderboard harness runs the 16-frame JIT.
+
+### Phase C: `highspeed_stride3_cat` (`highspeed_stride3_cat_{env,rl}_cfg.py`)
+
+- Phase B + Constraints-as-Terminations (Chane-Sane et al. 2024), as its expectation (`rl/cat_ppo.py`):
+  - a `cat` observation group, read by neither actor nor critic, carries δ = 0.05·clip(max violation, 0, 1) over: motor operating region, calf speed > 90% of no-load, calf stop, tilt > 35°, hip tuck > 0.3 rad;
+  - the positive reward is scaled by (1 − δ), and GAE's continuation is (1 − done)(1 − δ).
+- Same networks as B, so any 16-frame checkpoint warm-starts it.
+
+### How to run (recommended order)
+
+```bash
+# Phase A, two GPUs in parallel (A vs its mirror ablation), ~2000-2500 iterations each
+CUDA_VISIBLE_DEVICES=0 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeedStride3-Dhav1w-Phase3 \
+  --experiment_name mjlab/dhav1w_highspeed_stride3 --logger tensorboard --device cuda:0 --headless \
+  --warm_start logs/him_rsl_rl/mjlab/dhav1w/highspeed_stride2/phase3/2026-11-06_13-41-10/model_3500.pt
+CUDA_VISIBLE_DEVICES=1 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeedStride3NoMirror-Dhav1w-Phase3 \
+  --experiment_name mjlab/dhav1w_highspeed_stride3_nomirror --logger tensorboard --device cuda:0 --headless \
+  --warm_start logs/him_rsl_rl/mjlab/dhav1w/highspeed_stride2/phase3/2026-11-06_13-41-10/model_3500.pt
+
+# Phases B and C, two GPUs in parallel, from the best Phase A checkpoint extended to 16 frames
+python scripts/mjlab/extend_history.py logs/.../highspeed_stride3/phase3/<run>/model_<N>.pt --to 16
+CUDA_VISIBLE_DEVICES=0 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeedStride3Hist-Dhav1w-Phase3 \
+  --experiment_name mjlab/dhav1w_highspeed_stride3_hist --logger tensorboard --device cuda:0 --headless \
+  --warm_start logs/.../model_<N>_h16.pt
+CUDA_VISIBLE_DEVICES=1 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeedStride3CaT-Dhav1w-Phase3 \
+  --experiment_name mjlab/dhav1w_highspeed_stride3_cat --logger tensorboard --device cuda:0 --headless \
+  --warm_start logs/.../model_<N>_h16.pt
+
+# every candidate: full proxy suite + gait diagnostic
+python scripts/leaderboard_eval_dhav1w.py --policy <run>/model_<N>_jit.pt --vmax 5.5 --workers 1 --mc 8
+python scripts/stride_diag_dhav1w.py --policy <run>/model_<N>_jit.pt --label <name> --vmax 5.5
+```
+
+### What to watch
+
+- `Loss/symmetry` falling during the first 300 updates; after augmentation turns on, the KL / learning rate should not collapse.
+- `Episode_Reward/roll_lowpass`, `hip_tuck` and `calf_end_stop` → 0.
+- `touchdown_rim_match` falling.
+- `Curriculum/speed_levels/speed_cap_x` and `atcap_fall_frac`; the falls by bucket (`fall_frac_pl_*`, `fall_frac_mu_*`); `push_relax` reaching 0.
+- `stance_stroke` and `beyond_roll_speed` must not drop (speed kept).
+- C only: `Loss/cat_delta_mean`. If it stays above ~0.01, the constraints are too tight.
+- Acceptance: 23/23 and **0 self-collisions** in the proxy, joint-limit margin ≥ 0, mean roll |·| < 2°, yaw at 5 m/s ≥ 0.8 of a 0.5 rad/s command (inside the envelope), 100 m ≤ 20.5 s.

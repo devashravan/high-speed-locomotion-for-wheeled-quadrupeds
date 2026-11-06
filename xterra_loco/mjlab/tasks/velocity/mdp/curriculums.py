@@ -312,3 +312,96 @@ def speed_from_tracking_stride(
         term.cfg.ranges.lin_vel_x = (-min(kwargs.get("x_reverse", 1.0), cap), cap)
         out["speed_cap_x"] = torch.tensor(cap)
     return out
+
+
+def _nominal_exam_mask(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    min_friction: float,
+    max_payload_kg: float,
+    payload_body: str,
+    friction_geoms: tuple[str, ...],
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """(keep mask, added payload [kg], min wheel friction) for ``env_ids``.
+
+    The payload is the base body's per-env mass minus its nominal mass; the
+    friction is the smallest sliding friction over ``friction_geoms`` (the
+    wheels: with ``priority="1"`` their friction is the contact's)."""
+    import mujoco
+
+    robot = env.scene["robot"]
+    mj = env.sim.mj_model
+    cache = getattr(env, "_xt_exam_ids", None)
+    if cache is None:
+        bid = mujoco.mj_name2id(mj, mujoco.mjtObj.mjOBJ_BODY, f"robot/{payload_body}")
+        if bid < 0:
+            bid = int(robot.indexing.body_ids[robot.body_names.index(payload_body)])
+        gids = []
+        for g in friction_geoms:
+            gid = mujoco.mj_name2id(mj, mujoco.mjtObj.mjOBJ_GEOM, f"robot/{g}")
+            if gid < 0:
+                gid = mujoco.mj_name2id(mj, mujoco.mjtObj.mjOBJ_GEOM, g)
+            if gid < 0:
+                raise KeyError(f"exam filter: geom {g!r} not found")
+            gids.append(gid)
+        cache = (int(bid), torch.tensor(gids, device=env.device), float(mj.body_mass[bid]))
+        env._xt_exam_ids = cache
+    bid, gids, m0 = cache
+    model = env.sim.model
+    mass = model.body_mass
+    payload = (mass[env_ids, bid] - m0) if mass.dim() == 2 else torch.zeros(env_ids.numel(), device=env.device)
+    fr = model.geom_friction
+    if fr.dim() == 3:
+        mu = fr[env_ids][:, gids, 0].min(dim=1).values
+    else:
+        mu = fr[gids, 0].min().expand(env_ids.numel())
+    keep = (mu >= min_friction) & (payload <= max_payload_kg)
+    return keep, payload, mu
+
+
+def speed_from_tracking_stride3(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    command_name: str,
+    exam_min_friction: float = 0.5,
+    exam_max_payload_kg: float = 10.0,
+    payload_body: str = "base",
+    friction_geoms: tuple[str, ...] = (
+        "FL_wheel_collision", "FR_wheel_collision", "RL_wheel_collision", "RR_wheel_collision",
+    ),
+    **kwargs,
+) -> dict[str, torch.Tensor]:
+    """:func:`speed_from_tracking_stride`, examined on representative robots only.
+
+    The speed exam (at-cap tracking and falls) counts only episodes of robots
+    with wheel friction >= ``exam_min_friction`` and added payload <=
+    ``exam_max_payload_kg``. Training randomisation is unchanged: the low-grip
+    and > 10 kg robots still train, they just cannot hold the fleet's cap back
+    (stride2 froze at 4.7 m/s on falls that included +11 kg / mu 0.25 robots).
+    10 kg itself stays IN the exam: ">= 10 kg payload" is a requirement and the
+    10 kg dash is a stability-gate scenario.
+
+    Also logs the at-cap fall fraction of the episodes ending now, by payload
+    (< 5, 5-10, > 10 kg) and friction (< 0.5, >= 0.5) bucket, over every column.
+    """
+    out: dict[str, torch.Tensor] = {}
+    if env_ids.numel() > 0 and env.common_step_counter > 0:
+        keep, payload, mu = _nominal_exam_mask(
+            env, env_ids, exam_min_friction, exam_max_payload_kg, payload_body, friction_geoms,
+        )
+        term = env.command_manager.get_term(command_name)
+        in_band = term.metrics["band_x_cnt"][env_ids] > 0
+        fell = env.termination_manager.terminated[env_ids]
+        for tag, m in (("pl_lt5", payload < 5.0), ("pl_5to10", (payload >= 5.0) & (payload <= 10.0)),
+                       ("pl_gt10", payload > 10.0), ("mu_lt0p5", mu < 0.5), ("mu_ge0p5", mu >= 0.5)):
+            sel = m & in_band
+            if bool(sel.any()):
+                out[f"fall_frac_{tag}"] = fell[sel].float().mean()
+        exam_ids = env_ids[keep]
+    else:
+        exam_ids = env_ids
+    res = speed_from_tracking_stride(env, exam_ids, command_name, **kwargs)
+    res.update(out)
+    if hasattr(env, "_xt_push_relax"):
+        res["push_relax"] = torch.tensor(float(env._xt_push_relax))
+    return res

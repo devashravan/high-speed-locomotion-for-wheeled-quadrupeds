@@ -135,16 +135,39 @@ Known problems:
 - touchdown skid up to 1.2 m/s on the rear wheels;
 - on uneven ground speed drops to ~3.6 m/s, with a growing ±1.8 m lateral oscillation (steering loop + weak yaw at speed).
 
-## Next (planned, not implemented): `highspeed_stride3`
+## 4. Phase 0 measurements (docs/doc.md section 11)
 
-See the project doc `claude/beyond-4p8-plan.md`.
+`model_3500` and `model_2000` through the leaderboard proxy (full suite at a 5.5 throttle; again at 5.0 and 4.8) and a new gait diagnostic (`scripts/stride_diag_dhav1w.py`):
 
-- turning commands in the fast and dash episodes;
-- left/right mirror data augmentation;
-- touchdown rim-speed matching;
-- `stance_stroke` clip 2 → 3 m/s;
-- calf speed reserve + 3 cm swing;
-- speed exam only on nominal payload / friction envs.
+- **No falls anywhere**: 23/23 gate scenarios and 8/8 Monte-Carlo worlds, at every throttle.
+- **Stability still FAILS for both, at every throttle, on self-collision**: the FR thigh hits the trunk in two MC worlds (right turn at 3.6–4.1 m/s with 7–10.5 kg, COM 5 cm back). Root cause: the right legs run tucked 0.3–0.4 rad under the body (left 0.1), which is also the −7° roll lean. **Keep `model_7299` submitted** until a stride3 checkpoint passes.
+- The calves hit their extension stop (RL 12% of the time at 5 m/s, 0.07 rad deep): negative joint-limit margin.
+- The 1.7 m/s "wheel slip" is not stance slip (0.09–0.18 m/s). The loss is at touchdown: 0.36–0.47 m/s mean, up to 1.1 m/s p90 on the rear wheels.
+- Yaw at 5 m/s: 40–55% of the command tracked. Launch: 5 m/s only at 12 m.
+
+## 5. `highspeed_stride3` Phases A / B / C (implemented, verified on CPU, not trained)
+
+New files:
+
+- `config/dhav1w/highspeed_stride3_{env,rl}_cfg.py`, `highspeed_stride3_hist_{env,rl}_cfg.py`, `highspeed_stride3_cat_{env,rl}_cfg.py`;
+- `rl/symmetry.py` (Manit's mirror maps), `rl/symmetric_ppo.py`, `rl/cat_ppo.py`;
+- `scripts/mjlab/extend_history.py`, `scripts/stride_diag_dhav1w.py`, `tests/test_stride3.py`.
+
+Additions to `mdp/{rewards,commands,curriculums,domain_randomization,observations}.py`, `rl/config.py` and `config/dhav1w/__init__.py`.
+
+| Task | What | Warm start from |
+|---|---|---|
+| `xTerra-Mjlab-Velocity-HighSpeedStride3-Dhav1w-Phase3` | **A**: yaw at speed inside a 2.5 m/s² lateral-acceleration envelope (turning, heading and rough-ground dashes; yaw tracking ×(1+g)); staged mirror symmetry + low-pass roll; touchdown rim match; stroke clip 3 m/s; calf speed reserve; swing 3 cm; `hip_tuck`, `calf_end_stop`, self-collision ×3; speed exam on μ ≥ 0.5 / ≤ 10 kg robots, fall bars 10/20%; running pushes back to full size; tilt margin; launch reward and 0.5 s start ramp | stride2 `model_3500.pt` |
+| `...HighSpeedStride3NoMirror...` | A without the symmetry (ablation) | stride2 `model_3500.pt` |
+| `...HighSpeedStride3Hist...` | **B**: A + 16-frame actor history (**architecture change**), grass-like ground DR, motor strength ±10%, more rough ground | best A, extended with `extend_history.py --to 16` |
+| `...HighSpeedStride3CaT...` | **C**: B + Constraints-as-Terminations (motor region, calf speed and stop, tilt, hip tuck) | same 16-frame checkpoint as B |
+
+Recommended order:
+
+1. A and A-NoMirror in parallel.
+2. B and C in parallel from the best A (C vs B is the CaT ablation).
+
+Commands, watch list and acceptance bars: docs/doc.md section 12.
 
 ## How to run
 
@@ -162,4 +185,4 @@ Before submitting:
 - submit the `_jit.pt` file;
 - pass the stability gate.
 
-Full session log: `docs/doc.md`.
+Full session log: `docs/doc.md` (sections 11–12: Phase 0 results and stride3).

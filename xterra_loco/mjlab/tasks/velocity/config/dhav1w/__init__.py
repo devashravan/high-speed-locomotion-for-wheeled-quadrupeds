@@ -25,6 +25,15 @@ from .highspeed_run_rl_cfg import (
 )
 from .highspeed_stride2_env_cfg import dhav1w_highspeed_stride2_env_cfg
 from .highspeed_stride2_rl_cfg import dhav1w_highspeed_stride2_ppo_runner_cfg
+from .highspeed_stride3_cat_env_cfg import dhav1w_highspeed_stride3_cat_env_cfg
+from .highspeed_stride3_cat_rl_cfg import dhav1w_highspeed_stride3_cat_ppo_runner_cfg
+from .highspeed_stride3_env_cfg import dhav1w_highspeed_stride3_env_cfg
+from .highspeed_stride3_hist_env_cfg import dhav1w_highspeed_stride3_hist_env_cfg
+from .highspeed_stride3_hist_rl_cfg import dhav1w_highspeed_stride3_hist_ppo_runner_cfg
+from .highspeed_stride3_rl_cfg import (
+    dhav1w_highspeed_stride3_nomirror_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_ppo_runner_cfg,
+)
 from .highspeed_stride_env_cfg import (
     dhav1w_highspeed_stride_env_cfg,
     dhav1w_highspeed_stride_warm_env_cfg,
@@ -123,5 +132,50 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride2_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride2_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride2_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# High-speed stride 3 (highspeed_stride3_env_cfg.py, highspeed_stride3_rl_cfg.py):
+# ``highspeed_stride2`` + robustness at ~5 m/s: yaw at speed inside a lateral-
+# acceleration envelope, low-pass roll, touchdown rim match, calf reserve,
+# hardware margins, representative-robot speed exam, full running pushes, tilt
+# margin, launch. ``...Stride3`` adds the staged left/right symmetry PPO;
+# ``...Stride3NoMirror`` is the same env without it. ``--warm_start`` from a
+# ``highspeed_stride2`` checkpoint; speed cap starts at 5.0 m/s.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3NoMirror-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_nomirror_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# Phase B (highspeed_stride3_hist_*): ``highspeed_stride3`` + 16-frame actor
+# history (ARCHITECTURE CHANGE: extend a stride3 checkpoint with
+# scripts/mjlab/extend_history.py, then --warm_start) + grass-like ground and
+# motor-strength randomisation + more rough ground.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3Hist-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_hist_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_hist_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_hist_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# Phase C (highspeed_stride3_cat_*): ``highspeed_stride3_hist`` + Constraints as
+# Terminations (motor region, calf speed and stop, tilt, hip tuck).
+# --warm_start from a ``highspeed_stride3_hist`` checkpoint.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3CaT-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_cat_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_cat_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_cat_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )
