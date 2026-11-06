@@ -16,8 +16,14 @@ PAYLOAD_BODY = "eval_payload"
 PAYLOAD_HALF_SIZE = (0.10, 0.08, 0.05)
 
 
-def load_model(path: str, payload_kg: float = 0.0,
-               payload_com_z: float = 0.10) -> mujoco.MjModel:
+def load_model(
+    path: str,
+    payload_kg: float = 0.0,
+    payload_com_z: float = 0.10,
+    *,
+    payload_com_x: float = 0.0,
+    payload_com_y: float = 0.0,
+) -> mujoco.MjModel:
     """Compile ``path``, optionally carrying a payload rigidly on the base.
 
     The payload is a rigid CHILD BODY of ``base``, not a free body held by a
@@ -37,7 +43,11 @@ def load_model(path: str, payload_kg: float = 0.0,
     if base is None:
         raise RuntimeError(f"{path}: no body named 'base' to mount a payload on")
     body = base.add_body(name=PAYLOAD_BODY,
-                         pos=[0.0, 0.0, float(payload_com_z)])
+                         pos=[
+                                float(payload_com_x),
+                                float(payload_com_y),
+                                float(payload_com_z),
+                            ])
     geom = body.add_geom(name=f"{PAYLOAD_BODY}_geom",
                          type=mujoco.mjtGeom.mjGEOM_BOX,
                          size=list(PAYLOAD_HALF_SIZE),
