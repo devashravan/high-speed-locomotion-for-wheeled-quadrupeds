@@ -17,7 +17,7 @@ Branch: `umang` (pushed from local `umang-updated`). Latest: `e8ea289`.
 | `Phase1-SpeedCurr[-Open]`, `VPIES-SpeedCurr[-Open]` | MLP / VPIES | tracking-gated (§2) | per-command reward width; `-Open` = open-ground terrain mix | `c969747` |
 | `Phase1-SpeedCurr-V2`, `VPIES-SpeedCurr-V2` | MLP / VPIES | + flat-only, absolute-error gate | + Batch A (§6) | `3d86794` |
 | `Phase1-SpeedCurr-V2-Hard`, `VPIES-SpeedCurr-V2-Hard` | MLP / VPIES | + 120-episode decisions | + Batch B terrain and rewards (§7) | `e8ea289` |
-| `Phase1-SpeedCurr-V2-LegProp`, `VPIES-SpeedCurr-V2-LegProp` | MLP / VPIES | V2-Mid rules, cap set once to 3.0 then raised only by the exam | V2-Mid + `off_direction` −1.0 + log-only gait / thrust metrics (§8) | this commit |
+| `Phase1-SpeedCurr-V2-LegProp`, `VPIES-SpeedCurr-V2-LegProp` | MLP / VPIES | V2-Mid rules, cap set once to 3.0 then raised only by the exam | V2-Mid + log-only gait / thrust metrics (§8) | this commit |
 
 All variants share the same observations, actions, robot, actuators, decimation and PPO
 settings as their base (verified by building every config with real mjlab and diffing),
@@ -143,8 +143,11 @@ robot moves at high commands before any propulsion reward is added (runs 1 and 2
 reward and diagonal sync, from the same start).
 
 - `config/dhav1w/legprop_cfg.py` (`apply_legprop`, on top of **V2-Mid**, not Mid2):
-  `off_direction` −0.5 → −1.0 (Mid2's heading fix only; Mid2's hip −0.5 is not taken);
-  speed cap set once to 3.0 m/s via the existing `cap_override` (V2-Mid lineages never applied
+  `off_direction` kept at V2-Mid's −0.5 (a run at −1.0 lost terrain levels on every column,
+  mean 12.50 → 11.74, blocks −1.2 in 460 its, action noise 0.68 → 0.73, and its 1400 / 1699
+  checkpoints fell on the 3.0 m/s course where 1200 finishes; Mid2's hip −0.5 is not taken
+  either), so with the cap at 3.0 this task is V2-Mid + logging and doubles as the V2-Mid
+  control; speed cap set once to 3.0 m/s via the existing `cap_override` (V2-Mid lineages never applied
   one), then raised only by the unchanged exam; twist x range (−1, 3.0). A first try at 3.5
   raised action noise, eroded block levels (−1.1 in 250 its) and gave occasional
   non-finite physics states, so it was dropped. No other reward change. Play cfg

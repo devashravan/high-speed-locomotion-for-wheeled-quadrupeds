@@ -6,8 +6,13 @@ no leg use). Applied on top of V2-Mid (``apply_mid``), NOT Mid2: Mid2's hip
 penalty -0.5 came with weaker block crossing. Obs, actions and network are
 unchanged, so V2-Mid checkpoints RESUME here.
 
-L1  ``off_direction`` -0.5 -> -1.0 (Mid2's heading fix only): 1200 drifted off
-    the straight dash (84 m of 100).
+L1  ``off_direction`` stays at V2-Mid's -0.5. A first run at -1.0 (Mid2's
+    heading fix) lost terrain levels on every column (mean 12.50 -> 11.74,
+    blocks -1.2 in 460 iterations), raised action noise (0.68 -> 0.73) and its
+    checkpoints fell on the 3.0 m/s course (stairs, drop) that 1200 finishes:
+    the penalty also charges the sideways motion needed on obstacles. With
+    -0.5 this task is V2-Mid + logging, i.e. also the V2-Mid control run.
+    1200's straight-dash heading drift is left for a separate, flat-only fix.
 L2  Speed cap SET once to 3.0 m/s (``cap_override``; fires only if the
     checkpoint's lineage never applied an override, which holds for 1200, whose
     own cap is also 3.0). From there it rises only through the unchanged V2
@@ -31,7 +36,7 @@ from mjlab.managers.metrics_manager import MetricsTermCfg
 from xterra_loco.mjlab.tasks.velocity.mdp import gait_metrics as gm
 from xterra_loco.mjlab.tasks.velocity.mdp import step_metrics as sm
 
-OFF_DIRECTION_WEIGHT = -1.0
+OFF_DIRECTION_WEIGHT = -0.5  # = V2-Mid (the -1.0 try eroded climbing)
 CAP = 3.0
 HS_V_MIN = 2.8  # high-speed gate: the wheels saturate from ~2.95 m/s in the evaluator
 
