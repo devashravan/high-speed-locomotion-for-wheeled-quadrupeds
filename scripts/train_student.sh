@@ -2,7 +2,7 @@
 # Stage 5c, step 3: distil the clock teacher into the 360 -> 16 student (sbatch).
 #
 #   cd ~/hsl && TEACHER=logs/him_rsl_rl/mjlab/highspeed/phase3/<run>_p3_s5c_teacher/model_<N>.pt \
-#       XT_STUDENT_GAIT=bound,3.0,0.4 sbatch scripts/train_student.sh
+#       XT_STUDENT_GAIT=bound,3.5,0.60 sbatch scripts/train_student.sh
 #
 # Task ...-Phase3-Student = the teacher env with the gait clock PINNED to the
 # probe's pick (XT_STUDENT_GAIT="gait,freq_hz,swing_duty", from
@@ -35,7 +35,7 @@ cd "${REPO:-$HOME/hsl}"
 
 : "${TEACHER:?set TEACHER=<teacher model_N.pt>}"
 STUDENT_INIT="${STUDENT_INIT:-runs/p3_s5b/model_9799.pt}"
-export XT_STUDENT_GAIT="${XT_STUDENT_GAIT:-bound,3.0,0.4}"
+export XT_STUDENT_GAIT="${XT_STUDENT_GAIT:-bound,3.5,0.60}"
 NUM_ENVS="${NUM_ENVS:-4096}"
 MAX_ITER="${MAX_ITER:-1500}"
 RUN_NAME="${RUN_NAME:-p3_s5c_student}"

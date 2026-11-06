@@ -154,12 +154,20 @@ class GaitRow:
 
 
 GAIT_TABLE: dict[str, GaitRow] = {
-    "trot": GaitRow((0.0, 0.5, 0.5, 0.0), (0.40, 0.50)),
-    "bound": GaitRow((0.0, 0.0, 0.5, 0.5), (0.35, 0.45)),
-    "gallop": GaitRow((0.0, 0.1, 0.6, 0.5), (0.30, 0.40)),
+    "trot": GaitRow((0.0, 0.5, 0.5, 0.0), (0.50, 0.65), (3.0, 4.5)),
+    "bound": GaitRow((0.0, 0.0, 0.5, 0.5), (0.50, 0.70), (3.0, 4.5)),
+    "gallop": GaitRow((0.0, 0.1, 0.6, 0.5), (0.60, 0.75), (3.0, 4.5)),
 }
 """Swing duty = fraction of the cycle a leg is planned AIRBORNE. Leg order
-FL, FR, RL, RR (the ``wheels_ground_contact`` sensor order)."""
+FL, FR, RL, RR (the ``wheels_ground_contact`` sensor order).
+
+A gait only plans a FLIGHT phase (all four wheels up, the only time the body
+is not tied to a wheel rolling at <= 3.9 m/s) when the swing duty exceeds the
+largest gap between its legs' stance starts: 0.5 for trot and bound, 0.6 for
+the rotary gallop (stance starts 0, 0.9, 0.4, 0.5). The first teacher run's
+table (duty 0.30-0.50) planned no flight at all and asked for 2.5-4.0 Hz
+against model_9799's ~7 touchdowns/s; the ranges now bracket a running gait.
+"""
 
 
 class GaitClockCommand(CommandTerm):
@@ -253,7 +261,10 @@ class GaitClockCommand(CommandTerm):
         self.phase[env_ids] = torch.rand(n, device=self.device)
 
     def _update_command(self) -> None:
-        self.phase = (self.phase + self.freq * self._env.step_dt) % 1.0
+        # In place: rollouts run under torch.inference_mode(), and a phase tensor
+        # re-created there is an inference tensor that the next reset or
+        # set_fixed() outside it cannot write (the first probe's crash).
+        self.phase.add_(self.freq * self._env.step_dt).remainder_(1.0)
         phi = (self.phase[:, None] + self.offsets) % 1.0
         ang = 2.0 * math.pi * phi
         self._command[:, 0:8:2] = torch.sin(ang)
@@ -276,7 +287,7 @@ class GaitClockCommand(CommandTerm):
         self.metrics["phase_lock_sum"] += self.lock_now() * on
         self.metrics["phase_lock_cnt"] += on
         for i, g in enumerate(self.gait_names):
-            self.metrics[f"frac_{g}"] = (self.gait_idx == i).float()
+            self.metrics[f"frac_{g}"].copy_((self.gait_idx == i).float())  # in place, see _update_command
 
 
 @dataclass(kw_only=True)

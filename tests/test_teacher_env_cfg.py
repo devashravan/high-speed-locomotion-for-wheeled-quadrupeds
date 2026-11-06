@@ -16,12 +16,36 @@ def test_teacher_group_layout():
 
 def test_teacher_rewards_and_command():
     cfg = dhav1w_phase3_teacher_env_cfg()
-    assert "bound_gait" not in cfg.rewards and cfg.rewards["clock_gait"].weight == 1.0
-    assert cfg.rewards["clock_gait"].params == {"sensor_name": "wheels_ground_contact", "v0": 3.2, "v1": 4.2}
+    assert "bound_gait" not in cfg.rewards and "clock_gait" not in cfg.rewards
+    gate = {"v0": 3.2, "v1": 4.2}
+    assert cfg.rewards["clock_swing_clear"].weight == 1.5
+    assert cfg.rewards["clock_swing_clear"].params == {"height_sensor_name": "foot_terrain_patch", **gate}
+    assert cfg.rewards["clock_swing_unload"].weight == 1.0
+    assert cfg.rewards["clock_swing_unload"].params == {"sensor_name": "wheels_ground_contact", **gate}
+    assert cfg.rewards["clock_stance_load"].weight == 0.5
+    assert cfg.rewards["clock_stance_load"].params == {"sensor_name": "wheels_ground_contact", **gate}
+    assert any(s.name == "foot_terrain_patch" for s in cfg.scene.sensors)
     assert cfg.commands["gait_clock"].mode == "sample"
-    play = dhav1w_phase3_teacher_env_cfg(play=True, clock_mode="fixed", fixed=("trot", 3.5, 0.45))
+    play = dhav1w_phase3_teacher_env_cfg(play=True, clock_mode="fixed", fixed=("gallop", 3.5, 0.65))
     assert play.commands["gait_clock"].mode == "fixed"
-    assert play.commands["gait_clock"].fixed == ("trot", 3.5, 0.45)
+    assert play.commands["gait_clock"].fixed == ("gallop", 3.5, 0.65)
+
+
+def test_teacher_samples_only_flight_gaits_by_default():
+    cfg = dhav1w_phase3_teacher_env_cfg()
+    assert sorted(cfg.commands["gait_clock"].gaits) == ["bound", "gallop"]
+    assert sorted(dhav1w_phase3_teacher_env_cfg(gaits=("trot", "bound")).commands["gait_clock"].gaits) == ["bound", "trot"]
+
+
+def test_teacher_critic_group_sees_the_clock():
+    # The value function must see the clock the reward keys on; the student's "critic" group stays as is.
+    cfg = dhav1w_phase3_teacher_env_cfg()
+    critic, tc = cfg.observations["critic"], cfg.observations["teacher_critic"]
+    assert list(tc.terms) == list(critic.terms) + ["gait_clock"]
+    assert tc.terms["gait_clock"].params == {"command_name": "gait_clock"}
+    assert tc.terms["gait_clock"].history_length in (0, None)
+    assert tc.enable_corruption == critic.enable_corruption and tc.history_length == critic.history_length
+    assert "gait_clock" not in critic.terms
 
 
 def test_energy_relax_param():

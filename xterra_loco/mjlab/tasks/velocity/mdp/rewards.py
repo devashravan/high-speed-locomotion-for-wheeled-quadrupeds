@@ -2670,7 +2670,89 @@ def planned_stance(clock: torch.Tensor) -> torch.Tensor:
     return phi < (1.0 - clock[:, 8:9])
 
 
-def clock_gait(
+def swing_progress(clock: torch.Tensor) -> torch.Tensor:
+    """``[B, 4]``: 0 for planned-stance legs; for planned-swing legs how far
+    through the swing, 0 at lift-off rising to 1 at touchdown."""
+    s = clock[:, 0:8:2]
+    c = clock[:, 1:8:2]
+    phi = torch.remainder(torch.atan2(s, c) / (2.0 * math.pi), 1.0)
+    duty = clock[:, 8:9]
+    stance_len = 1.0 - duty
+    prog = (phi - stance_len) / duty.clamp(min=1e-6)
+    return torch.where(phi < stance_len, torch.zeros_like(prog), prog.clamp(max=1.0))
+
+
+def wheel_clearance(
+    env: "ManagerBasedRlEnv",
+    height_sensor_name: str,
+    wheel_radius: float = 0.086,  # DHAV1W_WHEEL_RADIUS
+) -> torch.Tensor:
+    """``[B, 4]`` height of each wheel's bottom above the terrain under its axle.
+
+    Read from a per-axle ``TerrainHeightSensor`` (``heights`` = axle site z
+    minus the terrain hit z). The phase-3 env's ``foot_terrain_patch`` is an
+    unreduced odd-sized grid, ``[B, 4, P]``: the CENTRE ray (index ``P // 2``,
+    the zero-offset ray, as the critic's terrain term reads it) is the ground
+    straight under the axle. Minus the wheel radius, clamped at 0 (a wheel on
+    the ground reads 0) and at 0.5 m (a ray-miss sentinel cannot explode it).
+    """
+    h = env.scene[height_sensor_name].data.heights
+    if h.dim() == 3:
+        h = h[..., h.shape[-1] // 2]
+    return torch.clamp(h - wheel_radius, min=0.0, max=0.5)
+
+
+def _clock_on_gate(env: "ManagerBasedRlEnv", clock: torch.Tensor, command_name: str, v0: float, v1: float) -> torch.Tensor:
+    """``[B]``: :func:`speed_gate` where the clock is on, exactly 0 where it is off
+    (``duty == 0``: ``atan2(0, 0)`` would otherwise read as phase 0 = stance)."""
+    return (clock[:, 8] > 0.0).float() * speed_gate(env, command_name, v0, v1)
+
+
+def _masked_mean(score: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    """Mean of ``score`` over the legs where ``mask`` holds; 0 where no leg does."""
+    n = mask.sum(dim=1)
+    return (score * mask).sum(dim=1) / n.clamp(min=1.0) * (n > 0).float()
+
+
+def clock_swing_clear(
+    env: "ManagerBasedRlEnv",
+    height_sensor_name: str,
+    clock_name: str = "gait_clock",
+    command_name: str = "twist",
+    v0: float = 3.2,
+    v1: float = 4.2,
+    h_swing: float = 0.06,
+    tol: float = 0.03,
+    wheel_radius: float = 0.086,
+) -> torch.Tensor:
+    """Planned-swing wheels follow a clearance profile, paid by :func:`speed_gate`.
+
+    Per planned-swing leg the target wheel-bottom clearance is
+    ``h_swing * sin(pi * s)`` (``s`` = swing progress, so 0 at lift-off and
+    touchdown, ``h_swing`` mid-swing); score ``1 - min(|clearance - target| / tol, 1)``,
+    mean over the planned-swing legs, 0 when none is planned. The linear kernel
+    keeps a constant gradient from a grounded wheel all the way to the profile
+    (a kernel that is flat far from the target is what the teacher's first run
+    sat on). This is the dense, kinematic timing signal Walk-These-Ways' phase
+    indexed foot-clearance term provides; a contact-match reward alone has no
+    local gradient for a policy whose wheels stay down. In [0, 1].
+    """
+    clock = env.command_manager.get_command(clock_name)
+    swing = (~planned_stance(clock)).float()
+    target = h_swing * torch.sin(math.pi * swing_progress(clock))
+    err = (wheel_clearance(env, height_sensor_name, wheel_radius) - target).abs()
+    score = 1.0 - torch.clamp(err / tol, max=1.0)
+    return _masked_mean(score, swing) * _clock_on_gate(env, clock, command_name, v0, v1)
+
+
+def _load_kernel(env: "ManagerBasedRlEnv", sensor_name: str, sigma: float) -> torch.Tensor:
+    contact: ContactSensor = env.scene[sensor_name]
+    force = contact.data.force
+    assert force is not None
+    return torch.exp(-torch.square(force.norm(dim=-1)) / (sigma ** 2))  # [B, 4], 1 = no load
+
+
+def clock_swing_unload(
     env: "ManagerBasedRlEnv",
     sensor_name: str,
     clock_name: str = "gait_clock",
@@ -2679,22 +2761,32 @@ def clock_gait(
     v1: float = 4.2,
     sigma: float = 25.0,
 ) -> torch.Tensor:
-    """Clock-locked contact pattern, paid in proportion to :func:`speed_gate`.
-
-    Per leg, ``F = |contact force|``: a planned-stance leg scores
-    ``1 - exp(-F^2 / sigma^2)``, a planned-swing leg ``exp(-F^2 / sigma^2)``;
-    mean over the four legs, in [0, 1]. Exactly 0 wherever the clock is off
-    (``duty == 0``), so the teacher is not paid for standing on a zero clock.
-    """
+    """Planned-swing wheels carry no load: mean over them of ``exp(-F^2 / sigma^2)``
+    (``F`` = contact force magnitude), paid by :func:`speed_gate`; 0 when the
+    clock is off or no leg is planned in swing. The swing half of Walk-These-Ways'
+    ``tracking_contacts_shaped_force``: a loaded swing wheel earns nothing, so a
+    wheel that never lifts has no free baseline here. In [0, 1]."""
     clock = env.command_manager.get_command(clock_name)
-    contact: ContactSensor = env.scene[sensor_name]
-    force = contact.data.force
-    assert force is not None
-    k = torch.exp(-torch.square(force.norm(dim=-1)) / (sigma ** 2))  # [B, 4], 1 = no load
-    stance = planned_stance(clock)
-    score = torch.where(stance, 1.0 - k, k).mean(dim=1)
-    on = (clock[:, 8] > 0.0).float()
-    return score * on * speed_gate(env, command_name, v0, v1)
+    swing = (~planned_stance(clock)).float()
+    return _masked_mean(_load_kernel(env, sensor_name, sigma), swing) * _clock_on_gate(env, clock, command_name, v0, v1)
+
+
+def clock_stance_load(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    clock_name: str = "gait_clock",
+    command_name: str = "twist",
+    v0: float = 3.2,
+    v1: float = 4.2,
+    sigma: float = 25.0,
+) -> torch.Tensor:
+    """Planned-stance wheels carry load: mean over them of ``1 - exp(-F^2 / sigma^2)``,
+    paid by :func:`speed_gate`; 0 when the clock is off or no leg is planned in
+    stance. Keeps the stance wheels on the ground once the swing terms have
+    taught lifting (otherwise hopping all four is as good as a gait). In [0, 1]."""
+    clock = env.command_manager.get_command(clock_name)
+    stance = planned_stance(clock).float()
+    return _masked_mean(1.0 - _load_kernel(env, sensor_name, sigma), stance) * _clock_on_gate(env, clock, command_name, v0, v1)
 
 
 def wheel_overspeed(

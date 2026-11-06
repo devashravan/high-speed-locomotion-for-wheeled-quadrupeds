@@ -41,8 +41,9 @@ class _Scene:
 
 
 def stub_env(num_envs: int, twist_vx: float, contact_force: torch.Tensor | None = None,
-             clock: torch.Tensor | None = None) -> SimpleNamespace:
-    """Build the stub. ``contact_force`` is ``[B, 4, 3]``; ``clock`` is ``[B, 10]`` or ``[1, 10]``."""
+             clock: torch.Tensor | None = None, heights: torch.Tensor | None = None) -> SimpleNamespace:
+    """Build the stub. ``contact_force`` is ``[B, 4, 3]``; ``clock`` is ``[B, 10]`` or ``[1, 10]``;
+    ``heights`` is the ``foot_terrain_patch`` axle-above-terrain reading, ``[B, 4]`` or ``[B, 4, P]``."""
     twist = torch.zeros(num_envs, 3)
     twist[:, 0] = twist_vx
     cmds = {"twist": twist}
@@ -53,6 +54,8 @@ def stub_env(num_envs: int, twist_vx: float, contact_force: torch.Tensor | None 
         force = contact_force.clone()
         data = SimpleNamespace(force=force, found=force.norm(dim=-1) > 1.0)
         sensors["wheels_ground_contact"] = SimpleNamespace(data=data)
+    if heights is not None:
+        sensors["foot_terrain_patch"] = SimpleNamespace(data=SimpleNamespace(heights=heights.clone()))
     return SimpleNamespace(
         num_envs=num_envs,
         device="cpu",

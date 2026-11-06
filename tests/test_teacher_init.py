@@ -8,7 +8,7 @@ import torch
 from tensordict import TensorDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from make_teacher_init import widen_actor_state_dict  # noqa: E402
+from make_teacher_init import widen_actor_state_dict, widen_critic_state_dict  # noqa: E402
 
 from xterra_loco.mjlab.rl.estimator import EstimatorMLPModel  # noqa: E402
 from xterra_loco.mjlab.rl.teacher import TeacherMLPModel  # noqa: E402
@@ -31,6 +31,16 @@ def test_widen_pads_first_layer_only():
     assert "estimator.0.weight" not in out and "wheel_ff_alpha" not in out
     assert torch.equal(out["distribution.std_param"], sd["distribution.std_param"])
     assert torch.equal(out["mlp.2.weight"], sd["mlp.2.weight"])
+
+
+def test_widen_critic_pads_ten_clock_columns():
+    sd = {"mlp.0.weight": torch.randn(32, 414), "mlp.0.bias": torch.zeros(32), "mlp.2.weight": torch.randn(1, 32)}
+    out = widen_critic_state_dict(sd)
+    assert out["mlp.0.weight"].shape == (32, 424) and torch.equal(out["mlp.0.weight"][:, :414], sd["mlp.0.weight"])
+    assert out["mlp.0.weight"][:, 414:].abs().sum() == 0
+    assert torch.equal(out["mlp.2.weight"], sd["mlp.2.weight"])
+    with pytest.raises(ValueError):
+        widen_critic_state_dict({"mlp.0.weight": torch.randn(8, 400)})
 
 
 def test_widen_rejects_unexpected_width():
@@ -58,7 +68,7 @@ def test_widened_teacher_reproduces_9799_action():
 def test_teacher_runner_cfg_shape():
     cfg = dhav1w_phase3_teacher_ppo_runner_cfg()
     d = dataclasses.asdict(cfg)
-    assert d["obs_groups"] == {"actor": ("teacher",), "critic": ("critic",)}
+    assert d["obs_groups"] == {"actor": ("teacher",), "critic": ("teacher_critic",)}
     assert "teacher:TeacherMLPModel" in d["actor"]["class_name"] and d["algorithm"]["class_name"] == "PPO"
     assert d["actor"]["mirror"] is True
     base = dataclasses.asdict(dhav1w_phase3_ppo_runner_cfg(5))

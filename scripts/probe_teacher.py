@@ -126,10 +126,6 @@ def _build(task: str, ckpt: Path, cmd: float, num_envs: int, device: str):
 def _run_setting(env, policy, gait: str, freq: float, duty: float, duration: float, warmup: float, mass: float) -> dict:
     uenv = env.unwrapped
     clk = uenv.command_manager.get_term("gait_clock") if "gait_clock" in uenv.command_manager.active_terms else None
-    if clk is not None:
-        clk.set_fixed(gait, freq, duty)
-    uenv.reset()
-    obs = env.get_observations()
     robot = uenv.scene["robot"]
     contact = uenv.scene["wheels_ground_contact"]
     tm = uenv.termination_manager
@@ -137,7 +133,16 @@ def _run_setting(env, policy, gait: str, freq: float, duty: float, duration: flo
     steps = int(round(duration / dt))
     vx, found, power, lock = [], [], [], []
     falls = 0
+    # The WHOLE setting runs under inference mode, reset included: mjlab's
+    # sensors (and anything stepped) re-create buffers as inference tensors
+    # during the rollout, and a reset outside it then raises "Inplace update to
+    # inference tensor outside InferenceMode" (the training runner also resets
+    # inside inference mode). The first two probe runs died here on setting 2.
     with torch.inference_mode():
+        if clk is not None:
+            clk.set_fixed(gait, freq, duty)
+        uenv.reset()
+        obs = env.get_observations()
         for _ in range(steps):
             actions = policy(obs)
             obs, _, _, _ = env.step(actions)
@@ -175,12 +180,14 @@ def _mark_picks(rows: list[dict]) -> None:
             r["pick"] = "*" if r is pick else ""
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ckpt", type=Path, required=True)
     ap.add_argument("--task", default=TASK)
-    ap.add_argument("--gaits", nargs="+", default=["trot", "bound", "gallop"])
-    ap.add_argument("--freqs", type=float, nargs="+", default=[2.5, 2.75, 3.0, 3.25, 3.5, 4.0])
+    # Defaults follow the teacher's sampled library (GAIT_TABLE ranges; trot is in the
+    # table but not sampled by the teacher env, pass --gaits trot ... to probe it).
+    ap.add_argument("--gaits", nargs="+", default=["bound", "gallop"])
+    ap.add_argument("--freqs", type=float, nargs="+", default=[3.0, 3.5, 4.0, 4.5])
     ap.add_argument("--duty", type=float, default=None, help="swing duty for every gait (default: midpoint of each gait's table range)")
     ap.add_argument("--cmds", type=float, nargs="+", default=[5.0, 6.0])
     ap.add_argument("--num-envs", type=int, default=32)
@@ -189,7 +196,16 @@ def main() -> None:
     ap.add_argument("--mass", type=float, default=ROBOT_MASS_KG)
     ap.add_argument("--device", default="cuda:0")
     ap.add_argument("--out", type=Path, default=None)
-    a = ap.parse_args()
+    return ap
+
+
+def main() -> None:
+    # mjlab prints a box-drawn observation table; a cp1252 console (Windows, or
+    # stdout redirected to a file) raised UnicodeEncodeError before any setting ran.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    a = build_parser().parse_args()
     if a.warmup >= a.duration:
         a.warmup = 0.5 * a.duration
     out = a.out or (REPO / "analysis" / "probe_teacher" / a.ckpt.parent.name)

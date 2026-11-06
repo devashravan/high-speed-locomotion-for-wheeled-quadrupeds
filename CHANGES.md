@@ -609,14 +609,14 @@ teacher is distilled into the unchanged student.
 
 | piece | what |
 |---|---|
-| `GaitClockCommand` (`mdp/commands.py`) | per-env phase, `[sin, cos] × (FL, FR, RL, RR), swing duty, f/4`; zero below \|vx_cmd\| 3.2 m/s. Library: `trot` (0, .5, .5, 0) duty .40–.50, `bound` (0, 0, .5, .5) .35–.45, `gallop` (0, .1, .6, .5) .30–.40; f 2.5–4.0 Hz. Sampled per env at reset (`mode="sample"`) or pinned (`set_fixed`). Metrics `phase_lock_sum` / `phase_lock_cnt` (TensorBoard ratio): fraction of legs whose contact (> 10 N) matches the planned stance (`frac(phase + offset) < 1 − duty`), over clock-on steps. |
-| `clock_gait` reward (+1.0 × speed gate) | per leg `1 − exp(−F²/25²)` in planned stance, `exp(−F²/25²)` in planned swing, mean of four; exactly 0 with the clock off. Replaces `bound_gait`. |
+| `GaitClockCommand` (`mdp/commands.py`) | per-env phase, `[sin, cos] × (FL, FR, RL, RR), swing duty, f/4`; zero below \|vx_cmd\| 3.2 m/s. Library (run 2): `trot` (0, .5, .5, 0) swing duty .50–.65, `bound` (0, 0, .5, .5) .50–.70, `gallop` (0, .1, .6, .5) .60–.75; f 3.0–4.5 Hz. A gait only plans a flight phase when the swing duty exceeds the largest gap between its legs' stance starts (0.5 bound/trot, 0.6 gallop); run 1's table (.30–.50, 2.5–4.0 Hz) planned none. The teacher samples `bound` and `gallop` (`dhav1w_phase3_teacher_env_cfg(gaits=…)`). Sampled per env at reset (`mode="sample"`) or pinned (`set_fixed`). Metrics `phase_lock_sum` / `phase_lock_cnt` (TensorBoard ratio): fraction of legs whose contact (> 10 N) matches the planned stance (`frac(phase + offset) < 1 − duty`), over clock-on steps. |
+| clock rewards (run 2, each × speed gate, 0 with the clock off; replace `bound_gait` and run 1's `clock_gait`) | `clock_swing_clear` (+1.5): planned-swing wheels track the clearance profile `0.06 · sin(π · swing_progress)` m above the terrain under the axle (`foot_terrain_patch` centre ray − wheel radius), score `1 − min(|err| / 0.03, 1)`, mean over planned-swing legs. `clock_swing_unload` (+1.0): mean `exp(−F²/25²)` over planned-swing wheels. `clock_stance_load` (+0.5): mean `1 − exp(−F²/25²)` over planned-stance wheels. Together up to 3.0/step on a sprint env, about what `sprint_speed` pays at 5.3 m/s. |
 | `"teacher"` obs group (377) | the actor's seven terms × 6 frames (= the 360-d actor vector, same noise) + `base_lin_vel` (raw, scale 1: the estimator's target) + `foot_contact` + `gait_clock`, one frame each. Pinned by `rl/teacher.py::TEACHER_TERMS`; `check_teacher_layout` fails the runner on drift. |
 | `TeacherMLPModel` | plain MLP on the teacher group, mirror-equivariant (contacts swap FL↔FR / RL↔RR, vy flips, clock pairs swap). |
-| init | `scripts/make_teacher_init.py`: model_9799's actor with the first layer zero-padded 363 → 377 (estimator dropped), critic and curriculum copied. With zero clock/contact columns the teacher *is* 9799 fed the true velocity. |
+| init | `scripts/make_teacher_init.py`: model_9799's actor with the first layer zero-padded 363 → 377 (estimator dropped), critic zero-padded 414 → 424 (run 2: the `teacher_critic` group = the critic terms + the clock, so the value function can see the phase the clock rewards key on), curriculum copied. With zero clock/contact columns the teacher *is* 9799 fed the true velocity. |
 | warm start | `XTERRA_WARM_START_CURRICULUM=1` makes `--warm_start` also restore the donor's speed cap / terrain levels (per-env buffers only at the donor's env count, 4096). The cooldown clock `_xt_speed_last_change` is rebased to the new run's step 0 (also when a student run loads its teacher); without that the cap is frozen for the donor's whole step count. |
 | jobs | `scripts/train_teacher.sh` (3500 it, `p3_s5c_teacher`), `scripts/train_teacher_energy.sh` (resume with `XT_TEACHER_ENERGY_RELAX=0.5`: half of `energy_eff` survives at speed). |
-| probe | `scripts/probe_teacher.py --ckpt <teacher> --gaits trot bound gallop --freqs 2.5 … 4.0 --cmds 5 6`: flat ground, pinned command, each gait × f; mean / peak speed, flight fraction, strides/s, mechanical CoT (`Σ max(0, τ q̇) / (m g v)`), falls. Gate: some fall-free row > 4.65 m/s with lock > 0.8, else stop. Selection: fastest gait, then lowest CoT within 0.15 m/s of it. |
+| probe | `scripts/probe_teacher.py --ckpt <teacher>` (defaults: `--gaits bound gallop --freqs 3.0 3.5 4.0 4.5 --cmds 5 6`, duty = each gait's mid-range): flat ground, pinned command, each gait × f; mean / peak speed, flight fraction, strides/s, mechanical CoT (`Σ max(0, τ q̇) / (m g v)`), falls. Gate: some fall-free row > 4.65 m/s with lock > 0.8, else stop. Selection: fastest gait, then lowest CoT within 0.15 m/s of it. |
 | student | task `…-Phase3-Student`: same env with the clock pinned to the probe's pick (`XT_STUDENT_GAIT=gait,f,duty`), `MixedDistillation` (rsl_rl `Distillation` + β-mixed rollouts, β 1 → 0 over 300 updates, logged as `Loss/beta` and saved with the checkpoint, + the velocity-estimator loss), student = 9799's actor, teacher from `XTERRA_TEACHER_CKPT`. A `--resume_from` of a student checkpoint ignores the teacher / student env vars. `scripts/train_student.sh` (1500 it). Export reads `student_state_dict`. |
 | deploy | the student's `lin_vel_x` max = measured top speed + 0.3 (sprint lane and exam caps unchanged: 6.0 / 4.0). |
 
@@ -637,6 +637,52 @@ Laptop smoke findings (64 envs, 10 iterations each):
 - Distillation from 9799 at lr 1e-3 (10 updates, teacher = the lr-1e-4 smoke
   teacher) kept the student at 5.6 m/s; `Loss/behavior` 0.03, `Loss/estimator`
   0.007.
+
+### Teacher run 1 (2026-11-06, cluster, 4096 envs, 3500 it, lr 1e-4): failed
+
+What the run logged (slurm log; TensorBoard ratios): `phase_lock_sum / cnt`
+0.50 from iteration 0 to 3500 with no drift; sprint speed
+(`sprint_v_sum / sprint_cnt`) 3.7–4.3 m/s, the same band model_9799 ended on
+(3.7–4.0); exam cap 3.7 → 3.8; `Episode_Reward/clock_gait` 0.12/s; learning
+rate 3e-5–1e-4 under the KL schedule, i.e. the policy moved at its normal pace
+every update and never toward the clock. Probe rows on the laptop, cmd 5 m/s:
+model_9799 itself under a 3 Hz bound clock 5.3 m/s, ~7 touchdowns/s per wheel,
+5 % full flight, lock 0.49 (a skating hop, each wheel down about half the
+time); the run-1 teacher under a 2.5 Hz trot clock 4.88 m/s, 5 of 32 falls,
+lock 0.49. The teacher stayed 9799 and got a little worse above the cap.
+
+Why, in order of weight:
+
+1. The reward could not be climbed. `clock_gait` paid a planned-stance wheel
+   for being loaded and a planned-swing wheel for being unloaded, mean of
+   four: a wheel that is down half the time scores 0.5 whatever the clock
+   says, and contact is a step function of the action, so the local gradient
+   toward lifting *in time* is zero. The gait-conditioned literature never
+   relies on a match term: Walk These Ways (Margolis & Agrawal 2022) penalises
+   force during planned swing only (weight 4) and gets the timing from dense
+   kinematic targets, a phase-indexed foot-clearance profile (weight 30) and
+   a Raibert foot-placement target (weight 10), trained from scratch;
+   Siekmann et al. 2021 compose swing-force and stance-velocity penalties with
+   a clock, also from scratch. Neither starts from a policy that already runs
+   another gait.
+2. The library asked for the wrong gait. 2.5–4.0 Hz with swing duty ≤ 0.5
+   plans NO flight phase for a bound (needs > 0.5) or gallop (needs > 0.6)
+   and halves a 7 Hz hop: a full gait change for +0.5/step at most.
+3. The critic could not see the clock (`obs_groups["critic"] = "critic"`), so
+   the clock reward was unpredictable noise to the value function.
+4. The probe crashed twice before it could judge: the clock re-created its
+   phase tensor under `torch.inference_mode()` (the second `set_fixed` raised
+   "Inplace update to inference tensor"), and mjlab's box-drawn obs table
+   raised `UnicodeEncodeError` on a cp1252 console / redirected stdout.
+   The laptop smoke probes had only ever run one setting.
+
+Run 2 (this commit): the library and the three rewards above, the
+`teacher_critic` group + widened critic, in-place phase update, UTF-8 stdout,
+probe defaults = the library. Go/no-go while it trains: on TensorBoard
+`Episode_Reward/clock_swing_clear` must leave its floor (≈ 0.05–0.1/s, wheels
+down) within ~500 iterations and `phase_lock_sum / cnt` must move off 0.50;
+if neither has by iteration 800, kill the job: the gait is not being learned
+and more iterations will not change that.
 
 ## Stage 6 — sideways (stepping gait)
 

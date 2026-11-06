@@ -89,7 +89,7 @@ def _parse_student_gait(spec: str) -> tuple[str, float, float]:
 # pinned to the probe's pick (XT_STUDENT_GAIT="gait,freq,duty"); the student is
 # the unchanged 360 -> 16 estimator actor. Teacher checkpoint and student init
 # come from XTERRA_TEACHER_CKPT / XTERRA_STUDENT_INIT (see rl/runner.py).
-_STUDENT_GAIT = _parse_student_gait(os.environ.get("XT_STUDENT_GAIT", "bound,3.0,0.4"))
+_STUDENT_GAIT = _parse_student_gait(os.environ.get("XT_STUDENT_GAIT", "bound,3.5,0.60"))
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Student",
     env_cfg=dhav1w_phase3_teacher_env_cfg(clock_mode="fixed", fixed=_STUDENT_GAIT),

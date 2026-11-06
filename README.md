@@ -374,6 +374,7 @@ the real run is 60%. A great top speed with one fall scores zero on that run.
 | change the teacher's privileged obs (stage 5c) | `config/dhav1w/phase3_env_cfg.py` → `dhav1w_phase3_teacher_env_cfg`, pinned by `rl/teacher.py::TEACHER_TERMS` |
 | change how the student is distilled | `rl/distill.py` (`MixedDistillation`), `rl/runner.py` (`XTerraDistillationRunner`), `rl_cfg.py` (`DistillationAlgorithmCfg`) |
 | pick the gait / frequency for the student | `scripts/probe_teacher.py` (speed, flight, strides, CoT per gait × f) |
+| change what the teacher is paid for a gait (stage 5c) | `mdp/rewards.py` → `clock_swing_clear` / `clock_swing_unload` / `clock_stance_load`, weights in `dhav1w_phase3_teacher_env_cfg` |
 
 ## 10. Read the papers — recent ones
 

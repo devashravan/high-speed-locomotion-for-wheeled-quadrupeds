@@ -303,7 +303,10 @@ def dhav1w_phase3_teacher_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
         **{f.name: getattr(cfg.algorithm, f.name)
            for f in dataclasses.fields(RslRlPpoAlgorithmCfg) if f.name != "class_name"}
     )
-    cfg.obs_groups = {"actor": ("teacher",), "critic": ("critic",)}
+    # The critic reads the stage-5 critic terms plus the gait clock: the clock
+    # rewards are a function of phase, which a clock-blind value function can
+    # only see as noise (run 1). 9799's critic widens into it by ten zero columns.
+    cfg.obs_groups = {"actor": ("teacher",), "critic": ("teacher_critic",)}
     cfg.experiment_name = "mjlab/dhav1w_phase3_teacher"
     return cfg
 

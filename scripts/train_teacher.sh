@@ -7,8 +7,11 @@
 #
 # Task ...-Phase3-Teacher = the stage-5 env + a privileged "teacher" obs group
 # (actor layout x 6 frames | true base velocity | wheel contacts | gait clock)
-# + the GaitClockCommand (trot / bound / gallop sampled per env, 2.5-4.0 Hz)
-# + the clock_gait reward in place of the clock-free bound_gait. Plain PPO.
+# + a "teacher_critic" group (critic terms + clock) + the GaitClockCommand
+# (bound / gallop sampled per env, 3.0-4.5 Hz, flight-capable swing duties)
+# + three clock rewards (swing clearance profile, swing unload, stance load)
+# in place of the clock-free bound_gait. Plain PPO. See CHANGES.md, stage 5c,
+# "Teacher run 1" for why run 1 (clock_gait, 2.5-4.0 Hz) learned nothing.
 #
 # Starts from model_9799 widened to the teacher input (make_teacher_init.py):
 # XTERRA_WARM_START loads actor + critic strictly, XTERRA_WARM_START_CURRICULUM
@@ -17,10 +20,14 @@
 # donor's env count (model_9799 ran 4096 envs), so NUM_ENVS defaults to 4096;
 # NUM_ENVS=2048 still restores the scalar cap but restarts terrain levels.
 #
-# Watch on TensorBoard: Metrics/gait_clock/phase_lock_sum / phase_lock_cnt (the
-# ratio: contact pattern follows the clock; the probe gate wants > 0.8), Metrics/twist/sprint_v_sum /
-# sprint_cnt (achieved sprint speed), Episode_Reward/clock_gait, and
-# Curriculum/speed_levels/speed_cap_x (should start at the donor's 3.7).
+# Watch on TensorBoard: Episode_Reward/clock_swing_clear (floor ~0.05-0.1/s with
+# the wheels down; must climb within ~500 iterations), clock_swing_unload,
+# clock_stance_load, Metrics/gait_clock/phase_lock_sum / phase_lock_cnt (the
+# ratio: 0.50 = ignoring the clock; the probe gate wants > 0.8),
+# Metrics/twist/sprint_v_sum / sprint_cnt (achieved sprint speed; 9799 sits at
+# 3.7-4.0 here, the probe reads the real top speed), Curriculum/speed_levels/
+# speed_cap_x (starts at the donor's 3.7). KILL the job if clock_swing_clear and
+# the lock ratio have not moved by iteration 800.
 #SBATCH --job-name=p3_s5c_t
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8

@@ -38,3 +38,12 @@ def test_gate_passes_on_any_locked_fast_row():
     assert ok and row["mean_v"] == 4.8  # the fastest row is not locked; the slower locked one passes the gate
     assert gate([{"mean_v": 5.2, "lock": 0.3, "falls": 0}])[0] is False
     assert gate([{"mean_v": 4.8, "lock": 0.9, "falls": 2}])[0] is False  # falling rows do not pass
+
+
+def test_probe_defaults_follow_the_teacher_library():
+    from probe_teacher import build_parser
+
+    a = build_parser().parse_args(["--ckpt", "x.pt"])
+    assert a.gaits == ["bound", "gallop"]
+    assert a.freqs == [3.0, 3.5, 4.0, 4.5]
+    assert a.cmds == [5.0, 6.0]

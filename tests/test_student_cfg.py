@@ -37,8 +37,8 @@ def test_student_task_registered():
     tid = "xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Student"
     env_cfg = load_env_cfg(tid)
     assert env_cfg.commands["gait_clock"].mode == "fixed"
-    assert env_cfg.commands["gait_clock"].fixed == pkg._STUDENT_GAIT == ("bound", 3.0, 0.4)
-    assert load_env_cfg(tid, play=True).commands["gait_clock"].fixed == ("bound", 3.0, 0.4)
+    assert env_cfg.commands["gait_clock"].fixed == pkg._STUDENT_GAIT == ("bound", 3.5, 0.6)
+    assert load_env_cfg(tid, play=True).commands["gait_clock"].fixed == ("bound", 3.5, 0.6)
     assert isinstance(load_rl_cfg(tid), RslRlDistillationRunnerCfg)
     assert issubclass(load_runner_cls(tid), XTerraDistillationRunner)
 

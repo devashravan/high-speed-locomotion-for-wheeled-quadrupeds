@@ -504,16 +504,20 @@ _TEACHER_ACTOR_HISTORY = 6
 def dhav1w_phase3_teacher_env_cfg(
     play: bool = False,
     clock_mode: str = "sample",
-    fixed: tuple[str, float, float] = ("bound", 3.0, 0.4),
+    fixed: tuple[str, float, float] = ("bound", 3.5, 0.60),
     energy_relax: float = 1.0,
+    gaits: tuple[str, ...] = ("bound", "gallop"),
 ) -> ManagerBasedRlEnvCfg:
     """Stage-5 env + teacher obs group + gait clock. ``energy_relax`` overrides
     stage 5's ``_speed_relax(R, "energy_eff", 1.0)`` (1.0 = the energy bonus is
-    fully off at speed, 0.5 = half of it survives: the energy pass)."""
+    fully off at speed, 0.5 = half of it survives: the energy pass). ``gaits``
+    is the subset of ``GAIT_TABLE`` the clock samples (and ``fixed`` may name):
+    the two flight gaits by default; a trot with swing duty > 0.5 is a running
+    trot and can be added back."""
     from mjlab.managers.observation_manager import ObservationGroupCfg, ObservationTermCfg
     from mjlab.tasks.velocity import mdp as vmdp
 
-    from xterra_loco.mjlab.tasks.velocity.mdp.commands import GaitClockCommandCfg
+    from xterra_loco.mjlab.tasks.velocity.mdp.commands import GAIT_TABLE, GaitClockCommandCfg
 
     cfg = dhav1w_phase3_env_cfg(play=play, stage=5)
     actor = cfg.observations["actor"]
@@ -545,14 +549,56 @@ def dhav1w_phase3_teacher_env_cfg(
         enable_corruption=actor.enable_corruption,
         history_length=None,
     )
-    cfg.commands["gait_clock"] = GaitClockCommandCfg(mode=clock_mode, fixed=fixed)
+    # The critic sees the clock too (``teacher_critic``: the critic terms, then
+    # the clock). Run 1's value function could not see the phase the clock
+    # rewards key on, so those rewards were unpredictable noise to it. If the
+    # critic group sets a group-level history it is copied per term so the
+    # layout is identical and only the 10 clock columns are appended (the
+    # widened 9799 critic in make_teacher_init.py relies on that).
+    clock_term = ObservationTermCfg(
+        func=vmdp.generated_commands, params={"command_name": "gait_clock"},
+        history_length=0, clip=(-100.0, 100.0),
+    )
+    if critic.history_length is None:
+        critic_terms = dict(critic.terms)
+    else:
+        critic_terms = {
+            name: dataclasses.replace(t, history_length=critic.history_length)
+            for name, t in critic.terms.items()
+        }
+    cfg.observations["teacher_critic"] = dataclasses.replace(
+        critic, terms={**critic_terms, "gait_clock": clock_term}, history_length=None,
+    )
+    unknown = set(gaits) - set(GAIT_TABLE)
+    assert not unknown, f"unknown gaits {sorted(unknown)}; table has {sorted(GAIT_TABLE)}"
+    cfg.commands["gait_clock"] = GaitClockCommandCfg(
+        mode=clock_mode, fixed=fixed, gaits={g: GAIT_TABLE[g] for g in gaits},
+    )
 
     R = cfg.rewards
     R.pop("bound_gait")
-    R["clock_gait"] = RewardTermCfg(
-        func=xr.clock_gait, weight=1.0,
-        params={"sensor_name": "wheels_ground_contact", "v0": _SPEED_V0, "v1": _SPEED_V1},
+    # Run 1's symmetric contact-match reward (clock_gait) paid ~0.5 to any
+    # contact pattern and had no local gradient for a policy whose wheels stay
+    # down: phase lock sat at 0.50 for 3500 iterations. Three bounded terms,
+    # logged separately: the dense kinematic swing profile (the timing signal),
+    # the unloaded swing wheel, the loaded stance wheel. Together they can pay
+    # 3.0/step on a sprint env, about what sprint_speed pays at 5.3 m/s, so the
+    # gait is worth as much as the speed to the teacher.
+    gate = {"v0": _SPEED_V0, "v1": _SPEED_V1}
+    R["clock_swing_clear"] = RewardTermCfg(
+        func=xr.clock_swing_clear, weight=1.5,
+        params={"height_sensor_name": "foot_terrain_patch", **gate},
     )
+    R["clock_swing_unload"] = RewardTermCfg(
+        func=xr.clock_swing_unload, weight=1.0,
+        params={"sensor_name": "wheels_ground_contact", **gate},
+    )
+    R["clock_stance_load"] = RewardTermCfg(
+        func=xr.clock_stance_load, weight=0.5,
+        params={"sensor_name": "wheels_ground_contact", **gate},
+    )
+    assert any(s.name == "foot_terrain_patch" for s in cfg.scene.sensors or ()), \
+        "clock_swing_clear reads the per-axle foot_terrain_patch sensor (phase 1)"
     assert R["energy_eff"].params.get("_inner"), "energy_eff is expected to be speed-relaxed at stage 5"
     R["energy_eff"].params = {**R["energy_eff"].params, "_relax": float(energy_relax)}
     return cfg
