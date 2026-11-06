@@ -28,11 +28,9 @@ T_S, W_NL = 40.0, 19.03
 # .superpowers/sdd/2026-11-07-tg-teacher/task-2-report.md). Empty: every corner passes.
 EXCLUDED_CORNERS: list[tuple[str, float, float, float]] = []
 
-# Corners whose stance end point at 6.0 m/s straightens the calf past -1.044 rad (calf -1.035 at
-# |x| = 0.2048 m: v_ret 2.56 m/s x T_st 0.16 s / 2). Geometry of the spec's linear stance sweep,
-# independent of the swing profile; ruling requested in task-2-report.md. They are still checked
-# for |x| <= 0.222 m and for reachability without clamping.
-EXCLUDED_REACH_CORNERS = [(row, 2.5, 0.60, h) for row in ("trot", "bound") for h in H_S]
+# Spec §3A: the cells that stay feasible at 5.5 m/s (time-optimal ratio <= 0.8).
+FAST_SUBSET = [("trot", 2.5, 0.65), ("trot", 2.5, 0.70), ("trot", 3.0, 0.70), ("bound", 2.5, 0.65),
+               ("gallop", 2.5, 0.75), ("gallop", 3.0, 0.70), ("gallop", 3.0, 0.75)]
 
 
 def corners():
@@ -45,6 +43,10 @@ def corners():
                         if (row, f, s, h) not in out:
                             out.append((row, f, s, h))
     return out
+
+
+def fast_corners():
+    return [(row, f, s, h) for row, f, s in FAST_SUBSET for h in H_S]
 
 
 def library_swings():
@@ -73,9 +75,10 @@ def hip_points(x, z):
 
 
 def test_table_layout(table):
-    assert table.X.shape == (32, 64) and table.dX.shape == (32, 64)
-    assert table.k.shape == (32,) and table.psi.shape == (64,)
-    assert bool((table.k[1:] > table.k[:-1]).all())
+    assert table.X.shape == (5, 32, 64) and table.dX.shape == (5, 32, 64)
+    assert table.v_ret.shape == (5,) and table.k.shape == (32,) and table.psi.shape == (64,)
+    assert bool((table.k[1:] > table.k[:-1]).all()) and bool((table.v_ret[1:] > table.v_ret[:-1]).all())
+    assert torch.allclose(table.v_ret, torch.tensor([4.0, 4.5, 5.0, 5.5, 6.0], dtype=torch.float64) - V_RIM)
     lo, hi = float(table.k[0]), float(table.k[-1])
     for s in library_swings():
         assert lo <= s / (1 - s) <= hi
@@ -83,23 +86,26 @@ def test_table_layout(table):
 
 def test_swing_boundary_conditions(table):
     eps = 1e-5
-    for s in library_swings():
-        st = torch.tensor([s] * 4, dtype=torch.float64)
-        psi = torch.tensor([0.0, eps, 1.0 - eps, 1.0], dtype=torch.float64)
-        X = swing_x(psi, st, table)
-        assert abs(float(X[0]) + 0.5) < 1e-6 and abs(float(X[3]) - 0.5) < 1e-6, (s, X)
-        k = s / (1 - s)
-        slope0 = float(X[1] - X[0]) / eps
-        slope1 = float(X[3] - X[2]) / eps
-        assert abs(slope0 + k) < 1e-2 and abs(slope1 + k) < 1e-2, (s, slope0, slope1, -k)
+    for v_cmd in (3.5, 4.0, 4.75, 5.0, 5.25, 5.5, 6.0, 6.5):     # knots, off-knot, clamped
+        v_ret = torch.tensor(v_cmd - V_RIM, dtype=torch.float64)
+        for s in library_swings():
+            st = torch.tensor([s] * 4, dtype=torch.float64)
+            psi = torch.tensor([0.0, eps, 1.0 - eps, 1.0], dtype=torch.float64)
+            X = swing_x(psi, st, v_ret, table)
+            assert abs(float(X[0]) + 0.5) < 1e-6 and abs(float(X[3]) - 0.5) < 1e-6, (v_cmd, s, X)
+            k = s / (1 - s)
+            slope0 = float(X[1] - X[0]) / eps
+            slope1 = float(X[3] - X[2]) / eps
+            assert abs(slope0 + k) < 1e-2 and abs(slope1 + k) < 1e-2, (v_cmd, s, slope0, slope1, -k)
 
 
 def test_swing_batched_shapes(table):
     psi = torch.rand(7, 4, dtype=torch.float64)
     s = torch.full((7, 4), 0.65, dtype=torch.float64)
-    X = swing_x(psi, s, table)
+    v_ret = torch.linspace(0.0, 3.0, 7, dtype=torch.float64)[:, None]      # per env, broadcast
+    X = swing_x(psi, s, v_ret, table)
     assert X.shape == (7, 4) and torch.isfinite(X).all()
-    Xf = swing_x(psi.float(), s.float(), table)
+    Xf = swing_x(psi.float(), s.float(), v_ret.float(), table)
     assert Xf.dtype == torch.float32 and torch.allclose(Xf.double(), X, atol=1e-5)
 
 
@@ -113,8 +119,8 @@ def test_swing_finite_at_zero_sweep(table):
     x_c = 0.0
     for v_cmd in (3.44, 3.5):
         for _, f, s, _ in corners():
-            *_, L = speeds(v_cmd, f, s)
-            x = x_c + L * swing_x(psi, torch.full_like(psi, s), table)
+            v_ret, *_, L = speeds(v_cmd, f, s)
+            x = x_c + L * swing_x(psi, torch.full_like(psi, s), torch.tensor(v_ret, dtype=torch.float64), table)
             assert torch.isfinite(x).all()
             if v_cmd == 3.44:
                 assert L == 0.0 and torch.equal(x, torch.full_like(psi, x_c))
@@ -135,9 +141,9 @@ def test_hermite_lift():
 
 def thigh_utilisation(table, f, s, h, v_cmd=5.0, n=2001):
     """Peak thigh utilisation [4] (per leg) of the nominal swing path through IK and the DC curve."""
-    _, _, t_sw, L = speeds(v_cmd, f, s)
+    v_ret, _, t_sw, L = speeds(v_cmd, f, s)
     psi = torch.linspace(0, 1, n, dtype=torch.float64)
-    x = L * swing_x(psi, torch.full_like(psi, s), table)
+    x = L * swing_x(psi, torch.full_like(psi, s), torch.tensor(v_ret, dtype=torch.float64), table)
     z = Z_C + h * hermite_lift(psi)
     p = hip_points(x, z)
     q = leg_ik(p)
@@ -153,31 +159,48 @@ def thigh_utilisation(table, f, s, h, v_cmd=5.0, n=2001):
     return util.max(dim=0).values
 
 
-def test_thigh_utilisation_le_one(table):
+def _utilisation_failures(table, corner_list, v_cmd):
     bad = []
-    for corner in corners():
+    for corner in corner_list:
         if corner in EXCLUDED_CORNERS:
             continue
         _, f, s, h = corner
-        u = float(thigh_utilisation(table, f, s, h).max())
+        u = float(thigh_utilisation(table, f, s, h, v_cmd=v_cmd).max())
         if not u <= 1.0:
             bad.append((corner, round(u, 3)))
+    return bad
+
+
+def test_thigh_utilisation_le_one(table):
+    """Every library corner at 5.0 m/s, hub 3.44."""
+    bad = _utilisation_failures(table, corners(), 5.0)
     assert not bad, bad
+
+
+def test_thigh_utilisation_fast_subset(table):
+    """The spec's 5.5 m/s feasible subset at the 5.5 knot and at the off-knot 5.25 m/s."""
+    for v_cmd in (5.5, 5.25):
+        bad = _utilisation_failures(table, fast_corners(), v_cmd)
+        assert not bad, (v_cmd, bad)
+
+
+def _stance_calf(f, s, v_cmd):
+    """Stance sweep at z_c, x_c = 0 -> (max |x|, max calf); asserts no IK clamping."""
+    *_, L = speeds(v_cmd, f, s)
+    u = torch.linspace(0, 1, 401, dtype=torch.float64)
+    x = L * stance_x(u)
+    p = hip_points(x, torch.full_like(x, Z_C))
+    q = leg_ik(p)
+    assert (leg_fk(q) - p).abs().max() < 1e-9, (f, s, v_cmd, "IK clamped")
+    return float(x.abs().max()), float(q[..., 2].max())
 
 
 def test_reach_at_6ms():
-    v_cmd, x_c = 6.0, 0.0
-    u = torch.linspace(0, 1, 401, dtype=torch.float64)
-    bad = []
+    """v_cmd 6.0: nominal stance |x| <= 0.222 m and calf <= -0.957 (soft joint limit), unclamped.
+    v_cmd 5.5: calf <= -1.044 (the go2_parity reward's penalty threshold)."""
     for corner in corners():
         _, f, s, _ = corner
-        *_, L = speeds(v_cmd, f, s)
-        x = x_c + L * stance_x(u)
-        p = hip_points(x, torch.full_like(x, Z_C))
-        q = leg_ik(p)
-        assert float(x.abs().max()) <= 0.222, (corner, float(x.abs().max()))
-        assert (leg_fk(q) - p).abs().max() < 1e-9, (corner, "IK clamped")
-        calf = float(q[..., 2].max())
-        if corner not in EXCLUDED_REACH_CORNERS and not calf <= -1.044:
-            bad.append((corner, round(calf, 4)))
-    assert not bad, bad
+        x_max, calf = _stance_calf(f, s, 6.0)
+        assert x_max <= 0.222 and calf <= -0.957, (corner, x_max, calf)
+        _, calf = _stance_calf(f, s, 5.5)
+        assert calf <= -1.044, (corner, calf)
