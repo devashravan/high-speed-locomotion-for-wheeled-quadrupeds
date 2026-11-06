@@ -1,0 +1,162 @@
+model nq 23 nv 22 nu 16
+
+== joint order (model qpos order) ==
+  jnt  0 qposadr  0 dofadr  0 floating_base    axis [0. 0. 1.] range [0. 0.]
+  jnt  1 qposadr  7 dofadr  6 FL_hip_joint     axis [1. 0. 0.] range [-0.8378  0.8378]
+  jnt  2 qposadr  8 dofadr  7 FL_thigh_joint   axis [0. 1. 0.] range [-1.7169  2.5758]
+  jnt  3 qposadr  9 dofadr  8 FL_calf_joint    axis [0. 1. 0.] range [-2.8  -0.86]
+  jnt  4 qposadr 10 dofadr  9 FL_wheel_joint   axis [0. 1. 0.] range [0. 0.]
+  jnt  5 qposadr 11 dofadr 10 FR_hip_joint     axis [1. 0. 0.] range [-0.8378  0.8378]
+  jnt  6 qposadr 12 dofadr 11 FR_thigh_joint   axis [0. 1. 0.] range [-1.7169  2.5758]
+  jnt  7 qposadr 13 dofadr 12 FR_calf_joint    axis [0. 1. 0.] range [-2.8  -0.86]
+  jnt  8 qposadr 14 dofadr 13 FR_wheel_joint   axis [0. 1. 0.] range [0. 0.]
+  jnt  9 qposadr 15 dofadr 14 RL_hip_joint     axis [1. 0. 0.] range [-0.8378  0.8378]
+  jnt 10 qposadr 16 dofadr 15 RL_thigh_joint   axis [0. 1. 0.] range [-1.7169  2.5758]
+  jnt 11 qposadr 17 dofadr 16 RL_calf_joint    axis [0. 1. 0.] range [-2.8  -0.86]
+  jnt 12 qposadr 18 dofadr 17 RL_wheel_joint   axis [0. 1. 0.] range [0. 0.]
+  jnt 13 qposadr 19 dofadr 18 RR_hip_joint     axis [1. 0. 0.] range [-0.8378  0.8378]
+  jnt 14 qposadr 20 dofadr 19 RR_thigh_joint   axis [0. 1. 0.] range [-1.7169  2.5758]
+  jnt 15 qposadr 21 dofadr 20 RR_calf_joint    axis [0. 1. 0.] range [-2.8  -0.86]
+  jnt 16 qposadr 22 dofadr 21 RR_wheel_joint   axis [0. 1. 0.] range [0. 0.]
+== actuator order ==
+  act  0 FL_hip     -> joint FL_hip_joint
+  act  1 FL_thigh   -> joint FL_thigh_joint
+  act  2 FL_calf    -> joint FL_calf_joint
+  act  3 FL_wheel   -> joint FL_wheel_joint
+  act  4 FR_hip     -> joint FR_hip_joint
+  act  5 FR_thigh   -> joint FR_thigh_joint
+  act  6 FR_calf    -> joint FR_calf_joint
+  act  7 FR_wheel   -> joint FR_wheel_joint
+  act  8 RL_hip     -> joint RL_hip_joint
+  act  9 RL_thigh   -> joint RL_thigh_joint
+  act 10 RL_calf    -> joint RL_calf_joint
+  act 11 RL_wheel   -> joint RL_wheel_joint
+  act 12 RR_hip     -> joint RR_hip_joint
+  act 13 RR_thigh   -> joint RR_thigh_joint
+  act 14 RR_calf    -> joint RR_calf_joint
+  act 15 RR_wheel   -> joint RR_wheel_joint
+  FL_hip_link body_pos [0.2235 0.0535 0.    ] quat [1. 0. 0. 0.]
+  FR_hip_link body_pos [ 0.2235 -0.0535  0.    ] quat [1. 0. 0. 0.]
+  RL_hip_link body_pos [-0.2235  0.0535  0.    ] quat [1. 0. 0. 0.]
+  RR_hip_link body_pos [-0.2235 -0.0535  0.    ] quat [1. 0. 0. 0.]
+
+== default pose (INIT_STATE) ==
+  FL: axle base [ 0.229109  0.19762  -0.354489]  hip-fixed [ 0.005609  0.14412  -0.354489]  hip-link(rot) [ 0.005609  0.14412  -0.354489]  closed-form [ 0.005609  0.14412  -0.354489] |err| 6.80e-17
+  FR: axle base [ 0.229109 -0.19762  -0.354489]  hip-fixed [ 0.005609 -0.14412  -0.354489]  hip-link(rot) [ 0.005609 -0.14412  -0.354489]  closed-form [ 0.005609 -0.14412  -0.354489] |err| 6.80e-17
+  RL: axle base [-0.307663  0.19762  -0.354488]  hip-fixed [-0.084163  0.14412  -0.354488]  hip-link(rot) [-0.084163  0.14412  -0.354488]  closed-form [-0.084163  0.14412  -0.354488] |err| 6.80e-17
+  RR: axle base [-0.307663 -0.19762  -0.354488]  hip-fixed [-0.084163 -0.14412  -0.354488]  hip-link(rot) [-0.084163 -0.14412  -0.354488]  closed-form [-0.084163 -0.14412  -0.354488] |err| 6.80e-17
+  standing height (hip=0 so wheel lowest point = axle z - r): 0.44049 m
+  front axle z -0.35449, rear axle z -0.35449, diff -4.53e-07
+  wheelbase 0.53677 m, track 0.39524 m
+
+== numeric Jacobian d(axle base xyz)/d(hip,thigh,calf) at default pose (m/rad) ==
+  FL (rows x,y,z; cols hip,thigh,calf):
+[[ 0.       -0.354489 -0.155468]
+ [ 0.354489  0.        0.      ]
+ [ 0.14412  -0.005609 -0.156905]]
+  FR (rows x,y,z; cols hip,thigh,calf):
+[[ 0.       -0.354489 -0.155468]
+ [ 0.354489  0.        0.      ]
+ [-0.14412  -0.005609 -0.156905]]
+  RL (rows x,y,z; cols hip,thigh,calf):
+[[ 0.       -0.354488 -0.193282]
+ [ 0.354488  0.        0.      ]
+ [ 0.14412   0.084163 -0.106919]]
+  RR (rows x,y,z; cols hip,thigh,calf):
+[[ 0.       -0.354488 -0.193282]
+ [ 0.354488  0.        0.      ]
+ [-0.14412   0.084163 -0.106919]]
+
+== random validation, N=5000 per leg, uniform in joint ranges ==
+  FL: closed-form FK vs MuJoCo |err| max 2.49e-16 mean 6.81e-17
+       rotating hip-link frame y const check: max |y - s*L_Y| 1.39e-16
+       leg-down fraction (z_prime<0 in rotating hip-link frame): 0.7316
+       IK ok(flag) 1.0000; IK solution within joint ranges: 0.8260 (leg-down subset 1.0000)
+       re-FK |err| (all samples, leg-down branch) max 3.61e-16 mean 7.71e-17
+       joint err (leg-down subset, n=3658) max [hip thigh calf] [0. 0. 0.] mean [0. 0. 0.]
+       joint err (leg-UP subset, n=1342, leg_down=False branch) max [0. 0. 0.]
+       axle radius from hip joint: min 0.1674 max 0.4517; leg-down&in-range subset min 0.1674 max 0.4517
+       x_prime (thigh-plane fore-aft) range [-0.4264, 0.4267], z_prime range [-0.4273, 0.2558]
+  FR: closed-form FK vs MuJoCo |err| max 2.39e-16 mean 6.79e-17
+       rotating hip-link frame y const check: max |y - s*L_Y| 1.39e-16
+       leg-down fraction (z_prime<0 in rotating hip-link frame): 0.7346
+       IK ok(flag) 1.0000; IK solution within joint ranges: 0.8290 (leg-down subset 1.0000)
+       re-FK |err| (all samples, leg-down branch) max 4.23e-16 mean 8.87e-17
+       joint err (leg-down subset, n=3673) max [hip thigh calf] [0. 0. 0.] mean [0. 0. 0.]
+       joint err (leg-UP subset, n=1327, leg_down=False branch) max [0. 0. 0.]
+       axle radius from hip joint: min 0.1673 max 0.4518; leg-down&in-range subset min 0.1673 max 0.4516
+       x_prime (thigh-plane fore-aft) range [-0.4274, 0.4274], z_prime range [-0.4269, 0.2568]
+  RL: closed-form FK vs MuJoCo |err| max 2.49e-16 mean 6.81e-17
+       rotating hip-link frame y const check: max |y - s*L_Y| 1.39e-16
+       leg-down fraction (z_prime<0 in rotating hip-link frame): 0.7350
+       IK ok(flag) 1.0000; IK solution within joint ranges: 0.8266 (leg-down subset 1.0000)
+       re-FK |err| (all samples, leg-down branch) max 3.20e-16 mean 7.84e-17
+       joint err (leg-down subset, n=3675) max [hip thigh calf] [0. 0. 0.] mean [0. 0. 0.]
+       joint err (leg-UP subset, n=1325, leg_down=False branch) max [0. 0. 0.]
+       axle radius from hip joint: min 0.1674 max 0.4518; leg-down&in-range subset min 0.1674 max 0.4517
+       x_prime (thigh-plane fore-aft) range [-0.4273, 0.4271], z_prime range [-0.4262, 0.2538]
+  RR: closed-form FK vs MuJoCo |err| max 2.48e-16 mean 6.83e-17
+       rotating hip-link frame y const check: max |y - s*L_Y| 1.39e-16
+       leg-down fraction (z_prime<0 in rotating hip-link frame): 0.7286
+       IK ok(flag) 1.0000; IK solution within joint ranges: 0.8292 (leg-down subset 1.0000)
+       re-FK |err| (all samples, leg-down branch) max 4.39e-16 mean 8.84e-17
+       joint err (leg-down subset, n=3643) max [hip thigh calf] [0. 0. 0.] mean [0. 0. 0.]
+       joint err (leg-UP subset, n=1357, leg_down=False branch) max [0. 0. 0.]
+       axle radius from hip joint: min 0.1673 max 0.4518; leg-down&in-range subset min 0.1673 max 0.4518
+       x_prime (thigh-plane fore-aft) range [-0.4262, 0.4278], z_prime range [-0.4265, 0.2525]
+  SUMMARY max over legs: FK err 2.49e-16, re-FK err max 4.39e-16 mean 8.87e-17, joint err max 1.44e-12 mean 5.24e-16
+
+== analytic workspace ==
+  thigh-plane reach r=|(x_prime,z_prime)|: min 0.0850 (calf=-2.80) max 0.4282 (calf=-0.86); fully straight would be 0.4709
+  axle distance from hip joint origin: min 0.1673 max 0.4518  (L_Y=0.14411966)
+  hip->axle lateral at hip=0: 0.14412; body centre->axle lateral at hip=0: 0.19762
+  x_prime=0 column: reachable z_prime in [-0.4281, -0.0851] -> standing height (hip=0, +r) [0.1711, 0.5141]
+  at default height z_prime=-0.3545: reachable x_prime in [-0.2401, 0.2401] (joint limits incl.)
+  at z_prime=-0.2945 (lift 0.06): reachable x_prime in [-0.3108, 0.3108]
+  at z_prime=-0.2545 (lift 0.10): reachable x_prime in [-0.3443, 0.3443]
+  at z_prime=-0.2045 (lift 0.15): reachable x_prime in [-0.3762, 0.3762]
+
+== joint changes for axle lifts and fore-aft sweeps from the default pose (body-fixed hip frame) ==
+  FL: default q [ 0.    0.65 -1.44], axle in hip frame [ 0.005609  0.14412  -0.354489]
+    lift +0.06 m             target [ 0.005609  0.14412  -0.294489]  q [ 0.        0.801011 -1.794813]  dq [ 0.        0.151011 -0.354813]  feasible True
+    lift +0.10 m             target [ 0.005609  0.14412  -0.254489]  q [ 0.        0.884059 -2.005319]  dq [ 0.        0.234059 -0.565319]  feasible True
+    lift +0.15 m             target [ 0.005609  0.14412  -0.204489]  q [ 0.        0.96916  -2.250766]  dq [ 0.        0.31916  -0.810766]  feasible True
+    sweep x -0.10 m          target [-0.094391  0.14412  -0.354489]  q [ 0.        0.889552 -1.358391]  dq [0.       0.239552 0.081609]  feasible True
+    sweep x +0.10 m          target [ 0.105609  0.14412  -0.354489]  q [ 0.        0.330408 -1.337561]  dq [ 0.       -0.319592  0.102439]  feasible True
+    x -0.10 & lift +0.10     target [-0.094391  0.14412  -0.254489]  q [ 0.        1.226409 -1.91834 ]  dq [ 0.        0.576409 -0.47834 ]  feasible True
+    x +0.10 & lift +0.10     target [ 0.105609  0.14412  -0.254489]  q [ 0.        0.469087 -1.896817]  dq [ 0.       -0.180913 -0.456817]  feasible True
+    lateral outboard 0.05 m  target [ 0.005609  0.19412  -0.354489]  q [ 0.136386  0.580632 -1.283298]  dq [ 0.136386 -0.069368  0.156702]  feasible True
+    lateral inboard 0.05 m   target [ 0.005609  0.09412  -0.354489]  q [-0.144308  0.697105 -1.548228]  dq [-0.144308  0.047105 -0.108228]  feasible True
+    under hip joint (y=0)    target [ 0.005609  0.       -0.354489]  q [-0.418682  0.731506 -1.628472]  dq [-0.418682  0.081506 -0.188472]  feasible True
+  RL: default q [ 0.       0.87    -1.37528], axle in hip frame [-0.084163  0.14412  -0.354488]
+    lift +0.06 m             target [-0.084163  0.14412  -0.294488]  q [ 0.        1.070845 -1.729763]  dq [ 0.        0.200845 -0.354483]  feasible True
+    lift +0.10 m             target [-0.084163  0.14412  -0.254488]  q [ 0.        1.197785 -1.935987]  dq [ 0.        0.327785 -0.560707]  feasible True
+    lift +0.15 m             target [-0.084163  0.14412  -0.204488]  q [ 0.        1.359277 -2.171131]  dq [ 0.        0.489277 -0.795851]  feasible True
+    sweep x -0.10 m          target [-0.184163  0.14412  -0.354488]  q [ 0.        0.999606 -1.11828 ]  dq [0.       0.129606 0.257   ]  feasible True
+    sweep x +0.10 m          target [ 0.015837  0.14412  -0.354488]  q [ 0.        0.620284 -1.437999]  dq [ 0.       -0.249716 -0.062719]  feasible True
+    x -0.10 & lift +0.10     target [-0.184163  0.14412  -0.254488]  q [ 0.        1.399802 -1.685216]  dq [ 0.        0.529802 -0.309936]  feasible True
+    x +0.10 & lift +0.10     target [ 0.015837  0.14412  -0.254488]  q [ 0.        0.843082 -2.003133]  dq [ 0.       -0.026918 -0.627853]  feasible True
+    lateral outboard 0.05 m  target [-0.084163  0.19412  -0.354488]  q [ 0.136386  0.784302 -1.215996]  dq [ 0.136386 -0.085698  0.159284]  feasible True
+    lateral inboard 0.05 m   target [-0.084163  0.09412  -0.354488]  q [-0.144309  0.930043 -1.484273]  dq [-0.144309  0.060043 -0.108993]  feasible True
+    under hip joint (y=0)    target [-0.084163  0.       -0.354488]  q [-0.418682  0.975165 -1.56459 ]  dq [-0.418682  0.105165 -0.18931 ]  feasible True
+
+== sign table: axle displacement (base frame, m) for +0.1 rad on each joint from default ==
+  FL +0.1 hip  : d(axle) [0.       0.03467  0.016159]
+  FL +0.1 thigh: d(axle) [-0.035418  0.        0.001211]
+  FL +0.1 calf : d(axle) [-0.016305  0.       -0.014888]
+  FR +0.1 hip  : d(axle) [ 0.        0.03611  -0.012617]
+  FR +0.1 thigh: d(axle) [-0.035418  0.        0.001211]
+  FR +0.1 calf : d(axle) [-0.016305  0.       -0.014888]
+  RL +0.1 hip  : d(axle) [0.       0.03467  0.016159]
+  RL +0.1 thigh: d(axle) [-0.034969  0.        0.010173]
+  RL +0.1 calf : d(axle) [-0.01983   0.       -0.009709]
+  RR +0.1 hip  : d(axle) [ 0.        0.03611  -0.012617]
+  RR +0.1 thigh: d(axle) [-0.034969  0.        0.010173]
+  RR +0.1 calf : d(axle) [-0.01983   0.       -0.009709]
+
+== MuJoCo check of default pose at base z = 0.44049 ==
+  FL axle world z 0.08600, minus r = 0.000001
+  FR axle world z 0.08600, minus r = 0.000001
+  RL axle world z 0.08600, minus r = 0.000002
+  RR axle world z 0.08600, minus r = 0.000002
+  ncon 0; contact dists: []
