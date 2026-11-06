@@ -1,0 +1,116 @@
+seed: 42
+num_steps_per_env: 24
+max_iterations: 1500
+obs_groups:
+  actor: !!python/tuple
+  - actor
+  critic: !!python/tuple
+  - critic
+save_interval: 100
+experiment_name: mjlab/dhav1w_vpies
+run_name: v2M_warm_v2S1999
+logger: tensorboard
+wandb_project: mjlab
+wandb_tags: !!python/tuple []
+resume: false
+load_run: .*
+load_checkpoint: model_.*.pt
+clip_actions: 100.0
+upload_model: true
+class_name: OnPolicyRunner
+actor:
+  hidden_dims: !!python/tuple
+  - 512
+  - 256
+  - 128
+  activation: elu
+  obs_normalization: false
+  cnn_cfg: null
+  distribution_cfg:
+    class_name: GaussianDistribution
+    init_std: 1.0
+    std_type: scalar
+    std_range: !!python/tuple
+    - 1.0e-06
+    - 4.0
+  rnn_type: null
+  rnn_hidden_dim: 256
+  rnn_num_layers: 1
+  class_name: xterra_loco.vpies.model:VpiesActor
+  term_dims: !!python/tuple
+  - 3
+  - 3
+  - 3
+  - 16
+  - 16
+  - 16
+  - 3
+  history_long: 50
+  history_short: 5
+  short_hidden_dims: !!python/tuple
+  - 128
+  short_out_dim: 64
+  long_frame_hidden_dims: !!python/tuple
+  - 64
+  long_channels: 32
+  long_kernels: !!python/tuple
+  - 8
+  - 5
+  - 5
+  long_strides: !!python/tuple
+  - 4
+  - 1
+  - 1
+  long_out_dim: 64
+  est_hidden_dims: !!python/tuple
+  - 128
+  - 64
+  - 32
+  use_scaffold: true
+  latent_dim: 12
+  scaffold_trunk_hidden_dims: !!python/tuple
+  - 128
+  scaffold_feature_dim: 64
+  scaffold_head_hidden_dims: !!python/tuple
+  - 32
+  scaffold_obs_normalization: true
+critic:
+  hidden_dims: !!python/tuple
+  - 512
+  - 256
+  - 128
+  activation: elu
+  obs_normalization: false
+  cnn_cfg: null
+  distribution_cfg: null
+  rnn_type: null
+  rnn_hidden_dim: 256
+  rnn_num_layers: 1
+  class_name: MLPModel
+algorithm:
+  num_learning_epochs: 5
+  num_mini_batches: 8
+  learning_rate: 0.001
+  schedule: adaptive
+  gamma: 0.99
+  lam: 0.95
+  entropy_coef: 0.01
+  desired_kl: 0.01
+  max_grad_norm: 1.0
+  value_loss_coef: 1.0
+  use_clipped_value_loss: true
+  clip_param: 0.2
+  normalize_advantage_per_mini_batch: false
+  optimizer: adam
+  share_cnn_encoders: false
+  class_name: xterra_loco.vpies.ppo:VpiesPPO
+  est_learning_rate: 0.001
+  skl_eta_j: 0.001
+  skl_s: 0.05
+  skl_eta_kl: 0.0005
+  skl_tau0: 5.5
+  skl_kappa: 600.0
+  skl_beta_min: 0.01
+  skl_beta_max: 0.5
+  skl_beta0: 0.01
+  skl_signal: full_batch

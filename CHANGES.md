@@ -6,7 +6,9 @@ parameters**, so every earlier task (including xTerra's `…-Dhav1w-Phase1`) bui
 way and old runs stay reproducible. The only exception is commit `4877124` (reward bug
 fixes in the shared Phase1 config, made on purpose; see §4).
 
-Branch: `umang` (pushed from local `umang-updated`). Latest: `e8ea289`.
+Branch: `umang-old`, reset to `247de41` (the V2-Mid code that trained the kept checkpoint
+`runs/v2M_1200`, §8). Everything tried after it is written up in §9 and §10; its code is kept
+on the branch `umang-old-backup` (`2cb43c0`), not here.
 
 ## Task IDs (all `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-…`)
 
@@ -17,6 +19,8 @@ Branch: `umang` (pushed from local `umang-updated`). Latest: `e8ea289`.
 | `Phase1-SpeedCurr[-Open]`, `VPIES-SpeedCurr[-Open]` | MLP / VPIES | tracking-gated (§2) | per-command reward width; `-Open` = open-ground terrain mix | `c969747` |
 | `Phase1-SpeedCurr-V2`, `VPIES-SpeedCurr-V2` | MLP / VPIES | + flat-only, absolute-error gate | + Batch A (§6) | `3d86794` |
 | `Phase1-SpeedCurr-V2-Hard`, `VPIES-SpeedCurr-V2-Hard` | MLP / VPIES | + 120-episode decisions | + Batch B terrain and rewards (§7) | `e8ea289` |
+| `Phase1-SpeedCurr-V2-Step`, `VPIES-SpeedCurr-V2-Step` | MLP / VPIES | as V2-Hard | 70 % obstacles 6 → 14 cm, lift 1.0, `body_lift_when_stalled` 0.5, hop metrics (`stepping_cfg.py`) | `aff362b` |
+| `Phase1-SpeedCurr-V2-Mid`, `VPIES-SpeedCurr-V2-Mid` | MLP / VPIES | cap starts at 2.0 | flat 0.35, rough 0.15, slopes 0.075 + 0.075, curb rings 0.20, blocks 0.15, obstacles 2 → 14 cm, lift 0.6, stricter body lift 0.25, hip deviation −0.25 (`mid_cfg.py`) | `247de41` |
 
 All variants share the same observations, actions, robot, actuators, decimation and PPO
 settings as their base (verified by building every config with real mjlab and diffing),
@@ -133,6 +137,69 @@ To reproduce a run trained before this commit exactly, check out a commit before
   speed decisions at ≥ 120 episodes.
 - `tests/test_obstacle_terrains.py` (geometry: clear spawn, spacing, every heading crosses
   every ring, block gaps, height ramp, compiles).
+
+## 8. Kept checkpoint: `runs/v2M_1200` (V2-Mid `model_1200`)
+
+`model_1200.pt` (full training checkpoint: weights, optimizer, speed cap, terrain levels for
+1536 envs), `model_1200_jit.pt` (VPIES TorchScript policy, scaffold removed, z = 0; use this
+for eval / deploy) and `params/{agent,deploy,env}.yaml` of the same run.
+
+- Task `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-VPIES-SpeedCurr-V2-Mid`, code `247de41`, run
+  `2026-11-04_06-50-26_v2M_warm_v2S1999` (warm start from V2-Step `model_1999`), 1536 envs.
+- Training state at 1200: speed cap 3.0 m/s (last exam: track 0.866, falls 6.3 %, |err|
+  0.32 m/s); terrain levels (of 19) blocks 13.66, curb rings 11.92, flat 12.66, rough 11.51,
+  slopes 12.47 / 12.95, mean 12.50; action std 0.683.
+- Evaluation (sim2sim, push-free unless noted):
+  - obstacle course (uneven, blocks 10–20 cm, 3 × 10 cm stairs, deck + drop, corridor;
+    `--corridor-speed 1.0`): **finishes at 2.5 m/s (23.7 s) and 3.0 m/s (22.6 s)**, the only
+    model tested that finishes both;
+  - flat 50 m dash at a 3.25 m/s command: 17.94 s (~3.0 m/s average);
+  - custom eval: top speed 3.06 m/s; the non-steered 100 m dash does **not** finish (84 m,
+    heading drift, bias ≈ −0.066 rad/s); turn at speed 0.57, yaw in place 0.64, stand still 92;
+  - most robust of its lineage to 40 ms latency and observation noise (scored 50 vs 26 for
+    `model_1499`).
+- Weak spots: straight-line heading drift; slow, slippy stairs (~1.25 m/s); hard landing off
+  the drop at 3.0 m/s (pitch ~30°).
+
+To continue from it: `--resume true --load_run 2026-11-04_06-50-26_v2M_warm_v2S1999
+--checkpoint model_1200.pt --num_envs 1536` with the run folder placed under the same log
+bucket (terrain levels restore only with the same env count and terrain grid).
+
+## 9. Tried after `model_1200`, and why each failed (code on `umang-old-backup`)
+
+| # | Attempt (commit) | What changed | Result | Why it failed / lesson |
+|---|---|---|---|---|
+| 1 | V2-Mid continued to `model_1499` (`247de41`) | nothing; longer training | cap 3.0 → 3.25 at 1255 on a lucky 125-episode exam, then unstable; custom eval 77.7 (finishes the dash, bias −0.017) | course videos: **stuck on blocks with splayed hips**; latency/noise robustness fell to 26. Longer V2-Mid training trades climbing for straight-line tracking |
+| 2 | V2-Yaw / Batch C (`4cfaee6`) | heading-hold reward (std 0.08), turn / straight lanes, ramped yaw, per-direction yaw curriculum, cap 3.0 gated on heading hold, vy ±0.3 | pilots from 1200 (→ 1699) and from 1499 (→ 1800) both **worse** than their starts; dash drift worse (bias −0.082 rad/s) | push kicks (every 1–3 s, up to ±1 rad/s yaw) dominate the yaw statistics, so the yaw gates were never reachable; the narrow heading reward fought obstacle work |
+| 3 | V2-Mid2 (`acb9346`) | hip deviation −0.5, `off_direction` −1.0, 240-episode exams, cap set to 3.0, `two_plus_airborne` metric | from 1200 (→ 1699): hips slightly better, blocks level 13.2 → 12.0; from 1800 (→ **2299**): best training stats (hips 0.39, fewer falls), finishes the dash (top 3.03 m/s), controllability 79 | **falls on the blocks at 2.5 m/s** in the course (twice, different evals). Stiffer hips + stronger sideways penalty cost obstacle crossing |
+| 4 | V2-Fast (`162fc64`, reverted in `5615b23`) | ideas from the `soumil` branch: wheel friction 0.25–1.5, pushes every 5–10 s, 0.1 m/s cap steps, ≤ 8 % falls to raise, lower on > 20 % falls or \|err\| > 0.50 | training cap 3.0 → **3.8**, exam falls 5–8 %, terrain levels recovered | **no real speed gain**: evaluator top speed 2.97–3.10 m/s for every checkpoint; turn-at-speed tracking 0.55 → 0.31–0.34, more self-collision, action std rising 0.63 → 0.73, occasional non-finite physics above ~3.2 m/s. The cap ran ahead of what the wheels can do |
+| 5a | Leg-propulsion run 0, cap 3.5 (`4ed1be5`) | V2-Mid + `off_direction` −1.0 + cap set once to 3.5 + log-only gait / thrust / power metrics | exam falls 6 % → 14 % at 3.5, blocks −1.1 levels in 250 iterations, action std rising, non-finite physics states | commands far above the ~3.0 m/s wheel limit destabilise the policy |
+| 5b | Leg-propulsion run 0, cap 3.0 (`eac2f8f`) | same, cap 3.0 (exam raised it to 3.25) | **every terrain column lost levels** (mean 12.50 → 11.74, blocks −1.2 in 460 iterations), action std 0.68 → 0.73, reward 21 → 17; `model_1400` fell on the stairs (roll 50°) and `model_1699` at the drop (pitch 57°) in the 3.0 m/s course that 1200 finishes; 50 m dash unchanged (17.9–18.0 s) | the only reward change left was `off_direction` −1.0, which also charges the sideways motion needed on obstacles. A version with −0.5 (= V2-Mid + logging, the clean control) was committed (`2cb43c0`) but **not trained** |
+
+## 10. Findings that hold across all of the above
+
+- **The wheels cap the speed at ~3.0 m/s in the evaluator.** In the sim2sim 100 m dash the
+  wheel actuators are saturated 100 % of the time at 37.7 rad/s; wheel surface speed 3.24 m/s
+  vs body 2.96 m/s (~9 % slip); legs do nothing. Every checkpoint (1200, 1499, 2299, V2-Fast
+  2900 / 3047, run-0 1400 / 1699) tops out at 2.97–3.10 m/s.
+- **The training speed exam over-states speed.** At a 3.7 m/s cap the exam error was 0.30 m/s
+  (≈ 3.4 m/s in training) against 2.97 m/s in sim2sim. A higher training cap is not a faster
+  robot.
+- **No leg propulsion at high speed** (run-0 metrics, forward commands ≥ 2.8 m/s): body speed
+  0.15–0.4 m/s *below* wheel surface speed (slip), loaded legs absorb more power than they add
+  (≈ +20 W / −22…−33 W), trot pattern ≈ 0.05, wheels briefly lose contact (~35 ms) 25–30 % of the
+  time, flight ≈ 1 %. Going faster than ~3 m/s needs a leg-push gait; nothing tried so far
+  produces one.
+- **Fine-tuning past 1200 tends to erode climbing.** Seen in 1499, Mid2, and run 0. Untested
+  explanations: `off_direction` −1.0 (present in Mid2 and run 0), or V2-Mid's own drift.
+- **Course eval corridor artifact.** With the operator's 1 rad/s yaw cap, a 2.5–3 m/s robot
+  turns on a 2.5–3 m radius in a 1.4 m corridor and hits the wall at ~29.8 m; every model
+  "fell@corridor" there. Use `--corridor-speed 1.0`.
+- **`wheels_ground_contact` force sign.** The sensor (wheel = primary, terrain = secondary,
+  `reduce="netforce"`) reports the force of the wheel **on the terrain** (F_z ≈ −74 N per wheel
+  standing). Flip it for the force on the robot.
+- **Commands above ~3.2 m/s produce occasional non-finite physics states**, hidden in training
+  by the NaN observation guard and `bad_root_state`; they show up as NaN in logged metrics.
 
 ## Not changed (by us)
 
