@@ -25,6 +25,8 @@ from .highspeed_run_rl_cfg import (
 )
 from .highspeed_stride2_env_cfg import dhav1w_highspeed_stride2_env_cfg
 from .highspeed_stride2_rl_cfg import dhav1w_highspeed_stride2_ppo_runner_cfg
+from .highspeed_stride_stability_env_cfg import dhav1w_highspeed_stride_stability_env_cfg
+from .highspeed_stride_stability_rl_cfg import dhav1w_highspeed_stride_stability_ppo_runner_cfg
 from .highspeed_stride_env_cfg import (
     dhav1w_highspeed_stride_env_cfg,
     dhav1w_highspeed_stride_warm_env_cfg,
@@ -123,5 +125,18 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride2_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride2_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride2_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# High-speed stride stability, V2-Mid climbing (highspeed_stride_stability_env_cfg.py,
+# highspeed_stride_stability_rl_cfg.py): ``highspeed_stride2`` + curb-ring / block
+# columns (2-14 cm, commands capped at 3.0 m/s there), face-contact wheel lift,
+# stalled body lift and a firmer hip penalty. The fleet speed cap starts at
+# 6.0 m/s. ``--warm_start`` from a ``highspeed_stride2`` checkpoint.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStrideStability-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride_stability_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride_stability_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride_stability_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

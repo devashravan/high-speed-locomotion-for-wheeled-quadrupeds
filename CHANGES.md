@@ -135,6 +135,39 @@ Known problems:
 - touchdown skid up to 1.2 m/s on the rear wheels;
 - on uneven ground speed drops to ~3.6 m/s, with a growing ±1.8 m lateral oscillation (steering loop + weak yaw at speed).
 
+## 4. `highspeed_stride_stability` (branch `umang-x-rith`)
+
+New files: `config/dhav1w/highspeed_stride_stability_env_cfg.py`, `highspeed_stride_stability_rl_cfg.py`. Ported unchanged from `umang-old` commit `247de41` (V2-Mid): `terrains/obstacle_terrains.py`, `mdp/step_metrics.py`, `tests/test_obstacle_terrains.py`.
+
+**Why.** On the continuous course at a 6.0 / 6.5 m/s command, `model_3500` hits 52° roll on the blocks, loses its heading after them and doesn't finish. rith-run trains on only 15% of 2–10 cm heightfield obstacles, mostly below the 8.6 cm wheel radius and possible to drive around, so stepping is never required. V2-Mid (V2 + V2-Hard + V2-Step + Mid) taught the VPIES policy to cross blocks, then stairs and the drop. V2's progress clip, 70° `fell_over`, linear yaw term and stall-relaxed air dwell are already in this chain (`new_env_cfg`). `lift_limb_on_face_contact` and `body_lift_when_stalled` are the same code on both branches.
+
+| | Change |
+|---|---|
+| M1 | V2-Hard's `curb_rings` (no bypass) and `blocks` (separated) columns, 2 → 14 cm, appended last. Mix: flat 0.30, rough 0.10, slopes 0.075 + 0.075, obstacles 0.10, stairs 0.10, curb_rings 0.15, blocks 0.10 |
+| M2 | `‖cmd_xy‖` ≤ 3.0 m/s on `curb_rings` / `blocks` (existing `terrain_speed_caps`); promotion bar 0.5 there. Stairs cap 1.0 → 2.0 m/s (model_3500 climbed the course stairs at ~2.3 m/s; yaw cap 0.3 unchanged). The fleet cap, flat exam and dash lane are untouched |
+| M3 | `lift_limb_on_face` +0.6, stall gate 0.5 × \|cmd\| |
+| M4 | `body_lift_when_stalled` +0.25, only for commands > 0.3 m/s with projected speed < 0.15 m/s |
+| M5 | `joint_deviation_hip` −0.10 → −0.25 (hip splay on obstacle edges, and the −7.5° roll lean) |
+| M6 | hop-vs-step metrics (`Episode_Metrics/`: `base_vz_abs`, `base_clearance_max`, `base_high`, `airborne_wheels`, `flight`, `long_air`) |
+| M7 | speed cap starts at 6.0 m/s; 6000 iterations |
+
+Task: `xTerra-Mjlab-Velocity-HighSpeedStrideStability-Dhav1w-Phase3`, experiment `mjlab/dhav1w_highspeed_stride_stability`, `--warm_start` from `highspeed_stride2` `model_3500.pt`.
+
+**Verified (CPU, mjlab 1.5.3):**
+- `pytest tests`: 20 pass.
+- All 20 existing tasks' env / play / rl configs are identical to `rith-run`.
+- The new task differs from stride2 only in M1–M7. Observations, actions, events and terminations are identical; decimation 4 × 0.005 s.
+- 2-iteration runs: stride2 donor → StrideStability `--warm_start`, which transfers actor and critic.
+- `deploy.yaml` is identical apart from the recorded starting `lin_vel_x` (4.5 → 6.0).
+- Resampled commands peak at 3.0 m/s on curb_rings and blocks, 2.0 on stairs, and ~7 on flat (dash).
+
+**What to watch:**
+- `Episode_Reward/lift_limb_on_face` > 0, and `terrain_levels/fall_frac/{curb_rings,blocks}`.
+- `speed_cap_x` holding near 6.
+- `flight` / `base_high` per column (the flat stride already has flight, so read the obstacle columns).
+- 100 m dash time every ~500 iterations: it must stay at about 20–21 s.
+- Course at 2.5 / 3.0 m/s with `--corridor-speed 1.0`.
+
 ## Next (planned, not implemented): `highspeed_stride3`
 
 See the project doc `claude/beyond-4p8-plan.md`.
