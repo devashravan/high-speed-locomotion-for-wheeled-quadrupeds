@@ -43,7 +43,8 @@ Metrics, worst over the four legs and the evaluated swings:
         lands with zero slope, so a perfect tracker would fail a comparison against psi = 1)
   dtdLit the literal variant, measured detector instant minus planned psi = 1 (printed, not gated)
 GATE: |dx| < 2 cm, |dvx| < 0.2 m/s, rms < 0.1 rad, |dtd| < 0.03 cycle, at every corner, with the
-tg lead. Corner sets: ``library`` (default; the v2.1 library cells at 5.0 m/s and the 5.5 m/s ones
+tg lead, at command lags 0, 1 and 2 physics substeps (``--lags``, default 0-4; lags 3 and 4 and
+``u1-4``, the training actuator's per-substep U[1, 4], are printed but not gated). Corner sets: ``library`` (default; the v2.1 library cells at 5.0 m/s and the 5.5 m/s ones
 at 5.5), ``v2`` (the 40 corners of the v2 library), ``all`` (both), or a name substring.
 """
 from __future__ import annotations
@@ -95,6 +96,7 @@ ROWS = {
 H_S = (0.04, 0.06)
 
 GATE_DX, GATE_DVX, GATE_RMS, GATE_DTD = 0.02, 0.2, 0.1, 0.03
+GATED_LAGS = (0, 1, 2)   # command delay [physics substeps] the gate must pass; 3-4 are recorded only
 
 
 @dataclass(frozen=True)
@@ -253,10 +255,28 @@ DEFAULT_Q = np.array([[0.0, 0.65, -1.44]] * 2 + [[0.0, 0.87, -1.37528]] * 2)
 PHASE_ADV = {"tg": 0.5, "diag": 0.0, "none": 0.0}   # control steps the targets are evaluated ahead
 
 
+def parse_lag(tok: str) -> int | tuple[int, int]:
+    """'2' -> constant lag 2; 'u1-4' -> lag drawn uniformly in [1, 4] every substep (the training
+    actuator cfg: delay_min_lag 1, delay_max_lag 4, delay_update_period 0)."""
+    if tok.startswith("u"):
+        lo, hi = tok[1:].split("-")
+        return int(lo), int(hi)
+    return int(tok)
+
+
+def lag_label(lag: int | tuple[int, int]) -> str:
+    return f"lag {lag}" if isinstance(lag, int) else f"lag U[{lag[0]},{lag[1]}]/substep"
+
+
 def simulate(c: Corner, table: SwingTable, lead: str = "tg", n_cycles: float = 6.5,
-             gravity: bool = True, clip: bool = True, phase_adv: float | None = None) -> dict:
+             gravity: bool = True, clip: bool = True, phase_adv: float | None = None,
+             lag: int | tuple[int, int] = 0, seed: int = 0) -> dict:
     """lead: "tg" (spec v2.1), "diag" (spec v2), "none". gravity / clip / phase_adv (targets
-    evaluated phase_adv control steps after the step start; default per lead) are diagnostics."""
+    evaluated phase_adv control steps after the step start; default per lead) are diagnostics.
+    lag: command delay in physics substeps, mirroring mjlab's ``DelayBuffer`` on the actuator
+    command (the held target is appended every substep and the one ``lag`` substeps old is
+    applied; before that much history exists the first target is used, as after a reset); an
+    int is a constant lag, (lo, hi) draws it uniformly every substep (``seed``)."""
     import mujoco
 
     m = build_model()
@@ -314,10 +334,13 @@ def simulate(c: Corner, table: SwingTable, lead: str = "tg", n_cycles: float = 6
 
     record(0)
     i = 0
+    rng = np.random.default_rng(seed)
     for k in range(n_ctrl):
         for _ in range(DECIMATION):
+            lag_i = lag if isinstance(lag, int) else int(rng.integers(lag[0], lag[1] + 1))
+            target = q_des[max(i - lag_i, 0) // DECIMATION]
             q, v = d.qpos[leg.qadr], d.qvel[leg.dadr]
-            tau = KP_J * (q_des[k] - q) + KD_J * (0.0 - v)
+            tau = KP_J * (target - q) + KD_J * (0.0 - v)
             tau = dc_motor_clip(tau, v) if clip else tau
             d.ctrl[leg.act] = tau
             TAU[i] = tau
@@ -461,19 +484,25 @@ def cmd_swing(args) -> None:
     print(f"v2 diagonal lead uses thigh {M_THIGH_FRONT}/{M_THIGH_REAR}, calf {M_CALF}; "
           f"Kp {KP}, Kd {KD}, b {B_JOINT}\n")
 
+    gated = set(GATED_LAGS)
+    lags = [parse_lag(t) for t in args.lags]
     results = {}
-    for lead in leads:
+    runs = [(lead, lg) for lead in leads for lg in (lags if lead == "tg" else [0])]
+    for lead, lg in runs:
         tag = {"tg": "WITH lead (spec v2.1 3B.7: leg_lead inverse dynamics + half-step advance)",
                "diag": "WITH v2 lead (diagonal M, rejected)", "none": "WITHOUT lead"}[lead]
+        lag_name = lag_label(lg)
+        is_gated = lead == "tg" and lg in gated
+        tag += f", command {lag_name}" + (" (GATED)" if is_gated else " (recorded, not gated)")
         print(f"=== {tag} ===")
         print(f"{'corner':28s} {'L[cm]':>5s} | {'dx[cm]':>7s} {'dvx':>7s} {'rmsTh':>6s} {'rmsCa':>6s} "
               f"{'dtd':>7s} {'dtdLit':>7s} | {'dtdF':>6s} {'dtdR':>6s} | {'lag1':>6s} {'gain1':>5s} | "
               f"{'tauPk h/t/c':>11s} | gate")
         n_pass, clamp_max = 0, 0.0
         for c in corners:
-            r = simulate(c, table, lead)
+            r = simulate(c, table, lead, lag=lg)
             mt = metrics(c, r)
-            results[(lead, c.name)] = mt
+            results[(lead, str(lg), c.name)] = mt
             a = mt["all"]
             n_pass += mt["pass"]
             clamp_max = max(clamp_max, mt["clamp_frac"])
@@ -487,8 +516,27 @@ def cmd_swing(args) -> None:
               f"(|dx| < {100 * GATE_DX:.0f} cm, |dvx| < {GATE_DVX} m/s, rms < {GATE_RMS} rad, "
               f"|dtd| < {GATE_DTD} cycle); max soft-limit clamp fraction {clamp_max:.3f}\n")
     if "tg" in leads:
-        ok = all(results[("tg", c.name)]["pass"] for c in corners)
-        print(f"OVERALL (spec v2.1 lead, {args.corner}): {'PASS' if ok else 'FAIL'}")
+        print("=== per-lag summary, spec v2.1 lead: dx[cm] / dvx / dtd, '*' = failing criterion; "
+              f"gated lags {sorted(gated)} ===")
+        print(f"{'corner':28s} " + " ".join(f"{(lag_label(lg) + ('*' if lg in gated else '')):>24s}"
+                                            for lg in lags))
+        for c in corners:
+            cells = []
+            for lg in lags:
+                a = results[("tg", str(lg), c.name)]["all"]
+                bad = [abs(a["dx"]) >= GATE_DX, abs(a["dvx"]) >= GATE_DVX,
+                       not abs(a["dtd"]) < GATE_DTD]
+                rms_bad = a["rms_th"] >= GATE_RMS or a["rms_ca"] >= GATE_RMS
+                cells.append(f"{100 * a['dx']:+.2f}{'*' if bad[0] else ' '}/{a['dvx']:+.3f}"
+                             f"{'*' if bad[1] else ' '}/{fmt(a['dtd'], 6)}{'*' if bad[2] else ' '}"
+                             f"{'R' if rms_bad else ' '}")
+            print(f"{c.name:28s} " + " ".join(f"{x:>24s}" for x in cells))
+        missing = gated - set(lg for lg in lags if isinstance(lg, int))
+        ok = not missing and all(results[("tg", str(lg), c.name)]["pass"]
+                                 for lg in lags if lg in gated for c in corners)
+        note = f" (gated lags missing from --lags: {sorted(missing)})" if missing else ""
+        print(f"\nOVERALL (spec v2.1 lead, {args.corner}, lags {sorted(gated)}): "
+              f"{'PASS' if ok else 'FAIL'}{note}")
 
 
 def main() -> None:
@@ -500,6 +548,9 @@ def main() -> None:
                     help="library (v2.1, default), v2 (the 40 v2 corners), all, or a name substring")
     sp.add_argument("--leads", default="tg,none",
                     help="comma list of tg (spec v2.1, gated), diag (spec v2, rejected), none")
+    sp.add_argument("--lags", nargs="+", default=["0", "1", "2", "3", "4"],
+                    help="command delays in physics substeps for the tg lead (gated: 0 1 2; "
+                         "uLO-HI = uniform per substep, e.g. u1-4 = the training cfg)")
     args = ap.parse_args()
     {"ctrl": cmd_ctrl, "swing": cmd_swing}[args.cmd](args)
 

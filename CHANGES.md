@@ -716,6 +716,8 @@ Controller rulings after this gate (2026-11-07, final), one line each:
    |vx_cmd| ≤ 5.0 m/s (above 5.0 only trot and bound are drawn). No threshold was loosened.
 5. Spec §3A and §3B.7 are updated to match ("v2.1, changed by the pre-flight gate"); §12 gains the
    margin and air-test risk.
+6. Command delay: the gate must pass at lags 0, 1 and 2 physics substeps on all 16 corners; lags 3–4
+   are recorded, not gated (the residual absorbs the tail; training randomises the lag per env).
 
 Final lead (`xterra_loco/mjlab/tg/dynamics.py`):
 `leg_lead(q, q̇, q̈) = (τ_ID + Kd q̇)/Kp` on all three joints, with
@@ -764,6 +766,42 @@ the thigh touches the 40 N m clip. On the 40 v2 corners the same lead passes 14/
 | trot_v5.5_f2.5_s0.70_h0.06 | 24.7 | -0.96 | -0.127 | 0.057 / 0.026 | -0.025 | -0.063 | 6/38/31 | PASS | +10.82 / +5.486 / +0.404 | FAIL |
 | bound_v5.5_f2.5_s0.65_h0.04 | 28.8 | -0.22 | -0.008 | 0.026 / 0.042 | -0.019 | -0.062 | 5/40/43 | PASS | -4.70 / +6.462 / +0.453 | FAIL |
 | bound_v5.5_f2.5_s0.65_h0.06 | 28.8 | -0.16 | +0.011 | 0.027 / 0.037 | -0.010 | -0.045 | 6/40/45 | PASS | +3.82 / +6.183 / +0.432 | FAIL |
+
+**Command delay (fix round 3).** Training uses the delayed actuators
+(`get_dhav1w_robot_cfg(delayed=not play)`: `delay_min_lag` 1, `delay_max_lag` 4 physics
+substeps, resampled every substep). `tg_preflight.py swing --lags 0 1 2 3 4` mirrors mjlab's
+`DelayBuffer` on the command: every substep the held target is appended, and the one `lag`
+substeps old is applied; before that much history exists, the first target is used. Ruling: the
+gate must pass at lags 0, 1 and 2 on all 16 corners. Lags 3 and 4 are recorded but not gated.
+**Result: PASS. 16/16 at each of lags 0, 1 and 2; 10/16 at lag 3; 0/16 at lag 4.**
+
+The cells below are dx cm / dvx m/s / dtd cycle; `*` marks a failing criterion, and RMS never
+fails. The last column is extra, not gated: the training cfg's lag drawn U[1, 4] afresh every
+substep (`--lags u1-4`, seed 0). It passes 3/16. The jitter is harsher than a constant lag 4 on
+the 5.5 m/s s 0.65 corners.
+
+| corner | lag 0 (gated) | lag 1 (gated) | lag 2 (gated) | lag 3 | lag 4 | U[1,4]/substep (training cfg) |
+|---|---|---|---|---|---|---|
+| trot_v5.0_f2.5_s0.65_h0.04 | -0.87 / -0.141 / -0.016 | -0.03 / -0.108 / -0.003 | +0.78 / -0.061 / +0.010 | +1.56 / +0.004 / +0.022 | +2.30* / +0.077 / +0.035* | +1.90 / +0.192 / +0.045* |
+| trot_v5.0_f2.5_s0.65_h0.06 | -0.90 / -0.112 / -0.016 | -0.08 / -0.081 / -0.003 | +0.72 / -0.036 / +0.009 | +1.48 / +0.028 / +0.022 | +2.21* / +0.101 / +0.034* | +1.89 / +0.186 / +0.044* |
+| trot_v5.0_f2.5_s0.70_h0.04 | -0.73 / -0.063 / -0.020 | +0.10 / -0.036 / -0.008 | +0.85 / +0.006 / +0.005 | +1.59 / +0.057 / +0.018 | +2.31* / +0.124 / +0.030* | +1.25 / -0.109 / +0.018 |
+| trot_v5.0_f2.5_s0.70_h0.06 | -0.75 / -0.039 / -0.017 | +0.07 / -0.014 / -0.005 | +0.81 / +0.026 / +0.008 | +1.54 / +0.077 / +0.020 | +2.25* / +0.144 / +0.033* | +1.26 / +0.071 / +0.018 |
+| bound_v5.0_f2.5_s0.65_h0.04 | -0.87 / -0.141 / -0.016 | -0.03 / -0.108 / -0.003 | +0.78 / -0.061 / +0.010 | +1.56 / +0.004 / +0.022 | +2.30* / +0.077 / +0.035* | +1.90 / +0.192 / +0.045* |
+| bound_v5.0_f2.5_s0.65_h0.06 | -0.90 / -0.112 / -0.016 | -0.08 / -0.081 / -0.003 | +0.72 / -0.036 / +0.009 | +1.48 / +0.028 / +0.022 | +2.21* / +0.101 / +0.034* | +1.89 / +0.186 / +0.044* |
+| gallop_v5.0_f2.5_s0.70_h0.04 | -0.73 / -0.063 / -0.020 | +0.12 / -0.036 / -0.008 | +0.87 / +0.006 / +0.006 | +1.62 / +0.057 / +0.019 | +2.33* / +0.124 / +0.031* | +2.03* / +0.148 / +0.041* |
+| gallop_v5.0_f2.5_s0.70_h0.06 | -0.75 / -0.039 / -0.017 | +0.09 / -0.014 / -0.005 | +0.83 / +0.026 / +0.009 | +1.55 / +0.077 / +0.021 | +2.25* / +0.144 / +0.033* | +1.95 / +0.153 / +0.046* |
+| gallop_v5.0_f2.5_s0.75_h0.04 | -0.71 / +0.015 / -0.030 | +0.12 / +0.034 / -0.017 | +0.84 / +0.068 / -0.005 | +1.54 / +0.115 / +0.010 | +2.22* / +0.174 / +0.022 | +2.55* / +0.158 / +0.132* |
+| gallop_v5.0_f2.5_s0.75_h0.06 | -0.67 / +0.034 / -0.022 | +0.14 / +0.055 / -0.010 | +0.84 / +0.090 / +0.004 | +1.53 / +0.137 / +0.016 | +2.21* / +0.198 / +0.028 | +2.47* / +0.165 / +0.126* |
+| trot_v5.5_f2.5_s0.65_h0.04 | -0.22 / -0.008 / -0.019 | +0.82 / +0.065 / -0.006 | +1.76 / +0.154 / +0.009 | +2.65* / +0.264* / +0.021 | +3.49* / +0.395* / +0.034* | +3.27* / +0.523* / +0.247* |
+| trot_v5.5_f2.5_s0.65_h0.06 | -0.16 / +0.011 / -0.010 | +0.87 / +0.071 / +0.004 | +1.81 / +0.160 / +0.016 | +2.70* / +0.271* / +0.029 | +3.53* / +0.404* / +0.041* | +3.43* / +0.506* / +0.242* |
+| trot_v5.5_f2.5_s0.70_h0.04 | -0.96 / -0.164 / -0.028 | +0.15 / -0.110 / -0.016 | +1.17 / -0.038 / -0.004 | +2.17* / +0.052 / +0.011 | +3.12* / +0.163 / +0.023 | +1.44 / -0.261* / -0.020 |
+| trot_v5.5_f2.5_s0.70_h0.06 | -0.96 / -0.127 / -0.025 | +0.15 / -0.076 / -0.013 | +1.15 / -0.006 / -0.001 | +2.13* / +0.084 / +0.013 | +3.06* / +0.195 / +0.025 | +1.43 / -0.191 / -0.020 |
+| bound_v5.5_f2.5_s0.65_h0.04 | -0.22 / -0.008 / -0.019 | +0.82 / +0.065 / -0.006 | +1.76 / +0.154 / +0.009 | +2.65* / +0.264* / +0.021 | +3.49* / +0.395* / +0.034* | +3.27* / +0.523* / +0.247* |
+| bound_v5.5_f2.5_s0.65_h0.06 | -0.16 / +0.011 / -0.010 | +0.87 / +0.071 / +0.004 | +1.81 / +0.160 / +0.016 | +2.70* / +0.271* / +0.029 | +3.53* / +0.404* / +0.041* | +3.43* / +0.506* / +0.242* |
+
+The landing runs long by ≈ 0.8 cm per substep of lag (dx +0.7…+1.8 cm at lag 2, +2.2…+3.5 cm at
+lag 4). The tightest gated corner is trot/bound 2.5 / 0.65 / 0.06 at 5.5 m/s, lag 2: dx +1.81 cm,
+dvx +0.160 m/s. The residual policy has to absorb the 3–4-substep tail (spec §12).
 
 ## Stage 6 — sideways (stepping gait)
 

@@ -450,6 +450,7 @@ through the probe harness (≈ 5.3 m/s).
 - A 6-frame student of a clocked teacher is unvalidated in the literature; the acceptance metrics are ours.
 - Gate verdicts sit within 0.005 cycle / 0.01 m/s of thresholds on several corners; the air test has no stance
   load.
+- The nominal landing is 2–3 cm long at 15–20 ms command lag; the residual policy must absorb it.
 - The 0.7 m/s mjlab-vs-sim2sim offset was measured on a skate and may differ for a running gait.
 
 ## 13. Review record
