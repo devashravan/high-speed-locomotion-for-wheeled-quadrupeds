@@ -203,3 +203,64 @@ def test_single_mlp_donor_reproduced_exactly():
         m(obs, stochastic_output=True)
         donor(obs, stochastic_output=True)
         assert torch.allclose(m.output_std, donor.output_std)
+
+
+# ------------------------------------------------------- velocity estimator
+def _est_obs(b=32, seed=0):
+    g = torch.Generator().manual_seed(seed)
+    return TensorDict({"actor": torch.randn(b, D, generator=g), "critic": torch.randn(b, 414, generator=g),
+                       "estimator_target": torch.randn(b, 3, generator=g)}, batch_size=[b])
+
+
+def _est_actor(routing="sparse_st", n=2, seed=0):
+    torch.manual_seed(seed)
+    return MoeActor(_est_obs(), {"actor": ["actor"], "critic": ["critic"]}, "actor", A,
+                    distribution_cfg=dict(DIST), num_experts=n, routing=routing, estimator_hidden_dims=(256, 128))
+
+
+def test_estimator_feeds_gate_and_experts_without_commands():
+    from xterra_loco.mjlab.rl.velocity_estimator import actor_layout
+
+    m = _est_actor()
+    assert m.mlp.gate[0].in_features == D + 3
+    assert all(e[0].in_features == D + 3 for e in m.mlp.experts)
+    slices, _ = actor_layout(D)
+    assert m.estimator_cols.tolist() == [c for a, b in slices for c in range(a, b)]
+    # command (cols 0..17) and pose_commands (last 18) are not estimator inputs
+    cols = set(m.estimator_cols.tolist())
+    assert not cols & set(range(0, 18)) and not cols & set(range(D - 18, D))
+    assert len(cols) == D - 36
+
+
+def test_ppo_style_loss_never_reaches_the_estimator():
+    m = _est_actor()
+    obs = _est_obs()
+    m(obs, stochastic_output=True)
+    m.zero_grad(set_to_none=True)
+    m.get_output_log_prob(torch.randn(32, A)).mean().backward()
+    assert all(p.grad is None for p in m.estimator.parameters())
+    m.zero_grad(set_to_none=True)
+    m.estimator_loss(obs).backward()
+    assert all(p.grad is not None for p in m.estimator.parameters())
+    assert all(p.grad is None for p in m.mlp.parameters())
+
+
+@pytest.mark.parametrize("routing", ["sparse", "sparse_st", "dense"])
+def test_estimator_jit_matches_eager(routing):
+    m = _est_actor(routing, n=3).eval()
+    obs = _est_obs(17, seed=4)
+    jit = torch.jit.script(m.as_jit())
+    assert torch.allclose(jit(obs["actor"]), m(obs), atol=1e-6)
+
+
+def test_velocity_estimator_donor_reproduced_exactly():
+    from xterra_loco.mjlab.rl.velocity_estimator import VelocityEstimatorMLPModel
+
+    torch.manual_seed(2)
+    obs = _est_obs()
+    donor = VelocityEstimatorMLPModel(obs, {"actor": ["actor"]}, "actor", A, (512, 256, 128), "elu", False,
+                                      dict(DIST), estimator_hidden_dims=(256, 128))
+    m = _est_actor("sparse_st", n=2)
+    missing, unexpected = m.load_state_dict(experts_from_single_mlp(donor.state_dict(), 2), strict=False)
+    assert all(k.startswith("mlp.gate.") for k in missing) and not unexpected
+    assert torch.allclose(m(obs), donor(obs), atol=1e-6)

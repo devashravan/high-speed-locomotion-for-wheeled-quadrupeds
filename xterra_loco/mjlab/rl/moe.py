@@ -24,6 +24,14 @@ model refuses any obs set other than ``"actor"``).
                    ``w + g - stopgrad(g)``. Not in the paper; ours.
 * ``"dense"``      mu = sum_i g_i E_i(s) (soft mixture; an ablation).
 
+Optional concurrent velocity estimator (``estimator_hidden_dims``; the
+estimator of ``velocity_estimator.py``, Zhou et al. IROS 2025): an MLP reads the
+actor history WITHOUT the command terms and regresses the body-frame linear
+velocity; the DETACHED estimate is appended to the input of the gate and of
+every expert, ``x = [s, v_hat(s)]``. It is trained only by its own MSE loss
+against the ``estimator_target`` obs group (``MoePPO``), so PPO never pulls it
+off the true velocity. At deployment it reads the same 360-d actor vector.
+
 The policy is ``N(mu(s), sigma)`` with one shared, state-independent std
 (``GaussianDistribution``, unchanged). Routing is a deterministic function of
 the observation, so ``log_prob`` / ``entropy`` / ``kl`` of the stock
@@ -42,6 +50,8 @@ from tensordict import TensorDict
 
 from rsl_rl.models import MLPModel
 from rsl_rl.modules import MLP
+
+from .velocity_estimator import ESTIMATOR_OUTPUT_DIM, actor_layout
 
 ROUTINGS = ("sparse", "sparse_st", "dense")
 
@@ -127,7 +137,8 @@ class MoeActor(MLPModel):
     widths), so one expert is architecturally the single-MLP actor.
     ``speed_obs_index`` (optional) is the column of the flat actor vector
     holding the newest commanded forward speed; ``MoePPO`` uses it only to log
-    routing per speed band.
+    routing per speed band. ``estimator_hidden_dims`` (optional) adds the
+    concurrent velocity estimator; gate and experts then read ``[s, v_hat]``.
     """
 
     def __init__(
@@ -146,6 +157,9 @@ class MoeActor(MLPModel):
         gate_hidden_dims: tuple[int, ...] | list[int] = (128, 64),
         gate_activation: str = "elu",
         speed_obs_index: int | None = None,
+        estimator_hidden_dims: tuple[int, ...] | list[int] | None = None,
+        estimator_activation: str = "elu",
+        estimator_target_group: str = "estimator_target",
     ) -> None:
         if obs_set != "actor":
             raise ValueError(f"MoeActor is an actor only (obs_set={obs_set!r})")
@@ -153,9 +167,22 @@ class MoeActor(MLPModel):
             obs, obs_groups, obs_set, output_dim, hidden_dims, activation, obs_normalization, distribution_cfg
         )
         head_out = self.distribution.input_dim if self.distribution is not None else output_dim
+        # Concurrent velocity estimator on the command-free actor history.
+        self.estimator_target_group = estimator_target_group
+        if estimator_hidden_dims is not None:
+            slices, _ = actor_layout(self.obs_dim)
+            cols = [c for a, b in slices for c in range(a, b)]
+            self.register_buffer("estimator_cols", torch.tensor(cols, dtype=torch.long), persistent=False)
+            self.estimator: nn.Module | None = MLP(
+                len(cols), ESTIMATOR_OUTPUT_DIM, tuple(estimator_hidden_dims), estimator_activation
+            )
+            head_in = self.obs_dim + ESTIMATOR_OUTPUT_DIM
+        else:
+            self.estimator = None
+            head_in = self.obs_dim
         # Replace the stock single MLP with the mixture.
         self.mlp = MoeMeanHead(
-            self.obs_dim,
+            head_in,
             head_out,
             num_experts,
             tuple(hidden_dims),
@@ -173,6 +200,25 @@ class MoeActor(MLPModel):
         self.routing = routing
         self.speed_obs_index = None if speed_obs_index is None else int(speed_obs_index)
 
+    # ---------------------------------------------------------- estimator
+    def estimate(self, actor_obs: torch.Tensor) -> torch.Tensor:
+        """Body-frame (vx, vy, vz) estimate from the flat actor vector (with grad)."""
+        return self.estimator(actor_obs.index_select(-1, self.estimator_cols))
+
+    def estimator_loss(self, obs: TensorDict) -> torch.Tensor:
+        x = torch.cat([obs[g] for g in self.obs_groups], dim=-1)
+        return nn.functional.mse_loss(self.estimate(x), obs[self.estimator_target_group])
+
+    def _latent(self, x: torch.Tensor) -> torch.Tensor:
+        """Head input for a flat actor vector: normalised obs (+ detached v_hat)."""
+        latent = self.obs_normalizer(x)
+        if self.estimator is not None:
+            latent = torch.cat((latent, self.estimate(x).detach()), dim=-1)
+        return latent
+
+    def get_latent(self, obs: TensorDict, masks=None, hidden_state=None) -> torch.Tensor:
+        return self._latent(torch.cat([obs[g] for g in self.obs_groups], dim=-1))
+
     # ------------------------------------------------------------ routing
     def gate_probs(self, obs: TensorDict) -> torch.Tensor:
         """Gate probabilities [B, N] for an observation batch (with grad)."""
@@ -183,7 +229,7 @@ class MoeActor(MLPModel):
         """Routing of a batch, for logging: probs [B,N], selected expert [B],
         expert means [B,N,A], raw actor vector [B,D]."""
         x = torch.cat([obs[g] for g in self.obs_groups], dim=-1)
-        latent = self.obs_normalizer(x)
+        latent = self._latent(x)
         probs = self.mlp.gate_probs(latent)
         return {
             "probs": probs,
@@ -204,7 +250,8 @@ class _JitMoeActor(nn.Module):
     """Deployment policy: flat actor vector (B, D) -> deterministic actions.
 
     The same weights as training's forward pass (top-k renormalised, or the
-    dense mixture); no sampling, no critic, no simulator input.
+    dense mixture), with the velocity estimator inside when the actor has one;
+    no sampling, no critic, no simulator input.
     """
 
     def __init__(self, m: MoeActor) -> None:
@@ -215,9 +262,16 @@ class _JitMoeActor(nn.Module):
         self.deterministic_output = m.distribution.as_deterministic_output_module()
         self.top_k = m.top_k
         self.dense = m.routing == "dense"
+        self.has_estimator = m.estimator is not None
+        self.estimator = copy.deepcopy(m.estimator) if m.estimator is not None else nn.Identity()
+        cols = m.estimator_cols if m.estimator is not None else torch.zeros(0, dtype=torch.long)
+        self.register_buffer("estimator_cols", cols.detach().clone().cpu())
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x = self.obs_normalizer(x)
+        latent = self.obs_normalizer(x)
+        if self.has_estimator:
+            latent = torch.cat((latent, self.estimator(x.index_select(-1, self.estimator_cols))), dim=-1)
+        x = latent
         probs = torch.softmax(self.gate(x), dim=-1)
         if self.dense:
             w = probs
@@ -236,7 +290,8 @@ class _JitMoeActor(nn.Module):
 def experts_from_single_mlp(actor_sd: dict, num_experts: int) -> dict:
     """Map a single-MLP actor state dict (``mlp.<i>.*``) onto a MoE actor:
     every expert gets a copy of the MLP; non-``mlp`` entries (the std,
-    normaliser) are kept. The gate is absent and keeps its fresh init.
+    normaliser and, from a ``VelocityEstimatorMLPModel`` donor, ``estimator.*``)
+    are kept. The gate is absent and keeps its fresh init.
 
     With identical experts the routed mean equals the donor's for ANY gate,
     and the std is the donor's, so the warm-started policy is the donor

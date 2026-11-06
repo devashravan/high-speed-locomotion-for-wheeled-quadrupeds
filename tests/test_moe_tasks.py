@@ -118,3 +118,48 @@ def test_moe_actor_and_algorithm(tag):
 def test_speed_column_is_the_newest_commanded_vx():
     group = load_env_cfg(_task("M3")).observations["actor"]
     assert SPEED_OBS_INDEX == (group.history_length - 1) * 3
+
+
+# ------------------------------------------------- velocity-estimator rows
+EST_TAGS = ("M0Est", "M3Est", "M3bEst")
+
+
+def test_estimator_tasks_registered_with_the_right_runner():
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w.velocity_estimator_rl_cfg import (
+        Dhav1wVelocityEstimatorRunner,
+    )
+
+    assert load_runner_cls(_task("M0Est")) is Dhav1wVelocityEstimatorRunner
+    assert load_runner_cls(_task("M3Est")) is Dhav1wMoeRunner
+    assert load_runner_cls(_task("M3bEst")) is Dhav1wMoeRunner
+
+
+@pytest.mark.parametrize("tag", EST_TAGS)
+def test_estimator_env_is_new_env_plus_label_only(tag):
+    env, base = load_env_cfg(_task(tag)), dhav1w_new_env_cfg()
+    assert set(env.observations) == set(base.observations) | {"estimator_target"}
+    tgt = env.observations["estimator_target"]
+    assert list(tgt.terms) == ["base_lin_vel"] and tgt.terms["base_lin_vel"].params == {"sensor_name": "robot/imu_lin_vel"}
+    env.observations.pop("estimator_target")
+    assert _norm(env) == _norm(base)
+
+
+@pytest.mark.parametrize("tag", EST_TAGS)
+def test_estimator_rows_keep_the_deploy_contract_and_parity(tag):
+    env, ref = load_env_cfg(_task(tag)), load_env_cfg(PHASE1)
+    assert _contract(env.observations["actor"]) == _contract(ref.observations["actor"])
+    cfg, m0 = load_rl_cfg(_task(tag)), load_rl_cfg(_task("M0"))
+    assert dict(cfg.obs_groups) == {"actor": ("actor",), "critic": ("critic",)}  # label never an input group
+    assert cfg.critic == m0.critic and cfg.clip_actions == 100.0
+    assert cfg.experiment_name == "mjlab/dhav1w_moe_hybrid"
+    assert cfg.actor.estimator_hidden_dims == (256, 128)
+    assert cfg.actor.hidden_dims == (512, 256, 128)
+    assert cfg.load_checkpoint == r"model_\d+\.pt"
+
+
+@pytest.mark.parametrize("tag, routing", [("M3Est", "sparse"), ("M3bEst", "sparse_st")])
+def test_moe_estimator_rows(tag, routing):
+    a = load_rl_cfg(_task(tag)).actor
+    assert a.class_name == "xterra_loco.mjlab.rl.moe:MoeActor"
+    assert (a.routing, a.num_experts, a.top_k) == (routing, 2, 1)
+    assert load_rl_cfg(_task(tag)).algorithm.moe_aux_coef == 0.01

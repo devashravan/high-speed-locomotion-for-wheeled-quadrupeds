@@ -82,6 +82,40 @@ batch with no grad:
 - A capacity-control baseline (M0L) is added, so "MoE helps" can't be explained
   by parameter count alone.
 
+### A.1 Velocity-estimator rows (M0Est, M3Est, M3bEst)
+
+These rows add the concurrent body-velocity estimator from the
+VelocityEstimator task (`rl/velocity_estimator.py`, the version on
+`soumil`/`soumil-clean`, which equals `main`'s).
+
+**How it works:**
+- An MLP of [256, 128] reads the actor history **with the command and
+  pose-command terms removed** (324 of 360 columns) and regresses the
+  body-frame (vx, vy, vz).
+- The estimate is **detached** and appended to the input of the gate **and**
+  of every expert: `x = [s, v_hat]`, 363-d.
+- It is trained only by an MSE loss against a new `estimator_target` obs group
+  (true IMU velocity, noise-free), with its own Adam (lr 1e-3).
+- PPO never reaches it.
+
+**Differences from `VelocityEstimatorPPO`:** the supervised pass runs **after**
+the PPO epochs rather than before, so PPO re-evaluates exactly the rollout's
+policy (the first-minibatch ratio is 1, which is tested). Wheel feed-forward
+and mirroring are off, as in the tested VelocityEstimator task.
+
+**What stays the same:**
+- **Deployment:** the exported JIT takes the same 360-d actor vector; the
+  estimator runs inside it.
+- **Environment:** `velocity_estimator_new_env_cfg.py` is `new_env_cfg` plus
+  only the label group, which no network takes as input.
+- **Fair baseline:** M0Est is the existing VelocityEstimator actor on this env.
+- **Warm start:** an M0Est checkpoint warm-starts M3Est/M3bEst exactly
+  (MLP into every expert, estimator copied).
+
+**Earlier rows untouched:** M0–M4 are unchanged, so the running M3b can still
+be resumed. The one change to them is `load_checkpoint = model_\d+\.pt`, so a
+`--resume` without `--checkpoint` never picks a `_jit.pt` file.
+
 ## B. Architecture
 
 ```
@@ -120,9 +154,10 @@ Parameter counts, computed from the built modules:
 | `xterra_loco/mjlab/rl/moe.py` | `MoeActor` (an `MLPModel` subclass whose `mlp` is `MoeMeanHead`), `moe_aux_loss` (Eq. 8), `routing_weights`, the TorchScript `_JitMoeActor`, and `experts_from_single_mlp` (warm-start mapping) |
 | `xterra_loco/mjlab/rl/moe_ppo.py` | `MoePPO(PPO)`: rsl-rl 5.4.0's `update()` plus c_moe·L_aux per minibatch, and the routing diagnostics. Raises on recurrent models, RND or symmetry. |
 | `xterra_loco/mjlab/tasks/velocity/config/dhav1w/moe_rl_cfg.py` | `Dhav1wMoeRunner` (deploy-contract assert), `dhav1w_moe_ppo_runner_cfg`, `dhav1w_moe_baseline_ppo_runner_cfg` |
-| `tests/test_moe.py` | 31 tests: module |
-| `tests/test_moe_ppo.py` | 16 tests: PPO integration |
-| `tests/test_moe_tasks.py` | 36 tests: registered tasks and contract |
+| `tests/test_moe.py` | 37 tests: module, incl. estimator |
+| `tests/test_moe_ppo.py` | 18 tests: PPO integration, incl. estimator |
+| `tests/test_moe_tasks.py` | 45 tests: registered tasks and contract |
+| `xterra_loco/mjlab/tasks/velocity/config/dhav1w/velocity_estimator_new_env_cfg.py` | `new_env_cfg` + `estimator_target` label group |
 | `MOE_PHASE0_AUDIT.md` | Phase 0 audit |
 | `MOE_IMPLEMENTATION_REPORT.md` | this report |
 
@@ -157,12 +192,14 @@ mjlab 1.5.3)** on 2026-11-07. Nothing here was run on a GPU.
 
 | Check | Command | Result |
 |---|---|---|
-| Module tests | `pytest tests/test_moe.py` | 31 passed |
-| PPO tests | `pytest tests/test_moe_ppo.py` | 16 passed |
-| Task/contract tests | `pytest tests/test_moe_tasks.py` | 36 passed |
-| Whole suite (incl. existing VPIES and terrain tests) | `pytest tests/` | **100 passed** |
+| Module tests | `pytest tests/test_moe.py` | 37 passed |
+| PPO tests | `pytest tests/test_moe_ppo.py` | 18 passed |
+| Task/contract tests | `pytest tests/test_moe_tasks.py` | 45 passed |
+| Whole suite (incl. existing VPIES and terrain tests) | `pytest tests/` | **117 passed** |
 | Training smoke, M3b | `train.py --task …MoeM3b… --num_envs 8 --max_iterations 2 --device cpu` | exit 0, details below |
 | Training smoke, M0 | same, `…MoeM0…` | exit 0; LR also fell to 1e-5 in iteration 0 |
+| Training smoke, M3bEst | same, `…MoeM3bEst…` | exit 0; printed `velocity estimator on (v_hat -> gate + experts)`; estimator loss 0.027 → 0.010; `model_1_jit.pt` passes `export_final.py --check` (obs 360 → 16) |
+| Training smoke, M0Est | same, `…MoeM0Est…` | exit 0; estimator loss 0.027 → 0.009 |
 | Warm start, M0 → M3b | `train.py --task …MoeM3b… --warm_start <M0>/model_1.pt --max_iterations 1 --device cpu` | exit 0; printed `warm start from single-MLP donor … MLP -> all 2 experts` and `experts + std + critic from donor, gate fresh`; 1 iteration trained |
 | JIT export check | `python scripts/export_final.py --check <run>/model_1_jit.pt` | `[OK] TorchScript loads. obs 360 -> action (1, 16)` |
 | JIT vs checkpoint | rebuild `MoeActor` from `agent.yaml`, load `model_1.pt`, compare with `model_1_jit.pt` on 256 random inputs | max \|diff\| 6.0e-8; both experts used (101 / 155) |
@@ -271,6 +308,9 @@ For the other rows, swap the task tag and the run name:
 | M3 | `…HighSpeedMoeM3…` | `m3_s42` |
 | M3b | `…HighSpeedMoeM3b…` | `m3b_s42` |
 | M4 | `…HighSpeedMoeM4…` | `m4_s42` |
+| M0Est | `…HighSpeedMoeM0Est…` | `m0est_s42` |
+| M3Est | `…HighSpeedMoeM3Est…` | `m3est_s42` |
+| M3bEst | `…HighSpeedMoeM3bEst…` | `m3best_s42` |
 
 - Defaults: 4096 envs, 5000 iterations, save every 100.
 - The paper used 6000 per phase. Add `--max_iterations 6000` to every row if
@@ -354,6 +394,9 @@ Then fix `deploy.yaml`'s velocity limits to the cap the run actually reached
 | M3 | `HighSpeedMoeM3` | MoE | sparse (paper) | 0.01 | 2 | `Dhav1wMoeRunner` |
 | M3b | `HighSpeedMoeM3b` | MoE | sparse_st | 0.01 | 2 | `Dhav1wMoeRunner` |
 | M4 | `HighSpeedMoeM4` | MoE | sparse_st | 0.01 | 3 | `Dhav1wMoeRunner` |
+| M0Est | `HighSpeedMoeM0Est` | MLP [512, 256, 128] + estimator | n/a | n/a | n/a | `Dhav1wVelocityEstimatorRunner` |
+| M3Est | `HighSpeedMoeM3Est` | MoE + estimator | sparse (paper) | 0.01 | 2 | `Dhav1wMoeRunner` |
+| M3bEst | `HighSpeedMoeM3bEst` | MoE + estimator | sparse_st | 0.01 | 2 | `Dhav1wMoeRunner` |
 
 **Shared by all rows:**
 - env `dhav1w_new_env_cfg`: 37 rewards, speed cap to 4.0 m/s, mixed terrain
@@ -366,7 +409,17 @@ Then fix `deploy.yaml`'s velocity limits to the cap the run actually reached
 known yet, M4 is registered as `sparse_st`. If a different row wins, re-point
 M4 in `__init__.py` before running it.
 
+The Est rows use `dhav1w_velocity_estimator_new_env_cfg` (identical dynamics;
+one extra label group). M0Est's runner also carries terrain levels through
+`--resume`; the MoE runner, like M0's, does not.
+
 ## G. Recommendation
+
+**With the estimator (added after the first wave started):** since the
+estimator is known to help the single MLP, the main comparison becomes
+**M0Est vs M3bEst** (and M3Est). Compare M3b with M3bEst for the estimator's
+effect on the MoE.
+
 
 1. **First wave** (seed 42, one GPU each): **M0, M3, M3b**, then **M0L**. Together
    these answer two questions:

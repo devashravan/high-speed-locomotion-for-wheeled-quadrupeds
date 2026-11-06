@@ -23,8 +23,10 @@ from .rl_cfg import (
 from .moe_rl_cfg import (
     Dhav1wMoeRunner,
     dhav1w_moe_baseline_ppo_runner_cfg,
+    dhav1w_moe_estimator_baseline_ppo_runner_cfg,
     dhav1w_moe_ppo_runner_cfg,
 )
+from .velocity_estimator_new_env_cfg import dhav1w_velocity_estimator_new_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
 from .vpies_env_cfg import dhav1w_vpies_env_cfg
 from .vpies_rl_cfg import Dhav1wVpiesRunner, dhav1w_vpies_ppo_runner_cfg
@@ -82,6 +84,22 @@ for _tag, (_rl_fn, _rl_kwargs, _runner) in _MOE_STUDY.items():
         task_id=f"xTerra-Mjlab-Velocity-HighSpeedMoe{_tag}-Dhav1w-Phase1",
         env_cfg=dhav1w_new_env_cfg(),
         play_env_cfg=dhav1w_new_env_cfg(play=True),
+        rl_cfg=_rl_fn(**_rl_kwargs),
+        runner_cls=_runner,
+    )
+
+# The same study with the concurrent velocity estimator (as in the
+# VelocityEstimator task): env = new_env_cfg + the estimator's label group only.
+_MOE_EST_STUDY = {
+    "M0Est": (dhav1w_moe_estimator_baseline_ppo_runner_cfg, {}, Dhav1wVelocityEstimatorRunner),
+    "M3Est": (dhav1w_moe_ppo_runner_cfg, {"routing": "sparse", "aux_coef": 0.01, "estimator": True}, Dhav1wMoeRunner),
+    "M3bEst": (dhav1w_moe_ppo_runner_cfg, {"routing": "sparse_st", "aux_coef": 0.01, "estimator": True}, Dhav1wMoeRunner),
+}
+for _tag, (_rl_fn, _rl_kwargs, _runner) in _MOE_EST_STUDY.items():
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeedMoe{_tag}-Dhav1w-Phase1",
+        env_cfg=dhav1w_velocity_estimator_new_env_cfg(),
+        play_env_cfg=dhav1w_velocity_estimator_new_env_cfg(play=True),
         rl_cfg=_rl_fn(**_rl_kwargs),
         runner_cls=_runner,
     )

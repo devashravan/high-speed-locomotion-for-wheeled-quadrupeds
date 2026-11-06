@@ -73,6 +73,10 @@ class MoeActorCfg(RslRlModelCfg):
     gate_activation: str = "elu"
     speed_obs_index: int | None = None
     """Column of the flat actor vector with the newest commanded vx (logging only)."""
+    estimator_hidden_dims: tuple[int, ...] | None = None
+    """Concurrent velocity estimator (None = off); its v_hat feeds gate and experts."""
+    estimator_activation: str = "elu"
+    estimator_target_group: str = "estimator_target"
 
 
 @dataclass
@@ -83,3 +87,4 @@ class MoePpoCfg(RslRlPpoAlgorithmCfg):
     wheel_action_ids: tuple[int, ...] = ()
     speed_band_edges: tuple[float, ...] = ()
     """|vx_cmd| edges (m/s) of the routing-per-speed-band log."""
+    estimator_learning_rate: float = 1.0e-3  # only used with an actor estimator

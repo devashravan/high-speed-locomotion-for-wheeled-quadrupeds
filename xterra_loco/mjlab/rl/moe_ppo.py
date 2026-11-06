@@ -18,6 +18,12 @@ expert changed during this update ("rerouted": a re-routed state's mean jumps
 to another expert, which inflates the PPO ratio), per-expert mean |action|
 (legs / wheels), and routing per commanded-speed band and per terrain column.
 
+With a velocity estimator in the actor (``MoeActor(estimator_hidden_dims=...)``)
+it is trained by a supervised MSE pass with its own Adam, as in
+``velocity_estimator_ppo.VelocityEstimatorPPO``, but AFTER the PPO epochs (the
+rollout's v_hat is then exactly the one PPO re-evaluates, so the first
+minibatch's ratio is 1). The PPO loss never reaches it (v_hat is detached).
+
 Unsupported here (raises): recurrent actor/critic, RND, symmetry.
 """
 
@@ -45,6 +51,7 @@ class MoePPO(PPO):
         moe_dead_frac: float = 0.01,
         wheel_action_ids: tuple[int, ...] = (),
         speed_band_edges: tuple[float, ...] = (),
+        estimator_learning_rate: float = 1.0e-3,
         **kwargs,
     ) -> None:
         super().__init__(actor, critic, storage, **kwargs)
@@ -62,6 +69,10 @@ class MoePPO(PPO):
         self.speed_band_edges = tuple(float(e) for e in speed_band_edges)
         self._terrain_columns: Callable[[], torch.Tensor] | None = None
         self._terrain_names: list[str] = []
+        est = self._raw_actor.estimator
+        self.estimator_optimizer = (
+            torch.optim.Adam(est.parameters(), lr=estimator_learning_rate) if est is not None else None
+        )
 
     def set_terrain_columns(self, get_columns: Callable[[], torch.Tensor], names: Sequence[str]) -> None:
         """Log routing per terrain column: ``get_columns()`` -> column id [num_envs]
@@ -148,6 +159,7 @@ class MoePPO(PPO):
             mean_aux_loss += aux_loss.item()
 
         num_updates = self.num_learning_epochs * self.num_mini_batches
+        est_loss = self._update_estimator()
         rerouted = (before["selected"] != self._rollout_selected()).float().mean().item()
         self.storage.clear()
 
@@ -158,8 +170,40 @@ class MoePPO(PPO):
             "moe/aux": mean_aux_loss / num_updates,
             "moe/rerouted_frac": rerouted,
         }
+        if est_loss is not None:
+            loss_dict["estimator"] = est_loss
         loss_dict.update(before["log"])
         return loss_dict
+
+    def _update_estimator(self) -> float | None:
+        """Supervised velocity-estimator pass over the rollout (its own Adam)."""
+        if self.estimator_optimizer is None:
+            return None
+        est = self._raw_actor
+        total, n = 0.0, 0
+        for batch in self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs):
+            loss = est.estimator_loss(batch.observations)
+            self.estimator_optimizer.zero_grad()
+            loss.backward()
+            nn.utils.clip_grad_norm_(est.estimator.parameters(), self.max_grad_norm)
+            self.estimator_optimizer.step()
+            total += loss.item()
+            n += 1
+        return total / max(n, 1)
+
+    # ---------------------------------------------------------- checkpoint
+    def save(self) -> dict:
+        saved = super().save()
+        if self.estimator_optimizer is not None:
+            saved["estimator_optimizer_state_dict"] = self.estimator_optimizer.state_dict()
+        return saved
+
+    def load(self, loaded_dict: dict, load_cfg: dict | None, strict: bool) -> bool:
+        resume = super().load(loaded_dict, load_cfg, strict)
+        want_opt = load_cfg is None or load_cfg.get("optimizer")
+        if self.estimator_optimizer is not None and want_opt and "estimator_optimizer_state_dict" in loaded_dict:
+            self.estimator_optimizer.load_state_dict(loaded_dict["estimator_optimizer_state_dict"])
+        return resume
 
     # ---------------------------------------------------------- diagnostics
     _CHUNK = 16384  # rollout samples per no-grad forward (bounds diagnostic memory)

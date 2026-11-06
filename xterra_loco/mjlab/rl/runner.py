@@ -344,6 +344,21 @@ class XTerraMoeRunner(XTerraOnPolicyRunner):
             offset += n
         if offset != actor.obs_dim:
             raise SystemExit(f"[ERROR] env actor dim {offset} != MoE actor obs_dim {actor.obs_dim}")
+        if actor.estimator is not None:
+            # The estimator's command-free columns come from velocity_estimator.ACTOR_TERMS.
+            from xterra_loco.mjlab.rl.velocity_estimator import ACTOR_TERMS
+
+            got = []
+            for name, dims in zip(om.active_terms["actor"], om.group_obs_term_dim["actor"]):
+                n = 1
+                for d in dims if isinstance(dims, (tuple, list)) else (dims,):
+                    n *= int(d)
+                got.append((name, n // history))
+            if tuple(got) != tuple(ACTOR_TERMS):
+                raise SystemExit(f"[ERROR] actor layout {got} != velocity_estimator.ACTOR_TERMS {list(ACTOR_TERMS)}")
+            tgt = actor.estimator_target_group
+            if tgt not in om.active_terms or sum(int(d[0]) for d in om.group_obs_term_dim[tgt]) != 3:
+                raise SystemExit(f"[ERROR] MoE velocity estimator needs a 3-d '{tgt}' obs group in the env")
         if actor.speed_obs_index is not None and actor.speed_obs_index != vx_index:
             raise SystemExit(
                 f"[ERROR] MoE speed_obs_index={actor.speed_obs_index} but the newest commanded vx "
@@ -354,7 +369,8 @@ class XTerraMoeRunner(XTerraOnPolicyRunner):
         print(
             f"[INFO] MoE actor OK: input {actor.obs_dim} ({history} frames, term-major), "
             f"{actor.num_experts} experts x {n_exp:,} params, gate {n_gate:,} params, "
-            f"top_k={actor.top_k}, routing={actor.routing}, speed column {actor.speed_obs_index}"
+            f"top_k={actor.top_k}, routing={actor.routing}, speed column {actor.speed_obs_index}, "
+            f"velocity estimator {'on (v_hat -> gate + experts)' if actor.estimator is not None else 'off'}"
         )
 
     def _attach_terrain_columns(self) -> None:
@@ -393,7 +409,9 @@ class XTerraMoeRunner(XTerraOnPolicyRunner):
         uenv = getattr(self.env, "unwrapped", self.env)
         if hasattr(uenv, "common_step_counter"):
             uenv.common_step_counter = 0
-        print("[INFO] warm start: experts + std + critic from donor, gate fresh; optimizer, "
+        if actor.estimator is not None and not any(k.startswith("estimator.") for k in actor_sd):
+            raise SystemExit("[ERROR] --warm_start: this MoE actor has a velocity estimator; use an estimator donor")
+        print("[INFO] warm start: experts + std (+ estimator) + critic from donor, gate fresh; optimizer, "
               "iteration counter and curriculum start fresh")
 
     # ----------------------------------------------------------- checkpoint

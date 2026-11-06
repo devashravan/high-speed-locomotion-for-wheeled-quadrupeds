@@ -239,3 +239,67 @@ def test_policy_jit_after_training_matches_eager(routing):
     scripted = torch.jit.script(pol.as_jit())
     with torch.no_grad():
         torch.testing.assert_close(scripted(obs["actor"]), pol(obs))
+
+
+# ------------------------------------------------------- velocity estimator
+def _est_build(seed=0, routing="sparse_st"):
+    torch.manual_seed(seed)
+    cfg = _cfg(routing=routing)
+    cfg["actor"]["estimator_hidden_dims"] = (32, 16)
+    obs = _obs()
+    obs["estimator_target"] = torch.randn(N_ENVS, 3)
+    return MoePPO.construct_algorithm(obs, _FakeEnv(), cfg, "cpu")
+
+
+def _est_rollout(alg, seed=1):
+    alg.train_mode()
+    g = torch.Generator().manual_seed(seed)
+
+    def o(s):
+        x = _obs(seed=s)
+        x["estimator_target"] = x["actor"][:, 30:33].clone()  # a learnable label
+        return x
+
+    obs = o(seed)
+    with torch.inference_mode():
+        for t in range(T):
+            alg.act(obs)
+            obs = o(seed * 100 + t)
+            alg.process_env_step(obs, torch.randn(N_ENVS, generator=g), torch.zeros(N_ENVS), {})
+        alg.compute_returns(obs)
+
+
+def test_estimator_trained_by_its_own_optimizer_only():
+    alg = _est_build()
+    est = {id(p) for p in alg.actor.estimator.parameters()}
+    assert est == {id(p) for g in alg.estimator_optimizer.param_groups for p in g["params"]}
+    _est_rollout(alg)
+    batch = next(alg.storage.mini_batch_generator(alg.num_mini_batches, 1))
+    with torch.no_grad():
+        alg.actor(batch.observations, stochastic_output=True)
+        logp = alg.actor.get_output_log_prob(batch.actions)
+    torch.testing.assert_close(logp, batch.old_actions_log_prob.squeeze(-1))  # still on-policy
+    before = _snap(alg.actor.estimator)
+    losses = []
+    for s in range(1, 6):
+        if s > 1:
+            _est_rollout(alg, seed=s)
+        d = alg.update()
+        losses.append(d["estimator"])
+        assert math.isfinite(d["estimator"]) and "moe/aux" in d
+    assert not _same(before, _snap(alg.actor.estimator))
+    assert losses[-1] < losses[0]
+    assert len(alg.optimizer.state) and all(id(p) not in est for p in alg.optimizer.state)
+
+
+def test_estimator_optimizer_saved_and_restored():
+    a = _est_build(seed=3)
+    _est_rollout(a)
+    a.update()
+    saved = copy.deepcopy(a.save())
+    assert "estimator_optimizer_state_dict" in saved
+    b = _est_build(seed=9)
+    b.load(copy.deepcopy(saved), None, True)
+    assert b.estimator_optimizer.state_dict()["state"].keys() == a.estimator_optimizer.state_dict()["state"].keys()
+    obs = _obs(8, seed=4)
+    torch.testing.assert_close(b.get_policy().as_jit()(obs["actor"]), a.get_policy().as_jit()(obs["actor"]))

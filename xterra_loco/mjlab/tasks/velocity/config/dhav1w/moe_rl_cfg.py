@@ -13,6 +13,13 @@ actor (and, for the MoE rows, the algorithm's load-balancing term) differs:
 * M3b  M3 with the straight-through gate
 * M4   M3b with N = 3
 
+With the concurrent velocity estimator (``velocity_estimator.py``, as in the
+VelocityEstimator task), on ``dhav1w_velocity_estimator_new_env_cfg``:
+
+* M0Est   single MLP + estimator     (``dhav1w_moe_estimator_baseline_ppo_runner_cfg``)
+* M3Est   M3 + estimator; v_hat feeds the gate and every expert
+* M3bEst  M3b + estimator
+
 Each expert is the stock actor MLP [512, 256, 128]; the gate is the paper's
 [128, 64]. The MoE actor is an architecture change: train from scratch, and
 submit the ``model_<N>_jit.pt`` file (README section 1, CLAUDE.md 4.2.2).
@@ -27,6 +34,7 @@ from xterra_loco.mjlab.rl.config import MoeActorCfg, MoePpoCfg
 from xterra_loco.mjlab.rl.runner import XTerraMoeRunner
 
 from .rl_cfg import _assert_dhav1w_deploy_contract, dhav1w_phase1_ppo_runner_cfg
+from .velocity_estimator_rl_cfg import dhav1w_velocity_estimator_ppo_runner_cfg
 
 MOE_EXPERIMENT_NAME = "mjlab/dhav1w_moe_hybrid"
 
@@ -40,6 +48,9 @@ SPEED_BAND_EDGES = (1.0, 2.5, 3.44)
 # same env var as env_cfgs.py's actor group. Checked against the built env by
 # XTerraMoeRunner at startup.
 SPEED_OBS_INDEX = (int(os.environ.get("XT_ACTOR_HISTORY_LEN", 6)) - 1) * 3
+# The runner writes model_<N>_jit.pt next to model_<N>.pt; only digits before
+# ".pt" may be picked by --resume (as in velocity_estimator_rl_cfg.py).
+RESUME_CHECKPOINT_PATTERN = r"model_\d+\.pt"
 
 
 class Dhav1wMoeRunner(XTerraMoeRunner):
@@ -65,8 +76,13 @@ def dhav1w_moe_ppo_runner_cfg(
     num_experts: int = 2,
     top_k: int = 1,
     aux_coef: float = 0.01,
+    estimator: bool = False,
 ) -> RslRlOnPolicyRunnerCfg:
-    """MoE actor + MoePPO on top of the phase1 runner cfg."""
+    """MoE actor + MoePPO on top of the phase1 runner cfg.
+
+    ``estimator=True`` adds the concurrent velocity estimator with the
+    VelocityEstimator task's widths; the env must provide ``estimator_target``.
+    """
     # Deep copy: the base cfg shares one critic and one algorithm object
     # across every config built from it.
     cfg = copy.deepcopy(dhav1w_phase1_ppo_runner_cfg())
@@ -80,6 +96,7 @@ def dhav1w_moe_ppo_runner_cfg(
         top_k=top_k,
         routing=routing,
         speed_obs_index=SPEED_OBS_INDEX,
+        estimator_hidden_dims=_estimator_hidden_dims() if estimator else None,
     )
     base_alg = cfg.algorithm
     cfg.algorithm = MoePpoCfg(
@@ -88,5 +105,19 @@ def dhav1w_moe_ppo_runner_cfg(
         wheel_action_ids=WHEEL_ACTION_IDS,
         speed_band_edges=SPEED_BAND_EDGES,
     )
+    cfg.load_checkpoint = RESUME_CHECKPOINT_PATTERN
     cfg.experiment_name = MOE_EXPERIMENT_NAME
     return cfg
+
+
+def dhav1w_moe_estimator_baseline_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    """Single-MLP + velocity-estimator baseline of the study (M0Est): the
+    VelocityEstimator task's actor and algorithm, logged with the study."""
+    cfg = copy.deepcopy(dhav1w_velocity_estimator_ppo_runner_cfg())
+    cfg.experiment_name = MOE_EXPERIMENT_NAME
+    return cfg
+
+
+def _estimator_hidden_dims() -> tuple[int, ...]:
+    """The VelocityEstimator task's estimator widths, so M0Est and the MoE rows match."""
+    return tuple(dhav1w_velocity_estimator_ppo_runner_cfg().actor.estimator_hidden_dims)
