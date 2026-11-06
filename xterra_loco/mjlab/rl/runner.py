@@ -296,6 +296,115 @@ class XTerraVpiesRunner(XTerraOnPolicyRunner):
             print(f"[WARN] VPIES jit export failed for {path}: {e}")
 
 
+
+class XTerraMoeRunner(XTerraOnPolicyRunner):
+    """XTerra runner for the Mixture-of-Experts actor (``rl/moe.py``, ``rl/moe_ppo.py``).
+
+    On top of :class:`XTerraOnPolicyRunner`:
+
+    * startup check that the MoE actor reads exactly the env's ``actor`` group
+      and that ``speed_obs_index`` is the newest commanded vx of that group;
+    * routing per terrain column wired into ``MoePPO`` (curriculum terrains);
+    * a TorchScript ``model_<N>_jit.pt`` next to every checkpoint (the eval
+      scripts and sim2sim rebuild only plain MLPs from state dicts);
+    * ``--warm_start`` from a single-MLP donor: the donor MLP is copied into
+      every expert (the policy is then exactly the donor's) and the gate keeps
+      its fresh init; a MoE donor loads strictly as usual.
+    """
+
+    def __init__(self, env: VecEnv, train_cfg: dict, log_dir: str | None = None,
+                 device: str = "cpu", **kwargs) -> None:
+        super().__init__(env, train_cfg, log_dir, device, **kwargs)
+        self._check_moe_layout()
+        self._attach_terrain_columns()
+
+    # --------------------------------------------------------------- layout
+    def _check_moe_layout(self) -> None:
+        from xterra_loco.mjlab.rl.moe import MoeActor
+
+        actor = self.alg.get_policy()
+        if not isinstance(actor, MoeActor):
+            raise SystemExit(f"[ERROR] XTerraMoeRunner needs a MoeActor, got {type(actor).__name__}")
+        if list(actor.obs_groups) != ["actor"]:
+            raise SystemExit(f"[ERROR] MoE actor/gate must read only the 'actor' group, got {actor.obs_groups}")
+        uenv = getattr(self.env, "unwrapped", self.env)
+        om = uenv.observation_manager
+        group_cfg = uenv.cfg.observations["actor"]
+        history = int(getattr(group_cfg, "history_length", None) or 1)
+        offset, vx_index = 0, None
+        for name, dims in zip(om.active_terms["actor"], om.group_obs_term_dim["actor"]):
+            n = 1
+            for d in dims if isinstance(dims, (tuple, list)) else (dims,):
+                n *= int(d)
+            term = group_cfg.terms[name]
+            if vx_index is None and term.params.get("command_name") == "twist":
+                if term.scale not in (None, 1, 1.0):
+                    raise SystemExit(f"[ERROR] actor term {name!r} is scaled; speed bands assume m/s")
+                vx_index = offset + (history - 1) * (n // history)  # term-major, newest frame last
+            offset += n
+        if offset != actor.obs_dim:
+            raise SystemExit(f"[ERROR] env actor dim {offset} != MoE actor obs_dim {actor.obs_dim}")
+        if actor.speed_obs_index is not None and actor.speed_obs_index != vx_index:
+            raise SystemExit(
+                f"[ERROR] MoE speed_obs_index={actor.speed_obs_index} but the newest commanded vx "
+                f"is column {vx_index} ({history} frames, term-major)"
+            )
+        n_gate = sum(p.numel() for p in actor.mlp.gate.parameters())
+        n_exp = sum(p.numel() for p in actor.mlp.experts[0].parameters())
+        print(
+            f"[INFO] MoE actor OK: input {actor.obs_dim} ({history} frames, term-major), "
+            f"{actor.num_experts} experts x {n_exp:,} params, gate {n_gate:,} params, "
+            f"top_k={actor.top_k}, routing={actor.routing}, speed column {actor.speed_obs_index}"
+        )
+
+    def _attach_terrain_columns(self) -> None:
+        """Let MoePPO log routing per terrain column (curriculum mode: one column per sub-terrain)."""
+        uenv = getattr(self.env, "unwrapped", self.env)
+        terrain = getattr(getattr(uenv, "scene", None), "terrain", None)
+        gen = getattr(getattr(uenv.cfg.scene, "terrain", None), "terrain_generator", None)
+        if terrain is None or gen is None or not gen.curriculum or getattr(terrain, "terrain_types", None) is None:
+            return
+        self.alg.set_terrain_columns(lambda: terrain.terrain_types, list(gen.sub_terrains.keys()))
+
+    # ----------------------------------------------------------- warm start
+    def warm_start(self, path: str) -> None:
+        if not os.path.isfile(path):
+            raise SystemExit(f"[ERROR] --warm_start: no such checkpoint: {path}")
+        donor = torch.load(path, map_location="cpu", weights_only=False)
+        actor_sd = donor.get("actor_state_dict", {})
+        if any(k.startswith("mlp.gate.") for k in actor_sd):
+            super().warm_start(path)  # MoE donor: strict, as for any other actor
+            return
+        from xterra_loco.mjlab.rl.moe import experts_from_single_mlp
+
+        actor = self.alg.get_policy()
+        print(f"[INFO] warm start from single-MLP donor {path}: MLP -> all {actor.num_experts} experts")
+        try:
+            missing, unexpected = actor.load_state_dict(
+                experts_from_single_mlp(actor_sd, actor.num_experts), strict=False
+            )
+            self.alg._raw_critic.load_state_dict(donor["critic_state_dict"], strict=True)
+        except (RuntimeError, KeyError) as e:
+            raise SystemExit(f"[ERROR] --warm_start: {path} does not fit this task's networks.\n        {e}") from e
+        bad = [k for k in missing if not k.startswith("mlp.gate.")]
+        if unexpected or bad:
+            raise SystemExit(f"[ERROR] --warm_start: unexpected keys {unexpected}, missing non-gate keys {bad}")
+        self.current_learning_iteration = 0
+        uenv = getattr(self.env, "unwrapped", self.env)
+        if hasattr(uenv, "common_step_counter"):
+            uenv.common_step_counter = 0
+        print("[INFO] warm start: experts + std + critic from donor, gate fresh; optimizer, "
+              "iteration counter and curriculum start fresh")
+
+    # ----------------------------------------------------------- checkpoint
+    def save(self, path: str, infos=None) -> None:
+        super().save(path, infos)
+        stem = os.path.splitext(os.path.basename(path))[0]
+        try:
+            self.export_policy_to_jit(os.path.dirname(path), f"{stem}_jit.pt")
+        except Exception as e:  # noqa: BLE001
+            print(f"[WARN] MoE jit export failed for {path}: {e}")
+
 class XTerraVelocityEstimatorRunner(XTerraOnPolicyRunner):
     """XTerra runner for the velocity-estimator actor (``rl/velocity_estimator.py``).
 

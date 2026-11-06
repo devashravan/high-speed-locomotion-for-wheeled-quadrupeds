@@ -20,6 +20,12 @@ from .rl_cfg import (
     Dhav1wVelocityRunner,
     dhav1w_phase1_ppo_runner_cfg,
 )
+from .moe_rl_cfg import (
+    Dhav1wMoeRunner,
+    dhav1w_moe_baseline_ppo_runner_cfg,
+    dhav1w_moe_ppo_runner_cfg,
+)
+from .new_env_cfg import dhav1w_new_env_cfg
 from .vpies_env_cfg import dhav1w_vpies_env_cfg
 from .vpies_rl_cfg import Dhav1wVpiesRunner, dhav1w_vpies_ppo_runner_cfg
 from .velocity_estimator_env_cfg import dhav1w_velocity_estimator_env_cfg
@@ -57,3 +63,25 @@ register_mjlab_task(
     rl_cfg=dhav1w_velocity_estimator_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )
+
+# Mixture-of-Experts study (moe_rl_cfg.py, MOE_PHASE0_AUDIT.md section 8): one
+# env, dhav1w_new_env_cfg unchanged, for every row; only the actor (and the MoE
+# load-balancing loss) differs. M0/M0L are the single-MLP baseline and capacity
+# control, M1-M4 the MoE variants.
+_MOE_STUDY = {
+    "M0": (dhav1w_moe_baseline_ppo_runner_cfg, {"hidden_dims": (512, 256, 128)}, Dhav1wVelocityRunner),
+    "M0L": (dhav1w_moe_baseline_ppo_runner_cfg, {"hidden_dims": (768, 384, 192)}, Dhav1wVelocityRunner),
+    "M1": (dhav1w_moe_ppo_runner_cfg, {"routing": "dense", "aux_coef": 0.0}, Dhav1wMoeRunner),
+    "M2": (dhav1w_moe_ppo_runner_cfg, {"routing": "sparse", "aux_coef": 0.0}, Dhav1wMoeRunner),
+    "M3": (dhav1w_moe_ppo_runner_cfg, {"routing": "sparse", "aux_coef": 0.01}, Dhav1wMoeRunner),
+    "M3b": (dhav1w_moe_ppo_runner_cfg, {"routing": "sparse_st", "aux_coef": 0.01}, Dhav1wMoeRunner),
+    "M4": (dhav1w_moe_ppo_runner_cfg, {"routing": "sparse_st", "aux_coef": 0.01, "num_experts": 3}, Dhav1wMoeRunner),
+}
+for _tag, (_rl_fn, _rl_kwargs, _runner) in _MOE_STUDY.items():
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeedMoe{_tag}-Dhav1w-Phase1",
+        env_cfg=dhav1w_new_env_cfg(),
+        play_env_cfg=dhav1w_new_env_cfg(play=True),
+        rl_cfg=_rl_fn(**_rl_kwargs),
+        runner_cls=_runner,
+    )

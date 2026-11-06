@@ -34,6 +34,8 @@ _NON_LOSS_LABELS = {
     "diag/cuda_peak_mem_gb": "CUDA peak memory (GB)",
     "diag/obs_abs_max": "obs |max| (post-clip)",
 }
+# MoE routing diagnostics (moe_ppo.py) kept out of the console; TB has them all.
+_MOE_TB_ONLY = ("moe/band", "moe/terrain_", "moe/act_")
 _EXTRA_GROUPS = (
     "Episode_Reward/",
     "Episode_Termination/",
@@ -148,6 +150,8 @@ class OrganizedLogger(Logger):
 
         def loss_row(key: str) -> str:
             label = _NON_LOSS_LABELS.get(key)
+            if label is None and key.startswith("moe/"):
+                label = "load-balancing loss" if key == "moe/aux" else key.split("/", 1)[-1].replace("_", " ")
             if label is None:
                 label = f"mean {key.split('/', 1)[-1]} loss"
             return row(label, f"{loss_dict[key]:.4f}")
@@ -156,7 +160,9 @@ class OrganizedLogger(Logger):
         est = sorted(k for k in loss_dict if k.startswith("estimator/"))
         adv = sorted(k for k in loss_dict if k.startswith("disturber/"))
         diag = sorted(k for k in loss_dict if k.startswith("diag/"))
-        shown = set(core) | set(est) | set(adv) | set(diag)
+        moe_all = [k for k in loss_dict if k.startswith("moe/")]
+        moe = [k for k in moe_all if not k.startswith(_MOE_TB_ONLY)]
+        shown = set(core) | set(est) | set(adv) | set(diag) | set(moe_all)
         rest = [k for k in loss_dict if k not in shown]
 
         s += section("PPO")
@@ -186,6 +192,10 @@ class OrganizedLogger(Logger):
         if adv:
             s += section("Adversary")
             for k in adv:
+                s += loss_row(k)
+        if moe:
+            s += section("Mixture of experts")
+            for k in moe:
                 s += loss_row(k)
         if diag:
             s += section("Diagnostics")

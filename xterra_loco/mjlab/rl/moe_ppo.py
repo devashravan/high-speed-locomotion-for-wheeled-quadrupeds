@@ -1,0 +1,227 @@
+"""PPO for the MoE actor (He et al. 2026, Eq. 6-8).
+
+``update()`` is rsl-rl 5.4.0's ``PPO.update`` (rsl-rl-lib==5.4.0 is pinned)
+with one addition per minibatch:
+
+    loss = L_clip + c1 L_value - c2 H + c_moe * L_aux        (Eq. 7)
+
+``L_aux`` (Eq. 8, ``moe.moe_aux_loss``) is computed on the minibatch-mean gate
+probabilities of the minibatch's own observations. It depends on the gate's
+parameters only, so it never reaches the experts or the critic. The stock
+optimizer already holds every actor parameter (gate + experts), and the stock
+per-model gradient clip covers them.
+
+Routing diagnostics are logged as ``Loss/moe/*`` (no grad, once per update):
+expert routing frequency and mean gate probability, routing entropy, mean
+per-sample gate entropy, dead experts, the fraction of the rollout whose
+expert changed during this update ("rerouted": a re-routed state's mean jumps
+to another expert, which inflates the PPO ratio), per-expert mean |action|
+(legs / wheels), and routing per commanded-speed band and per terrain column.
+
+Unsupported here (raises): recurrent actor/critic, RND, symmetry.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+
+import torch
+import torch.nn as nn
+
+from rsl_rl.algorithms import PPO
+
+from .moe import MoeActor, moe_aux_loss
+
+
+class MoePPO(PPO):
+    actor: MoeActor
+
+    def __init__(
+        self,
+        actor: MoeActor,
+        critic,
+        storage,
+        moe_aux_coef: float = 0.01,
+        moe_dead_frac: float = 0.01,
+        wheel_action_ids: tuple[int, ...] = (),
+        speed_band_edges: tuple[float, ...] = (),
+        **kwargs,
+    ) -> None:
+        super().__init__(actor, critic, storage, **kwargs)
+        if not isinstance(self._raw_actor, MoeActor):
+            raise TypeError("MoePPO needs a MoeActor (actor.class_name)")
+        if self.actor.is_recurrent or self.critic.is_recurrent:
+            raise ValueError("MoePPO does not support recurrent models")
+        if self.rnd is not None or self.symmetry is not None:
+            raise ValueError("MoePPO does not support RND or symmetry")
+        if moe_aux_coef < 0:
+            raise ValueError("moe_aux_coef must be >= 0")
+        self.moe_aux_coef = float(moe_aux_coef)
+        self.moe_dead_frac = float(moe_dead_frac)
+        self.wheel_action_ids = tuple(int(i) for i in wheel_action_ids)
+        self.speed_band_edges = tuple(float(e) for e in speed_band_edges)
+        self._terrain_columns: Callable[[], torch.Tensor] | None = None
+        self._terrain_names: list[str] = []
+
+    def set_terrain_columns(self, get_columns: Callable[[], torch.Tensor], names: Sequence[str]) -> None:
+        """Log routing per terrain column: ``get_columns()`` -> column id [num_envs]
+        (set by the runner for curriculum terrains; one column per sub-terrain)."""
+        self._terrain_columns = get_columns
+        self._terrain_names = list(names)
+
+    # ------------------------------------------------------------- update
+    def update(self) -> dict[str, float]:  # noqa: C901
+        before = self._routing_stats()
+
+        mean_value_loss = 0.0
+        mean_surrogate_loss = 0.0
+        mean_entropy = 0.0
+        mean_aux_loss = 0.0
+
+        generator = self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
+        for batch in generator:
+            if self.normalize_advantage_per_mini_batch:
+                with torch.no_grad():
+                    batch.advantages = (batch.advantages - batch.advantages.mean()) / (batch.advantages.std() + 1e-8)  # type: ignore
+
+            # Stock PPO: recompute log-probs / entropy under the current params.
+            self.actor(batch.observations, masks=batch.masks, hidden_state=batch.hidden_states[0], stochastic_output=True)
+            actions_log_prob = self.actor.get_output_log_prob(batch.actions)  # type: ignore
+            values = self.critic(batch.observations, masks=batch.masks, hidden_state=batch.hidden_states[1])
+            distribution_params = tuple(self.actor.output_distribution_params)
+            entropy = self.actor.output_entropy
+
+            if self.desired_kl is not None and self.schedule == "adaptive":
+                with torch.inference_mode():
+                    kl = self.actor.get_kl_divergence(batch.old_distribution_params, distribution_params)  # type: ignore
+                    kl_mean = torch.mean(kl)
+                    if self.is_multi_gpu:
+                        torch.distributed.all_reduce(kl_mean, op=torch.distributed.ReduceOp.SUM)
+                        kl_mean /= self.gpu_world_size
+                    if self.gpu_global_rank == 0:
+                        if kl_mean > self.desired_kl * 2.0:
+                            self.learning_rate = max(1e-5, self.learning_rate / 1.5)
+                        elif kl_mean < self.desired_kl / 2.0 and kl_mean > 0.0:
+                            self.learning_rate = min(1e-2, self.learning_rate * 1.5)
+                    if self.is_multi_gpu:
+                        lr_tensor = torch.tensor(self.learning_rate, device=self.device)
+                        torch.distributed.broadcast(lr_tensor, src=0)
+                        self.learning_rate = lr_tensor.item()
+                    for param_group in self.optimizer.param_groups:
+                        param_group["lr"] = self.learning_rate
+
+            ratio = torch.exp(actions_log_prob - torch.squeeze(batch.old_actions_log_prob))  # type: ignore
+            surrogate = -torch.squeeze(batch.advantages) * ratio  # type: ignore
+            surrogate_clipped = -torch.squeeze(batch.advantages) * torch.clamp(  # type: ignore
+                ratio, 1.0 - self.clip_param, 1.0 + self.clip_param
+            )
+            surrogate_loss = torch.max(surrogate, surrogate_clipped).mean()
+
+            if self.use_clipped_value_loss:
+                value_clipped = batch.values + (values - batch.values).clamp(-self.clip_param, self.clip_param)
+                value_losses = (values - batch.returns).pow(2)
+                value_losses_clipped = (value_clipped - batch.returns).pow(2)
+                value_loss = torch.max(value_losses, value_losses_clipped).mean()
+            else:
+                value_loss = (batch.returns - values).pow(2).mean()
+
+            loss = surrogate_loss + self.value_loss_coef * value_loss - self.entropy_coef * entropy.mean()
+
+            # Eq. 7-8: load balancing on this minibatch's mean gate probabilities
+            # (still computed for the log when c_moe = 0, without a graph).
+            with torch.set_grad_enabled(self.moe_aux_coef > 0.0):
+                aux_loss = moe_aux_loss(self._raw_actor.gate_probs(batch.observations).mean(dim=0))
+            if self.moe_aux_coef > 0.0:
+                loss = loss + self.moe_aux_coef * aux_loss
+
+            self.optimizer.zero_grad()
+            loss.backward()
+            if self.is_multi_gpu:
+                self.reduce_parameters()
+            nn.utils.clip_grad_norm_(self.actor.parameters(), self.max_grad_norm)
+            nn.utils.clip_grad_norm_(self.critic.parameters(), self.max_grad_norm)
+            self.optimizer.step()
+
+            mean_value_loss += value_loss.item()
+            mean_surrogate_loss += surrogate_loss.item()
+            mean_entropy += entropy.mean().item()
+            mean_aux_loss += aux_loss.item()
+
+        num_updates = self.num_learning_epochs * self.num_mini_batches
+        rerouted = (before["selected"] != self._rollout_selected()).float().mean().item()
+        self.storage.clear()
+
+        loss_dict = {
+            "value": mean_value_loss / num_updates,
+            "surrogate": mean_surrogate_loss / num_updates,
+            "entropy": mean_entropy / num_updates,
+            "moe/aux": mean_aux_loss / num_updates,
+            "moe/rerouted_frac": rerouted,
+        }
+        loss_dict.update(before["log"])
+        return loss_dict
+
+    # ---------------------------------------------------------- diagnostics
+    _CHUNK = 16384  # rollout samples per no-grad forward (bounds diagnostic memory)
+
+    def _rollout_chunks(self):
+        obs = self.storage.observations.flatten(0, 1)
+        for i in range(0, obs.batch_size[0], self._CHUNK):
+            yield obs[i : i + self._CHUNK]
+
+    @torch.no_grad()
+    def _rollout_selected(self) -> torch.Tensor:
+        """Argmax expert [T*N] of every rollout sample under the current gate."""
+        return torch.cat([torch.argmax(self._raw_actor.gate_probs(o), dim=-1) for o in self._rollout_chunks()])
+
+    @torch.no_grad()
+    def _routing_stats(self) -> dict:
+        parts = [self._raw_actor.routing_summary(o) for o in self._rollout_chunks()]
+        s = {k: torch.cat([p[k] for p in parts]) for k in parts[0]}
+        sel = s["selected"]
+        n = self._raw_actor.num_experts
+        probs = s["probs"]
+        frac = torch.stack([(sel == i).float().mean() for i in range(n)])
+        log: dict[str, float] = {}
+        for i in range(n):
+            log[f"moe/route_frac_{i}"] = frac[i].item()
+            log[f"moe/gate_mean_{i}"] = probs[:, i].mean().item()
+        log["moe/route_entropy"] = float(-(frac * torch.log(frac.clamp_min(1e-12))).sum().item())
+        log["moe/gate_entropy"] = float(-(probs * torch.log(probs.clamp_min(1e-12))).sum(-1).mean().item())
+        log["moe/dead_experts"] = float((frac < self.moe_dead_frac).sum().item())
+
+        # Per-expert mean |action mean| over the samples routed to it.
+        means = s["expert_means"]  # [B, N, A]
+        wheel = torch.zeros(means.shape[-1], dtype=torch.bool, device=means.device)
+        if self.wheel_action_ids:
+            wheel[list(self.wheel_action_ids)] = True
+        for i in range(n):
+            mi = means[sel == i, i].abs()
+            log[f"moe/act_leg_abs_{i}"] = mi[:, ~wheel].mean().item() if mi.shape[0] else 0.0
+            if wheel.any():
+                log[f"moe/act_wheel_abs_{i}"] = mi[:, wheel].mean().item() if mi.shape[0] else 0.0
+
+        # Routing per commanded forward-speed band (|vx_cmd| read from the obs).
+        idx = self._raw_actor.speed_obs_index
+        if idx is not None and self.speed_band_edges:
+            vx = s["raw_obs"][:, idx].abs()
+            band = torch.bucketize(vx, torch.tensor(self.speed_band_edges, device=vx.device))
+            for b in range(len(self.speed_band_edges) + 1):
+                mb = band == b
+                cnt = mb.float().sum()
+                log[f"moe/band{b}_share"] = (cnt / band.numel()).item()
+                for i in range(n):
+                    log[f"moe/band{b}_route_frac_{i}"] = (((sel == i) & mb).float().sum() / cnt.clamp_min(1.0)).item()
+
+        # Routing per terrain column. Rollout samples are [T, num_envs] flattened
+        # step-major, so sample j belongs to env j % num_envs.
+        if self._terrain_columns is not None:
+            cols = self._terrain_columns().to(sel.device)
+            col = cols.repeat(sel.shape[0] // cols.shape[0])
+            for c, name in enumerate(self._terrain_names):
+                mc = col == c
+                cnt = mc.float().sum()
+                log[f"moe/terrain_{name}_share"] = (cnt / col.numel()).item()
+                for i in range(n):
+                    log[f"moe/terrain_{name}_route_frac_{i}"] = (((sel == i) & mc).float().sum() / cnt.clamp_min(1.0)).item()
+        return {"selected": sel, "log": log}

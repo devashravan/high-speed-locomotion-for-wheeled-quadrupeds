@@ -1,0 +1,241 @@
+"""MoE actor inside PPO (xterra_loco/mjlab/rl/moe_ppo.py), CPU, no simulator.
+
+    pytest tests/test_moe_ppo.py -q
+"""
+
+from __future__ import annotations
+
+import copy
+import math
+
+import pytest
+import torch
+from tensordict import TensorDict
+
+from xterra_loco.mjlab.rl.moe import MoeActor
+from xterra_loco.mjlab.rl.moe_ppo import MoePPO
+
+ACTOR_DIM, CRITIC_DIM, N_ACT = 360, 414, 16
+N_ENVS, T = 16, 6
+SPEED_IDX = 15  # newest commanded vx: (H - 1) * 3 with H = 6
+WHEELS = (3, 7, 11, 15)
+EDGES = (1.0, 2.5, 3.44)
+
+
+class _FakeEnv:
+    num_envs = N_ENVS
+    num_actions = N_ACT
+
+
+def _obs(n: int = N_ENVS, seed: int = 0) -> TensorDict:
+    g = torch.Generator().manual_seed(seed)
+    actor = torch.randn(n, ACTOR_DIM, generator=g)
+    actor[:, SPEED_IDX] = torch.rand(n, generator=g) * 4.5  # spread over all speed bands
+    return TensorDict({"actor": actor, "critic": torch.randn(n, CRITIC_DIM, generator=g)}, batch_size=[n])
+
+
+def _cfg(routing="sparse", aux=0.01, n=2, k=1, schedule="adaptive") -> dict:
+    return {
+        "actor": {
+            "class_name": "xterra_loco.mjlab.rl.moe:MoeActor",
+            "hidden_dims": (64, 32),
+            "activation": "elu",
+            "obs_normalization": False,
+            "distribution_cfg": {
+                "class_name": "GaussianDistribution",
+                "init_std": 1.0,
+                "std_type": "scalar",
+                "std_range": (1e-6, 4.0),
+            },
+            "num_experts": n,
+            "top_k": k,
+            "routing": routing,
+            "gate_hidden_dims": (32, 16),
+            "gate_activation": "elu",
+            "speed_obs_index": SPEED_IDX,
+        },
+        "critic": {"class_name": "MLPModel", "hidden_dims": (64, 32), "activation": "elu", "obs_normalization": False},
+        "algorithm": {
+            "class_name": "xterra_loco.mjlab.rl.moe_ppo:MoePPO",
+            "num_learning_epochs": 2,
+            "num_mini_batches": 2,
+            "learning_rate": 1e-3,
+            "schedule": schedule,
+            "gamma": 0.99,
+            "lam": 0.95,
+            "entropy_coef": 0.01,
+            "desired_kl": 0.01,
+            "max_grad_norm": 1.0,
+            "value_loss_coef": 1.0,
+            "use_clipped_value_loss": True,
+            "clip_param": 0.2,
+            "normalize_advantage_per_mini_batch": False,
+            "optimizer": "adam",
+            "moe_aux_coef": aux,
+            "moe_dead_frac": 0.01,
+            "wheel_action_ids": WHEELS,
+            "speed_band_edges": EDGES,
+        },
+        "obs_groups": {"actor": ["actor"], "critic": ["critic"]},
+        "num_steps_per_env": T,
+        "multi_gpu": None,
+    }
+
+
+def _build(seed=0, **kw) -> MoePPO:
+    torch.manual_seed(seed)
+    return MoePPO.construct_algorithm(_obs(), _FakeEnv(), copy.deepcopy(_cfg(**kw)), "cpu")
+
+
+def _rollout(alg: MoePPO, seed: int = 1) -> None:
+    alg.train_mode()
+    g = torch.Generator().manual_seed(seed)
+    obs = _obs(seed=seed)
+    with torch.inference_mode():
+        for t in range(T):
+            alg.act(obs)
+            obs = _obs(seed=seed * 100 + t)
+            alg.process_env_step(obs, torch.randn(N_ENVS, generator=g), torch.zeros(N_ENVS), {})
+        alg.compute_returns(obs)
+
+
+def _snap(module) -> list[torch.Tensor]:
+    return [p.detach().clone() for p in module.parameters()]
+
+
+def _same(a, b) -> bool:
+    return all(torch.equal(x, y) for x, y in zip(a, b))
+
+
+# ------------------------------------------------------------- construction
+def test_construct_builds_moe_actor_and_optimises_every_parameter():
+    alg = _build()
+    assert isinstance(alg.actor, MoeActor) and alg.actor.obs_dim == ACTOR_DIM
+    assert alg.critic.obs_dim == CRITIC_DIM
+    opt = {id(p) for g in alg.optimizer.param_groups for p in g["params"]}
+    assert opt == {id(p) for p in alg.actor.parameters()} | {id(p) for p in alg.critic.parameters()}
+    gate = {id(p) for p in alg.actor.mlp.gate.parameters()}
+    assert gate and gate <= opt
+
+
+def test_bad_algorithm_config_raises():
+    cfg = _cfg()
+    cfg["actor"] = {k: v for k, v in cfg["critic"].items()} | {"distribution_cfg": cfg["actor"]["distribution_cfg"]}
+    with pytest.raises(TypeError):
+        MoePPO.construct_algorithm(_obs(), _FakeEnv(), cfg, "cpu")
+    with pytest.raises(ValueError):
+        _build(aux=-0.1)
+
+
+# ------------------------------------------------------------------- update
+def test_ratio_is_one_on_first_minibatch():
+    alg = _build()
+    _rollout(alg)
+    batch = next(alg.storage.mini_batch_generator(alg.num_mini_batches, 1))
+    with torch.no_grad():
+        alg.actor(batch.observations, stochastic_output=True)
+        logp = alg.actor.get_output_log_prob(batch.actions)
+    torch.testing.assert_close(logp, batch.old_actions_log_prob.squeeze(-1))
+
+
+@pytest.mark.parametrize("routing", ["sparse", "sparse_st", "dense"])
+def test_update_runs_and_logs_routing(routing):
+    alg = _build(routing=routing)
+    _rollout(alg)
+    d = alg.update()
+    for k in ("value", "surrogate", "entropy", "moe/aux", "moe/rerouted_frac", "moe/route_entropy",
+              "moe/gate_entropy", "moe/dead_experts"):
+        assert k in d and math.isfinite(d[k]), k
+    assert sum(d[f"moe/route_frac_{i}"] for i in range(2)) == pytest.approx(1.0)
+    assert sum(d[f"moe/gate_mean_{i}"] for i in range(2)) == pytest.approx(1.0)
+    assert sum(d[f"moe/band{b}_share"] for b in range(len(EDGES) + 1)) == pytest.approx(1.0)
+    for b in range(len(EDGES) + 1):
+        if d[f"moe/band{b}_share"] > 0:
+            assert sum(d[f"moe/band{b}_route_frac_{i}"] for i in range(2)) == pytest.approx(1.0)
+    for i in range(2):
+        assert f"moe/act_leg_abs_{i}" in d and f"moe/act_wheel_abs_{i}" in d
+    assert -math.log(2) - 1e-6 <= d["moe/aux"] <= 0.25 + 1e-6
+    assert alg.storage.step == 0  # cleared
+
+
+# ------------------------------------------------------ gate gradient sources
+@pytest.mark.parametrize(
+    "routing, aux, gate_moves",
+    [
+        ("sparse", 0.0, False),  # paper-literal, no aux: nothing trains the gate
+        ("sparse", 0.01, True),  # paper: only L_aux trains the gate
+        ("sparse_st", 0.0, True),  # ours: PPO gradient via straight-through
+        ("dense", 0.0, True),
+    ],
+)
+def test_gate_trains_only_when_it_has_a_gradient_source(routing, aux, gate_moves):
+    alg = _build(routing=routing, aux=aux)
+    _rollout(alg)
+    gate0, experts0 = _snap(alg.actor.mlp.gate), _snap(alg.actor.mlp.experts)
+    d = alg.update()
+    assert (not _same(gate0, _snap(alg.actor.mlp.gate))) == gate_moves
+    assert not _same(experts0, _snap(alg.actor.mlp.experts))  # experts always learn from PPO
+    if not gate_moves:
+        assert d["moe/rerouted_frac"] == 0.0
+
+
+def test_aux_coef_does_not_touch_the_critic():
+    # Fixed LR so the (actor-dependent) adaptive schedule cannot couple them.
+    crit = []
+    for aux in (0.0, 0.05):
+        alg = _build(seed=4, aux=aux, schedule="fixed")
+        _rollout(alg, seed=2)
+        torch.manual_seed(123)  # same minibatch permutation
+        alg.update()
+        crit.append(_snap(alg.critic))
+    assert _same(*crit)
+
+
+def test_aux_loss_pushes_routing_toward_balance():
+    alg = _build(seed=0, routing="sparse", aux=1.0, schedule="fixed")
+    with torch.no_grad():
+        alg.actor.mlp.gate[-1].bias.copy_(torch.tensor([4.0, -4.0]))
+    _rollout(alg)
+    d0 = alg.update()
+    for s in range(2, 12):
+        _rollout(alg, seed=s)
+        d = alg.update()
+    assert d["moe/gate_mean_1"] > d0["moe/gate_mean_1"]
+    assert d["moe/aux"] < d0["moe/aux"]
+
+
+# ----------------------------------------------------------- save / export
+def test_save_load_roundtrip_and_identical_next_update():
+    a = _build(seed=3, routing="sparse_st")
+    _rollout(a, seed=5)
+    a.update()
+    saved = copy.deepcopy(a.save())
+    b = _build(seed=99, routing="sparse_st")
+    b.load(copy.deepcopy(saved), None, True)
+    for sa, sb in ((a.actor.state_dict(), b.actor.state_dict()), (a.critic.state_dict(), b.critic.state_dict())):
+        assert sa.keys() == sb.keys()
+        for k in sa:
+            torch.testing.assert_close(sa[k], sb[k])
+    b.learning_rate = a.learning_rate
+    for g in b.optimizer.param_groups:
+        g["lr"] = b.learning_rate
+    torch.manual_seed(11)
+    _rollout(a, seed=7)
+    la = a.update()
+    torch.manual_seed(11)
+    _rollout(b, seed=7)
+    lb = b.update()
+    for k in la:
+        assert la[k] == pytest.approx(lb[k], rel=1e-6, abs=1e-9), k
+
+
+@pytest.mark.parametrize("routing", ["sparse", "sparse_st", "dense"])
+def test_policy_jit_after_training_matches_eager(routing):
+    alg = _build(routing=routing)
+    _rollout(alg)
+    alg.update()
+    pol = alg.get_policy().eval()
+    obs = _obs(32, seed=9)
+    scripted = torch.jit.script(pol.as_jit())
+    with torch.no_grad():
+        torch.testing.assert_close(scripted(obs["actor"]), pol(obs))

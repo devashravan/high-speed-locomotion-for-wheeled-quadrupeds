@@ -58,3 +58,28 @@ class VelocityEstimatorPpoCfg(RslRlPpoAlgorithmCfg):
 
     estimator_learning_rate: float = 1.0e-3
     class_name: str = "xterra_loco.mjlab.rl.velocity_estimator_ppo:VelocityEstimatorPPO"
+
+
+# --- Mixture of Experts (He et al., Front. Robot. AI 13:1788395, 2026) ---------
+# Gate [128, 64] and top-1 routing are the paper's. ``hidden_dims`` /
+# ``activation`` (inherited) are each expert's. See moe.py for ``routing``.
+@dataclass
+class MoeActorCfg(RslRlModelCfg):
+    class_name: str = "xterra_loco.mjlab.rl.moe:MoeActor"
+    num_experts: int = 2
+    top_k: int = 1
+    routing: str = "sparse"  # "sparse" (paper) | "sparse_st" (ours) | "dense"
+    gate_hidden_dims: tuple[int, ...] = (128, 64)
+    gate_activation: str = "elu"
+    speed_obs_index: int | None = None
+    """Column of the flat actor vector with the newest commanded vx (logging only)."""
+
+
+@dataclass
+class MoePpoCfg(RslRlPpoAlgorithmCfg):
+    class_name: str = "xterra_loco.mjlab.rl.moe_ppo:MoePPO"
+    moe_aux_coef: float = 0.01  # c_moe in Eq. 7 (not in paper)
+    moe_dead_frac: float = 0.01  # an expert routed < this fraction counts as dead
+    wheel_action_ids: tuple[int, ...] = ()
+    speed_band_edges: tuple[float, ...] = ()
+    """|vx_cmd| edges (m/s) of the routing-per-speed-band log."""
