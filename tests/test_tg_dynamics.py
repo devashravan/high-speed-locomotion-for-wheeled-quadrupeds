@@ -13,9 +13,7 @@ import pytest
 import torch
 
 from xterra_loco.mjlab.assets.dhav1w import dhav1w_constants as C
-from xterra_loco.mjlab.tg.dynamics import (
-    FRICTION_VEL_EPS, leg_inverse_dynamics, leg_lead,
-)
+from xterra_loco.mjlab.tg.dynamics import leg_inverse_dynamics, leg_lead
 from xterra_loco.mjlab.tg.kinematics import SOFT_HI, SOFT_LO
 
 LEGS = ("FL", "FR", "RL", "RR")
@@ -97,29 +95,42 @@ def test_default_gravity_is_level():
 
 
 def test_lead_formula():
-    """lead = (tau_ID + F tanh(q./eps) + Kd q.)/Kp on thigh and calf, exactly 0 on the hip."""
+    """lead = (tau_ID + Kd q.)/Kp on all three joints (hip included), no friction term."""
     q, qd, qdd = _random_state(3)
-    m = _welded_model()
-    _, dadr = _dofs(m)
-    fric = torch.from_numpy(m.dof_frictionloss[dadr])
     tau = leg_inverse_dynamics(q, qd, qdd)
     kp = torch.tensor([C.STIFFNESS_HIP, C.STIFFNESS_HIP, C.STIFFNESS_KNEE], dtype=torch.float64)
     kd = torch.tensor([C.DAMPING_HIP, C.DAMPING_HIP, C.DAMPING_KNEE], dtype=torch.float64)
-    want = (tau + fric * torch.tanh(qd / FRICTION_VEL_EPS) + kd * qd) / kp
-    want[..., 0] = 0.0
     lead = leg_lead(q, qd, qdd)
     assert lead.shape == (N, 4, 3)
-    assert torch.allclose(lead, want, atol=1e-12, rtol=0)
-    assert torch.all(lead[..., 0] == 0)
+    assert torch.allclose(lead, (tau + kd * qd) / kp, atol=1e-12, rtol=0)
+    assert lead[..., 0].abs().max() > 1e-3          # the hip carries a lead
+
+
+def test_lead_has_no_friction_term():
+    """A Coulomb term would jump by 2 F / Kp = 0.01 rad across q. = 0; the lead is smooth there and
+    equals the mj_inverse torque (frictionloss disabled) plus Kd q., over Kp, on every joint."""
+    q, _, qdd = _random_state(6)
+    m = _welded_model()
+    _, dadr = _dofs(m)
+    assert np.all(m.dof_frictionloss[dadr] > 0)    # the MJCF has frictionloss; the lead ignores it
+    for v in (1e-4, -1e-4):
+        qd = torch.full_like(q, v)
+        ref = _mj_inverse(m, q, qd, qdd)
+        want = (ref + C.DAMPING_HIP * qd) / C.STIFFNESS_HIP
+        assert torch.allclose(leg_lead(q, qd, qdd), want, atol=1e-8, rtol=0)
+    jump = leg_lead(q, torch.full_like(q, 1e-4), qdd) - leg_lead(q, torch.full_like(q, -1e-4), qdd)
+    assert jump.abs().max() < 1e-4
 
 
 def test_lead_static_is_gravity_compensation():
-    """At rest the lead is g(q)/Kp: the PD then holds the leg on the nominal against its weight."""
+    """At rest the lead is g(q)/Kp on all three joints (hip, thigh, calf): the PD then holds the
+    leg on the nominal against its weight, the hip included (2.8 N.m at the default pose)."""
     q, _, _ = _random_state(4)
     z = torch.zeros_like(q)
     ref = _mj_inverse(_welded_model(), q, z, z)
     lead = leg_lead(q, z, z)
-    assert torch.allclose(lead[..., 1:], ref[..., 1:] / C.STIFFNESS_HIP, atol=1e-8, rtol=0)
+    assert torch.allclose(lead, ref / C.STIFFNESS_HIP, atol=1e-8, rtol=0)
+    assert lead[..., 0].abs().max() > 0.02
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])

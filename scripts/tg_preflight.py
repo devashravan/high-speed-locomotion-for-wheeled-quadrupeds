@@ -23,9 +23,9 @@ joint damping 0.1 and frictionloss 0.2 from the MJCF.
 
 Targets: the TG nominal (Task 2 swing table + Hermite lift + stance sweep, x_c = 0, z_c = -0.3545,
 y = Y_C) through the closed-form IK, plus a position lead, clamped to the soft joint limits. Leads:
-  tg    spec v2.1 section 3B step 7 (the gated one): ``tg.dynamics.leg_lead`` (full inverse dynamics
-        of the leg, thigh and calf, hip 0) with the nominal and its derivatives evaluated at the
-        clock phase + f * step_dt / 2 (half-step advance for the 20 ms hold)
+  tg    spec v2.1 section 3B step 7 (the gated one): ``tg.dynamics.leg_lead`` (full 3-D inverse
+        dynamics on hip, thigh and calf, no friction term) with the nominal and its derivatives
+        evaluated at the clock phase + f * step_dt / 2 (half-step advance for the 20 ms hold)
   diag  spec v2 (rejected by this gate): M_jj q.. + (Kd + b) q. over Kp with the diagonal mass only,
         evaluated at the step start (``position_lead``)
   none  q_IK alone
@@ -122,11 +122,11 @@ def _corners(cells_50: dict, cells_55: dict) -> list[Corner]:
 
 def library_corners() -> list[Corner]:
     """Spec v2.1 section 3A library (the cells passing this gate): trot f 2.5 s 0.65-0.70, bound
-    f 2.5 s 0.65, gallop f 2.5 s 0.70-0.75 at 5.0 m/s; of those, the 5.5 m/s subset at 5.5."""
+    f 2.5 s 0.65 at 5.0 and 5.5 m/s; gallop f 2.5 s 0.70-0.75 only for |vx_cmd| <= 5.0."""
     return _corners(
         {"trot": [(2.5, 0.65), (2.5, 0.70)], "bound": [(2.5, 0.65)],
          "gallop": [(2.5, 0.70), (2.5, 0.75)]},
-        {"trot": [(2.5, 0.65), (2.5, 0.70)], "bound": [(2.5, 0.65)], "gallop": [(2.5, 0.75)]})
+        {"trot": [(2.5, 0.65), (2.5, 0.70)], "bound": [(2.5, 0.65)]})
 
 
 def v2_corners() -> list[Corner]:

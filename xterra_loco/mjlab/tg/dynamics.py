@@ -7,18 +7,21 @@ coupling (M_tc 0.050-0.053) about as large as its own inertia (0.058). This modu
 Model: each leg is the serial chain hip_link (abduction, x) -> thigh_link (y) -> calf_link (y)
 -> wheel (y), on a base held fixed (accelerations of the base are not modelled; gravity enters
 through ``gravity_b``). Link masses, COMs, inertia tensors, joint axes, body offsets, armature,
-damping and frictionloss are read from the compiled dhav1w.xml (``DHAV1W_XML``); Kp / Kd from
+damping (and, for reference, frictionloss) are read from the compiled dhav1w.xml (``DHAV1W_XML``); Kp / Kd from
 ``dhav1w_constants``. The wheel is taken locked to the calf (relative q = q. = q.. = 0): its mass
 and inertia ride on the calf, its spin is not modelled. Recursive Newton-Euler in the body
 frames, so the full 3-D inertia (products of inertia, off-plane COMs, the hip roll) is exact;
 ``tests/test_tg_dynamics.py`` checks it against ``mujoco.mj_inverse`` to 1e-6 N.m.
 
     tau_ID(q, q., q..) = M(q) q.. + C(q, q.) q. + g(q) + b q.        (M includes the armature)
-    lead               = (tau_ID + F tanh(q./eps) + Kd q.) / Kp     on thigh and calf; 0 on the hip
+    lead               = (tau_ID + Kd q.) / Kp                      on hip, thigh and calf
     q_des              = q_IK + lead
 
-where b = joint damping 0.1, F = frictionloss 0.2 N.m (smoothed with eps = FRICTION_VEL_EPS),
-Kp = 40, Kd = 1 (velocity target 0, so the PD's own damping must be fed forward too). The caller
+where b = joint damping 0.1, Kp = 40, Kd = 1 (velocity target 0, so the PD's own damping must be
+fed forward too). No friction feed-forward: compensating the MJCF's 0.2 N.m frictionloss as full
+Coulomb overshoots MuJoCo's soft frictionloss constraint and cost 0.04-0.07 m/s of touchdown
+velocity at the gate; a zero hip lead let the leg sag 0.07 rad under its own weight in the air
+and fail touchdown timing (pre-flight fix rounds 1-2). The caller
 evaluates (q_nom, q._nom, q.._nom) at the clock phase + f * step_dt / 2 (half-step advance: the
 target is zero-order held for one 20 ms control step) -- that lives in the decoder, not here.
 """
@@ -32,7 +35,6 @@ LEGS = ("FL", "FR", "RL", "RR")
 _BODIES = ("hip_link", "thigh_link", "calf_link", "wheel")
 _JOINTS = ("hip_joint", "thigh_joint", "calf_joint", "wheel_joint")
 
-FRICTION_VEL_EPS = 0.05  # rad/s, tanh smoothing of the Coulomb frictionloss in the lead
 
 KP = torch.tensor([C.STIFFNESS_HIP, C.STIFFNESS_HIP, C.STIFFNESS_KNEE], dtype=torch.float64)
 KD = torch.tensor([C.DAMPING_HIP, C.DAMPING_HIP, C.DAMPING_KNEE], dtype=torch.float64)
@@ -167,12 +169,9 @@ def leg_inverse_dynamics(q: torch.Tensor, qd: torch.Tensor, qdd: torch.Tensor,
 def leg_lead(q_nom: torch.Tensor, qd_nom: torch.Tensor, qdd_nom: torch.Tensor,
              gravity_b: torch.Tensor | None = None) -> torch.Tensor:
     """Position-target offset [B, 4, 3] for a PD (Kp 40, Kd 1, velocity target 0) to follow the
-    nominal (q_nom, q._nom, q.._nom) [B, 4, 3]:
-    (tau_ID + F tanh(q._nom / FRICTION_VEL_EPS) + Kd q._nom) / Kp on thigh and calf, 0 on the hip.
+    nominal (q_nom, q._nom, q.._nom) [B, 4, 3], on all three joints (hip, thigh, calf):
+        lead = (tau_ID(q_nom, q._nom, q.._nom) + Kd q._nom) / Kp,
+        tau_ID = M(q) q.. + C(q, q.) q. + g(q) + b q.  (``leg_inverse_dynamics``), no friction term.
     q_des = q_nom + leg_lead(...)."""
-    P = _params(q_nom)
     tau = leg_inverse_dynamics(q_nom, qd_nom, qdd_nom, gravity_b)
-    tau = tau + P["frictionloss"] * torch.tanh(qd_nom / FRICTION_VEL_EPS)
-    lead = (tau + KD.to(q_nom) * qd_nom) / KP.to(q_nom)
-    mask = torch.tensor([0.0, 1.0, 1.0], dtype=q_nom.dtype, device=q_nom.device)
-    return lead * mask
+    return (tau + KD.to(q_nom) * qd_nom) / KP.to(q_nom)

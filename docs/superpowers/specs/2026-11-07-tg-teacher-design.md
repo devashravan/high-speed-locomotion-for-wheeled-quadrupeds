@@ -1,6 +1,7 @@
 # Stage 5d — trajectory-generator teacher (arXiv 2601.10723's method, running gaits), distilled into the blind student
 
-Date: 2026-11-07. Branch: `soumil_old`. Status: draft v2 for Soumil's review, not implemented.
+Date: 2026-11-07. Branch: `soumil_old`. Status: draft v2 for Soumil's review, not implemented; v2.1 (§3A library, §3B step 7) changed by the
+pre-flight gate.
 Replaces the reverted stage 5c (tag `stage5c-attempt1`), whose post-mortem is in `CHANGES.md`.
 v2 folds in an adversarial review: 34 findings, 22 serious; each serious one was put to two independent
 refuters; 20 survived and are applied here, 2 were refuted (listed in section 13). All 12 minor findings are applied.
@@ -48,7 +49,7 @@ term; PPO from scratch, 4096 envs, 4000 epochs.
 | Gait rows | driving; trot 1.2 Hz, swing 0.4; walk 0.8 Hz, swing 0.225 | driving; running trot, bound, rotary gallop (table in 3A) | paper rows cannot fly; our rows are restricted to where the time-optimal swing fits the thigh's torque-speed curve |
 | Stance | axle held fixed under the hip; wheel commanded to body speed / R | axle retracts at v_ret = v_cmd − v_hub while the wheel rolls at v_hub ≤ 3.44 m/s; running rows centred under the hip (x_c = 0) | body speed = ω·r + v_ret; body speed / R (58 rad/s at 5 m/s) is past the 45 rad/s brake point; the default-pose rear centring runs out of reach |
 | Swing | Hermite lift, h_s 0.1 m; x = −0.05·sin(2πψ) | Hermite z-lift, h_s 3–6 cm; time-optimal x profile (fast reversals at both ends, end velocity −v_ret) | a smooth quintic exceeds the thigh's DC curve on most rows (review S0); 10 cm lifts exceed the knee at 3 Hz |
-| PD tracking | not addressed | model-based position lead q_des = q_IK + (M q̈ + (Kd + b) q̇)/Kp in the decoder | Kp 40 gives the thigh a 2.46 Hz natural frequency: 0.26–0.42 cycle of lag over the library (feasibility Table G) |
+| PD tracking | not addressed | model-based position lead q_des = q_IK + (τ_ID + Kd q̇)/Kp in the decoder (v2.1: full inverse dynamics, half-step advance) | Kp 40 gives the thigh a 2.46 Hz natural frequency: 0.26–0.42 cycle of lag over the library (feasibility Table G) |
 | Frequency | fixed per row; Δφ additive offset | sampled per episode; Δφ additive, clipped ±0.10 cycle (timing correction only); no Δf | keeps the clock policy-independent, identical in teacher and student envs |
 | Gait selection | 1 s power predictor | driving row below 3.5 m/s, running rows sampled per episode above; the probe picks the student's row offline | the predictor would always pick driving |
 | Reward | 12 terms, no gait term, −0.3‖a‖ | stage-5 speed stack + 4 clock-indexed guards + split residual penalties (section 5) | the policy could cancel the gait through Δp; guards make that cost more than it pays |
@@ -71,18 +72,25 @@ clock switched on. Leg phase φ_i = frac(φ + offset_i); planned swing iff φ_i 
 swing progress ψ = (φ_i − (1 − s)) / s.
 
 Clock on iff |vx_cmd| ≥ v_on = 3.5 m/s (the sprint-lane floor; above the 3.44 m/s rim, so every running row
-has L > 0). Library (offsets FL, FR, RL, RR; s = swing fraction). The (f, s) sets are the cells whose
-time-optimal swing ratio t_min/t_sw ≤ 0.8 at 5.0 m/s, hub 3.44 (feasibility Table B3):
+has L > 0). Library (offsets FL, FR, RL, RR; s = swing fraction).
 
-| Row | Offsets | (f [Hz], s) cells | h_s [m] | Weight |
-|---|---|---|---|---|
-| driving | — (clock off) | — | — | always when |vx_cmd| < 3.5 |
-| running trot | (0, 0.5, 0.5, 0) | f 2.5–3.0 × s 0.60–0.70 | 0.04–0.06 | 0.45 |
-| bound | (0, 0, 0.5, 0.5) | {f 2.5–3.0 × s 0.60–0.65} ∪ {f 3.0–3.5 × s = 0.65} | 0.04–0.06 | 0.35 |
-| rotary gallop | (0.6, 0.5, 0.0, 0.1) | f 2.5–3.0 × s 0.70–0.75 | 0.04–0.06 | 0.20 |
+**Library v2.1, changed by the pre-flight gate** (`scripts/tg_preflight.py`, CHANGES.md "Stage 5d / Pre-flight").
+The cells are those whose single-leg swing, under the real DcMotor clip with the §3B step 7 v2.1 lead, passes
+the step-0 gate at every corner (both h_s; at 5.0 m/s, and at 5.5 m/s where the row is drawn above 5.0).
+f is a single value, 2.5 Hz. Every 3.0–3.5 Hz cell and s 0.60 fail; gallop 2.5 / 0.75 fails at 5.5 m/s.
 
-At 5.5 m/s only these cells stay ≤ 0.8: trot 2.5 Hz / s 0.65–0.70, trot 3.0 Hz / s 0.70, bound 2.5 Hz / 0.65,
-gallop 2.5 Hz / 0.75 and 3.0 Hz / 0.70–0.75 (review S0, S4). Flight exists for the two-beat rows iff s > 0.5
+| Row | Offsets | (f [Hz], s) cells | h_s [m] | Weight | drawn for |
+|---|---|---|---|---|---|
+| driving | — (clock off) | — | — | always when \|vx_cmd\| < 3.5 | \|vx_cmd\| < 3.5 |
+| running trot | (0, 0.5, 0.5, 0) | f 2.5 × s 0.65–0.70 | 0.04–0.06 | 0.45 | \|vx_cmd\| ≥ 3.5 |
+| bound | (0, 0, 0.5, 0.5) | f 2.5 × s 0.65 | 0.04–0.06 | 0.35 | \|vx_cmd\| ≥ 3.5 |
+| rotary gallop | (0.6, 0.5, 0.0, 0.1) | f 2.5 × s 0.70–0.75 | 0.04–0.06 | 0.20 | 3.5 ≤ \|vx_cmd\| ≤ 5.0 only |
+
+Above 5.0 m/s only trot and bound are drawn (their weights renormalised). v2 had trot f 2.5–3.0 × s 0.60–0.70,
+bound {f 2.5–3.0 × s 0.60–0.65} ∪ {f 3.0–3.5 × s 0.65} and gallop f 2.5–3.0 × s 0.70–0.75: the cells with
+time-optimal swing ratio t_min/t_sw ≤ 0.8 at 5.0 m/s, hub 3.44 (feasibility Table B3). At 5.5 m/s the v2
+feasible subset was trot 2.5 Hz / s 0.65–0.70, trot 3.0 Hz / s 0.70, bound 2.5 Hz / 0.65, gallop 2.5 Hz / 0.75
+and 3.0 Hz / 0.70–0.75 (review S0, S4). Flight exists for the two-beat rows iff s > 0.5
 (flight fraction 2s − 1); the gallop row flies iff s > 0.6. Lifts are floored at 4 cm (review minor: a 3 cm
 lift makes the clearance guard too weak) and capped at 6 cm (knee speed).
 
@@ -130,11 +138,22 @@ targets, nominal axle targets p_n (12), decoded raw-16.
    L2 = 0.25, L3 = 0.22088. z' = −sqrt(max(p_y² + p_z² − L_Y², ε)); θ_hip = atan2(p_z, p_y) − atan2(z', s_y L_Y);
    c3 = clamp((p_x² + z'² − L2² − L3²)/(2 L2 L3), −1, 1); θ_calf = −acos(c3);
    θ_thigh = atan2(−p_x, −z') − atan2(L3 sin θ_calf, L2 + L3 cos θ_calf). Never NaN.
-7. Position lead (review S3/S9): q̇_nom, q̈_nom by central differences of steps 4–6 in φ (δφ = 1e-3), scaled
-   by f and f²; q_des = q_IK + (M_j q̈_nom + (Kd + b_j) q̇_nom)/Kp for thigh and calf (M_j = mass-matrix
-   diagonal: 0.168 front thigh, 0.175 rear thigh, 0.058 calf; Kd 1, b_j 0.1, Kp 40, from the actuator cfgs);
-   hip lead 0. Identically zero on the driving row. The lead goes through the POSITION target only; the
-   leg velocity/effort channels stay zero because the 16-d student cannot emit them.
+7. Position lead (review S3/S9; **v2.1, changed by the pre-flight gate**). Half-step advance: steps 4–6 are
+   evaluated at φ'_i + f·step_dt/2, because the target is held for one 20 ms control step. q̇_nom and q̈_nom
+   come from central differences of steps 4–6 in φ (δφ = 1e-3), scaled by f and f². Then, on all three leg
+   joints (hip, thigh, calf):
+   q_des = q_IK + (τ_ID + Kd q̇_nom)/Kp, with τ_ID = M(q) q̈_nom + C(q, q̇_nom) q̇_nom + g(q) + b q̇_nom
+   (`tg.dynamics.leg_lead`).
+   - τ_ID is the full 3-D inverse dynamics of the hip → thigh → calf → wheel chain, with the wheel locked to
+     the calf. M includes the armature. g uses `projected_gravity_b`. Parameters come from the compiled MJCF;
+     b = 0.1, Kd 1, Kp 40 from the actuator cfgs. It is tested against `mj_inverse` to 1e-6 N m.
+   - There is no friction feed-forward: compensating the 0.2 N m frictionloss overshoots MuJoCo's soft
+     constraint.
+   - The lead is identically zero on the driving row. It goes through the POSITION target only; the leg
+     velocity/effort channels stay zero because the 16-d student cannot emit them.
+   - Why v2 was rejected: its lead (diagonal M_j only, 0.168 / 0.175 / 0.058, hip 0, no advance) failed all
+     40 v2 corners. The calf coupling M_tc 0.050 is about as large as M_cc, and with a zero hip lead the leg
+     sags 0.07 rad under its own weight.
 8. Clamp q_des to `entity.data.soft_joint_pos_limits` (hip ±0.754, thigh [−1.502, 2.361], calf
    [−2.703, −0.957]); count any clamp that moves a target > 1 mm into `tg_clamp_frac`.
 9. Wheels (review S1): ω_hub = v_hub / R. Nominal ω_n = ω_hub + (F_W·tanh(ω_hub) + B_W·ω_hub)/Kd_W with
@@ -429,6 +448,8 @@ through the probe harness (≈ 5.3 m/s).
 - The 2.5 Hz rows are the torque-safe end but, at fixed s, have the longest stance and the largest sweep;
   with x_c = 0 they stay inside the reach to 6.2 m/s.
 - A 6-frame student of a clocked teacher is unvalidated in the literature; the acceptance metrics are ours.
+- Gate verdicts sit within 0.005 cycle / 0.01 m/s of thresholds on several corners; the air test has no stance
+  load.
 - The 0.7 m/s mjlab-vs-sim2sim offset was measured on a skate and may differ for a running gait.
 
 ## 13. Review record
