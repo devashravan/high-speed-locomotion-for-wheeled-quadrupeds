@@ -705,7 +705,69 @@ What fails with the spec lead, and why (diagnostics: `--leads m0,m0g,rne`, `--ph
   height error moves the 2 mm detector by several hundredths of a cycle (its sign flips
   between the lead variants above).
 
-Ruling pending (the brief: no teacher code until every remaining corner passes).
+Controller rulings after this gate (2026-11-07), one line each:
+
+1. Lead: full leg inverse dynamics (`xterra_loco/mjlab/tg/dynamics.py: leg_lead`, mass matrix with
+   coupling, Coriolis, gravity, damping 0.1, frictionloss 0.2) on thigh and calf, hip lead 0, plus a
+   half-step advance (nominal evaluated at phase + f·step_dt/2).
+2. `tg_preflight.py swing` uses `leg_lead` for the "with lead" run (`--leads tg`).
+3. Timing is gated as measured vs nominal with the same 2 mm detector; the literal ψ = 1 value is
+   printed as `dtdLit`.
+4. The library becomes the cells that pass at every corner: expected trot f 2.5 s 0.65–0.70,
+   bound f 2.5 s 0.65, gallop f 2.5 s 0.70–0.75 (and the 5.5 m/s ones of those). No threshold
+   loosening.
+
+`leg_lead` = (τ_ID + F tanh(q̇/0.05) + Kd q̇)/Kp on thigh and calf, 0 on the hip. τ_ID is a
+batched torch recursive Newton–Euler over hip → thigh → calf → wheel (wheel locked to the calf),
+with all parameters read from the compiled MJCF. `tests/test_tg_dynamics.py` checks it against
+`mujoco.mj_inverse` on the welded single leg: 200 random states per leg, front and rear, max
+error 2e-13 N m.
+
+**Re-run with the v2.1 lead (rulings 1–3), library corners:
+`tg_preflight.py swing` → FAIL, 4/18.** Without the lead: 0/18.
+
+| corner | L cm | dx cm | dvx m/s | rms thigh / calf rad | dtd cyc | dtdLit | gate |
+|---|---|---|---|---|---|---|---|
+| trot_v5.0_f2.5_s0.65_h0.04 | 21.8 | -0.48 | -0.194 | 0.050 / 0.019 | -0.037 | -0.081 | FAIL |
+| trot_v5.0_f2.5_s0.65_h0.06 | 21.8 | -0.43 | -0.159 | 0.048 / 0.021 | -0.023 | -0.058 | PASS |
+| trot_v5.0_f2.5_s0.70_h0.04 | 18.7 | -0.39 | -0.126 | 0.039 / 0.015 | -0.047 | -0.094 | FAIL |
+| trot_v5.0_f2.5_s0.70_h0.06 | 18.7 | -0.36 | -0.097 | 0.040 / 0.017 | -0.031 | -0.069 | FAIL |
+| bound_v5.0_f2.5_s0.65_h0.04 | 21.8 | -0.48 | -0.194 | 0.050 / 0.019 | -0.037 | -0.081 | FAIL |
+| bound_v5.0_f2.5_s0.65_h0.06 | 21.8 | -0.43 | -0.159 | 0.048 / 0.021 | -0.023 | -0.058 | PASS |
+| gallop_v5.0_f2.5_s0.70_h0.04 | 18.7 | -0.39 | -0.126 | 0.039 / 0.015 | -0.050 | -0.097 | FAIL |
+| gallop_v5.0_f2.5_s0.70_h0.06 | 18.7 | -0.36 | -0.097 | 0.040 / 0.017 | -0.033 | -0.071 | FAIL |
+| gallop_v5.0_f2.5_s0.75_h0.04 | 15.6 | -0.54 | -0.066 | 0.036 / 0.013 | -0.065 | -0.115 | FAIL |
+| gallop_v5.0_f2.5_s0.75_h0.06 | 15.6 | -0.45 | -0.039 | 0.036 / 0.014 | -0.045 | -0.086 | FAIL |
+| trot_v5.5_f2.5_s0.65_h0.04 | 28.8 | +0.28 | -0.058 | 0.022 / 0.037 | -0.045 | -0.088 | FAIL |
+| trot_v5.5_f2.5_s0.65_h0.06 | 28.8 | +0.42 | -0.033 | 0.022 / 0.033 | -0.022 | -0.057 | PASS |
+| trot_v5.5_f2.5_s0.70_h0.04 | 24.7 | -0.64 | -0.232 | 0.059 / 0.022 | -0.049 | -0.096 | FAIL |
+| trot_v5.5_f2.5_s0.70_h0.06 | 24.7 | -0.47 | -0.185 | 0.056 / 0.021 | -0.037 | -0.075 | FAIL |
+| bound_v5.5_f2.5_s0.65_h0.04 | 28.8 | +0.28 | -0.058 | 0.022 / 0.037 | -0.045 | -0.088 | FAIL |
+| bound_v5.5_f2.5_s0.65_h0.06 | 28.8 | +0.42 | -0.033 | 0.022 / 0.033 | -0.022 | -0.057 | PASS |
+| gallop_v5.5_f2.5_s0.75_h0.04 | 20.6 | -0.56 | -0.142 | 0.045 / 0.016 | -0.067 | -0.118 | FAIL |
+| gallop_v5.5_f2.5_s0.75_h0.06 | 20.6 | -0.51 | -0.110 | 0.045 / 0.018 | -0.051 | -0.091 | FAIL |
+
+On the 40 v2 corners the same lead passes 5/40 (`--corner v2 --leads tg`).
+
+Why: the hip lead is 0. The hip carries 2.8 N m of leg weight, so it sags ≈ 0.07 rad in the air,
+the axle drops, and the 2 mm detector fires early (dtd −0.023…−0.067). dx (|dx| ≤ 0.64 cm) and
+both RMS values (≤ 0.06 rad) pass at every corner. dvx passes everywhere except trot/bound
+2.5 / 0.70 / 0.04 at 5.5 m/s (−0.232). Diagnostic variants on the same 18 corners (not
+committed as options; the numbers are in the Task 3 report):
+
+| lead variant | pass |
+|---|---|
+| ruled: ID thigh + calf, friction ff, hip 0 | 4/18 |
+| same, no friction ff | 4/18 |
+| hip gravity term g_hip(q)/Kp added | 15/18 |
+| full ID on the hip too | 15/18 |
+| full ID on all three joints, no friction ff | 16/18 (fails only gallop 2.5 / 0.75 at 5.5 m/s, dtd −0.031 / −0.036) |
+
+The friction feed-forward makes dvx worse by 0.04–0.07 m/s. MuJoCo's frictionloss is a soft
+constraint, and full Coulomb compensation overshoots it.
+
+**Ruling pending.** No cell passes at all of its corners with the lead as ruled. The spec
+(§3A, §3B.7) is not updated yet.
 
 ## Stage 6 — sideways (stepping gait)
 

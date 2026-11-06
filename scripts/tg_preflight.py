@@ -2,8 +2,8 @@
 """Pre-flight gate of the TG teacher (spec 2026-11-07-tg-teacher-design.md, section 9 step 0).
 
     PYTHONUTF8=1 .venv/Scripts/python.exe scripts/tg_preflight.py ctrl
-    PYTHONUTF8=1 .venv/Scripts/python.exe scripts/tg_preflight.py swing --corner all
-    PYTHONUTF8=1 .venv/Scripts/python.exe scripts/tg_preflight.py swing --leads m0g,rne --phase-adv 0.5
+    PYTHONUTF8=1 .venv/Scripts/python.exe scripts/tg_preflight.py swing                  # v2.1 library
+    PYTHONUTF8=1 .venv/Scripts/python.exe scripts/tg_preflight.py swing --corner v2 --leads tg,diag,none
 
 ``ctrl`` (step 0a): builds the stage-5 Phase3 env (XT_STAGE=5, 4 envs), steps it 10 times with a zero
 action and prints max |data.ctrl[:, :16]| -- the 16 motors of the MJCF that mjlab keeps beside its
@@ -22,8 +22,14 @@ Physics: timestep 0.005, implicitfast, iterations 10 / ls 20 (the velocity env's
 joint damping 0.1 and frictionloss 0.2 from the MJCF.
 
 Targets: the TG nominal (Task 2 swing table + Hermite lift + stance sweep, x_c = 0, z_c = -0.3545,
-y = Y_C) through the closed-form IK, plus the position lead of spec section 3B step 7 (local helper
-``position_lead``; Task 5 moves it into the decoder), clamped to the soft joint limits.
+y = Y_C) through the closed-form IK, plus a position lead, clamped to the soft joint limits. Leads:
+  tg    spec v2.1 section 3B step 7 (the gated one): ``tg.dynamics.leg_lead`` (full inverse dynamics
+        of the leg, thigh and calf, hip 0) with the nominal and its derivatives evaluated at the
+        clock phase + f * step_dt / 2 (half-step advance for the 20 ms hold)
+  diag  spec v2 (rejected by this gate): M_jj q.. + (Kd + b) q. over Kp with the diagonal mass only,
+        evaluated at the step start (``position_lead``)
+  none  q_IK alone
+(The MuJoCo-based diagnostic leads m0 / m0g / rne behind the v2.1 ruling are in commit d0b1b47.)
 
 Per corner (row, f, s, h_s, v_cmd; hub 3.44) the clock runs 6.5 cycles; evaluated are the 4 swings
 per leg whose planned lift-off lies in cycles 2-5 (the tail only lets a late touchdown be seen).
@@ -37,8 +43,8 @@ Metrics, worst over the four legs and the evaluated swings:
         lands with zero slope, so a perfect tracker would fail a comparison against psi = 1)
   dtdLit the literal variant, measured detector instant minus planned psi = 1 (printed, not gated)
 GATE: |dx| < 2 cm, |dvx| < 0.2 m/s, rms < 0.1 rad, |dtd| < 0.03 cycle, at every corner, with the
-spec lead. ``--leads`` adds diagnostic leads (``id_lead``: m0, m0g, rne) and ``--phase-adv 0.5``
-evaluates the targets half a control step ahead (both off the spec, reported only).
+tg lead. Corner sets: ``library`` (default; the v2.1 library cells at 5.0 m/s and the 5.5 m/s ones
+at 5.5), ``v2`` (the 40 corners of the v2 library), ``all`` (both), or a name substring.
 """
 from __future__ import annotations
 
@@ -56,6 +62,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from xterra_loco.mjlab.assets.dhav1w import dhav1w_constants as C  # noqa: E402
+from xterra_loco.mjlab.tg.dynamics import leg_lead  # noqa: E402
 from xterra_loco.mjlab.tg.kinematics import (  # noqa: E402
     HIP_POS_B, SOFT_HI, SOFT_LO, Y_C, Z_C, leg_fk, leg_ik,
 )
@@ -68,7 +75,7 @@ PHYS_DT = 0.005
 DECIMATION = 4
 CTRL_DT = PHYS_DT * DECIMATION
 
-# Position lead (spec 3B step 7): mass-matrix diagonals, PD gains, joint damping.
+# v2 diagonal position lead (rejected): mass-matrix diagonals, PD gains, joint damping.
 M_THIGH_FRONT, M_THIGH_REAR, M_CALF = 0.168, 0.175, 0.058
 KP, KD, B_JOINT = C.STIFFNESS_HIP, C.DAMPING_HIP, 0.1
 D_PHI = 1e-3
@@ -103,8 +110,27 @@ class Corner:
         return f"{self.row}_v{self.v:.1f}_f{self.f:.1f}_s{self.s:.2f}_h{self.h:.2f}"
 
 
+def _corners(cells_50: dict, cells_55: dict) -> list[Corner]:
+    out = []
+    for v, cells in ((5.0, cells_50), (5.5, cells_55)):
+        for row, fs in cells.items():
+            for f, s in fs:
+                for h in H_S:
+                    out.append(Corner(row, f, s, h, v))
+    return out
+
+
 def library_corners() -> list[Corner]:
-    """Spec 3A corners at 5.0 m/s, plus the 5.5 m/s feasible subset (Task 2 ruling)."""
+    """Spec v2.1 section 3A library (the cells passing this gate): trot f 2.5 s 0.65-0.70, bound
+    f 2.5 s 0.65, gallop f 2.5 s 0.70-0.75 at 5.0 m/s; of those, the 5.5 m/s subset at 5.5."""
+    return _corners(
+        {"trot": [(2.5, 0.65), (2.5, 0.70)], "bound": [(2.5, 0.65)],
+         "gallop": [(2.5, 0.70), (2.5, 0.75)]},
+        {"trot": [(2.5, 0.65), (2.5, 0.70)], "bound": [(2.5, 0.65)], "gallop": [(2.5, 0.75)]})
+
+
+def v2_corners() -> list[Corner]:
+    """Spec v2 section 3A corners at 5.0 m/s, plus the 5.5 m/s feasible subset (Task 2 ruling)."""
     cells_50 = {
         "trot": [(f, s) for f in (2.5, 3.0) for s in (0.60, 0.70)],
         "bound": [(2.5, 0.60), (2.5, 0.65), (3.0, 0.60), (3.0, 0.65), (3.5, 0.65)],
@@ -115,13 +141,7 @@ def library_corners() -> list[Corner]:
         "bound": [(2.5, 0.65)],
         "gallop": [(2.5, 0.75), (3.0, 0.70), (3.0, 0.75)],
     }
-    out = []
-    for v, cells in ((5.0, cells_50), (5.5, cells_55)):
-        for row, fs in cells.items():
-            for f, s in fs:
-                for h in H_S:
-                    out.append(Corner(row, f, s, h, v))
-    return out
+    return _corners(cells_50, cells_55)
 
 
 # ----------------------------------------------------------------------------------------------
@@ -169,7 +189,8 @@ class Nominal:
 
 def position_lead(q_ik: torch.Tensor, qd: torch.Tensor, qdd: torch.Tensor, m: torch.Tensor,
                   on: torch.Tensor) -> torch.Tensor:
-    """Spec 3B step 7: q_des = q_IK + (M q.. + (Kd + b) q.)/Kp on thigh and calf, 0 on the hip."""
+    """Spec v2 3B step 7 (rejected by this gate): q_des = q_IK + (M_jj q.. + (Kd + b) q.)/Kp on thigh
+    and calf, 0 on the hip, diagonal mass only."""
     return q_ik + on * (m * qdd + (KD + B_JOINT) * qd) / KP
 
 
@@ -229,47 +250,13 @@ class Leg:
 DEFAULT_Q = np.array([[0.0, 0.65, -1.44]] * 2 + [[0.0, 0.87, -1.37528]] * 2)
 
 
-def id_lead(m, leg: "Leg", q_ik: torch.Tensor, qd: torch.Tensor, qdd: torch.Tensor, mode: str
-            ) -> np.ndarray:
-    """Diagnostic leads (NOT the spec's): q_IK + (tau + Kd q.)/Kp on all three joints, with
-      "m0"   tau = M0 q.. + b q.            M0 = the leg's full 3x3 mass-matrix block at the default pose
-      "m0g"  tau = M0 q.. + b q. + g(q)     plus the gravity torque at the nominal pose
-      "rne"  tau = M(q) q.. + c(q, q.) + g(q) + b q.   exact inverse dynamics (MuJoCo, couplings)"""
-    import mujoco
-
-    d = mujoco.MjData(m)
-    Mf = np.zeros((m.nv, m.nv))
-    d.qpos[leg.qadr] = DEFAULT_Q
-    mujoco.mj_forward(m, d)
-    mujoco.mj_fullM(m, d, Mf)
-    M0 = Mf.copy()
-    out = np.zeros(q_ik.shape)
-    for n in range(q_ik.shape[0]):
-        d.qpos[:] = 0.0
-        d.qvel[:] = 0.0
-        d.qpos[leg.qadr] = q_ik[n].numpy()
-        if mode == "rne":
-            d.qvel[leg.dadr] = qd[n].numpy()
-        mujoco.mj_forward(m, d)
-        acc = np.zeros(m.nv)
-        acc[leg.dadr] = qdd[n].numpy()
-        if mode == "rne":
-            mujoco.mj_fullM(m, d, Mf)
-            tau = (Mf @ acc + d.qfrc_bias)[leg.dadr]
-        elif mode == "m0g":
-            tau = (M0 @ acc + d.qfrc_bias)[leg.dadr]      # qvel = 0: bias = gravity only
-        else:
-            tau = (M0 @ acc)[leg.dadr]
-        tau = tau + B_JOINT * qd[n].numpy()
-        out[n] = q_ik[n].numpy() + (tau + KD_J * qd[n].numpy()) / KP_J
-    return out
+PHASE_ADV = {"tg": 0.5, "diag": 0.0, "none": 0.0}   # control steps the targets are evaluated ahead
 
 
-def simulate(c: Corner, table: SwingTable, lead: str = "diag", n_cycles: float = 6.5,
-             gravity: bool = True, clip: bool = True, phase_adv: float = 0.0) -> dict:
-    """lead: "diag" (spec 3B step 7), "none", or a diagnostic lead of ``id_lead`` (m0, m0g, rne).
-    gravity / clip / phase_adv (targets evaluated phase_adv control steps after the step start)
-    are diagnostics; the gate uses the defaults."""
+def simulate(c: Corner, table: SwingTable, lead: str = "tg", n_cycles: float = 6.5,
+             gravity: bool = True, clip: bool = True, phase_adv: float | None = None) -> dict:
+    """lead: "tg" (spec v2.1), "diag" (spec v2), "none". gravity / clip / phase_adv (targets
+    evaluated phase_adv control steps after the step start; default per lead) are diagnostics."""
     import mujoco
 
     m = build_model()
@@ -283,11 +270,13 @@ def simulate(c: Corner, table: SwingTable, lead: str = "diag", n_cycles: float =
 
     # Control-step targets (clock at the start of each step, zero-order held).
     t_ctrl = torch.arange(n_ctrl, dtype=torch.float64) * CTRL_DT
+    if phase_adv is None:
+        phase_adv = PHASE_ADV[lead]
     q_ik, qd, qdd = nom.joints(t_ctrl + phase_adv * CTRL_DT)
-    if lead == "diag":
+    if lead == "tg":
+        q_des = q_ik + leg_lead(q_ik, qd, qdd)
+    elif lead == "diag":
         q_des = position_lead(q_ik, qd, qdd, nom.m_lead, nom.lead_on)
-    elif lead in ("m0", "m0g", "rne"):
-        q_des = torch.from_numpy(id_lead(m, leg, q_ik, qd, qdd, lead))
     else:
         q_des = q_ik.clone()
     q_des, clamped = soft_clamp(q_des)
@@ -448,9 +437,12 @@ def fmt(x, w=7, p=3):
 
 def cmd_swing(args) -> None:
     table = SwingTable.load().to(dtype=torch.float64)
-    corners = library_corners()
-    if args.corner != "all":
-        corners = [c for c in corners if args.corner in c.name]
+    sets = {"library": library_corners(), "v2": v2_corners()}
+    sets["all"] = sets["v2"] + [c for c in sets["library"] if c not in sets["v2"]]
+    if args.corner in sets:
+        corners = sets[args.corner]
+    else:
+        corners = [c for c in sets["all"] if args.corner in c.name]
         if not corners:
             raise SystemExit(f"no corner matches {args.corner!r}")
     leads = args.leads.split(",")
@@ -466,23 +458,20 @@ def cmd_swing(args) -> None:
     diag = np.diag(M)[leg.dadr]
     print(f"MuJoCo mass-matrix diagonal at the default pose (incl. armature), hip/thigh/calf: "
           f"FL {np.round(diag[0], 4).tolist()}  RL {np.round(diag[2], 4).tolist()}")
-    print(f"lead uses thigh {M_THIGH_FRONT}/{M_THIGH_REAR}, calf {M_CALF}; Kp {KP}, Kd {KD}, b {B_JOINT}\n")
+    print(f"v2 diagonal lead uses thigh {M_THIGH_FRONT}/{M_THIGH_REAR}, calf {M_CALF}; "
+          f"Kp {KP}, Kd {KD}, b {B_JOINT}\n")
 
     results = {}
     for lead in leads:
-        tag = {"diag": "WITH lead (spec 3B.7, diagonal M)", "none": "WITHOUT lead",
-               "m0": "diagnostic lead m0 (constant full 3x3 M)",
-               "m0g": "diagnostic lead m0g (constant full M + gravity)",
-               "rne": "diagnostic lead rne (exact inverse dynamics)"}[lead]
-        if args.phase_adv:
-            tag += f", targets {args.phase_adv:g} control step ahead"
+        tag = {"tg": "WITH lead (spec v2.1 3B.7: leg_lead inverse dynamics + half-step advance)",
+               "diag": "WITH v2 lead (diagonal M, rejected)", "none": "WITHOUT lead"}[lead]
         print(f"=== {tag} ===")
         print(f"{'corner':28s} {'L[cm]':>5s} | {'dx[cm]':>7s} {'dvx':>7s} {'rmsTh':>6s} {'rmsCa':>6s} "
               f"{'dtd':>7s} {'dtdLit':>7s} | {'dtdF':>6s} {'dtdR':>6s} | {'lag1':>6s} {'gain1':>5s} | "
               f"{'tauPk h/t/c':>11s} | gate")
         n_pass, clamp_max = 0, 0.0
         for c in corners:
-            r = simulate(c, table, lead, phase_adv=args.phase_adv)
+            r = simulate(c, table, lead)
             mt = metrics(c, r)
             results[(lead, c.name)] = mt
             a = mt["all"]
@@ -497,9 +486,9 @@ def cmd_swing(args) -> None:
         print(f"{tag}: {n_pass}/{len(corners)} corners pass the gate "
               f"(|dx| < {100 * GATE_DX:.0f} cm, |dvx| < {GATE_DVX} m/s, rms < {GATE_RMS} rad, "
               f"|dtd| < {GATE_DTD} cycle); max soft-limit clamp fraction {clamp_max:.3f}\n")
-    if "diag" in leads:
-        ok = all(results[("diag", c.name)]["pass"] for c in corners)
-        print(f"OVERALL (spec lead): {'PASS' if ok else 'FAIL'}")
+    if "tg" in leads:
+        ok = all(results[("tg", c.name)]["pass"] for c in corners)
+        print(f"OVERALL (spec v2.1 lead, {args.corner}): {'PASS' if ok else 'FAIL'}")
 
 
 def main() -> None:
@@ -507,11 +496,10 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("ctrl", help="max |data.ctrl[:, :16]| in the stage-5 env after 10 zero steps")
     sp = sub.add_parser("swing", help="single-leg swing tracking gate")
-    sp.add_argument("--corner", default="all", help="'all' or a substring of a corner name")
-    sp.add_argument("--leads", default="diag,none",
-                    help="comma list of none, diag (spec, gated), m0, m0g, rne (diagnostics)")
-    sp.add_argument("--phase-adv", type=float, default=0.0,
-                    help="evaluate targets this many control steps after the step start (diagnostic)")
+    sp.add_argument("--corner", default="library",
+                    help="library (v2.1, default), v2 (the 40 v2 corners), all, or a name substring")
+    sp.add_argument("--leads", default="tg,none",
+                    help="comma list of tg (spec v2.1, gated), diag (spec v2, rejected), none")
     args = ap.parse_args()
     {"ctrl": cmd_ctrl, "swing": cmd_swing}[args.cmd](args)
 
