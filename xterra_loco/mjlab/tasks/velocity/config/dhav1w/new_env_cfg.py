@@ -5,7 +5,7 @@ Every setting holds its FINAL value from soumil_old's ``phase2_env_cfg.py``
 followed by ``phase3_env_cfg.py`` at ``XT_STAGE=4`` (the config model_7800 was
 trained with). Terms a later stage replaced are not here (see "Dropped"). The
 actor observations, actions and deploy contract are untouched. The velocity
-estimator's ``estimator_target`` group is NOT added here; a task that uses the
+estimator's ``vel_target`` label group is NOT added here; a task that uses the
 estimator adds it on top.
 
 Scene

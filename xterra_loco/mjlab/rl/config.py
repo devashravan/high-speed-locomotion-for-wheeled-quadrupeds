@@ -43,7 +43,9 @@ class VelocityEstimatorModelCfg(RslRlModelCfg):
 
     estimator_hidden_dims: tuple[int, ...] = (256, 128)
     estimator_activation: str = "elu"
-    estimator_target_group: str = "estimator_target"
+    estimator_target_group: str = "vel_target"
+    """Obs group holding the estimator's label (base linear velocity, base
+    frame), the same group VPIES trains on."""
     wheel_ff: dict | None = None
     """Optional skid-steer wheel feed-forward (half_track, radius, scale,
     ramp_updates); columns come from velocity_estimator.ACTOR_TERMS."""

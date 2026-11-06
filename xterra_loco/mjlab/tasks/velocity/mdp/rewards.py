@@ -1816,6 +1816,28 @@ def action_saturation_l2_term(
     return torch.sum(torch.square(excess), dim=1)
 
 
+def hip_action_when_straight(
+    env: ManagerBasedRlEnv,
+    command_name: str,
+    action_term_names: tuple[str, ...] | list[str],
+    command_threshold: float = 0.1,
+) -> torch.Tensor:
+    """``sum(a_hip^2)`` over the hip column of each leg action term, only while
+    the command asks for no lateral and no yaw motion (``|vy_cmd|`` and
+    ``|wz_cmd|`` both below ``command_threshold``).
+
+    Driving straight and standing need no hip abduction; under a lateral or
+    yaw command the hips are free, since stepping sideways and turning use
+    them. Raw actions, so 0 is the default hip target. The hip is local index 0
+    of each ``Pos_{leg}`` term (``actuator_names=(hip, thigh, calf)``).
+    """
+    cols = _action_term_cols(env, tuple(action_term_names), local_index=0)
+    hip = env.action_manager.action[:, cols]
+    cmd = env.command_manager.get_command(command_name)
+    straight = (cmd[:, 1].abs() < command_threshold) & (cmd[:, 2].abs() < command_threshold)
+    return torch.sum(torch.square(hip), dim=1) * straight.float()
+
+
 def joint_pos_penalty(
     env: ManagerBasedRlEnv,
     command_name: str,

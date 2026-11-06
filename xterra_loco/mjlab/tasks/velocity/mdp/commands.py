@@ -180,6 +180,10 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 self.metrics[f"{_b}_{_a}_err"] = z()
                 self.metrics[f"{_b}_{_a}_mag"] = z()
                 self.metrics[f"{_b}_{_a}_cnt"] = z()
+            # Steps COMMANDED in the high band, settle time included: marks an
+            # episode as near-cap from its first band command, so a fall while
+            # accelerating to it still counts (``band_*_cnt`` skips the settle).
+            self.metrics[f"band_{_a}_seen"] = z()
         # PROBE lane (E2): a small fraction of envs get a command ABOVE their own
         # cap on ONE axis. They train normally but never certify (excluded from
         # every band accumulator below), so the cap is not a hard ceiling on
@@ -204,6 +208,11 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         # accumulators skip the first ``band_settle_s`` of every segment, so the
         # speed gate scores steady-state tracking, not the catch-up transient.
         self.time_since_resample = torch.zeros(self.num_envs, device=self.device)
+        # Per-terrain-column forward cap [num_cols] and reverse limit, written
+        # by the ``column_speed_and_terrain_levels`` curriculum. None = one
+        # fleet-wide cap from ``cfg.ranges.lin_vel_x``.
+        self.column_cap_x: torch.Tensor | None = None
+        self.column_x_reverse: float = float("inf")
         if float(getattr(cfg, "rel_probe_envs", 0.0)) > 0.0 and cfg.init_velocity_prob:
             # Desync: the probe (and the per-env rescale) rewrite vel_command_b
             # after super()._resample_command seeded the root velocity in sim.
@@ -222,20 +231,82 @@ class XTerraVelocityCommand(UniformVelocityCommand):
     def _axis_caps(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """The current per-axis command ceiling, broadcast to ``[num_envs]``.
 
-        One ceiling for the whole fleet: the curriculum (``commands_vel``)
-        widens ``cfg.ranges`` on a step schedule.
+        Forward: the env's terrain column's cap when ``column_cap_x`` is set,
+        otherwise one ceiling for the whole fleet from ``cfg.ranges``. Lateral
+        and yaw: always fleet-wide.
         """
         rng = self.cfg.ranges
         one = torch.ones(self.num_envs, device=self.device)
+        col_cap = self._env_column_cap_x()
         return (
-            one * float(rng.lin_vel_x[1]),
+            col_cap if col_cap is not None else one * float(rng.lin_vel_x[1]),
             one * float(rng.lin_vel_y[1]),
             one * float(rng.ang_vel_z[1]),
         )
 
+    def _env_column_cap_x(self) -> torch.Tensor | None:
+        """``[num_envs]`` forward cap of each env's terrain column, or None."""
+        if self.column_cap_x is None:
+            return None
+        types = self._env.scene.terrain.terrain_types.long()
+        return self.column_cap_x.to(self.device)[types]
+
+    def _resample_column_x(self, env_ids: torch.Tensor) -> None:
+        """Redraw forward commands uniformly on ``[-min(rev, cap), cap]`` with
+        each env's own column cap (mjlab's sampler only knows one range)."""
+        col_cap = self._env_column_cap_x()
+        if col_cap is None or env_ids.numel() == 0:
+            return
+        hi = col_cap[env_ids]
+        lo = -torch.clamp(hi, max=self.column_x_reverse)
+        x = lo + torch.rand_like(hi) * (hi - lo)
+        x = torch.where(self.is_forward_env[env_ids], x.abs(), x)
+        self.vel_command_b[env_ids, 0] = x
+        self.vel_command_w[env_ids, 0] = x
+
     def _resample_command(self, env_ids: torch.Tensor) -> None:
         self._resample_lanes(env_ids)
+        self._apply_speed_coupling(env_ids)
         self._apply_terrain_speed_caps(env_ids)
+
+    def _turn_rate_limit(self, vx: torch.Tensor) -> torch.Tensor | None:
+        """``max_turn_accel / |vx|`` (None when unset): the yaw rate whose
+        centripetal acceleration ``|vx * wz|`` stays within the cap."""
+        a = getattr(self.cfg, "max_turn_accel", None)
+        if a is None:
+            return None
+        return float(a) / vx.abs().clamp_min(1e-6)
+
+    def _apply_speed_coupling(self, env_ids: torch.Tensor) -> None:
+        """Shrink lateral and yaw commands as the forward command grows.
+
+        * ``lateral_fade_speed``: ``|vy| <= y_cap * (1 - (1 - min_frac) *
+          clip(|vx| / fade_speed, 0, 1))``. Fixed-axis wheels cannot roll
+          sideways, so lateral motion is stepped, which is slow.
+        * ``max_turn_accel``: ``|wz| <= max_turn_accel / |vx|``.
+
+        Pure-turn / pure-sidestep envs have ``vx = 0`` and keep their full
+        range. Applied to ``vel_command_w`` with the same limits, which is
+        exact for body-frame envs only (world-frame envs keep a rotated y).
+        """
+        if env_ids.numel() == 0:
+            return
+        fade = getattr(self.cfg, "lateral_fade_speed", None)
+        wz_lim = self._turn_rate_limit(self.vel_command_b[env_ids, 0])
+        if fade is None and wz_lim is None:
+            return
+        vx = self.vel_command_b[env_ids, 0].abs()
+        if fade is not None:
+            y_cap = float(self.cfg.ranges.lin_vel_y[1])
+            keep = float(getattr(self.cfg, "lateral_fade_min_frac", 0.0))
+            lim = y_cap * (1.0 - (1.0 - keep) * torch.clamp(vx / float(fade), 0.0, 1.0))
+            vy = torch.clamp(self.vel_command_b[env_ids, 1], -lim, lim)
+            self.vel_command_b[env_ids, 1] = vy
+            self.vel_command_w[env_ids, 1] = vy
+        if wz_lim is not None:
+            wz = torch.clamp(self.vel_command_b[env_ids, 2], -wz_lim, wz_lim)
+            self.vel_command_b[env_ids, 2] = wz
+            self.vel_command_w[env_ids, 2] = wz
 
     def _terrain_cap_table(self) -> torch.Tensor | None:
         """Per-column ``||cmd_xy||`` cap (inf = none), or None when unused.
@@ -294,7 +365,15 @@ class XTerraVelocityCommand(UniformVelocityCommand):
     def _update_command(self) -> None:
         super()._update_command()
         # Heading envs rewrite the yaw command every step (clipped to the cfg
-        # range only), so the per-column yaw cap must be re-applied here.
+        # range only), so the turn-rate limit and the per-column yaw cap must
+        # be re-applied here.
+        if self.is_heading_env.any():
+            ids = self.is_heading_env.nonzero(as_tuple=False).flatten()
+            wz_lim = self._turn_rate_limit(self.vel_command_b[ids, 0])
+            if wz_lim is not None:
+                self.vel_command_b[ids, 2] = torch.clamp(
+                    self.vel_command_b[ids, 2], -wz_lim, wz_lim
+                )
         table = self._terrain_cap_table()
         if table is None:
             return
@@ -304,6 +383,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
 
     def _resample_lanes(self, env_ids: torch.Tensor) -> None:
         super()._resample_command(env_ids)
+        self._resample_column_x(env_ids)
         self.time_since_resample[env_ids] = 0.0
         if env_ids.numel() == 0:
             return
@@ -450,6 +530,10 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self.time_since_resample += dt
         settle = float(getattr(self.cfg, "band_settle_s", 0.0))
         certifies = ~self.is_probe_env & (self.time_since_resample >= settle)
+        # ``band_*_seen`` ignores the settle; standing envs are excluded
+        # explicitly because right after a reset their sampled command is
+        # zeroed only by the next _update_command.
+        commanded = ~self.is_probe_env & ~self.is_standing_env
         for name, cmd_a, v_a, cap_a, ok in (
             ("x", self.vel_command_b[:, 0], v_xy[:, 0], cap_x, certifies),
             ("y", self.vel_command_b[:, 1], v_xy[:, 1], cap_y, certifies),
@@ -476,7 +560,10 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             thr_a = torch.minimum(
                 torch.clamp(0.75 * cap_a, min=0.5), 0.9 * cap_a
             )
-            hi = (mag_a > thr_a) & ok
+            in_hi = mag_a > thr_a
+            hi = in_hi & ok
+            seen_ok = commanded & ~self.is_heading_env if name == "yaw" else commanded
+            self.metrics[f"band_{name}_seen"] += (in_hi & seen_ok).float()
             # LOW band: slow but genuinely moving. The floor keeps out near-zero
             # commands; the ceiling keeps it disjoint from the high band at any cap.
             lo = (
@@ -547,6 +634,16 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     curriculum mode. Empty (default) caps nothing."""
     terrain_yaw_caps: dict[str, float] = field(default_factory=dict)
     """``{sub_terrain name: max |wz|}`` [rad/s], same mechanism."""
+    max_turn_accel: float | None = None
+    """Cap on the commanded centripetal acceleration ``|vx * wz|`` [m/s^2]:
+    ``|wz| <= max_turn_accel / |vx|``, applied after every lane and, for
+    heading envs, every step. None (default) leaves yaw uncoupled."""
+    lateral_fade_speed: float | None = None
+    """``|vx|`` [m/s] at which the lateral cap has faded to
+    ``lateral_fade_min_frac * lin_vel_y[1]`` (linear from the full cap at
+    ``vx = 0``). None (default) leaves lateral uncoupled."""
+    lateral_fade_min_frac: float = 0.0
+    """Fraction of the lateral cap left at and above ``lateral_fade_speed``."""
 
     def build(self, env: ManagerBasedRlEnv) -> XTerraVelocityCommand:
         return XTerraVelocityCommand(self, env)

@@ -1,28 +1,26 @@
-"""Register the xTerra DHAV-1W (wheeled) high-speed velocity task.
+"""Register the xTerra DHAV-1W (wheeled) velocity tasks.
 
-Registers ``xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1``: phase1's
-obs/action/reward contract on the high-speed terrain (25 deg slope columns,
-uneven ramping to 0.10 m, a 0.20-share 2 m drop). The speed curriculum ramps x
-from 0.5 to 1.0 m/s -- a starting baseline, not a ceiling. Pure ROLLING tops out
-at WHEEL_MAX_SPEED 40 rad/s x 0.086 m = 3.44 m/s, but that bounds the wheels
-rather than the robot, which can also propel itself with its legs; see the
-headroom note in ``phase1_highspeed_env_cfg.py``.
-
-Training is stock PPO on a plain MLP actor-critic (``rl/runner.py``); the runner
-subclass only asserts the interleaved deploy contract at startup (see
-``rl_cfg.py``).
+* ``xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1``: xTerra's starter task,
+  phase1's recipe on the high-speed terrain (``phase1_highspeed_env_cfg.py``),
+  stock PPO on a plain MLP (``rl_cfg.py``).
+* Team 4389 phase ladder: ``xTerra-Mjlab-Velocity-HighSpeed4389<Arch>-Dhav1w-PhaseN``,
+  one env per phase (``base_env_cfg_4389.py``, ``phaseN_env_cfg_4389.py``),
+  each run with every architecture: plain MLP (no ``<Arch>``), ``Vpies``
+  (``vpies_rl_cfg.py``) and ``VelocityEstimator``
+  (``velocity_estimator_rl_cfg.py``). The env is the same for all three
+  except the actor history, which VPIES sets to its model's ``history_long``.
 """
 
 from mjlab.tasks.registry import register_mjlab_task
 
+from .base_env_cfg_4389 import with_actor_history
+from .phase1_env_cfg_4389 import dhav1w_phase1_4389_env_cfg
 from .phase1_highspeed_env_cfg import dhav1w_phase1_highspeed_env_cfg
 from .rl_cfg import (
     Dhav1wVelocityRunner,
     dhav1w_phase1_ppo_runner_cfg,
 )
-from .vpies_env_cfg import dhav1w_vpies_env_cfg
 from .vpies_rl_cfg import Dhav1wVpiesRunner, dhav1w_vpies_ppo_runner_cfg
-from .velocity_estimator_env_cfg import dhav1w_velocity_estimator_env_cfg
 from .velocity_estimator_rl_cfg import (
     Dhav1wVelocityEstimatorRunner,
     dhav1w_velocity_estimator_ppo_runner_cfg,
@@ -36,24 +34,31 @@ register_mjlab_task(
     runner_cls=Dhav1wVelocityRunner,
 )
 
-# VPIES without scaffold (vpies_env_cfg.py, vpies_rl_cfg.py): the same env,
-# rewards and curriculum as Phase1, with 50-frame actor history, a dual
-# short/long history encoder and a velocity estimator in front of the MLP head.
+# Team 4389 phase ladder (base_env_cfg_4389.py, phaseN_env_cfg_4389.py): one env
+# per phase, run with each architecture; each phase warm-starts from the one
+# before. Only the actor history differs between architectures (50 for VPIES).
+# VPIES's model checks that the actor width is frame x history_long, so the
+# env's history is read from the model cfg rather than repeated here.
+_VPIES_HISTORY = dhav1w_vpies_ppo_runner_cfg().actor.history_long
+
 register_mjlab_task(
-    task_id="xTerra-Mjlab-Velocity-HighSpeedVpies-Dhav1w-Phase1",
-    env_cfg=dhav1w_vpies_env_cfg(),
-    play_env_cfg=dhav1w_vpies_env_cfg(play=True),
+    task_id="xTerra-Mjlab-Velocity-HighSpeed4389-Dhav1w-Phase1",
+    env_cfg=dhav1w_phase1_4389_env_cfg(),
+    play_env_cfg=dhav1w_phase1_4389_env_cfg(play=True),
+    rl_cfg=dhav1w_phase1_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed4389Vpies-Dhav1w-Phase1",
+    env_cfg=with_actor_history(dhav1w_phase1_4389_env_cfg(), _VPIES_HISTORY),
+    play_env_cfg=with_actor_history(dhav1w_phase1_4389_env_cfg(play=True), _VPIES_HISTORY),
     rl_cfg=dhav1w_vpies_ppo_runner_cfg(),
     runner_cls=Dhav1wVpiesRunner,
 )
-
-# Velocity estimator (velocity_estimator_env_cfg.py, velocity_estimator_rl_cfg.py):
-# the same env, rewards and curriculum as Phase1, plus the estimator_target
-# label group; a concurrent body-velocity estimator feeds the actor MLP.
 register_mjlab_task(
-    task_id="xTerra-Mjlab-Velocity-HighSpeedVelocityEstimator-Dhav1w-Phase1",
-    env_cfg=dhav1w_velocity_estimator_env_cfg(),
-    play_env_cfg=dhav1w_velocity_estimator_env_cfg(play=True),
+    task_id="xTerra-Mjlab-Velocity-HighSpeed4389VelocityEstimator-Dhav1w-Phase1",
+    env_cfg=dhav1w_phase1_4389_env_cfg(),
+    play_env_cfg=dhav1w_phase1_4389_env_cfg(play=True),
     rl_cfg=dhav1w_velocity_estimator_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

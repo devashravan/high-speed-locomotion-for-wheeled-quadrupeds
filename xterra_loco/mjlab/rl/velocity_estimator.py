@@ -187,7 +187,7 @@ class VelocityEstimatorMLPModel(MLPModel):
         distribution_cfg: dict | None = None,
         estimator_hidden_dims: tuple[int, ...] | list[int] = (256, 128),
         estimator_activation: str = "elu",
-        estimator_target_group: str = "estimator_target",
+        estimator_target_group: str = "vel_target",
         wheel_ff: dict | None = None,
         mirror: bool = False,
         **kwargs,

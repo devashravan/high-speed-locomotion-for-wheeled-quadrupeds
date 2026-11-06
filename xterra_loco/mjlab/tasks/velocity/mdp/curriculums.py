@@ -263,3 +263,198 @@ def speed_from_tracking(
         "atcap_abs_err": torch.tensor(getattr(env, "_xt_speed_abs_err", float("nan"))),
         "atcap_fall_frac": torch.tensor(env._xt_speed_fall_frac),
     }
+
+
+def column_speed_and_terrain_levels(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    command_name: str,
+    target: float,
+    column_fracs: dict[str, float],
+    x_min: float = 0.5,
+    x_reverse: float = 1.0,
+    step: float = 0.1,
+    promote_err: float = 0.10,
+    demote_err: float = 0.20,
+    promote_abs_err: float = 0.15,
+    demote_abs_err: float = 0.30,
+    max_fall_frac_up: float = 0.03,
+    min_fall_frac_down: float = 0.10,
+    min_count: int = 5000,
+    min_episodes: int = 30,
+    cooldown_steps: int | None = None,
+    fall_terms: tuple[str, ...] = ("fell_over", "base_contact"),
+    promote_ratio: float = 0.9,
+    demote_ratio: float = 0.4,
+    min_expected_m: float = 2.0,
+    fixed_columns: tuple[str, ...] = ("flat",),
+) -> dict[str, torch.Tensor]:
+    """One forward speed cap per terrain column; rows promote once it is reached.
+
+    Speed cap (per column). Each column has its own cap, judged on the
+    episodes that end on that column, pooled over all its rows. The twist
+    term accumulates the forward error of steps near the env's own cap
+    (``band_x_*``, steady state only when ``band_settle_s`` > 0). Once a
+    column's window holds ``min_count`` band steps and ``min_episodes``
+    episodes:
+
+        rel_err   = sum|cmd_x - v_x| / sum|cmd_x|
+        abs_err   = sum|cmd_x - v_x| / band steps
+        fall_frac = real falls / episodes commanded near the cap
+
+    "Commanded near the cap" counts from the first band command, settle time
+    included (``band_x_seen``), so a fall while accelerating to a new
+    near-cap command is not dropped from the fall fraction.
+
+    Raise by ``step`` if (rel_err < promote_err or abs_err < promote_abs_err)
+    and fall_frac <= max_fall_frac_up; lower by ``step`` if (rel_err >
+    demote_err and abs_err > demote_abs_err) or fall_frac >
+    min_fall_frac_down; at most one change per ``cooldown_steps`` per column.
+    ``cooldown_steps`` None means one episode (``env.max_episode_length``):
+    an episode's numbers reach the window only when it ends, so a shorter
+    cooldown judges a new cap on episodes run mostly under the old one.
+    Windows judged during the cooldown are discarded. Real falls are the
+    ``fall_terms`` terminations (simulator blow-ups do not count). The cap
+    stays within ``[x_min, ceiling]`` with
+
+        ceiling = target * column_fracs[column]
+
+    (a phase raises ``target`` to raise every column at once). Reverse is
+    limited to ``min(x_reverse, cap)``.
+
+    Terrain rows (per env, at episode end, except ``fixed_columns``). With
+    ``r`` = the fraction of the commanded displacement covered (as in
+    :func:`terrain_levels_tracking`):
+
+        up:   the column's cap is at its ceiling, no real fall, |E| >=
+              min_expected_m and r >= promote_ratio
+        down: a real fall, or |E| >= min_expected_m and r < demote_ratio
+
+    Passing the top row sends the env to a random row (mjlab). Envs on
+    ``fixed_columns`` (flat: every row is the same) never move.
+
+    State lives on ``env._xt_speed_col_*`` (plain lists) so the runner
+    checkpoints it.
+    """
+    terrain = env.scene.terrain
+    assert terrain is not None and terrain.cfg.terrain_generator is not None
+    term = env.command_manager.get_term(command_name)
+    assert term is not None
+    names = list(terrain.cfg.terrain_generator.sub_terrains.keys())
+    ncol = len(names)
+    unknown = sorted(set(column_fracs) - set(names))
+    if unknown:
+        raise ValueError(f"column_fracs names {unknown} not in sub_terrains {names}")
+    ceil = [float(target) * float(column_fracs.get(n, 1.0)) for n in names]
+    floor = [min(float(x_min), c) for c in ceil]
+    cooldown = env.max_episode_length if cooldown_steps is None else int(cooldown_steps)
+
+    if not hasattr(env, "_xt_speed_col_cap"):
+        env._xt_speed_col_cap = list(floor)
+        env._xt_speed_col_last_change = [0] * ncol
+        env._xt_speed_col_win = [[0.0] * 5 for _ in range(ncol)]
+        env._xt_speed_col_stats = [[float("nan")] * 3 for _ in range(ncol)]
+
+    types = terrain.terrain_types[env_ids].long()
+    fell = torch.zeros(env_ids.numel(), dtype=torch.bool, device=env_ids.device)
+    for name in fall_terms:
+        if name in env.termination_manager.active_terms:
+            fell |= env.termination_manager.get_term(name)[env_ids]
+
+    started = env.common_step_counter > 0
+
+    # ---------------- terrain rows (uses the caps before this update) -------
+    robot = env.scene["robot"]
+    actual = robot.data.root_link_pos_w[env_ids, :2] - env.scene.env_origins[env_ids, :2]
+    expected = torch.stack(
+        (term.metrics["expected_net_dx"][env_ids], term.metrics["expected_net_dy"][env_ids]),
+        dim=1,
+    )
+    exp_norm = torch.norm(expected, dim=1)
+    ratio = (actual * expected).sum(dim=1) / exp_norm.clamp(min=1e-6) ** 2
+    tested = exp_norm >= min_expected_m
+    at_ceil = torch.tensor(
+        [env._xt_speed_col_cap[i] >= ceil[i] - 1e-6 for i in range(ncol)],
+        device=env_ids.device,
+    )
+    movable = torch.ones(ncol, dtype=torch.bool, device=env_ids.device)
+    for name in fixed_columns:
+        if name in names:
+            movable[names.index(name)] = False
+    move_up = at_ceil[types] & ~fell & tested & (ratio >= promote_ratio)
+    move_down = fell | (tested & (ratio < demote_ratio))
+    move_up &= movable[types] & started
+    move_down &= movable[types] & started
+    terrain.update_env_origins(env_ids, move_up, move_down)
+
+    # ---------------- speed caps ----------------
+    if started and env_ids.numel() > 0:
+        cnt = term.metrics["band_x_cnt"][env_ids]
+        in_band = term.metrics["band_x_seen"][env_ids] > 0
+        per_env = torch.stack((
+            term.metrics["band_x_err"][env_ids],
+            term.metrics["band_x_mag"][env_ids],
+            cnt,
+            in_band.float(),
+            (fell & in_band).float(),
+        ), dim=1)
+        sums = torch.zeros(ncol, 5, device=per_env.device)
+        sums.index_add_(0, types, per_env)
+        for i, row in enumerate(sums.tolist()):  # one host sync
+            win = env._xt_speed_col_win[i]
+            for k in range(5):
+                win[k] += row[k]
+
+    for i in range(ncol):
+        win = env._xt_speed_col_win[i]
+        err, mag, cnt_i, eps, falls = win
+        if cnt_i < min_count or eps < min_episodes:
+            continue
+        rel_err = err / max(mag, 1e-6)
+        abs_err = err / max(cnt_i, 1.0)
+        fall_frac = falls / max(eps, 1.0)
+        env._xt_speed_col_stats[i] = [rel_err, abs_err, fall_frac]
+        env._xt_speed_col_win[i] = [0.0] * 5
+        if env.common_step_counter - env._xt_speed_col_last_change[i] < cooldown:
+            continue
+        cap = env._xt_speed_col_cap[i]
+        err_ok = rel_err < promote_err or abs_err < promote_abs_err
+        err_bad = rel_err > demote_err and abs_err > demote_abs_err
+        if err_ok and fall_frac <= max_fall_frac_up:
+            cap += step
+        elif err_bad or fall_frac > min_fall_frac_down:
+            cap -= step
+        cap = min(max(cap, floor[i]), ceil[i])
+        if abs(cap - env._xt_speed_col_cap[i]) > 1e-9:
+            env._xt_speed_col_cap[i] = cap
+            env._xt_speed_col_last_change[i] = env.common_step_counter
+
+    # A phase can lower the target below a stored cap.
+    env._xt_speed_col_cap = [
+        min(max(c, floor[i]), ceil[i]) for i, c in enumerate(env._xt_speed_col_cap)
+    ]
+
+    caps = env._xt_speed_col_cap
+    term.column_cap_x = torch.tensor(caps, dtype=torch.float32, device=env.device)
+    term.column_x_reverse = float(x_reverse)
+    top = max(caps)
+    term.cfg.ranges.lin_vel_x = (-min(float(x_reverse), top), top)
+
+    levels = terrain.terrain_levels.float()
+    all_types = terrain.terrain_types
+    out: dict[str, torch.Tensor] = {}
+    n = max(int(env_ids.numel()), 1)
+    out["promoted_frac"] = move_up.float().sum() / n
+    out["demoted_frac"] = move_down.float().sum() / n
+    for i, name in enumerate(names):
+        rel_err, abs_err, fall_frac = env._xt_speed_col_stats[i]
+        out[f"cap/{name}"] = torch.tensor(caps[i])
+        out[f"ceiling/{name}"] = torch.tensor(ceil[i])
+        out[f"rel_err/{name}"] = torch.tensor(rel_err)
+        out[f"abs_err/{name}"] = torch.tensor(abs_err)
+        out[f"fall_frac/{name}"] = torch.tensor(fall_frac)
+        m = all_types == i
+        if bool(m.any()):
+            out[f"level_mean/{name}"] = levels[m].mean()
+            out[f"level_max/{name}"] = levels[m].max()
+    return out

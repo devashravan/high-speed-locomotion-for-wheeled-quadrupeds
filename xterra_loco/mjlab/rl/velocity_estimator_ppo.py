@@ -1,7 +1,7 @@
 """PPO for the velocity-estimator actor (``velocity_estimator.py``).
 
 Stock rsl-rl PPO plus a supervised pass per update that trains
-``actor.estimator`` against the ``estimator_target`` obs group, with its own
+``actor.estimator`` against the ``vel_target`` obs group, with its own
 Adam, and the optional wheel feed-forward ramp.
 """
 
