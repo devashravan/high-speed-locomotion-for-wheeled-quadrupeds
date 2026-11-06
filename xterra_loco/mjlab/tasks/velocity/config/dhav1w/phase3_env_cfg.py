@@ -489,3 +489,70 @@ def dhav1w_phase3_env_cfg(play: bool = False, stage: int | None = None) -> Manag
 
     # Stage 7 lives in the actor (rl_cfg); stage 8 in the PPO cfg and energy weight.
     return cfg
+
+
+# ================= stage 5c: clock-conditioned teacher =================
+# A privileged "teacher" observation group (the actor's seven terms at 6 frames,
+# then true base velocity, wheel contacts and a gait clock at 1 frame) plus the
+# GaitClockCommand and the clock_gait reward in place of the clock-free
+# bound_gait. The actor / critic / estimator_target groups are untouched, so the
+# student distilled from this teacher keeps the 360 -> 16 deploy contract.
+# Layout is pinned by ``xterra_loco.mjlab.rl.teacher.TEACHER_TERMS``.
+_TEACHER_ACTOR_HISTORY = 6
+
+
+def dhav1w_phase3_teacher_env_cfg(
+    play: bool = False,
+    clock_mode: str = "sample",
+    fixed: tuple[str, float, float] = ("bound", 3.0, 0.4),
+    energy_relax: float = 1.0,
+) -> ManagerBasedRlEnvCfg:
+    """Stage-5 env + teacher obs group + gait clock. ``energy_relax`` overrides
+    stage 5's ``_speed_relax(R, "energy_eff", 1.0)`` (1.0 = the energy bonus is
+    fully off at speed, 0.5 = half of it survives: the energy pass)."""
+    from mjlab.managers.observation_manager import ObservationGroupCfg, ObservationTermCfg
+    from mjlab.tasks.velocity import mdp as vmdp
+
+    from xterra_loco.mjlab.tasks.velocity.mdp.commands import GaitClockCommandCfg
+
+    cfg = dhav1w_phase3_env_cfg(play=play, stage=5)
+    actor = cfg.observations["actor"]
+    critic = cfg.observations["critic"]
+    terms: dict[str, ObservationTermCfg] = {
+        name: dataclasses.replace(t, history_length=_TEACHER_ACTOR_HISTORY, clip=(-100.0, 100.0))
+        for name, t in actor.terms.items()
+    }
+    # Raw velocity (scale 1): the widened 9799 first layer reads these three
+    # columns where it used to read its estimator's output, whose target is the
+    # unscaled imu_lin_vel. The critic's copy is x2 and must not be reused.
+    terms["base_lin_vel"] = dataclasses.replace(
+        critic.terms["base_lin_vel"], history_length=0, clip=(-100.0, 100.0), scale=None
+    )
+    terms["foot_contact"] = dataclasses.replace(
+        critic.terms["foot_contact"], history_length=0, clip=(-100.0, 100.0)
+    )
+    terms["gait_clock"] = ObservationTermCfg(
+        func=vmdp.generated_commands,
+        params={"command_name": "gait_clock"},
+        history_length=0,
+        clip=(-100.0, 100.0),
+    )
+    cfg.observations["teacher"] = ObservationGroupCfg(
+        terms=terms,
+        concatenate_terms=True,
+        # Same noise as the actor group (off in play mode): the first 360
+        # columns must be exactly what the student sees.
+        enable_corruption=actor.enable_corruption,
+        history_length=None,
+    )
+    cfg.commands["gait_clock"] = GaitClockCommandCfg(mode=clock_mode, fixed=fixed)
+
+    R = cfg.rewards
+    R.pop("bound_gait")
+    R["clock_gait"] = RewardTermCfg(
+        func=xr.clock_gait, weight=1.0,
+        params={"sensor_name": "wheels_ground_contact", "v0": _SPEED_V0, "v1": _SPEED_V1},
+    )
+    assert R["energy_eff"].params.get("_inner"), "energy_eff is expected to be speed-relaxed at stage 5"
+    R["energy_eff"].params = {**R["energy_eff"].params, "_relax": float(energy_relax)}
+    return cfg
