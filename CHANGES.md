@@ -597,6 +597,116 @@ Not done here: sampling the next command near the current body speed
 (BlackPanther2) and resuming episodes from their end state (Hound); the
 existing `speed_from_tracking` box plus the flat-column exam is the curriculum.
 
+## Stage 5d — trajectory-generator teacher
+
+Spec `docs/superpowers/specs/2026-11-07-tg-teacher-design.md`; plan steps in
+`.superpowers/sdd/2026-11-07-tg-teacher/`. Pieces so far: closed-form leg FK/IK
+(`xterra_loco/mjlab/tg/kinematics.py`), swing table + Hermite lift + stance sweep
+(`xterra_loco/mjlab/tg/profiles.py`, `scripts/tg_build_swing_table.py`).
+
+### Pre-flight (spec §9 step 0) — `scripts/tg_preflight.py`
+
+**(a) MJCF motors.** `tg_preflight.py ctrl`: stage-5 Phase3 env (XT_STAGE=5, 4 envs, cuda:0),
+10 zero-action steps. The compiled model has 32 actuators: the MJCF's 16 motors
+(`robot/FL_hip` … `robot/RR_wheel`) first, then mjlab's 16 (`robot/FL_hip_joint` …).
+**max |data.ctrl[:, :16]| = 0** (mjlab's own block reads 22.8 N m, i.e. it is the one driving).
+No bug.
+
+**(b) Single-leg swing gate.** `tg_preflight.py swing --corner all`. CPU MuJoCo on
+`dhav1w.xml` with the free joint deleted (base welded upright at 0.44049 m), keyframes
+dropped, contacts disabled: the four legs are decoupled single legs swinging in the
+air, wheel free. Physics as the env: dt 0.005, implicitfast, 4 substeps per 20 ms
+control step; MJCF armature 0.013841, damping 0.1, frictionloss 0.2. Every leg joint
+runs mjlab's DcMotor law, re-implemented (numpy copy of `dc_motor_clip`):
+τ = clip_dc(40 (q* − q) + 1 (0 − q̇)), hip/thigh 40 N m @ 19.0315 rad/s, calf 80 N m
+@ 9.51575 rad/s, recomputed every substep and written to the MJCF motor (gear 1,
+ctrl range opened). Targets: TG nominal (x_c 0, z_c −0.3545, y = ±0.14412, hub 3.44)
+→ IK → spec §3B.7 lead (diagonal M 0.168/0.175/0.058, Kd 1, b 0.1, Kp 40, hip 0, central
+differences δφ 1e-3) → soft-limit clamp (never active, 0 % of steps), evaluated at the
+clock phase of the step start and held for 20 ms. 6.5 cycles per corner, evaluated the
+4 swings per leg whose planned lift-off lies in cycles 2–5; worst over the 4 legs.
+`dtd` compares the measured "back within 2 mm of z_c after the apex" instant with the
+same detector on the nominal path: against ψ = 1 itself a perfect tracker would read
+−0.03…−0.045 cycle (the Hermite lift lands with zero slope; the literal number is
+printed as `dtdLit`). Without the lead the thigh fundamental lags 0.24–0.27 cycle at
+2.5 Hz, 0.34–0.35 at 3.0 Hz and 0.38 at 3.5 Hz (Table G predicted 0.26 / 0.37 / 0.42).
+
+GATE (|dx| < 2 cm, |dvx| < 0.2 m/s, thigh/calf RMS < 0.1 rad, |dtd| < 0.03 cycle):
+**FAIL — 0/40 corners with the spec lead, 0/40 without.** 26 corners at 5.0 m/s
+(spec §3A) + 14 of the 5.5 m/s subset; trot and bound cells with the same (f, s)
+read alike (only the leg phases differ). The last column re-runs the corner with a
+diagnostic lead that is NOT the spec's (exact MuJoCo inverse dynamics: full M(q),
+Coriolis, gravity; targets half a control step ahead).
+
+| corner | L cm | lead: dx cm | dvx m/s | rms thigh / calf rad | dtd cyc | gate | no lead: dx cm | dvx | dtd | thigh lag cyc / gain | gate | rne+½step (diag.) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| trot_v5.0_f2.5_s0.60_h0.04 | 25.0 | +1.43 | -0.210 | 0.065 / 0.183 | +0.146 | FAIL | -4.79 | +5.691 | +0.459 | +0.264 / 1.67 | FAIL | FAIL |
+| trot_v5.0_f2.5_s0.60_h0.06 | 25.0 | +1.94 | -0.439 | 0.051 / 0.195 | +0.142 | FAIL | -2.79 | +5.430 | +0.438 | +0.253 / 1.71 | FAIL | FAIL |
+| trot_v5.0_f2.5_s0.70_h0.04 | 18.7 | +1.80 | -0.379 | 0.038 / 0.145 | +0.104 | FAIL | +10.97 | +4.364 | +0.403 | +0.251 / 1.77 | FAIL | PASS |
+| trot_v5.0_f2.5_s0.70_h0.06 | 18.7 | +1.87 | -0.593 | 0.052 / 0.156 | +0.100 | FAIL | +12.14 | +4.032 | +0.380 | +0.237 / 1.82 | FAIL | PASS |
+| trot_v5.0_f3.0_s0.60_h0.04 | 20.8 | +2.40 | -0.484 | 0.060 / 0.179 | +0.207 | FAIL | -16.29 | +4.716 | +0.572 | +0.354 / 1.24 | FAIL | FAIL |
+| trot_v5.0_f3.0_s0.60_h0.06 | 20.8 | +3.27 | -0.571 | 0.065 / 0.203 | +0.215 | FAIL | -14.94 | +4.726 | +0.556 | +0.342 / 1.34 | FAIL | FAIL |
+| trot_v5.0_f3.0_s0.70_h0.04 | 15.6 | +2.83 | -0.427 | 0.052 / 0.164 | +0.173 | FAIL | -6.96 | +4.562 | +0.518 | +0.348 / 1.32 | FAIL | FAIL |
+| trot_v5.0_f3.0_s0.70_h0.06 | 15.6 | +3.77 | -0.576 | 0.064 / 0.180 | +0.175 | FAIL | -5.68 | +4.517 | -0.528 | +0.335 / 1.44 | FAIL | FAIL |
+| bound_v5.0_f2.5_s0.60_h0.04 | 25.0 | +1.21 | -0.210 | 0.065 / 0.183 | +0.146 | FAIL | -4.79 | +5.691 | +0.459 | +0.264 / 1.67 | FAIL | FAIL |
+| bound_v5.0_f2.5_s0.60_h0.06 | 25.0 | +1.79 | -0.439 | 0.051 / 0.195 | +0.142 | FAIL | -2.79 | +5.430 | +0.438 | +0.253 / 1.71 | FAIL | FAIL |
+| bound_v5.0_f2.5_s0.65_h0.04 | 21.8 | +1.86 | -0.311 | 0.047 / 0.162 | +0.127 | FAIL | +6.36 | +5.152 | +0.431 | +0.257 / 1.73 | FAIL | PASS |
+| bound_v5.0_f2.5_s0.65_h0.06 | 21.8 | +2.19 | -0.547 | 0.050 / 0.173 | +0.123 | FAIL | +7.74 | +4.837 | +0.408 | +0.244 / 1.77 | FAIL | PASS |
+| bound_v5.0_f3.0_s0.60_h0.04 | 20.8 | +2.40 | -0.484 | 0.060 / 0.174 | +0.207 | FAIL | -16.29 | +4.716 | +0.572 | +0.354 / 1.24 | FAIL | FAIL |
+| bound_v5.0_f3.0_s0.60_h0.06 | 20.8 | +3.27 | -0.571 | 0.065 / 0.197 | +0.215 | FAIL | -14.94 | +4.726 | +0.556 | +0.342 / 1.34 | FAIL | FAIL |
+| bound_v5.0_f3.0_s0.65_h0.04 | 18.2 | +2.92 | -0.424 | 0.048 / 0.166 | +0.188 | FAIL | -11.43 | +4.715 | +0.547 | +0.351 / 1.28 | FAIL | FAIL |
+| bound_v5.0_f3.0_s0.65_h0.06 | 18.2 | +3.82 | -0.565 | 0.063 / 0.182 | +0.192 | FAIL | -10.20 | +4.694 | +0.531 | +0.338 / 1.39 | FAIL | FAIL |
+| bound_v5.0_f3.5_s0.65_h0.04 | 15.6 | +3.35 | -0.516 | 0.066 / 0.181 | +0.260 | FAIL | -12.79 | +3.286 | +0.580 | +0.392 / 0.90 | FAIL | FAIL |
+| bound_v5.0_f3.5_s0.65_h0.06 | 15.6 | +4.04 | -0.557 | 0.070 / 0.196 | +0.270 | FAIL | -12.21 | +3.360 | -0.435 | +0.383 / 1.02 | FAIL | FAIL |
+| gallop_v5.0_f2.5_s0.70_h0.04 | 18.7 | +1.80 | -0.337 | 0.038 / 0.145 | +0.103 | FAIL | +11.18 | +4.364 | +0.403 | +0.251 / 1.78 | FAIL | PASS |
+| gallop_v5.0_f2.5_s0.70_h0.06 | 18.7 | +1.87 | -0.560 | 0.050 / 0.156 | +0.099 | FAIL | +12.33 | +4.032 | +0.380 | +0.237 / 1.83 | FAIL | PASS |
+| gallop_v5.0_f2.5_s0.75_h0.04 | 15.6 | +1.73 | -0.390 | 0.036 / 0.133 | +0.083 | FAIL | +14.37 | +3.521 | +0.376 | +0.246 / 1.83 | FAIL | PASS |
+| gallop_v5.0_f2.5_s0.75_h0.06 | 15.6 | +1.54 | -0.589 | 0.052 / 0.144 | +0.076 | FAIL | +15.22 | +3.181 | +0.350 | +0.231 / 1.89 | FAIL | PASS |
+| gallop_v5.0_f3.0_s0.70_h0.04 | 15.6 | +3.19 | -0.427 | 0.052 / 0.162 | +0.173 | FAIL | -7.02 | +4.600 | +0.518 | +0.351 / 1.33 | FAIL | FAIL |
+| gallop_v5.0_f3.0_s0.70_h0.06 | 15.6 | +3.96 | -0.576 | 0.064 / 0.177 | +0.175 | FAIL | -5.81 | +4.580 | -0.528 | +0.338 / 1.44 | FAIL | FAIL |
+| gallop_v5.0_f3.0_s0.75_h0.04 | 13.0 | +3.18 | -0.405 | 0.041 / 0.154 | +0.154 | FAIL | -2.81 | +4.370 | -0.536 | +0.348 / 1.37 | FAIL | FAIL |
+| gallop_v5.0_f3.0_s0.75_h0.06 | 13.0 | +3.89 | -0.550 | 0.057 / 0.169 | +0.161 | FAIL | +1.82 | +4.323 | -0.557 | +0.333 / 1.49 | FAIL | FAIL |
+| trot_v5.5_f2.5_s0.65_h0.04 | 28.8 | +1.40 | +0.334 | 0.101 / 0.229 | +0.135 | FAIL | -4.70 | +6.462 | +0.453 | +0.281 / 1.45 | FAIL | PASS |
+| trot_v5.5_f2.5_s0.65_h0.06 | 28.8 | +1.86 | -0.239 | 0.084 / 0.248 | +0.132 | FAIL | +3.82 | +6.183 | +0.432 | +0.271 / 1.49 | FAIL | PASS |
+| trot_v5.5_f2.5_s0.70_h0.04 | 24.7 | +1.32 | -0.287 | 0.068 / 0.188 | +0.108 | FAIL | +9.65 | +5.811 | +0.426 | +0.273 / 1.52 | FAIL | PASS |
+| trot_v5.5_f2.5_s0.70_h0.06 | 24.7 | +1.58 | -0.473 | 0.057 / 0.205 | +0.104 | FAIL | +10.82 | +5.486 | +0.404 | +0.262 / 1.57 | FAIL | PASS |
+| trot_v5.5_f3.0_s0.70_h0.04 | 20.6 | +2.37 | -0.499 | 0.071 / 0.207 | +0.173 | FAIL | -9.71 | +5.867 | +0.526 | +0.356 / 1.19 | FAIL | FAIL |
+| trot_v5.5_f3.0_s0.70_h0.06 | 20.6 | +2.93 | -0.575 | 0.068 / 0.232 | +0.175 | FAIL | -8.24 | +5.770 | -0.518 | +0.346 / 1.28 | FAIL | FAIL |
+| bound_v5.5_f2.5_s0.65_h0.04 | 28.8 | +1.23 | +0.334 | 0.101 / 0.229 | +0.135 | FAIL | -4.70 | +6.462 | +0.453 | +0.281 / 1.45 | FAIL | PASS |
+| bound_v5.5_f2.5_s0.65_h0.06 | 28.8 | +1.71 | -0.239 | 0.084 / 0.248 | +0.132 | FAIL | +3.82 | +6.183 | +0.432 | +0.271 / 1.49 | FAIL | PASS |
+| gallop_v5.5_f2.5_s0.75_h0.04 | 20.6 | +1.22 | -0.334 | 0.053 / 0.167 | +0.086 | FAIL | +15.35 | +4.904 | +0.398 | +0.264 / 1.61 | FAIL | FAIL |
+| gallop_v5.5_f2.5_s0.75_h0.06 | 20.6 | +0.99 | -0.546 | 0.059 / 0.177 | +0.077 | FAIL | +16.16 | +4.553 | +0.374 | +0.252 / 1.65 | FAIL | FAIL |
+| gallop_v5.5_f3.0_s0.70_h0.04 | 20.6 | +2.81 | -0.499 | 0.071 / 0.205 | +0.173 | FAIL | -9.84 | +5.909 | +0.526 | +0.359 / 1.19 | FAIL | FAIL |
+| gallop_v5.5_f3.0_s0.70_h0.06 | 20.6 | +3.46 | -0.575 | 0.068 / 0.230 | +0.175 | FAIL | -8.40 | +5.803 | -0.521 | +0.349 / 1.28 | FAIL | FAIL |
+| gallop_v5.5_f3.0_s0.75_h0.04 | 17.2 | +2.74 | -0.426 | 0.051 / 0.192 | +0.154 | FAIL | -4.86 | +5.646 | -0.526 | +0.356 / 1.24 | FAIL | FAIL |
+| gallop_v5.5_f3.0_s0.75_h0.06 | 17.2 | +3.28 | -0.536 | 0.056 / 0.209 | +0.157 | FAIL | -3.27 | +5.584 | -0.545 | +0.344 / 1.34 | FAIL | FAIL |
+
+What fails with the spec lead, and why (diagnostics: `--leads m0,m0g,rne`, `--phase-adv 0.5`):
+
+- calf RMS 0.13–0.25 rad at every corner: the lead uses the diagonal only, but the
+  thigh–calf coupling is M_tc = 0.050 (front) / 0.053 (rear) against M_cc = 0.058, and
+  the thigh accelerations are the largest in the swing. A constant full 3×3 M brings the
+  calf to 0.06–0.11. (Thigh RMS is 0.04–0.10, inside the gate except trot/bound
+  2.5 Hz / 0.65 at 5.5 m/s, 0.101; the thigh fundamental is in phase, lag −0.02…+0.03.)
+- late landing (dtd +0.08…+0.27 cycle at every corner, dx +1.0…+4.0 cm, dvx −0.59…+0.33
+  m/s): the calf carries the lift and lags without the coupling term. No single missing
+  term explains it: with the constant full M the landing turns early (dtd −0.05…−0.33),
+  adding gravity (the hip alone carries 2.8 N m of leg weight, 0.07 rad of PD sag in the
+  air) or Coriolis moves it again, and the 20 ms zero-order hold plus the explicit 5 ms
+  PD leave ≈ 0.02–0.07 cycle of thigh lag even with exact inverse dynamics.
+- with exact inverse dynamics and the half-step advance 14/40 pass: every 2.5 Hz cell
+  with s ≥ 0.65 except gallop 2.5 Hz / 0.75 at 5.5 m/s (dtd −0.031/−0.036). 2.5 Hz /
+  s 0.60 fails on dvx (−0.23…−0.27); every 3.0–3.5 Hz cell fails on dtd (|dtd| 0.045–0.215,
+  bound 3.5 / 0.65 / 0.06 never back within 2 mm), most also on dvx (up to +0.56), with
+  the thigh on the 40 N m clip. With a 1 ms physics step and no ZOH the same lead tracks to 0.008 rad
+  (trot 3.0 / 0.60 / 0.06, clip off), so what is left there is the 50 Hz / 5 ms
+  discretisation plus saturation.
+- `dtd` is fragile by construction: the axle approaches z_c with zero slope, so a 1 mm
+  height error moves the 2 mm detector by several hundredths of a cycle (its sign flips
+  between the lead variants above).
+
+Ruling pending (the brief: no teacher code until every remaining corner passes).
+
 ## Stage 6 — sideways (stepping gait)
 
 - New `rewards.lateral_trot_sync`, weight +0.5, active when |vy_cmd| > 0.15:
