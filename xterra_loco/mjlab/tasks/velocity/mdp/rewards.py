@@ -2722,7 +2722,7 @@ def clock_swing_clear(
     v0: float = 3.2,
     v1: float = 4.2,
     h_swing: float = 0.06,
-    tol: float = 0.03,
+    tol: float = 0.10,
     wheel_radius: float = 0.086,
 ) -> torch.Tensor:
     """Planned-swing wheels follow a clearance profile, paid by :func:`speed_gate`.
@@ -2730,12 +2730,15 @@ def clock_swing_clear(
     Per planned-swing leg the target wheel-bottom clearance is
     ``h_swing * sin(pi * s)`` (``s`` = swing progress, so 0 at lift-off and
     touchdown, ``h_swing`` mid-swing); score ``1 - min(|clearance - target| / tol, 1)``,
-    mean over the planned-swing legs, 0 when none is planned. The linear kernel
-    keeps a constant gradient from a grounded wheel all the way to the profile
-    (a kernel that is flat far from the target is what the teacher's first run
-    sat on). This is the dense, kinematic timing signal Walk-These-Ways' phase
-    indexed foot-clearance term provides; a contact-match reward alone has no
-    local gradient for a policy whose wheels stay down. In [0, 1].
+    mean over the planned-swing legs, 0 when none is planned. ``tol`` must
+    exceed ``h_swing``: the kernel is linear only within ``tol`` of the target
+    and flat (0) beyond it, and teacher run 2 (tol 0.03 < h_swing 0.06) left a
+    grounded wheel 0-3 cm below a mid-swing target worth exactly 0, i.e. no
+    gradient toward lifting for a policy whose wheels stay down. With tol 0.10 a
+    grounded wheel at mid-swing scores 0.4 and every cm of lift adds 0.1. This
+    is the dense, kinematic timing signal Walk-These-Ways' phase-indexed
+    foot-clearance term provides (there a quadratic penalty, unbounded); a
+    contact-match reward alone has no local gradient. In [0, 1].
     """
     clock = env.command_manager.get_command(clock_name)
     swing = (~planned_stance(clock)).float()
@@ -2759,16 +2762,22 @@ def clock_swing_unload(
     command_name: str = "twist",
     v0: float = 3.2,
     v1: float = 4.2,
-    sigma: float = 25.0,
+    f_ref: float = 100.0,
 ) -> torch.Tensor:
-    """Planned-swing wheels carry no load: mean over them of ``exp(-F^2 / sigma^2)``
-    (``F`` = contact force magnitude), paid by :func:`speed_gate`; 0 when the
+    """Planned-swing wheels carry no load: mean over them of ``1 - min(F / f_ref, 1)``
+    (``F`` = contact force magnitude [N]), paid by :func:`speed_gate`; 0 when the
     clock is off or no leg is planned in swing. The swing half of Walk-These-Ways'
-    ``tracking_contacts_shaped_force``: a loaded swing wheel earns nothing, so a
-    wheel that never lifts has no free baseline here. In [0, 1]."""
+    ``tracking_contacts_shaped_force``. LINEAR in the load: every newton taken
+    off a swing wheel pays the same from ``f_ref`` down to 0. Teacher run 2 used
+    ``exp(-F^2 / 25^2)``, which is < 0.01 at the ~56 N a DHAV wheel carries
+    (22.9 kg / 4), so unloading a wheel partially paid nothing. In [0, 1]."""
     clock = env.command_manager.get_command(clock_name)
     swing = (~planned_stance(clock)).float()
-    return _masked_mean(_load_kernel(env, sensor_name, sigma), swing) * _clock_on_gate(env, clock, command_name, v0, v1)
+    contact: ContactSensor = env.scene[sensor_name]
+    force = contact.data.force
+    assert force is not None
+    score = 1.0 - torch.clamp(force.norm(dim=-1) / f_ref, max=1.0)
+    return _masked_mean(score, swing) * _clock_on_gate(env, clock, command_name, v0, v1)
 
 
 def clock_stance_load(

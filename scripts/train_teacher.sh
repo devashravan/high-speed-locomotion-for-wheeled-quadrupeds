@@ -20,14 +20,15 @@
 # donor's env count (model_9799 ran 4096 envs), so NUM_ENVS defaults to 4096;
 # NUM_ENVS=2048 still restores the scalar cap but restarts terrain levels.
 #
-# Watch on TensorBoard: Episode_Reward/clock_swing_clear (floor ~0.05-0.1/s with
-# the wheels down; must climb within ~500 iterations), clock_swing_unload,
-# clock_stance_load, Metrics/gait_clock/phase_lock_sum / phase_lock_cnt (the
-# ratio: 0.50 = ignoring the clock; the probe gate wants > 0.8),
+# Watch on TensorBoard: Episode_Reward/clock_swing_clear and clock_swing_unload
+# (both pay a grounded wheel partially since run 3, so judge the CLIMB from the
+# iteration 100-200 level), Episode_Reward/wheel_air_time,
+# Metrics/gait_clock/phase_lock_sum / phase_lock_cnt (the ratio: 0.50 =
+# ignoring the clock; the probe gate wants > 0.8),
 # Metrics/twist/sprint_v_sum / sprint_cnt (achieved sprint speed; 9799 sits at
 # 3.7-4.0 here, the probe reads the real top speed), Curriculum/speed_levels/
-# speed_cap_x (starts at the donor's 3.7). KILL the job if clock_swing_clear and
-# the lock ratio have not moved by iteration 800.
+# speed_cap_x (starts at the donor's 3.7). KILL the job if swing_clear, swing_unload,
+# wheel_air_time and the lock ratio have all stayed flat by iteration 800.
 #SBATCH --job-name=p3_s5c_t
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8

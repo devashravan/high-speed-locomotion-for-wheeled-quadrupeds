@@ -610,7 +610,7 @@ teacher is distilled into the unchanged student.
 | piece | what |
 |---|---|
 | `GaitClockCommand` (`mdp/commands.py`) | per-env phase, `[sin, cos] × (FL, FR, RL, RR), swing duty, f/4`; zero below \|vx_cmd\| 3.2 m/s. Library (run 2): `trot` (0, .5, .5, 0) swing duty .50–.65, `bound` (0, 0, .5, .5) .50–.70, `gallop` (0, .1, .6, .5) .60–.75; f 3.0–4.5 Hz. A gait only plans a flight phase when the swing duty exceeds the largest gap between its legs' stance starts (0.5 bound/trot, 0.6 gallop); run 1's table (.30–.50, 2.5–4.0 Hz) planned none. The teacher samples `bound` and `gallop` (`dhav1w_phase3_teacher_env_cfg(gaits=…)`). Sampled per env at reset (`mode="sample"`) or pinned (`set_fixed`). Metrics `phase_lock_sum` / `phase_lock_cnt` (TensorBoard ratio): fraction of legs whose contact (> 10 N) matches the planned stance (`frac(phase + offset) < 1 − duty`), over clock-on steps. |
-| clock rewards (run 2, each × speed gate, 0 with the clock off; replace `bound_gait` and run 1's `clock_gait`) | `clock_swing_clear` (+1.5): planned-swing wheels track the clearance profile `0.06 · sin(π · swing_progress)` m above the terrain under the axle (`foot_terrain_patch` centre ray − wheel radius), score `1 − min(|err| / 0.03, 1)`, mean over planned-swing legs. `clock_swing_unload` (+1.0): mean `exp(−F²/25²)` over planned-swing wheels. `clock_stance_load` (+0.5): mean `1 − exp(−F²/25²)` over planned-stance wheels. Together up to 3.0/step on a sprint env, about what `sprint_speed` pays at 5.3 m/s. |
+| clock rewards (run 2, each × speed gate, 0 with the clock off; replace `bound_gait` and run 1's `clock_gait`) | `clock_swing_clear` (+1.5): planned-swing wheels track the clearance profile `0.06 · sin(π · swing_progress)` m above the terrain under the axle (`foot_terrain_patch` centre ray − wheel radius), score `1 − min(|err| / 0.10, 1)` (run 3; run 2's 0.03 had a dead zone), mean over planned-swing legs. `clock_swing_unload` (+1.0): mean `1 − min(F / 100 N, 1)` over planned-swing wheels (run 3; run 2's `exp(−F²/25²)` was flat at normal load). `clock_stance_load` (+0.5): mean `1 − exp(−F²/25²)` over planned-stance wheels. Together up to 3.0/step on a sprint env, about what `sprint_speed` pays at 5.3 m/s. |
 | `"teacher"` obs group (377) | the actor's seven terms × 6 frames (= the 360-d actor vector, same noise) + `base_lin_vel` (raw, scale 1: the estimator's target) + `foot_contact` + `gait_clock`, one frame each. Pinned by `rl/teacher.py::TEACHER_TERMS`; `check_teacher_layout` fails the runner on drift. |
 | `TeacherMLPModel` | plain MLP on the teacher group, mirror-equivariant (contacts swap FL↔FR / RL↔RR, vy flips, clock pairs swap). |
 | init | `scripts/make_teacher_init.py`: model_9799's actor with the first layer zero-padded 363 → 377 (estimator dropped), critic zero-padded 414 → 424 (run 2: the `teacher_critic` group = the critic terms + the clock, so the value function can see the phase the clock rewards key on), curriculum copied. With zero clock/contact columns the teacher *is* 9799 fed the true velocity. |
@@ -683,6 +683,35 @@ probe defaults = the library. Go/no-go while it trains: on TensorBoard
 down) within ~500 iterations and `phase_lock_sum / cnt` must move off 0.50;
 if neither has by iteration 800, kill the job: the gait is not being learned
 and more iterations will not change that.
+
+### Teacher run 2 (2026-11-06, job 2922 killed by an outside SIGTERM at it ~250, resubmitted; stopped at it 546): failed
+
+Iterations 446-546 against run 1's same window: phase lock 0.504 / 0.500,
+`wheel_air_time` 0.0032 / 0.0030, sprint 3.77 / 3.89 m/s, tracking, energy,
+falls and action rate equal. The robot lifted its wheels no more than 9799.
+The three clock rewards rose ~15 % in 500 iterations, mostly longer episodes.
+
+Cause, measured by evaluating the reward functions directly: both swing terms
+had a dead zone exactly where the skating policy lives.
+
+- `clock_swing_clear` with `tol` 0.03 m < `h_swing` 0.06 m: at mid-swing a
+  wheel 0, 1, 2 or 3 cm off the ground scored exactly 0 (1 - min(err/tol, 1)
+  clips), so no small lift paid anything over the middle two thirds of the
+  swing. The docstring's "constant gradient from a grounded wheel" was wrong.
+- `clock_swing_unload` = `exp(-F^2/25^2)`: 0.007 at the ~56 N a wheel carries,
+  0.077 at 40 N. A partial unload paid nothing.
+
+Run 3 (this commit): `tol` 0.10 m (grounded wheel at mid-swing 0.4, +0.1 per
+cm up to the target) and `clock_swing_unload` = `1 - min(F / 100 N, 1)`
+(56 N -> 0.44, 46 N -> 0.54: every newton pays). `clock_stance_load` keeps its
+kernel (already steep from 0 to 40 N, where it matters). New tests pin "every
+cm of lift from the ground pays" at s = 0.25 / 0.5 / 0.75 and "every 10 N off
+a loaded swing wheel pays". The floors of the two swing terms are now well
+above zero by design, so judge run 3 by the CLIMB from the iteration 100-200
+level, together with `wheel_air_time` and the lock ratio, not by an absolute
+value. If none of the three has moved by iteration 800, the warm-started
+skater is not leaving its basin; the fallback is a from-scratch clock teacher
+(Walk These Ways' setting), roughly 3-4x the compute.
 
 ## Stage 6 — sideways (stepping gait)
 
