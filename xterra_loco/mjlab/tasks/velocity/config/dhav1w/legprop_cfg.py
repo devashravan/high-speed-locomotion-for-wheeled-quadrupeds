@@ -8,10 +8,13 @@ unchanged, so V2-Mid checkpoints RESUME here.
 
 L1  ``off_direction`` -0.5 -> -1.0 (Mid2's heading fix only): 1200 drifted off
     the straight dash (84 m of 100).
-L2  Speed cap SET once to 3.5 m/s (``cap_override``; fires only if the
-    checkpoint's lineage never applied an override, which holds for 1200).
-    Above the ~3.0 m/s wheel limit, so commands >= 2.8 m/s are sampled for
-    the high-speed gait study; the V2 exam rules are unchanged.
+L2  Speed cap SET once to 3.0 m/s (``cap_override``; fires only if the
+    checkpoint's lineage never applied an override, which holds for 1200, whose
+    own cap is also 3.0). From there it rises only through the unchanged V2
+    exam (+0.25 on track >= 0.8, falls <= 5 %, |err| < 0.35). At-cap commands
+    then span 2.7-3.0 m/s, so the 2.8 m/s high-speed gate still sees many
+    steps. (A first try at 3.5 made the policy noisier, eroded block climbing
+    and produced occasional non-finite physics states.)
 L3  No reward changes. Log-only gait / propulsion metrics
     (``mdp/gait_metrics.py``), over all steps and over high-speed steps
     (forward command >= ``HS_V_MIN``): contact thrust (+, -, net), wheel power,
@@ -29,7 +32,7 @@ from xterra_loco.mjlab.tasks.velocity.mdp import gait_metrics as gm
 from xterra_loco.mjlab.tasks.velocity.mdp import step_metrics as sm
 
 OFF_DIRECTION_WEIGHT = -1.0
-CAP = 3.5
+CAP = 3.0
 HS_V_MIN = 2.8  # high-speed gate: the wheels saturate from ~2.95 m/s in the evaluator
 
 
