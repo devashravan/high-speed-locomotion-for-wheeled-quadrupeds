@@ -597,6 +597,47 @@ Not done here: sampling the next command near the current body speed
 (BlackPanther2) and resuming episodes from their end state (Hound); the
 existing `speed_from_tracking` box plus the flat-column exam is the curriculum.
 
+## Stage 5c — clock teacher / distilled student (from model_9799)
+
+Spec: `docs/superpowers/specs/2026-11-06-clock-teacher-distilled-student-design.md`.
+Stage 5b's clock-free sprint lane topped out at 4.55–4.65 m/s (model_9799, 100 m
+in 22.4 s). The clock-free reward lets the policy settle on a skating stride; a
+gait clock says *which* stride and *when*, but the deploy contract (stateless
+360 → 16, 6 frames) has no room for one. So: a privileged, clock-conditioned
+**teacher** is trained with PPO, the best gait is chosen offline, and the
+teacher is distilled into the unchanged student.
+
+| piece | what |
+|---|---|
+| `GaitClockCommand` (`mdp/commands.py`) | per-env phase, `[sin, cos] × (FL, FR, RL, RR), swing duty, f/4`; zero below \|vx_cmd\| 3.2 m/s. Library: `trot` (0, .5, .5, 0) duty .40–.50, `bound` (0, 0, .5, .5) .35–.45, `gallop` (0, .1, .6, .5) .30–.40; f 2.5–4.0 Hz. Sampled per env at reset (`mode="sample"`) or pinned (`set_fixed`). Metrics `phase_lock_sum` / `phase_lock_cnt` (TensorBoard ratio): fraction of legs whose contact (> 10 N) matches the planned stance (`frac(phase + offset) < 1 − duty`), over clock-on steps. |
+| `clock_gait` reward (+1.0 × speed gate) | per leg `1 − exp(−F²/25²)` in planned stance, `exp(−F²/25²)` in planned swing, mean of four; exactly 0 with the clock off. Replaces `bound_gait`. |
+| `"teacher"` obs group (377) | the actor's seven terms × 6 frames (= the 360-d actor vector, same noise) + `base_lin_vel` (raw, scale 1: the estimator's target) + `foot_contact` + `gait_clock`, one frame each. Pinned by `rl/teacher.py::TEACHER_TERMS`; `check_teacher_layout` fails the runner on drift. |
+| `TeacherMLPModel` | plain MLP on the teacher group, mirror-equivariant (contacts swap FL↔FR / RL↔RR, vy flips, clock pairs swap). |
+| init | `scripts/make_teacher_init.py`: model_9799's actor with the first layer zero-padded 363 → 377 (estimator dropped), critic and curriculum copied. With zero clock/contact columns the teacher *is* 9799 fed the true velocity. |
+| warm start | `XTERRA_WARM_START_CURRICULUM=1` makes `--warm_start` also restore the donor's speed cap / terrain levels (per-env buffers only at the donor's env count, 4096). The cooldown clock `_xt_speed_last_change` is rebased to the new run's step 0 (also when a student run loads its teacher); without that the cap is frozen for the donor's whole step count. |
+| jobs | `scripts/train_teacher.sh` (3500 it, `p3_s5c_teacher`), `scripts/train_teacher_energy.sh` (resume with `XT_TEACHER_ENERGY_RELAX=0.5`: half of `energy_eff` survives at speed). |
+| probe | `scripts/probe_teacher.py --ckpt <teacher> --gaits trot bound gallop --freqs 2.5 … 4.0 --cmds 5 6`: flat ground, pinned command, each gait × f; mean / peak speed, flight fraction, strides/s, mechanical CoT (`Σ max(0, τ q̇) / (m g v)`), falls. Gate: some fall-free row > 4.65 m/s with lock > 0.8, else stop. Selection: fastest gait, then lowest CoT within 0.15 m/s of it. |
+| student | task `…-Phase3-Student`: same env with the clock pinned to the probe's pick (`XT_STUDENT_GAIT=gait,f,duty`), `MixedDistillation` (rsl_rl `Distillation` + β-mixed rollouts, β 1 → 0 over 300 updates, logged as `Loss/beta` and saved with the checkpoint, + the velocity-estimator loss), student = 9799's actor, teacher from `XTERRA_TEACHER_CKPT`. A `--resume_from` of a student checkpoint ignores the teacher / student env vars. `scripts/train_student.sh` (1500 it). Export reads `student_state_dict`. |
+| deploy | the student's `lin_vel_x` max = measured top speed + 0.3 (sprint lane and exam caps unchanged: 6.0 / 4.0). |
+
+Not in the contract: the paper's power-prediction selector (it would always
+pick rolling below 3.44 m/s; above it the probe does the selection offline).
+
+Laptop smoke findings (64 envs, 10 iterations each):
+
+- The teacher's `base_lin_vel` must be the RAW velocity (scale 1, the
+  estimator's target); with the critic's ×2 term copied in, the widened 9799
+  drove backwards at −2.2 m/s.
+- A warm start with a FRESH Adam state moves every weight by ~lr per step
+  whatever the gradient. With the scale fixed, three updates at the stock lr
+  1e-3 took the widened 9799 from 5.3 to 2.7 m/s (the adaptive KL schedule
+  floored the lr at 1e-5 within the first iteration); at 1e-4 it stayed at
+  5.3 m/s. `LR` in `train_teacher.sh` defaults to 1e-4. Earlier stages never
+  hit this because `--resume_from` carries the optimizer state.
+- Distillation from 9799 at lr 1e-3 (10 updates, teacher = the lr-1e-4 smoke
+  teacher) kept the student at 5.6 m/s; `Loss/behavior` 0.03, `Loss/estimator`
+  0.007.
+
 ## Stage 6 — sideways (stepping gait)
 
 - New `rewards.lateral_trot_sync`, weight +0.5, active when |vy_cmd| > 0.15:
@@ -648,6 +689,5 @@ gait clock and a different action space, which the stateless 360 → 16
 TorchScript contract rules out. Its minimum-power selector would also always
 pick rolling, which caps at 3.44 m/s. What survives of it is in stage 5: one
 gait (the bound) selected by the command through a clock-free reward, with the
-whole policy as the "correction". Plan B if the bound does not emerge from
-rewards: a clock-conditioned teacher with a nominal bound, distilled into the
-stateless student (no published quadruped precedent).
+whole policy as the "correction". Plan B, now Stage 5c: a clock-conditioned teacher (trot / bound / gallop), distilled into
+the stateless student (no published quadruped precedent).
