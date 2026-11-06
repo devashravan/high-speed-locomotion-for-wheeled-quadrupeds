@@ -148,6 +148,38 @@ def sample_gait(
     return GaitSample(fam, offsets, duty, freq)
 
 
+def wrap_half(x: torch.Tensor) -> torch.Tensor:
+    """Wrap a phase difference into [-0.5, 0.5)."""
+    return torch.remainder(x + 0.5, 1.0) - 0.5
+
+
+def phase_lock(
+    g: torch.Tensor,
+    offsets: torch.Tensor,
+    duty: torch.Tensor,
+    touchdown: torch.Tensor,
+    liftoff: torch.Tensor,
+    gain: float,
+) -> torch.Tensor:
+    """Pull the shared clock toward the robot's own contact events (E6).
+
+    A touchdown of leg i means its phase should be 0 (stance starts), so the
+    clock it implies is ``-phi_i``; a liftoff means phase ``d_i`` (swing
+    starts), clock ``d_i - phi_i``. The clock moves ``gain`` of the way toward
+    the mean (wrapped) error of this step's events; envs with no event keep
+    their clock. ``g`` [B]; ``offsets``, ``duty`` [B, 4]; ``touchdown``,
+    ``liftoff`` [B, 4] bool. ``gain`` in [0, 1] (0 = free-running clock).
+    """
+    target_td = -offsets
+    target_lo = duty - offsets
+    err = torch.where(touchdown, wrap_half(target_td - g.unsqueeze(-1)), 0.0) + torch.where(
+        liftoff, wrap_half(target_lo - g.unsqueeze(-1)), 0.0
+    )
+    n_ev = touchdown.float().sum(-1) + liftoff.float().sum(-1)
+    mean_err = err.sum(-1) / n_ev.clamp(min=1.0)
+    return torch.remainder(g + gain * mean_err, 1.0)
+
+
 def speed_scheduled_gait(
     vx_cmd: torch.Tensor,
     v_drive: float,

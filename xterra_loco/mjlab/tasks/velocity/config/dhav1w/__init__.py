@@ -23,6 +23,9 @@ from .rl_cfg import (
 from .vpies_env_cfg import dhav1w_vpies_env_cfg
 from .vpies_rl_cfg import Dhav1wVpiesRunner, dhav1w_vpies_ppo_runner_cfg
 from .cpg_rl_cfg import Dhav1wCpgRunner, dhav1w_cpg_ppo_runner_cfg
+from .cpg_stable_rl_cfg import dhav1w_cpg_stable_ppo_runner_cfg
+from .e6_cpg_locked_env_cfg import dhav1w_cpg_locked_env_cfg
+from .e6c_hs6_probe_env_cfg import dhav1w_hs6_probe_env_cfg
 from .e1_hs6_env_cfg import dhav1w_hs6_env_cfg
 from .e2_cpg_critic_env_cfg import dhav1w_cpg_critic_env_cfg
 from .e3_cpg_clearance_env_cfg import dhav1w_cpg_clearance_env_cfg
@@ -95,4 +98,16 @@ for _tag, _env_fn, _runner in _CPG_ABLATION:
         play_env_cfg=_env_fn(play=True),
         rl_cfg=dhav1w_cpg_ppo_runner_cfg(),
         runner_cls=_runner,
+    )
+
+# E6: speed-scheduled (drive < 3.4 m/s), phase-locked CPG, swing terms gated
+# on the commanded speed, contact-point slip, wider forward probe lane, std
+# capped at 1.5 (cpg_stable_rl_cfg). E6c: the same minus the CPG (control).
+for _tag, _env_fn in (("E6", dhav1w_cpg_locked_env_cfg), ("E6c", dhav1w_hs6_probe_env_cfg)):
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeedCpg{_tag}-Dhav1w-Phase1",
+        env_cfg=_env_fn(),
+        play_env_cfg=_env_fn(play=True),
+        rl_cfg=dhav1w_cpg_stable_ppo_runner_cfg(),
+        runner_cls=Dhav1wCpgRunner,
     )

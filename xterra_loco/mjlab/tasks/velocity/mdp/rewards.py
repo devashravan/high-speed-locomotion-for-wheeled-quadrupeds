@@ -2732,20 +2732,49 @@ def _cpg_contact(env: "ManagerBasedRlEnv", command_name: str) -> torch.Tensor:
     return env.command_manager.get_command(command_name)
 
 
+def cpg_speed_gate(vx_cmd: torch.Tensor, gate: tuple[float, float] | None) -> torch.Tensor:
+    """Ramp in [0, 1] on the commanded |vx|: 0 below ``gate[0]``, 1 above
+    ``gate[1]``, linear between. ``gate=None`` is 1 everywhere."""
+    if gate is None:
+        return torch.ones_like(vx_cmd)
+    lo, hi = gate
+    return ((vx_cmd.abs() - lo) / max(hi - lo, 1e-6)).clamp(0.0, 1.0)
+
+
+def _gate(env: "ManagerBasedRlEnv", twist_name: str, gate: tuple[float, float] | None):
+    if gate is None:
+        return 1.0
+    return cpg_speed_gate(env.command_manager.get_command(twist_name)[:, 0], gate)
+
+
+def contact_point_slip(v_point: torch.Tensor, normal: torch.Tensor) -> torch.Tensor:
+    """Speed of the wheel material at the contact point TANGENT to the
+    contact surface: ``|v - (v . n) n|`` with ``n`` normalised. On flat
+    ground (n = z) this is the xy speed; against a step riser it drops the
+    motion into the face and keeps sliding along it."""
+    n = normal / torch.norm(normal, dim=-1, keepdim=True).clamp(min=1e-6)
+    return torch.norm(v_point - torch.sum(v_point * n, dim=-1, keepdim=True) * n, dim=-1)
+
+
 def cpg_swing_clearance(
     env: "ManagerBasedRlEnv",
     command_name: str,
     height_sensor_name: str,
     z_des: float = 0.06,
     wheel_radius: float = 0.086,
+    speed_gate: tuple[float, float] | None = None,
+    twist_command_name: str = "twist",
 ) -> torch.Tensor:
     """Lift the wheel when the CPG says swing. Clearance is the axle height
     above the terrain under it (``foot_terrain_patch``, axle-site frames; the
-    patch's highest hit, so a step edge counts) minus the wheel radius."""
+    patch's highest hit, so a step edge counts) minus the wheel radius.
+    ``speed_gate`` (E6) scales the term by ``cpg_speed_gate`` of the
+    commanded forward speed (None = always on)."""
     heights = env.scene[height_sensor_name].data.heights  # [B, 4] or [B, 4, P]
     axle_clear = heights.amin(dim=-1) if heights.ndim == 3 else heights
     clearance = axle_clear - wheel_radius
-    return cpg_swing_clearance_kernel(_cpg_contact(env, command_name), clearance, z_des)
+    pen = cpg_swing_clearance_kernel(_cpg_contact(env, command_name), clearance, z_des)
+    return pen * _gate(env, twist_command_name, speed_gate)
 
 
 def cpg_swing_contact_force(
@@ -2753,13 +2782,17 @@ def cpg_swing_contact_force(
     command_name: str,
     sensor_name: str,
     mass_kg: float = 22.9,
+    speed_gate: tuple[float, float] | None = None,
+    twist_command_name: str = "twist",
 ) -> torch.Tensor:
-    """Penalise wheel-terrain force while the CPG says swing."""
+    """Penalise wheel-terrain force while the CPG says swing. ``speed_gate``
+    as in :func:`cpg_swing_clearance`."""
     sensor: ContactSensor = env.scene[sensor_name]
     force = sensor.data.force
     assert force is not None
     f_ref = mass_kg * 9.81 / 4.0
-    return cpg_swing_contact_force_kernel(_cpg_contact(env, command_name), force, f_ref)
+    pen = cpg_swing_contact_force_kernel(_cpg_contact(env, command_name), force, f_ref)
+    return pen * _gate(env, twist_command_name, speed_gate)
 
 
 def cpg_stance_patch_slip(
@@ -2771,6 +2804,7 @@ def cpg_stance_patch_slip(
     wheel_radius: float = 0.086,
     contact_force: float = 1.0,
     max_slip: float = 5.0,
+    contact_point_sensor_name: str | None = None,
 ) -> torch.Tensor:
     """Penalise sliding of the TRUE contact patch while the CPG says stance.
 
@@ -2778,6 +2812,14 @@ def cpg_stance_patch_slip(
     (not the wheel-centre speed, not the joint speed alone), so a leg that
     sweeps the axle backwards while the wheel turns is credited correctly.
     Site and body orders must match the sensor (FL, FR, RL, RR).
+
+    ``contact_point_sensor_name`` (E6, None = flat-ground model) names a
+    contact sensor with ``pos`` and ``normal`` (one slot per wheel). Where a
+    wheel touches, the velocity is taken at the REAL contact point and only
+    its component tangent to the contact surface counts: a wheel rolling up
+    a riser costs nothing, one spinning in place against it is charged for
+    sliding along the face. Elsewhere (and with
+    the sensor off) the wheel bottom ``p_axle - R z`` and the xy speed are used.
     """
     asset: Entity = env.scene[site_cfg.name]
     sensor: ContactSensor = env.scene[sensor_name]
@@ -2788,6 +2830,18 @@ def cpg_stance_patch_slip(
     omega = asset.data.body_link_ang_vel_w[:, wheel_body_cfg.body_ids, :]
     up = torch.tensor([0.0, 0.0, 1.0], device=v_axle.device)
     v_patch = contact_patch_velocity(v_axle, omega, up, wheel_radius)
-    return cpg_stance_patch_slip_kernel(
-        _cpg_contact(env, command_name), in_contact, v_patch, max_slip
+    if contact_point_sensor_name is None:
+        return cpg_stance_patch_slip_kernel(
+            _cpg_contact(env, command_name), in_contact, v_patch, max_slip
+        )
+    cp = env.scene[contact_point_sensor_name].data
+    assert cp.pos is not None and cp.normal is not None and cp.found is not None
+    has_pt = (cp.found > 0).unsqueeze(-1)
+    r = torch.where(
+        has_pt, cp.pos - asset.data.site_pos_w[:, site_cfg.site_ids, :], -wheel_radius * up
     )
+    v_pt = v_axle + torch.cross(omega, r, dim=-1)
+    normal = torch.where(has_pt, cp.normal, up.expand_as(cp.normal))
+    slip = torch.clamp(contact_point_slip(v_pt, normal), max=max_slip)
+    contact = _cpg_contact(env, command_name)
+    return torch.sum(contact * in_contact.float() * torch.square(slip), dim=1)

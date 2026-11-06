@@ -195,6 +195,43 @@ each speed it reports:
 | E4 | 42 / 43 | pending | pending | pending | pending | pending | pending | pending |
 | E5 | 42 / 43 | pending | pending | pending | pending | pending | pending | pending |
 | E5s | 42 / 43 | pending | pending | pending | pending | pending | pending | pending |
+| E6 | 42 / 43 | pending | pending | pending | pending | pending | pending | pending |
+| E6c | 42 / 43 | pending | pending | pending | pending | pending | pending | pending |
+
+### 5.1 E5 seed 42: observed (run `2026-11-06_05-13-54_e5_s42_resume`, stopped at ~2800 iterations)
+
+- **Speed cap:** peaked at about 3.1 m/s, then fell to 2.2.
+  - At the cap, `atcap_abs_err` was about 0.22–0.25 and `atcap_rel_err` well under 0.20, so tracking was not the blocking gate.
+  - `atcap_fall_frac` was about 0.10, above `max_fall_frac_up` = 0.08, and that is what blocked the raise.
+- **Policy noise:** `Policy/mean_std` rose from 0.6 to 1.2, the wheel std (`dim_03`) to about 2.0, and entropy from 14 to 25. Value loss spiked from about 1500 iterations onward.
+- **Collapse at ~2450 iterations:** `fell_over` rose sharply, `time_out` dropped to 0 and fall fraction reached about 1.
+- **sim2sim eval of `model_2300`:** 3.0 → 3.01 m/s and 3.6 → 3.15 m/s commanded vs reached, leg share of positive work 0.00 at every speed. `model_2600` is worse.
+  - The `wheel sat.` column reads 0.00 at every speed. That is implausible at the ceiling, and the metric has not been verified.
+- **Interpretation:** the swing terms charge a blind actor for not following a random clock it cannot observe. Nothing the actor does reliably avoids them, so they act as return noise.
+- **No-CPG comparison:** a run without CPG reached higher speed and better wheel–leg coordination, as reported by the user. That run's numbers are not tabulated here yet.
+
+## 5.2 E6 / E6c (built after 5.1)
+
+- **E6** builds on the E5 rewards with the same weights, and changes:
+  - Gait comes from the command: drive below 3.4 m/s, trot above.
+  - Phase lock: the trot clock moves 30% of the way toward each wheel touchdown or liftoff (`cpg.phase_lock`).
+  - Speed gate: the swing clearance and swing-force terms are scaled by a ramp on commanded |vx|, from 0 at 3.4 to 1 at 3.7 m/s.
+  - Stance slip is measured at the real contact point, using the new `wheels_contact_point` sensor (pos and normal). Only the component tangent to the contact surface counts.
+- **E6c** is the control: E1 plus the same command changes, no CPG.
+- **Shared by both:**
+  - Probe lane widened: 20% of envs, reaching min(1.3 × cap, cap + 0.8), forward probes always positive. Before this, half of the forward probes were reverse commands at the forward cap's magnitude.
+  - RL config `cpg_stable_rl_cfg`: std capped at 1.5, `entropy_coef` 0.005.
+  - Curriculum gates unchanged.
+- **Comparisons:**
+  - E6 vs E6c isolates the CPG.
+  - E6c vs E1 isolates the probe lane and std changes.
+- **Verified on CPU:**
+  - Unit tests: `tests/test_cpg_e6.py`.
+  - Stepping the env:
+    - Envs commanded 2 m/s: swing terms 0, CPG contact 1.
+    - Envs commanded 4.5 m/s: trot at 1.19 Hz, 90–169 lock events in 3 s.
+    - The contact-point sensor agrees with `wheels_ground_contact` on contact, and its normal is vertical on flat ground.
+  - A 2-iteration training smoke run.
 
 ## 6. Verification done so far
 

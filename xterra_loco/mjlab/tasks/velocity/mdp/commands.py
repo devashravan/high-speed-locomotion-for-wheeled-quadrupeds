@@ -418,6 +418,8 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         mag = lo + torch.rand_like(lo) * (hi - lo)
         # keep the forward lane's positive-x contract
         neg = (torch.rand_like(mag) < 0.5) & ~(self.is_forward_env[ids] & (ax == 0))
+        if getattr(self.cfg, "probe_x_forward_only", False):
+            neg &= ax != 0  # reverse is capped far below the forward cap
         mag = torch.where(neg, -mag, mag)
         self.vel_command_b[ids] = self.vel_command_b[ids].scatter(
             1, ax.unsqueeze(1), mag.unsqueeze(1)
@@ -505,6 +507,10 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     probe_abs: float = 0.5
     """Absolute reach (m/s or rad/s) of a probe over the cap. The tighter of
     ``probe_gain*cap`` and ``cap+probe_abs`` wins, and the axis max clips both."""
+    probe_x_forward_only: bool = False
+    """Forward-axis probes are always positive. Off (default): half are
+    negative, i.e. reverse commands at the FORWARD cap's magnitude, far past
+    the reverse cap."""
 
     rel_atcap_envs: float = 0.0
     """Fraction of non-standing envs pinned to the TOP of the forward envelope
