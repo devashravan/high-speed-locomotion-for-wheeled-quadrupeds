@@ -20,7 +20,14 @@ apart:
   pose per leg;
 * launch: time and distance to reach 3, 4 and 5 m/s from standing;
 * yaw steps at speed (``yaw_v<v>_w<w>``): tracked share left / right, speed
-  kept in the turn, peak roll, falls.
+  kept in the turn, peak roll, falls;
+* swing lift per wheel (peak wheel height in each airborne run over the higher
+  of its lift-off and touchdown heights, so it reads the step, not the
+  terrain) and sideways drift;
+* a gait gate (``gait_gate`` in diag.json, also printed): swing lift p50
+  >= 5 cm on the dash and on 10 cm uneven ground at 5 m/s, |mean vy| <= 0.1
+  m/s, |mean roll| <= 2 deg, no falls and no self-contacts. Pick checkpoints
+  on it together with the leaderboard proxy, not on speed alone.
 
 Writes ``analysis/stride_diag/<label>/diag.json`` and ``diag.md``.
 Requires ``scripts/leaderboard_eval_dhav1w.py`` (``logs/leaderboard_eval.tar.gz``).
@@ -104,13 +111,15 @@ class _Recorder:
             [data.time, vb[0], vb[1], roll, pitch, data.xpos[self.base][2]],
             con, fn, vax[:, 0], vax[:, 1], om,
             data.qpos[self.leg_qadr], np.abs(data.qvel[self.leg_dof]),
+            data.xpos[self.wheel_body, 2],
         )))
 
     def frame(self) -> dict:
         a = np.asarray(self.rows)
         k = 6
         out = {"t": a[:, 0], "vx": a[:, 1], "vy": a[:, 2], "roll": a[:, 3], "pitch": a[:, 4], "z": a[:, 5]}
-        for name, w in (("con", 4), ("fn", 4), ("vfwd", 4), ("vlat", 4), ("omega", 4), ("q", 12), ("qd", 12)):
+        for name, w in (("con", 4), ("fn", 4), ("vfwd", 4), ("vlat", 4), ("omega", 4), ("q", 12), ("qd", 12),
+                        ("wz", 4)):
             out[name] = a[:, k:k + w]; k += w
         out["dt"] = float(np.median(np.diff(out["t"]))) if len(out["t"]) > 2 else 0.001
         return out
@@ -204,7 +213,56 @@ def gait_stats(F: dict, win: np.ndarray, default_q: np.ndarray, td_ms: float) ->
     S["calf_speed_p95_frac"] = float(np.percentile(u[:, [2, 5, 8, 11]], 95))
     S["calf_above_0p8_share"] = float((u[:, [2, 5, 8, 11]] > 0.8).mean())
     S["thigh_speed_p95_frac"] = float(np.percentile(u[:, [1, 4, 7, 10]], 95))
+    S["vy_mean"] = float(F["vy"][win].mean())
+    S["swing_lift"] = swing_lift_stats(F, win)
     return S
+
+
+def swing_lift_stats(F: dict, win: np.ndarray, min_air_s: float = 0.04) -> dict:
+    """Per wheel: peak wheel-centre height in each airborne run inside ``win``,
+    over the higher of its lift-off and touchdown heights [m] (terrain-agnostic
+    step height). Runs shorter than ``min_air_s`` are contact flicker, not
+    swings (same rule as ``rewards.swing_peak_state``)."""
+    n_min = max(1, int(round(min_air_s / F["dt"])))
+    con = F["con"] > 0.5
+    out: dict = {}
+    allv: list[float] = []
+    for i, w in enumerate(WHEELS):
+        lifts = []
+        for a, b in _runs(~con[:, i]):
+            if a == 0 or b >= len(win) or not win[a] or not win[b - 1] or b - a < n_min:
+                continue
+            ref = max(F["wz"][a - 1, i], F["wz"][b, i])
+            lifts.append(float(F["wz"][a:b, i].max() - ref))
+        allv += lifts
+        out[w] = {"n": len(lifts), "per_s": len(lifts) / max(float(win.sum() * F["dt"]), 1e-6),
+                  "p50": float(np.median(lifts)) if lifts else float("nan"),
+                  "p10": float(np.percentile(lifts, 10)) if lifts else float("nan")}
+    out["all_p50"] = float(np.median(allv)) if allv else float("nan")
+    return out
+
+
+GATE = {"swing_lift_p50_min": 0.05, "vy_abs_max": 0.10, "roll_abs_max_deg": 2.0}
+
+
+def gait_gate(res: dict) -> dict:
+    """Pass/fail on gait quality from the dash (and uneven_v5 when it ran)."""
+    checks: dict = {}
+    for name in ("dash", "uneven_v5", "dash_pl10"):
+        r = res.get(name)
+        if not r:
+            continue
+        checks[f"{name}_no_fall"] = not r["fell"]
+        checks[f"{name}_no_self_contact"] = r["self_contacts"] == 0
+        g = r.get("gait", {})
+        if name in ("dash", "uneven_v5") and "swing_lift" in g:
+            lift = g["swing_lift"]["all_p50"]
+            checks[f"{name}_swing_lift_p50>={GATE['swing_lift_p50_min']}"] = bool(
+                np.isfinite(lift) and lift >= GATE["swing_lift_p50_min"])
+        if name == "dash" and "vy_mean" in g:
+            checks["dash_|vy|<=0.1"] = abs(g["vy_mean"]) <= GATE["vy_abs_max"]
+            checks["dash_|roll|<=2deg"] = abs(g["roll_mean_deg"]) <= GATE["roll_abs_max_deg"]
+    return {"pass": bool(checks) and all(checks.values()), "checks": checks}
 
 
 def launch_stats(F: dict) -> dict:
@@ -314,6 +372,13 @@ def main():
         print(f"  {name:16s} {'FALL ' + str(r['fall_reason']) if r['fell'] else 'ok'}  ({r['wall_s']} s)", flush=True)
         (out_dir / "diag.json").write_text(json.dumps(res, indent=2, default=lambda o: None
                                                       if isinstance(o, float) and not np.isfinite(o) else o))
+    res["gait_gate"] = gait_gate(res)
+    (out_dir / "diag.json").write_text(json.dumps(res, indent=2, default=lambda o: None
+                                                  if isinstance(o, float) and not np.isfinite(o) else o))
+    g = res["gait_gate"]
+    print(f"[diag] gait gate: {'PASS' if g['pass'] else 'FAIL'}")
+    for k, v in g["checks"].items():
+        print(f"    {'ok  ' if v else 'FAIL'} {k}")
     print(f"[diag] wrote {out_dir / 'diag.json'}")
 
 

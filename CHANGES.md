@@ -169,6 +169,19 @@ Recommended order:
 
 Commands, watch list and acceptance bars: docs/doc.md section 12.
 
+## 6. `highspeed_stride3_gait` (implemented, verified on CPU, not trained)
+
+Soumil's crucial changes (except the clock teacher → student) applied to stride3. Why: `docs/soumil_gap_analysis.md`; details, verification and commands: `docs/doc.md` section 14.
+
+New files: `config/dhav1w/highspeed_stride3_gait_{env,rl}_cfg.py`, `scripts/mirror_policy.py`, `tests/test_stride3_gait.py`, `docs/soumil_gap_analysis.md`. Additions to `mdp/rewards.py`, `config/dhav1w/__init__.py` and `scripts/stride_diag_dhav1w.py` (swing lift, drift, gait gate).
+
+| Task | What | Warm start from |
+|---|---|---|
+| `xTerra-Mjlab-Velocity-HighSpeedStride3GaitMirror-Dhav1w-Phase3` | **mirror-equivariant actor** (Soumil Stage 4); positive terrain-relative swing clearance (6 cm); stroke and trot paid by the last swing's clearance (5 cm gate); bounded energy bonus at speed; `calf_end_stop` −30, `hip_tuck` limit 0.15; entropy 0.003 | stride3 `model_1500.pt` |
+| `...HighSpeedStride3Gait...` | same env, stride3 mirror augmentation instead of the equivariant actor (ablation) | stride3 `model_1500.pt` |
+
+Measured without training: the mirror wrapper on `model_1500` keeps 4.95 m/s, the 3.8 Hz trot and the launch, and cuts lateral deviation over 100 m from 0.13 to 0.06 m (10 kg: 0.22 to 0.05 m).
+
 ## How to run
 
 ```bash

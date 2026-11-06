@@ -28,6 +28,11 @@ from .highspeed_stride2_rl_cfg import dhav1w_highspeed_stride2_ppo_runner_cfg
 from .highspeed_stride3_cat_env_cfg import dhav1w_highspeed_stride3_cat_env_cfg
 from .highspeed_stride3_cat_rl_cfg import dhav1w_highspeed_stride3_cat_ppo_runner_cfg
 from .highspeed_stride3_env_cfg import dhav1w_highspeed_stride3_env_cfg
+from .highspeed_stride3_gait_env_cfg import dhav1w_highspeed_stride3_gait_env_cfg
+from .highspeed_stride3_gait_rl_cfg import (
+    dhav1w_highspeed_stride3_gait_mirror_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_ppo_runner_cfg,
+)
 from .highspeed_stride3_hist_env_cfg import dhav1w_highspeed_stride3_hist_env_cfg
 from .highspeed_stride3_hist_rl_cfg import dhav1w_highspeed_stride3_hist_ppo_runner_cfg
 from .highspeed_stride3_rl_cfg import (
@@ -177,5 +182,26 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride3_cat_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride3_cat_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride3_cat_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# highspeed_stride3_gait_*: ``highspeed_stride3`` + Soumil's reward-audit method
+# applied to the skim: positive swing clearance, clearance-gated stroke and
+# trot, running energy bonus, tighter calf stop and hip tuck; entropy 0.003.
+# ``...GaitMirror`` uses the mirror-equivariant actor (Soumil Stage 4);
+# ``...Gait`` keeps the stride3 mirror augmentation (ablation). --warm_start
+# from a ``highspeed_stride3`` checkpoint (e.g. model_1500).
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitMirror-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_mirror_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3Gait-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

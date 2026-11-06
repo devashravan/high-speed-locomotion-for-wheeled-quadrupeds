@@ -617,3 +617,211 @@ python scripts/stride_diag_dhav1w.py --policy <run>/model_<N>_jit.pt --label <na
 - `stance_stroke` and `beyond_roll_speed` must not drop (speed kept).
 - C only: `Loss/cat_delta_mean`. If it stays above ~0.01, the constraints are too tight.
 - Acceptance: 23/23 and **0 self-collisions** in the proxy, joint-limit margin ≥ 0, mean roll |·| < 2°, yaw at 5 m/s ≥ 0.8 of a 0.5 rad/s command (inside the envelope), 100 m ≤ 20.5 s.
+
+## 13. stride3 Phase A: training run, evaluations and gait diagnosis
+
+Run: `xTerra-Mjlab-Velocity-HighSpeedStride3-Dhav1w-Phase3`, warm-started from stride2 `model_3500`, on one cluster GPU. Run folder `2026-11-06_21-46-52`, copied locally to `logs/cluster_trot/stride3/`. The NoMirror ablation and Phases B and C were **not run**: with one GPU, A (with mirror) went first.
+
+### 13.1 Training curves
+
+| Iteration | speed_cap_x | atcap_abs_err | atcap_rel_err | atcap_fall_frac | push_relax | Real speed at cap ≈ cap·(1 − rel) |
+|---|---|---|---|---|---|---|
+| 0 | 5.0 → 4.8 (warm-start dip) | – | – | ~0.05 | 0.5 | – |
+| ~650 | 5.9 | ~0.75–1.0 | – | 0.10–0.15 | – | – |
+| 1476 | 5.9 (held ~900 iterations: falls above the 10% raise bar) | 0.93 | 0.17 | 0.165 | 0.31 | ~4.9 m/s |
+| ~1550 | **6.0 (ceiling)**: at-cap falls briefly under 10% | – | – | ~0.08 | – | – |
+| 1746 | 6.0 | 1.14 | 0.20 | 0.115 | 0.28 | ~4.8–4.9 m/s |
+
+- **Falls by bucket.** At iteration 1476, 5–10 kg robots fell 0.20–0.39 and μ < 0.5 robots up to 0.23. By iteration 1746, smoothed, both were about 0.11–0.19, so the heavy robots caught up.
+- **Pushes.** `push_relax` advanced slowly (pushes at ~71% of full size) because it only moves while at-cap falls are below 10%. It will probably not reach 0 by iteration 2500.
+- **Speed terms held:**
+  - `stance_stroke` 0.22–0.27;
+  - `beyond_roll_speed` 0.44–0.53;
+  - `track_lin_vel_x` 0.84–0.95.
+- **Hardware penalties stayed small but did not go to 0:**
+  - `hip_tuck` ≈ −0.08, `calf_end_stop` ≈ −0.06, `roll_lowpass` ≈ −0.07;
+  - `touchdown_rim_match` ≈ −0.13, `self_collision` ≈ −0.004.
+- **Symmetry:**
+  - `Loss/symmetry` ≈ 0.0035; estimator mirror loss ≈ 0.009;
+  - the schedule reached its final state (augmentation on, coefficient 0.1);
+  - action std 0.50.
+- **Yaw:** `twist/error_vel_yaw` 1.66–1.84 (summed per episode), with `track_ang_vel_z_lin` ≈ 1.0–1.1.
+- **Verdict:**
+  - The policy holds about 4.9 m/s at the cap, with ~11% at-cap falls, and has plateaued from about iteration 1500.
+  - It was left running to 2500.
+  - Checkpoints are to be chosen by the MuJoCo evals, not by the last iteration.
+
+### 13.2 sim2sim, flat, `model_1500` (5.5 m/s command, 30 s, no steering)
+
+`scripts/sim2sim_mujoco_dhav1w.py` crashes with `_rollout() missing ... 'contact_probe'` unless `--analyze` is passed: the probes are only built in analyze mode. Workaround: always pass `--analyze`.
+
+Result:
+- displacement (141.3, −10.2) m, mean v = (4.71, −0.34) m/s;
+- cruise about 4.8–4.9 m/s; base height 0.52 m.
+
+| | stride2 `model_3500` | stride3 `model_1500` |
+|---|---|---|
+| Self-collision | FR thigh–trunk (stability FAIL) | **none** |
+| Hip margin to stop | FR 329 / FL 816 mrad (right legs tucked) | all four 602–607 mrad |
+| Duty L/R | FL 0.21 / FR 0.14 | FL = FR 22%, RL = RR 26% |
+| Peak landing force L/R | unequal | 396 = 397 N front, 525 = 527 N rear |
+| No wheel down | 43% | 35% |
+
+Mirror symmetry and `hip_tuck` fixed the lopsided gait and the self-collision. Still open:
+
+- **Rear calves go 41–48 mrad past the hard stop.** This improved from 71 mrad but is still a joint-limit FAIL.
+- **Open-loop drift of −0.34 m/s.** The robot ended 10 m right after 141 m with no driver.
+- **`leg_terrain_contact`** is the largest penalty term (−51).
+- **Wheel actuator saturation of 83–97%.** This is by design for the stroke gait, not a failure.
+
+### 13.3 sim2sim, 10 cm uneven, `model_1500` (5.0 m/s command, 22 s)
+
+Result: displacement (96.8, −6.4) m, mean v = (4.40, −0.29) m/s, no fall. But **no visible gait emerges**:
+
+| Signal | Value |
+|---|---|
+| Wheel contact duty | 23% front, 28% rear; no wheel down 31.6% |
+| Liftoffs/s (height detector) | 0.1–0.3 |
+| Wheel height oscillation | **1.5–1.8 cm** |
+| Body bounce (z, pitch) | dominant at **7.5 Hz**, twice the 3.75 Hz stride |
+| Hips | all tucked ~0.18 rad, just under the 0.2 `hip_tuck` limit |
+| Calves | 98–101% of no-load speed, 25–70 mrad past the stop |
+| `leg_terrain_contact` | largest penalty: knees and shins clip the bumps |
+
+The gait is a **skating skim**, not a trot: contact timing looks like a stride, but the wheels leave the ground by only 1–2 cm. The causes, all from the reward design:
+
+1. **`stance_stroke` ignores swing height**, so the cheapest way to collect it is a tiny, fast skim.
+2. **`swing_height` pushes lifts low:**
+   - its target went 8 → 5 → 3 cm;
+   - it is charged as (peak/target − 1)², so a 6 cm lift costs as much as no lift;
+   - the calf reserve and stop penalties discourage the fast calf fold a high step needs.
+3. **`trot_gait` checks timing only**, and a 1 cm hop has the same timing as a 10 cm step.
+4. **No contact-triggered lift on rough ground.** The riser trigger only exists on the low-speed stairs column.
+5. **Hips parked at the `hip_tuck` edge**, giving a narrow track.
+
+### 13.4 Comparison with Soumil's gait work (`soumil_old` notes)
+
+His policy steps cleanly but is slower. We beat his time with a worse gait. The gap is in the reward design, not in history length: his notes and the literature (FLORES, Go2-W, CTBC) agree that 2–12 frames are enough for blind stepping.
+
+What he had that stride3 lacks:
+
+| # | Soumil | stride3 |
+|---|---|---|
+| 1 | Positive diagonal GaitReward (sync/async), paid while a foot is airborne; `pair_double_lift`; `air_time_variance`. From `hop_vs_walk_diagnosis.md`: with only symmetric per-step penalties, hop or skim is the optimum | Timing-only `trot_gait`; stroke ignores lift |
+| 2 | Swing-gated clearance target ~10 cm (reward) | 3 cm target (penalty) |
+| 3 | Wheel at zero velocity in swing; Stage 5: wheel held in stance with a bound | Wheel spins throughout |
+| 4 | Contact-triggered lift (riser flag, CTBC) on all terrain. CTBC without the trigger: 10 cm success 100% → 60%, 20 cm 86% → 2% | Stairs column only |
+| 5 | Light `action_rate`, plus `action_curvature` and delay randomisation (removed his 7.5 Hz buzz) | Heavy penalty stack: `roll_lowpass` −25, `hip_tuck` −20, `tilt_margin` −10, `calf_end_stop` −10, … which pushes towards minimal motion |
+| 6 | Mirror-equivariant actor (drift → 0) | Mirror augmentation (drift −0.34 m/s remains) |
+| 7 | Bounded energy bonus at low speed | none |
+| 8 | Long terrain and stair stages gated on gait quality | Speed-only curriculum (cap to 6 m/s) |
+
+Not to copy: the Stage 5 hold-wheel bound would cap speed well below 4.8 m/s. The clock-teacher plan (`docs/superpowers/plans/2026-11-06-clock-teacher-distilled-student.md`) was not available locally and is not included here.
+
+For reference, Manit's training log read 0.53 abs and 0.09 rel. The command used is abs/rel ≈ 5.9 m/s, so his real speed ≈ 5.9 − 0.53 ≈ 5.35 m/s (training number; MuJoCo usually reads lower).
+
+### 13.5 Proposed next task: `HighSpeedStride3Gait` (not implemented)
+
+Warm-start from stride3 `model_1500` or `model_1700`. Same network, so the deploy contract is unchanged. Rewards and events only:
+
+- **Gait reward:** positive diagonal GaitReward, gated on airborne, weighted ×(1 − 0.5g).
+- **Clearance:** a reward during swing, with a target of 8 cm at low speed falling to 4 cm at g = 1. `swing_height` becomes a floor, terrain-relative.
+- **Timing:** `trot_gait` pays only when the swing wheel clears ≥ 4 cm.
+- **Alternation:** `pair_double_lift` and `air_time_variance`.
+- **Contact trigger:** riser/CTBC lift on the rough and obstacle columns.
+- **Wheel:** zero velocity in swing, below 3.2 m/s only.
+- **Smoothness:** `action_rate` halved, plus `action_curvature` and a 0–2 step action delay.
+- **Joint limits:** `hip_tuck` limit 0.2 → 0.1 rad; `calf_end_stop` −10 → −30.
+- **Guard:** keep the speed exam to protect 4.8 m/s.
+
+Expected cost: cruise of about 4.5–4.8 m/s with a visibly stepping gait.
+
+Pending:
+- the leaderboard eval of `model_1400` / `model_1500` / later checkpoints (`--vmax 5.5`);
+- the course uneven section at 5.0 and 6.0 m/s;
+- the Phase B / C runs.
+
+---
+
+## 14. `highspeed_stride3_gait`: Soumil's crucial changes on top of stride3 (implemented, verified on CPU, not trained)
+
+Why, and the full comparison with `soumil_old`: `docs/soumil_gap_analysis.md`.
+That doc also corrects 13.3: `model_1500` swings its wheels ~4–4.5 cm per
+stride (the 1.5–1.8 cm was the standard deviation of wheel height), and the
+mirror wrapper keeps its trot, speed and launch while cutting the drift.
+
+### 14.1 What changed
+
+All additive. Same observations, actions, network and `deploy.yaml` contract
+as stride3, so stride3 `model_1500` warm-starts both tasks.
+
+| | Change |
+|---|---|
+| M1 | **Mirror-equivariant actor** (`actor.mirror = True`), Soumil Phase3 Stage 4: task `...Stride3GaitMirror...` (main) |
+| M2 | stride3's mirror augmentation at its final stage from update 0: task `...Stride3Gait...` (ablation of M1) |
+| G1 | `swing_height` cost → `swing_clearance` (+3.0 × g): pay `clip(peak / 6 cm, 0, 1)` per touchdown, terrain-relative, swings ≥ 40 ms only |
+| G2 | `stance_stroke_cleared` (backward stroke × `0.5 + 0.5·clip(last swing / 5 cm)`), `trot_gait_cleared` (× mean `clip(last swing / 5 cm)`) |
+| G3 | `energy_eff_run` (+0.25 × g): bounded tracking-gated CoT bonus at speed, `exp(−CoT/0.8)` |
+| G4 | `calf_end_stop` −10 → −30; `hip_tuck` limit 0.2 → 0.15 rad |
+| E1 | `entropy_coef` 0.008 → 0.003 (std cap 0.5 unchanged) |
+| T1 | `scripts/mirror_policy.py`: post-hoc mirror wrapper for any JIT export |
+| T2 | `scripts/stride_diag_dhav1w.py`: swing lift per wheel, `vy_mean`, **gait gate** (lift p50 ≥ 5 cm on the dash and 10 cm uneven, \|vy\| ≤ 0.1 m/s, \|roll\| ≤ 2°, no falls, no self-contacts) |
+
+G1–G3 are scaled by the speed gate g (0 below a 3.2 m/s command): rolling,
+stairs and low speed see exactly the stride3 rewards.
+
+Files: `config/dhav1w/highspeed_stride3_gait_{env,rl}_cfg.py`, additions to
+`mdp/rewards.py` (`swing_peak_state`, `clearance_quality`, `swing_clearance`,
+`stance_stroke_cleared`, `trot_gait_cleared`) and `config/dhav1w/__init__.py`,
+`scripts/mirror_policy.py`, `scripts/stride_diag_dhav1w.py`,
+`tests/test_stride3_gait.py`.
+
+### 14.2 Verification (cloud CPU, 7 Nov)
+
+- `tests/test_stride3_gait.py` (4) + `tests/test_stride3.py` (4): 8 passed.
+  Covers clearance pay and saturation, the 40 ms flicker rule, per-step
+  caching and episode reset, exact mirror equivariance.
+- Both registered configs load with the intended final values (diffed
+  against stride3: only the G1–G4 terms and E1/M1/M2 differ).
+- `train.py` 3–4 iterations, 32 envs, `--warm_start` stride3 `model_1500`,
+  both tasks: exit 0. The GaitMirror run's `model_N_jit.pt` is exactly
+  equivariant (error 0.0) and `agent.yaml` records `mirror: true`.
+- Reward probe and mirror sim2sim results: `docs/soumil_gap_analysis.md` §6.
+
+### 14.3 How to run
+
+On the cluster, the stride3 donor is
+`logs/him_rsl_rl/mjlab/dhav1w/highspeed_stride3/phase3/2026-11-06_21-46-52/model_1500.pt`
+(local copy: `logs/cluster_trot/stride3/2026-11-06_21-46-52/`).
+
+```bash
+# Two GPUs in parallel: main (mirror actor) and its ablation (augmentation), 2000 iterations each
+python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeedStride3GaitMirror-Dhav1w-Phase3 \
+  --experiment_name mjlab/dhav1w_highspeed_stride3_gait_mirror --logger tensorboard --device cuda:0 --headless \
+  --warm_start logs/him_rsl_rl/mjlab/dhav1w/highspeed_stride3/phase3/2026-11-06_21-46-52/model_1500.pt
+python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeedStride3Gait-Dhav1w-Phase3 \
+  --experiment_name mjlab/dhav1w_highspeed_stride3_gait --logger tensorboard --device cuda:1 --headless \
+  --warm_start logs/him_rsl_rl/mjlab/dhav1w/highspeed_stride3/phase3/2026-11-06_21-46-52/model_1500.pt
+
+# Every candidate checkpoint (every ~200 iterations): gait gate, then the proxy
+python scripts/stride_diag_dhav1w.py --policy <run>/model_<N>_jit.pt --label gaitm_<N> --vmax 5.5
+python scripts/leaderboard_eval_dhav1w.py --policy <run>/model_<N>_jit.pt --vmax 5.5 --workers 1 --mc 8
+```
+
+One GPU: run only the GaitMirror task.
+
+### 14.4 What to watch
+
+- `Episode_Reward/swing_clearance` rising; `stance_stroke` and `trot_gait`
+  first dip slightly (gated by clearance), then recover as the swings rise.
+- `Curriculum/speed_levels/speed_cap_x`, `atcap_abs_err`, `atcap_fall_frac`:
+  the cap should stay at 5.5–6.0. If it falls below 5.0 for more than ~300
+  iterations, the clearance is costing too much speed: halve
+  `_SWING_WEIGHT` or set `_STROKE_FLOOR` to 0.7.
+- `Policy/std/*`: with entropy 0.003 the leg std should come down from the
+  0.5 cap; at-cap falls should drop with it (Soumil's Stage 2 finding).
+- `calf_end_stop` and `hip_tuck` → 0; `leg_terrain_contact` falling as the
+  terrain rows rise.
+- Acceptance: `stride_diag` gait gate PASS; proxy 23/23 with 0 self-contacts
+  and joint-limit margin ≥ 0; 100 m ≤ ~22.3 s (`model_1500`: 21.8 s in
+  `stride_diag`); keep `model_7299` submitted until one passes.

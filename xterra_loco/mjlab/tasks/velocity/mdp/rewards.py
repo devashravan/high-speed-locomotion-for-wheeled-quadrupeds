@@ -3247,3 +3247,164 @@ def hip_tuck(
     side = q.new_tensor((-1.0, 1.0, -1.0, 1.0))
     inward = q * side
     return torch.sum(torch.square(torch.clamp(inward - limit, min=0.0)), dim=1)
+
+
+# --------------------------------------------------------------------------- #
+# stride3_gait: pay for clearing the ground, not just for the stroke          #
+# --------------------------------------------------------------------------- #
+def swing_peak_state(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    height_sensor_name: str,
+    wheel_radius: float = 0.086,
+    min_air_s: float = 0.04,
+) -> dict:
+    """Per-wheel swing clearance for this step (cached: later callers reuse it).
+
+    Clearance = wheel bottom over the HIGHEST ground in the wheel's terrain
+    patch (``min`` over the patch rays of the axle height, minus
+    ``wheel_radius``), so it is terrain-relative: skimming over 10 cm bumps
+    reads as ~0, not as the bump height. While a wheel is airborne its peak is
+    tracked; at its first contact the peak is moved to ``last`` (the clearance
+    of the swing that just ended, held through the following stance) and
+    ``landed`` carries it for that one step. Only air phases of at least
+    ``min_air_s`` count as a swing: contact flicker in stance (one policy step
+    off the ground with no lift, frequent at speed) neither pays nor resets
+    ``last``; a real 3.75 Hz stride swings for ~0.2 s.
+
+    Returns ``peak`` (current swing), ``last``, ``landed`` (0 except at
+    touchdown), ``first`` (bool, a counted swing landed this step), all ``[B, 4]`` in the
+    contact sensor's wheel order (FL, FR, RL, RR). Fresh episodes start at 0.
+    """
+    step = int(env.common_step_counter)
+    cache = getattr(env, "_xt_swing", None)
+    if cache is not None and cache.get("step") == step and cache.get("n") == env.num_envs:
+        return cache
+    contact: ContactSensor = env.scene[sensor_name]
+    air = contact.data.current_air_time
+    last_air = contact.data.last_air_time
+    assert air is not None and last_air is not None
+    h = env.scene[height_sensor_name].data.heights
+    if h.dim() == 3:
+        h = h.min(dim=-1).values
+    clearance = torch.clamp(h - wheel_radius, min=0.0, max=1.0)
+
+    prev = cache if (cache is not None and cache.get("n") == env.num_envs) else None
+    peak = prev["peak"].clone() if prev else torch.zeros_like(clearance)
+    last = prev["last"].clone() if prev else torch.zeros_like(clearance)
+    fresh = env.episode_length_buf <= 1
+    peak[fresh] = 0.0
+    last[fresh] = 0.0
+
+    peak = torch.where(air > 0.0, torch.maximum(peak, clearance), peak)
+    touchdown = contact.compute_first_contact(env.step_dt)
+    first = touchdown & (last_air >= min_air_s)
+    landed = torch.where(first, peak, torch.zeros_like(peak))
+    last = torch.where(first, peak, last)
+    peak = torch.where(touchdown, torch.zeros_like(peak), peak)
+
+    cache = {"step": step, "n": env.num_envs, "peak": peak, "last": last,
+             "landed": landed, "first": first}
+    env._xt_swing = cache
+    return cache
+
+
+def clearance_quality(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    height_sensor_name: str,
+    h_gate: float = 0.04,
+    wheel_radius: float = 0.086,
+) -> torch.Tensor:
+    """``[B, 4]`` in [0, 1]: clearance of each wheel's last swing / ``h_gate``."""
+    s = swing_peak_state(env, sensor_name, height_sensor_name, wheel_radius)
+    return torch.clamp(s["last"] / h_gate, min=0.0, max=1.0)
+
+
+def swing_clearance(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    height_sensor_name: str,
+    command_name: str,
+    target_height: float = 0.05,
+    wheel_radius: float = 0.086,
+    v0: float = 3.2,
+    v1: float = 4.2,
+) -> torch.Tensor:
+    """Positive per-touchdown clearance PAY in the running regime.
+
+    At each first contact a wheel earns ``clip(peak / target_height, 0, 1)``
+    (summed over wheels, scaled by :func:`speed_gate`). Replaces
+    :func:`wheel_swing_height`'s ``(peak / target - 1)^2`` cost, which charged
+    a 6 cm lift as much as no lift against a 3 cm target and paid nothing for
+    clearing the ground: with every other running term blind to swing height
+    the stride settles on the lowest swing that keeps the stroke going
+    (stride3 model_1500: terrain-relative clearance p10 2 / p50 3.9 cm in
+    training, knees clipping 10 cm bumps). Saturates at the target, so it
+    never pays for a pointlessly high step.
+    Once per landing, so weight it like the other per-touchdown terms.
+    """
+    s = swing_peak_state(env, sensor_name, height_sensor_name, wheel_radius)
+    pay = torch.clamp(s["landed"] / target_height, min=0.0, max=1.0) * s["first"].float()
+    return pay.sum(dim=1) * speed_gate(env, command_name, v0, v1)
+
+
+def stance_stroke_cleared(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    asset_cfg: SceneEntityCfg,
+    height_sensor_name: str,
+    s_max: float = 2.0,
+    h_gate: float = 0.04,
+    floor: float = 0.5,
+    wheel_radius: float = 0.086,
+    v0: float = 3.2,
+    v1: float = 4.2,
+) -> torch.Tensor:
+    """:func:`stance_stroke` with each wheel's BACKWARD stroke paid in
+    proportion to how well its previous swing cleared the ground.
+
+    Per wheel ``f = floor + (1 - floor) * clip(last_clearance / h_gate, 0, 1)``
+    multiplies the positive (backward) part of its stroke; the negative part
+    (sweeping a grounded wheel forward) is charged in full. With ``floor`` 0.5
+    and ``h_gate`` 5 cm a 2 cm swing keeps 70 % of the pay: the stroke still
+    carries the speed, but "push on the ground, return THROUGH THE AIR" is
+    what earns all of it. Same normalisation and speed gate as
+    :func:`stance_stroke`.
+    """
+    asset: Entity = env.scene[asset_cfg.name]
+    f = _heading_forward_xy(asset)
+    v_base = torch.sum(asset.data.root_link_lin_vel_w[:, :2] * f, dim=-1)
+    v_axle = torch.sum(asset.data.site_lin_vel_w[:, asset_cfg.site_ids, :2] * f.unsqueeze(1), dim=-1)
+    s = torch.clamp(v_base.unsqueeze(1) - v_axle, min=-s_max, max=s_max) / s_max
+    q = clearance_quality(env, sensor_name, height_sensor_name, h_gate, wheel_radius)
+    fac = floor + (1.0 - floor) * q
+    s = torch.clamp(s, min=0.0) * fac + torch.clamp(s, max=0.0)
+    r = torch.clamp(torch.sum(s * _stance(env, sensor_name), dim=1) / 2.0, min=-1.0, max=1.0)
+    return r * speed_gate(env, command_name, v0, v1)
+
+
+def trot_gait_cleared(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    height_sensor_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    std: float = 0.1,
+    max_err: float = 0.2,
+    overlap_tol: float = 0.05,
+    h_gate: float = 0.04,
+    floor: float = 0.0,
+    wheel_radius: float = 0.086,
+) -> torch.Tensor:
+    """:func:`trot_gait` x ``floor + (1 - floor) * mean_wheels clip(last_clearance / h_gate, 0, 1)``.
+
+    The contact sensor counts any lift as "air", so the timing-only trot
+    reward was fully paid by a low swing. With ``floor`` 0 it pays only as far as
+    the four wheels' last swings actually cleared ``h_gate``.
+    """
+    base = trot_gait(env, sensor_name, command_name, v0, v1, std, max_err, overlap_tol)
+    q = clearance_quality(env, sensor_name, height_sensor_name, h_gate, wheel_radius)
+    return base * (floor + (1.0 - floor) * q.mean(dim=1))
