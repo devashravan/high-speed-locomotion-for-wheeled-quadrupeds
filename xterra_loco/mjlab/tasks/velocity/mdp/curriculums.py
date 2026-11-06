@@ -263,3 +263,41 @@ def speed_from_tracking(
         "atcap_abs_err": torch.tensor(getattr(env, "_xt_speed_abs_err", float("nan"))),
         "atcap_fall_frac": torch.tensor(env._xt_speed_fall_frac),
     }
+
+
+def speed_from_tracking_stride(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    command_name: str,
+    x_start: float | None = None,
+    abs_err_free_above: float = 3.4,
+    **kwargs,
+) -> dict[str, torch.Tensor]:
+    """:func:`speed_from_tracking` with a starting cap and a relative-only exam
+    past the wheels' rolling limit.
+
+    ``x_start`` (m/s, None = ``x_min``): the cap the run starts from. A warm
+    start from a policy that already rolls at ~3.4 m/s would otherwise spend
+    ~700 iterations re-climbing from ``x_min`` (curriculum state is not saved in
+    checkpoints).
+
+    Above a cap of ``abs_err_free_above`` the absolute-error limits
+    (``promote_abs_err``, ``max_abs_err_up``, ``max_abs_err_down``) are switched
+    off (Manit's Phase 5 ``speed_from_tracking_rel_above``): past the rolling
+    limit a fixed 0.35 m/s bar froze the trot run's cap at 3.8 while the robot
+    rolled at ~3.4. Relative-only, the cap settles ~20-25 % above what the
+    robot reaches, so the commands keep sitting just past its frontier.
+    """
+    fresh = not hasattr(env, "_xt_speed_cap_x")
+    cap = getattr(env, "_xt_speed_cap_x", None)
+    if cap is not None and cap > abs_err_free_above:
+        kwargs = {**kwargs, "promote_abs_err": 0.0,
+                  "max_abs_err_up": None, "max_abs_err_down": None}
+    out = speed_from_tracking(env, env_ids, command_name, **kwargs)
+    if fresh and x_start is not None:
+        cap = min(max(float(x_start), float(kwargs["x_min"])), float(kwargs["x_max"]))
+        env._xt_speed_cap_x = cap
+        term = env.command_manager.get_term(command_name)
+        term.cfg.ranges.lin_vel_x = (-min(kwargs.get("x_reverse", 1.0), cap), cap)
+        out["speed_cap_x"] = torch.tensor(cap)
+    return out

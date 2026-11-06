@@ -2793,3 +2793,165 @@ class wheel_swing_height:
         cost = torch.sum(err * first.float(), dim=1)
         self.peak = torch.where(first, torch.zeros_like(self.peak), self.peak)
         return cost * speed_gate(env, command_name, v0, v1)
+
+
+# --------------------------------------------------------------------------- #
+# Stride stage: stroke past the wheels' rolling limit inside the motors' MOR  #
+# --------------------------------------------------------------------------- #
+def _heading_forward_xy(asset: Entity) -> torch.Tensor:
+    """``[B, 2]`` unit forward vector of the trunk's heading (yaw only)."""
+    heading = asset.data.heading_w
+    return torch.stack((torch.cos(heading), torch.sin(heading)), dim=-1)
+
+
+def _stance(env: "ManagerBasedRlEnv", sensor_name: str) -> torch.Tensor:
+    """``[B, 4]`` float, 1 for a wheel in ground contact (FL, FR, RL, RR)."""
+    contact: ContactSensor = env.scene[sensor_name]
+    con = contact.data.current_contact_time
+    assert con is not None
+    return (con > 0.0).float()
+
+
+def motor_operating_region(
+    env: "ManagerBasedRlEnv",
+    asset_cfg: SceneEntityCfg,
+    max_excess: float = 1.0,
+) -> torch.Tensor:
+    """Hound's motor-operating-region (MOR) constraint as a penalty (Shin et
+    al., "Reinforcement Learning for High-Speed Quadrupedal Locomotion With
+    Motor Operating Region Constraints").
+
+    The PD law asks for ``tau_des = kp (q* - q) + kd (qd* - qd)``; the motor can
+    only deliver the torque-speed region that mjlab's ``dc_motor_clip`` draws:
+    ``sat (-1 - w/w_nl) <= tau <= sat (1 - w/w_nl)``, capped at +-effort_limit.
+    A demand outside it is silently clipped, so the leg does not do what the
+    policy planned exactly when it is fastest. Paid per joint as
+    ``(excess / sat)^2`` (excess clamped at ``max_excess`` sat), summed over the
+    selected joints: 0 anywhere inside the region, so torque and power up to the
+    edge of the MOR stay free (the box-torque / energy penalties are what the
+    stride task relaxes at speed). Uses each actuator's runtime gains and
+    limits, so it follows domain randomisation.
+    """
+    asset: Entity = env.scene[asset_cfg.name]
+    jids = asset_cfg.joint_ids
+    n = asset.data.joint_pos.shape[1]
+    sel = torch.zeros(n, dtype=torch.bool, device=env.device)
+    sel[jids] = True
+    total = torch.zeros(env.num_envs, device=env.device)
+    for a in asset.actuators:
+        if not hasattr(a, "saturation_effort") or a.saturation_effort is None:
+            continue
+        ids = a.target_ids
+        keep = sel[ids]
+        if not bool(keep.any()):
+            continue
+        q = asset.data.joint_pos[:, ids]
+        qd = asset.data.joint_vel[:, ids]
+        tau = a.stiffness * (asset.data.joint_pos_target[:, ids] - q)
+        tau = tau + a.damping * (asset.data.joint_vel_target[:, ids] - qd)
+        tau = tau + asset.data.joint_effort_target[:, ids]
+        sat, vnl, lim = a.saturation_effort, a.velocity_limit_motor, a.force_limit
+        v = torch.clamp(qd, min=-vnl * (1.0 + lim / sat), max=vnl * (1.0 + lim / sat))
+        top = torch.clamp(sat * (1.0 - v / vnl), max=lim)
+        bottom = torch.clamp(sat * (-1.0 - v / vnl), min=-lim)
+        excess = torch.clamp(tau - top, min=0.0) + torch.clamp(bottom - tau, min=0.0)
+        excess = torch.clamp(excess / sat, max=max_excess)
+        total = total + torch.sum(torch.square(excess) * keep.float(), dim=1)
+    return total
+
+
+def stance_stroke(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    asset_cfg: SceneEntityCfg,
+    s_max: float = 2.0,
+    v0: float = 3.2,
+    v1: float = 4.2,
+) -> torch.Tensor:
+    """Push on the ground, return through the air: the stroke that carries the
+    trunk past its wheels.
+
+    For a grounded wheel ``i`` the stroke speed is the trunk's forward speed
+    minus its axle's, both along the heading: ``s_i = (v_base - v_axle_i) . f``
+    -- how fast the leg sweeps its wheel backwards under the body. A wheel
+    rolls without slip at ``omega R = v_axle``, so ``v_base = omega R + s``:
+    the stroke is exactly the speed the legs add on top of the wheels (the
+    wheels roll out at 40 rad/s x 0.086 = 3.44 m/s, and above 45 rad/s a
+    grounded wheel can only brake). A stroke of 1.6 m/s is a thigh speed of
+    only ~4.5 rad/s (dx/dthigh = 0.354 m/rad), where the 40 N.m hip/thigh motor
+    still has ~76 % of its torque; running purely on the legs at 5 m/s would
+    need ~14 rad/s and leave it ~25 %.
+
+    SIGNED: sweeping a grounded wheel forward costs as much as sweeping it back
+    pays, so a leg that oscillates in contact earns nothing; only "back on the
+    ground, forward in the air" (a stride) pays on average. Summed over the
+    grounded wheels, clipped per wheel at ``s_max`` and normalised so two
+    stance wheels at ``s_max`` (a trot or a bound) give 1, clamped to [-1, 1];
+    scaled by :func:`speed_gate` on the forward command.
+    """
+    asset: Entity = env.scene[asset_cfg.name]
+    f = _heading_forward_xy(asset)                                    # [B, 2]
+    v_base = torch.sum(asset.data.root_link_lin_vel_w[:, :2] * f, dim=-1)
+    v_axle = torch.sum(asset.data.site_lin_vel_w[:, asset_cfg.site_ids, :2] * f.unsqueeze(1), dim=-1)
+    s = torch.clamp(v_base.unsqueeze(1) - v_axle, min=-s_max, max=s_max) / s_max
+    r = torch.clamp(torch.sum(s * _stance(env, sensor_name), dim=1) / 2.0, min=-1.0, max=1.0)
+    return r * speed_gate(env, command_name, v0, v1)
+
+
+def stance_leg_power(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    asset_cfg: SceneEntityCfg,
+    p_ref: float = 200.0,
+    deficit_band: float = 0.5,
+    v0: float = 3.2,
+    v1: float = 4.2,
+) -> torch.Tensor:
+    """Net mechanical power the grounded legs put in, while the trunk is slower
+    than commanded.
+
+    ``P = sum_{legs with a grounded wheel} sum_{hip, thigh, calf} tau * qd``
+    [W] (delivered torque, so it already lives inside the MOR), signed: the
+    negative work of a landing or of a leg braking the trunk is charged against
+    the push that follows, so a springy bounce nets ~0. Paid as
+    ``clamp(P / p_ref, -1, 1)`` times :func:`speed_gate` times a deficit gate
+    ``clamp((cmd_x - v_x) / deficit_band, 0, 1)``: power is only worth paying
+    for while it is still needed to reach the command (above it, work only
+    heats motors). ``asset_cfg.joint_ids`` must list the 12 leg joints in leg
+    order FL, FR, RL, RR (hip, thigh, calf each) to match the contact sensor.
+    """
+    asset: Entity = env.scene[asset_cfg.name]
+    jids = asset_cfg.joint_ids
+    p = asset.data.qfrc_actuator[:, jids] * asset.data.joint_vel[:, jids]
+    p_leg = p.view(env.num_envs, 4, -1).sum(dim=-1)                   # [B, 4]
+    power = torch.sum(p_leg * _stance(env, sensor_name), dim=1)
+    cmd_x = env.command_manager.get_command(command_name)[:, 0]
+    v_x = asset.data.root_link_lin_vel_b[:, 0]
+    deficit = torch.clamp((cmd_x - v_x) / max(deficit_band, 1e-6), min=0.0, max=1.0)
+    r = torch.clamp(power / p_ref, min=-1.0, max=1.0)
+    return r * deficit * speed_gate(env, command_name, v0, v1)
+
+
+def beyond_roll_speed(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    v_roll: float = 3.2,
+    ramp: float = 0.4,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Share of the commanded speed above ``v_roll`` that is actually reached
+    (ported from Manit's Phase 5, ``origin/manit:mdp/phase5_rewards.py``).
+
+    ``clamp((v_x - v_roll) / (cmd_x - v_roll), 0, 1)``, faded in over ``ramp``
+    m/s of forward command past ``v_roll``. Linear, so every extra 0.1 m/s past
+    the wheels is paid even where the exp tracking kernel is flat; overshoot is
+    not paid.
+    """
+    asset: Entity = env.scene[asset_cfg.name]
+    cmd_x = env.command_manager.get_command(command_name)[:, 0]
+    v_x = asset.data.root_link_lin_vel_b[:, 0]
+    excess = torch.clamp((v_x - v_roll) / (cmd_x - v_roll).clamp(min=0.1), 0.0, 1.0)
+    fade = torch.clamp((cmd_x - v_roll) / max(ramp, 1e-6), 0.0, 1.0)
+    return excess * fade

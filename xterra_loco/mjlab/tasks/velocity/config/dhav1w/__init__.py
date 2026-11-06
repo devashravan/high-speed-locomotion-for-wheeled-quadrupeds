@@ -23,6 +23,14 @@ from .highspeed_run_rl_cfg import (
     dhav1w_highspeed_run_bound_ppo_runner_cfg,
     dhav1w_highspeed_run_trot_ppo_runner_cfg,
 )
+from .highspeed_stride_env_cfg import (
+    dhav1w_highspeed_stride_env_cfg,
+    dhav1w_highspeed_stride_warm_env_cfg,
+)
+from .highspeed_stride_rl_cfg import (
+    dhav1w_highspeed_stride_ppo_runner_cfg,
+    dhav1w_highspeed_stride_warm_ppo_runner_cfg,
+)
 from .phase1_highspeed_env_cfg import dhav1w_phase1_highspeed_env_cfg
 from .rl_cfg import (
     Dhav1wVelocityRunner,
@@ -81,5 +89,25 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_run_bound_env_cfg(),
     play_env_cfg=dhav1w_highspeed_run_bound_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_run_bound_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# High-speed stride (highspeed_stride_env_cfg.py, highspeed_stride_rl_cfg.py):
+# the trot ``highspeed_run`` env + a stroke gait inside the motors' operating
+# region (Hound MOR), aimed at 5+ m/s. ``...Stride`` trains from scratch;
+# ``...StrideWarm`` starts its speed cap at 3.0 m/s for ``--warm_start`` from a
+# ``highspeed_run`` checkpoint (same network).
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStrideWarm-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride_warm_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride_warm_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride_warm_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )
