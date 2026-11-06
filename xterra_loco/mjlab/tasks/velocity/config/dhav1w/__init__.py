@@ -23,6 +23,8 @@ from .highspeed_run_rl_cfg import (
     dhav1w_highspeed_run_bound_ppo_runner_cfg,
     dhav1w_highspeed_run_trot_ppo_runner_cfg,
 )
+from .highspeed_stride2_env_cfg import dhav1w_highspeed_stride2_env_cfg
+from .highspeed_stride2_rl_cfg import dhav1w_highspeed_stride2_ppo_runner_cfg
 from .highspeed_stride_env_cfg import (
     dhav1w_highspeed_stride_env_cfg,
     dhav1w_highspeed_stride_warm_env_cfg,
@@ -109,5 +111,17 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride_warm_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride_warm_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride_warm_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# High-speed stride 2 (highspeed_stride2_env_cfg.py, highspeed_stride2_rl_cfg.py):
+# ``highspeed_stride`` + a fall-tolerant speed exam above 3.4 m/s, softer pushes
+# while running and more stride pay. ``--warm_start`` from a
+# ``highspeed_stride_warm`` checkpoint; speed cap starts at 4.5 m/s.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride2-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride2_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride2_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride2_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

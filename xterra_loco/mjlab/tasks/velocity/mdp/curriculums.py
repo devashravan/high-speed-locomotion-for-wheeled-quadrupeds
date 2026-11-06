@@ -271,6 +271,8 @@ def speed_from_tracking_stride(
     command_name: str,
     x_start: float | None = None,
     abs_err_free_above: float = 3.4,
+    max_fall_frac_up_above: float | None = None,
+    min_fall_frac_down_above: float | None = None,
     **kwargs,
 ) -> dict[str, torch.Tensor]:
     """:func:`speed_from_tracking` with a starting cap and a relative-only exam
@@ -287,12 +289,21 @@ def speed_from_tracking_stride(
     limit a fixed 0.35 m/s bar froze the trot run's cap at 3.8 while the robot
     rolled at ~3.4. Relative-only, the cap settles ~20-25 % above what the
     robot reaches, so the commands keep sitting just past its frontier.
+
+    ``max_fall_frac_up_above`` / ``min_fall_frac_down_above`` (None = keep the
+    base bars) replace the fall bars above the same cap: both stride runs froze
+    at a 4.7-4.8 cap on ~12 % at-cap falls against the 8 % raise bar, with
+    tracking well inside its limit.
     """
     fresh = not hasattr(env, "_xt_speed_cap_x")
     cap = getattr(env, "_xt_speed_cap_x", None)
     if cap is not None and cap > abs_err_free_above:
         kwargs = {**kwargs, "promote_abs_err": 0.0,
                   "max_abs_err_up": None, "max_abs_err_down": None}
+        if max_fall_frac_up_above is not None:
+            kwargs["max_fall_frac_up"] = max_fall_frac_up_above
+        if min_fall_frac_down_above is not None:
+            kwargs["min_fall_frac_down"] = min_fall_frac_down_above
     out = speed_from_tracking(env, env_ids, command_name, **kwargs)
     if fresh and x_start is not None:
         cap = min(max(float(x_start), float(kwargs["x_min"])), float(kwargs["x_max"]))

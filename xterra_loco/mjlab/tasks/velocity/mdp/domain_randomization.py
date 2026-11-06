@@ -420,3 +420,65 @@ def continue_from_recorded_state(
     )
     env._xt_continued[ids] = True
     env._xt_continue_vx[ids] = env._xt_cont_vx_b[ids]
+
+
+
+class speed_scaled_push_impulse(horizontal_push_impulse):
+    """:class:`horizontal_push_impulse` whose force shrinks at running
+    commands: ``|F| x (1 - push_relax * g)``, with ``g`` the forward-command
+    speed gate (0 up to ``v0``, 1 from ``v1``; ``rewards.speed_gate``).
+
+    The stride runs froze their speed cap on at-cap falls (~12 % against the
+    8 % raise bar), not on tracking. A full 150-250 N shove in the middle of a
+    4-5 m/s stride is a harder task than the standing / rolling push the
+    stability gate checks, so pushes keep their full size below ``v0`` and are
+    scaled down only in the running regime. Use with ``mode="step"`` in place
+    of ``horizontal_push_impulse``.
+    """
+
+    def __call__(
+        self,
+        env: "ManagerBasedRlEnv",
+        env_ids: torch.Tensor | None,
+        force_magnitude: tuple[float, float],
+        duration_s: tuple[float, float],
+        cooldown_s: tuple[float, float],
+        asset_cfg: SceneEntityCfg,
+        command_name: str = "twist",
+        push_relax: float = 0.5,
+        v0: float = 3.2,
+        v1: float = 4.2,
+    ) -> None:
+        from .rewards import speed_gate
+
+        del env_ids, asset_cfg, cooldown_s  # cooldown is captured at init
+        dt = self._step_dt
+        self._time_remaining[self._active] -= dt
+        expired = self._active & (self._time_remaining <= 0)
+        if expired.any():
+            ids = expired.nonzero(as_tuple=False).squeeze(-1)
+            zeros = torch.zeros((len(ids), self._num_bodies, 3), device=self._device)
+            self._asset.write_external_wrench_to_sim(zeros, zeros, env_ids=ids, body_ids=self._body_ids)
+            self._active[ids] = False
+            self._time_remaining[ids] = 0.0
+            self._interval_time_left[ids] = self._sample_cooldown(len(ids))
+
+        self._interval_time_left -= dt
+        eligible = (~self._active) & (self._interval_time_left <= 0)
+        if not eligible.any():
+            return
+        ids = eligible.nonzero(as_tuple=False).squeeze(-1)
+        n = len(ids)
+        lo, hi = force_magnitude
+        mag = lo + torch.rand(n, device=self._device) * (hi - lo)
+        mag = mag * (1.0 - push_relax * speed_gate(env, command_name, v0, v1)[ids])
+        heading = torch.rand(n, device=self._device) * (2.0 * torch.pi)
+        forces = torch.zeros((n, self._num_bodies, 3), device=self._device)
+        forces[:, :, 0] = (mag * torch.cos(heading)).unsqueeze(1)
+        forces[:, :, 1] = (mag * torch.sin(heading)).unsqueeze(1)
+        torques = torch.zeros_like(forces)
+        self._asset.write_external_wrench_to_sim(forces, torques, env_ids=ids, body_ids=self._body_ids)
+        d_lo, d_hi = duration_s
+        self._time_remaining[ids] = d_lo + torch.rand(n, device=self._device) * (d_hi - d_lo)
+        self._active[ids] = True
+        self._interval_time_left[ids] = self._sample_cooldown(n)
