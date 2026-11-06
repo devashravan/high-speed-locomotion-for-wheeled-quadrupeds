@@ -9,6 +9,7 @@ with its own observation term, so the HIM obs contract (``command`` first,
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -140,6 +141,211 @@ class UniformBasePoseCommandCfg(CommandTermCfg):
 
     def build(self, env: ManagerBasedRlEnv) -> UniformBasePoseCommand:
         return UniformBasePoseCommand(self, env)
+
+
+@dataclass(frozen=True)
+class GaitRow:
+    """One gait of the clock library.
+
+    ``offsets``: per-leg phase offsets (FL, FR, RL, RR). ``cells``: feasible
+    ``(f_lo, f_hi, s_lo, s_hi)`` boxes; a draw picks a cell uniformly, then
+    (f, s) uniformly inside it. ``h_s``: lift-height range [m]. ``weight``: row
+    draw weight. ``v_max``: the row is drawn only when |vx_cmd| <= v_max.
+    """
+
+    offsets: tuple[float, float, float, float]
+    cells: tuple[tuple[float, float, float, float], ...]
+    h_s: tuple[float, float]
+    weight: float
+    v_max: float = math.inf
+
+
+GAIT_TABLE: dict[str, GaitRow] = {
+    "trot": GaitRow((0.0, 0.5, 0.5, 0.0), ((2.5, 2.5, 0.65, 0.70),), (0.04, 0.06), 0.45),
+    "bound": GaitRow((0.0, 0.0, 0.5, 0.5), ((2.5, 2.5, 0.65, 0.65),), (0.04, 0.06), 0.35),
+    "gallop": GaitRow((0.6, 0.5, 0.0, 0.1), ((2.5, 2.5, 0.70, 0.75),), (0.04, 0.06), 0.20, v_max=5.0),
+}
+"""Library v2.1 (spec 3A, set by the pre-flight gate). Leg order FL, FR, RL, RR
+(the ``wheels_ground_contact`` order). ``s`` is the swing FRACTION of the cycle;
+planned swing for leg i iff ``frac(phase + offset_i) >= 1 - s``."""
+
+
+class GaitClockCommand(CommandTerm):
+    """Per-env gait clock for the TG teacher.
+
+    Command ``[B, 10] = [sin, cos] x (FL, FR, RL, RR), s, f/4``; all zero while
+    the clock is OFF (|commanded vx| < ``v_on``). Row, f, s, h_s are drawn at
+    reset and at each upward crossing of ``v_on`` (the row set allowed by the
+    twist's |vx| at that moment). The phase advances in place and keeps running
+    while off. Every per-step write is in place: rollouts run under
+    ``torch.inference_mode()``.
+    """
+
+    cfg: "GaitClockCommandCfg"
+
+    def __init__(self, cfg: "GaitClockCommandCfg", env: ManagerBasedRlEnv) -> None:
+        super().__init__(cfg, env)
+        self.gait_names: tuple[str, ...] = tuple(sorted(cfg.gaits))
+        rows = [cfg.gaits[g] for g in self.gait_names]
+        dev = self.device
+        self._offset_table = torch.tensor([r.offsets for r in rows], device=dev)
+        self._weights = torch.tensor([r.weight for r in rows], device=dev)
+        self._v_max = torch.tensor([r.v_max for r in rows], device=dev)
+        self._h_lo = torch.tensor([r.h_s[0] for r in rows], device=dev)
+        self._h_hi = torch.tensor([r.h_s[1] for r in rows], device=dev)
+        n_cells = max(len(r.cells) for r in rows)
+        cells = torch.zeros(len(rows), n_cells, 4, device=dev)
+        self._n_cells = torch.tensor([len(r.cells) for r in rows], device=dev)
+        for i, r in enumerate(rows):
+            cells[i, : len(r.cells)] = torch.tensor(r.cells, device=dev)
+        self._cells = cells
+        z = lambda: torch.zeros(self.num_envs, device=dev)  # noqa: E731
+        self.phase = z()
+        self.freq = z()
+        self.swing = z()
+        self.h_s = z()
+        self.time_on = z()
+        self.row_idx = torch.zeros(self.num_envs, dtype=torch.long, device=dev)
+        self.offsets = torch.zeros(self.num_envs, 4, device=dev)
+        self._was_on = torch.zeros(self.num_envs, dtype=torch.bool, device=dev)
+        self._command = torch.zeros(self.num_envs, 10, device=dev)
+        # Episode accumulators (ratio = sum / cnt, like twist's sprint_v_sum / sprint_cnt).
+        self.metrics["phase_lock_sum"] = z()
+        self.metrics["phase_lock_cnt"] = z()
+        self.metrics["tg_clamp_frac_sum"] = z()
+        self.metrics["tg_clamp_frac_cnt"] = z()
+        for g in self.gait_names:
+            self.metrics[f"frac_{g}"] = z()
+
+    def __str__(self) -> str:
+        return (
+            f"GaitClockCommand:\n"
+            f"\tmode: {self.cfg.mode} (fixed={self.cfg.fixed})\n"
+            f"\trows: {self.gait_names}\n"
+            f"\tv_on: {self.cfg.v_on}"
+        )
+
+    @property
+    def command(self) -> torch.Tensor:
+        return self._command
+
+    def _abs_vx(self) -> torch.Tensor:
+        return self._env.command_manager.get_command(self.cfg.twist_name)[:, 0].abs()
+
+    @property
+    def on(self) -> torch.Tensor:
+        """``[B]`` bool: clock active iff |commanded vx| >= ``v_on``."""
+        return self._abs_vx() >= self.cfg.v_on
+
+    def leg_phase(self) -> torch.Tensor:
+        """``[B, 4]`` per-leg phase in [0, 1) from the internal phase."""
+        return (self.phase[:, None] + self.offsets) % 1.0
+
+    def planned_stance(self) -> torch.Tensor:
+        """``[B, 4]`` bool: leg i planned in stance iff ``phi_i < 1 - s``."""
+        return self.leg_phase() < (1.0 - self.swing)[:, None]
+
+    def swing_progress(self) -> torch.Tensor:
+        """``[B, 4]`` swing progress in [0, 1]; 0 while the leg is in planned stance."""
+        s = self.swing[:, None]
+        return ((self.leg_phase() - (1.0 - s)) / s).clamp(0.0, 1.0)
+
+    def set_fixed(self, row: str, freq: float, swing: float, h_s: float) -> None:
+        """Pin every env to one row / f / s / h_s (probe + student runs)."""
+        if row not in self.cfg.gaits:
+            raise KeyError(f"unknown gait {row!r}; have {self.gait_names}")
+        self.cfg.mode = "fixed"
+        self.cfg.fixed = (row, float(freq), float(swing), float(h_s))
+        self._resample_command(torch.arange(self.num_envs, device=self.device))
+
+    def _resample_command(self, env_ids: torch.Tensor) -> None:
+        n = len(env_ids)
+        dev = self.device
+        if self.cfg.mode == "fixed":
+            row, freq, swing, h_s = self.cfg.fixed
+            idx = torch.full((n,), self.gait_names.index(row), dtype=torch.long, device=dev)
+            self.freq[env_ids] = float(freq)
+            self.swing[env_ids] = float(swing)
+            self.h_s[env_ids] = float(h_s)
+            self.phase[env_ids] = 0.0
+        elif self.cfg.mode == "sample":
+            allowed = self._abs_vx()[env_ids, None] <= self._v_max[None, :]
+            idx = torch.multinomial(allowed.float() * self._weights[None, :], 1).squeeze(1)
+            cell = (torch.rand(n, device=dev) * self._n_cells[idx]).long().clamp_max(self._n_cells[idx] - 1)
+            box = self._cells[idx, cell]  # [n, 4] = f_lo, f_hi, s_lo, s_hi
+            u = torch.rand(n, 3, device=dev)
+            self.freq[env_ids] = box[:, 0] + u[:, 0] * (box[:, 1] - box[:, 0])
+            self.swing[env_ids] = box[:, 2] + u[:, 1] * (box[:, 3] - box[:, 2])
+            self.h_s[env_ids] = self._h_lo[idx] + u[:, 2] * (self._h_hi[idx] - self._h_lo[idx])
+            self.phase[env_ids] = torch.rand(n, device=dev)
+        else:
+            raise ValueError(f"GaitClockCommandCfg.mode must be 'sample' or 'fixed', got {self.cfg.mode!r}")
+        self.row_idx[env_ids] = idx
+        self.offsets[env_ids] = self._offset_table[idx]
+        self.time_on[env_ids] = 0.0
+        self._was_on[env_ids] = self.on[env_ids]
+
+    def _update_command(self) -> None:
+        # In place: a tensor re-created under inference_mode could not be written
+        # by the next reset / set_fixed outside it.
+        self.phase.add_(self.freq * self._env.step_dt).remainder_(1.0)
+        on = self.on
+        crossed = (on & ~self._was_on).nonzero(as_tuple=True)[0]
+        if len(crossed) > 0:
+            self._resample_command(crossed)  # new draw, time_on = 0, phase per mode
+        self.time_on.add_(on.float() * self._env.step_dt)
+        self.time_on[crossed] = 0.0
+        self._was_on.copy_(on)
+        ang = 2.0 * math.pi * self.leg_phase()
+        self._command[:, 0:8:2] = torch.sin(ang)
+        self._command[:, 1:8:2] = torch.cos(ang)
+        self._command[:, 8] = self.swing
+        self._command[:, 9] = self.freq / 4.0
+        self._command[~on] = 0.0
+
+    def lock_now(self) -> torch.Tensor:
+        """``[B]``: fraction of the four legs whose contact (> ``contact_threshold``)
+        matches the planned stance at this step (independent of ``on``)."""
+        contact = self._env.scene[self.cfg.contact_sensor_name]
+        force = contact.data.force
+        assert force is not None
+        in_stance = force.norm(dim=-1) > self.cfg.contact_threshold
+        return (in_stance == self.planned_stance()).float().mean(dim=1)
+
+    def add_clamp_count(self, n_clamped: torch.Tensor, n_stance: torch.Tensor) -> None:
+        """Called by the TG action term: per-env count of clamped joint targets and of
+        planned-stance joint targets this step; ratio = sum / cnt over the episode."""
+        self.metrics["tg_clamp_frac_sum"] += n_clamped
+        self.metrics["tg_clamp_frac_cnt"] += n_stance
+
+    def _update_metrics(self) -> None:
+        on = self.on.float()
+        self.metrics["phase_lock_sum"] += self.lock_now() * on
+        self.metrics["phase_lock_cnt"] += on
+        for i, g in enumerate(self.gait_names):
+            self.metrics[f"frac_{g}"].copy_((self.row_idx == i).float())  # in place, see _update_command
+
+
+@dataclass(kw_only=True)
+class GaitClockCommandCfg(CommandTermCfg):
+    """Config for :class:`GaitClockCommand`."""
+
+    gaits: dict[str, GaitRow] = field(default_factory=lambda: dict(GAIT_TABLE))
+    mode: str = "sample"
+    """``"sample"``: draw row / f / s / h_s / phase from the table. ``"fixed"``: every
+    env runs :attr:`fixed` with phase pinned to 0 at reset and at each crossing."""
+    fixed: tuple[str, float, float, float] = ("bound", 2.5, 0.65, 0.05)
+    """``(row, freq_hz, swing_fraction, h_s_m)`` used in fixed mode."""
+    v_on: float = 3.5
+    """Clock on iff |commanded vx| >= this (m/s); below it the command is zero."""
+    twist_name: str = "twist"
+    contact_sensor_name: str = "wheels_ground_contact"
+    contact_threshold: float = 10.0
+    """Contact force [N] above which a wheel counts as in stance for ``phase_lock``."""
+    resampling_time_range: tuple[float, float] = (1e9, 1e9)
+
+    def build(self, env: ManagerBasedRlEnv) -> GaitClockCommand:
+        return GaitClockCommand(self, env)
 
 
 class XTerraVelocityCommand(UniformVelocityCommand):
