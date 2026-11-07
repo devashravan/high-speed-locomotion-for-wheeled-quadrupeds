@@ -22,7 +22,7 @@ Terrain
     every block is a box geom.
   - Proportions flat 0.3, uneven 0.25, obstacles 0.25, blocks 0.2.
 Commands (blocks column, training)
-  - Forward ceiling 2.0 m/s (the column curriculum), ||cmd_xy|| <= 2.0 m/s.
+  - Forward ceiling 1.0 m/s (the column curriculum), ||cmd_xy|| <= 1.0 m/s.
 Curriculum
   - Blocks rows promote at 70 % of the commanded displacement (90 %
     elsewhere): each block costs a stall and a step.
@@ -52,12 +52,12 @@ from .phase2_env_cfg_4389 import dhav1w_phase2_4389_env_cfg
 
 _PROPORTIONS = {"flat": 0.3, "uneven": 0.25, "obstacles": 0.25, "blocks": 0.2}
 _BLOCK_HEIGHT = (0.05, 0.12)  # m, row 0 -> top row; each block U[0.6, 1] x this
-_BLOCK_COUNT = (30, 60)  # blocks inside the placement square, row 0 -> top row (~90 fit with a 1 m gap)
+_BLOCK_COUNT = (40, 90)  # blocks inside the placement square, row 0 -> top row (~90 fit with a 1 m gap)
 _BLOCK_SIZE = (0.4, 1.2)  # m block side, x and y drawn independently
 _BLOCK_GAP = 1.0  # m flat ground between blocks (no impassable clusters)
-_BLOCKS_MAX_RADIUS = 9.0  # m half-side of the placement square
+_BLOCKS_MAX_RADIUS = 12.0  # m half-side of the placement square
 _BLOCKS_MAX_TRIES = 5000
-_BLOCKS_SPEED_CAP = 2.0  # m/s forward ceiling and max ||cmd_xy|| on blocks
+_BLOCKS_SPEED_CAP = 1.0  # m/s forward ceiling and max ||cmd_xy|| on blocks
 _BLOCKS_PROMOTE_RATIO = 0.7
 
 
