@@ -252,6 +252,7 @@ Team finding, verbatim:
 | ❌ | top speed past ~4.9 m/s, yaw at 5 m/s | plateau at ~4.9 m/s; yaw at 5 m/s 45–49% tracked | doc.md §15.5 |
 | ❌ | `sim2sim` with `xmls/dhav1w.xml` | invalid: that file has no floor, so the robot fell through (use `scene_flat.xml`) | doc.md §15.3 |
 | ✅ | sim gap found: condim 6 vs 3 (rolling resistance) | explains the ~1.1 m/s training-vs-evaluator gap; condim 6 runs in mjlab at +9% cost | §7, doc.md §16 |
+| ❌ | `stride3_gait_eval`: evaluator contact + ground/motor DR + CaT (incl. motor region and calf speed, p_max 0.05) + sharper/larger tracking at speed, all at once from mirror 1999 | **stall band**: from standstill a 2.0–3.5 m/s command barely moves the robot (0.02–0.13 m/s); yaw at speed 0.80 → 0.30; top speed 4.79 < 4.88. Only the calf margin improved (−0.053 → +0.084 rad). Stopped at ~2100 it | §9, doc.md §18 |
 
 ## How to run
 
@@ -271,7 +272,7 @@ Before submitting:
 
 Full session log: `docs/doc.md` (sections 11–12: Phase 0 results and stride3).
 
-## 9. `highspeed_stride3_gait_eval` (implemented, not trained)
+## 9. `highspeed_stride3_gait_eval` (trained 7–8 Nov: ❌ FAILED, do not repeat as is)
 
 One fine-tune of gait mirror `model_1999` on the evaluator's physics. Plan and reasoning: project doc `claude/next-run-plan.md`; details in the docstrings of `config/dhav1w/highspeed_stride3_gait_eval_{env,rl}_cfg.py`.
 
@@ -292,3 +293,28 @@ Task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitEval-Dhav1w-Phase3`, experiment 
 Why: on condim-6 wheels a loaded stance wheel at 38 rad/s brakes (net −1.56 N·m, −18 N); it only pushes below ~34 rad/s, so 5.3 m/s needs a ~2.4 m/s stance stroke, which a drag-free policy never learned.
 
 Tools: `scripts/mjlab/check_wheel_contact_dr.py <task>` (prints the trained wheel condim and per-env friction / solref ranges; must print `RESULT: OK` before training), `scripts/mjlab/condim6_speed_check.py` (a policy's speed with training vs evaluator wheels).
+
+### Result: ❌ failed (run `2026-11-07_18-48-54`, cluster `~/rith-hsl`, GPU 1, stopped at ~2100 iterations)
+
+Training looked fine: speed cap 4.6 → 4.8 by iteration 130, then held there (relative error 0.32 → 0.22, just above the 0.20 raise bar); at-cap falls 2–8 %. The proxy (`--vmax 5.5 --mc 8`, `analysis/leaderboard/gait_eval__model_{900,1900}_jit/`) showed otherwise:
+
+| | mirror 1999 (donor) | eval 900 | eval 1900 |
+|---|---|---|---|
+| Top speed / 100 m | **4.88 / 21.6 s** | 4.68 / 23.5 s | 4.79 / 22.4 s |
+| Stability gate | 23/23 | 23/23 | 23/23 (standing still is not a fall) |
+| `sweep_vx` 2.0 / 2.5 / 3.0 / 3.5 from standstill | 2.01 / 2.47 / 2.87 / 3.57 | — | **0.02 / 0.04 / 0.07 / 0.13** |
+| `sweep_vx` 1.5 / 3.75 | 1.52 / 3.90 | — | 1.66 / 4.28 |
+| `yaw_speed` (2.7 m/s + yaw), `slalom`, `uneven10_v2` (2 m/s) | moves, yaw 0.73 tracked | vx −0.27 to −0.32 (backwards) | **vx 0.02–0.03** |
+| Yaw-at-speed score | 0.80 | 0.47 | 0.30 |
+| Min joint margin / hardware score | −0.053 / 0.14 | – / 0.76 | **+0.084 / 0.70** |
+| CoT score | 0.40 | 0.51 | 0.50 |
+
+Confirmed in the viewer: at a 2.5 m/s command from standstill the robot hardly moves. The policy is bimodal: it rolls up to ~1.5 m/s, sprints from a ≥ 3.75 m/s command, and stalls in between. The stall band was already there at iteration 900.
+
+**Do not repeat:**
+
+1. **CaT with the motor-region and calf-speed constraints at p_max 0.05** (prime suspect, not isolated). A violation scales the step reward and the bootstrap by up to (1 − 0.05) per step: ~50 violating steps of a launch leave 0.95^50 ≈ 8 % of the future value, while standing still costs nothing. Above ~3.7 m/s the speed-gated rewards outweigh that; between 2 and 3.5 m/s they don't, so "don't launch" won. If CaT is used again: only calf stop, hip tuck and tilt, p_max ≤ 0.02.
+2. **Many changes in one warm-started run.** E1–E3, C1, S1–S3 and Y1 went in together, so the cause can't be pinned down. Change one or two things per run.
+3. **Picking checkpoints by top speed and the gate alone.** The gate passed 23/23 while the robot refused to move at 2–3.5 m/s. Check `sweep_vx_2…3.5`, `yaw_speed_*`, `slalom` and `terrain_uneven10_v2` in `scenarios.csv` (`vx_mean` must follow `cmd_vx`) for every candidate.
+
+What worked and is worth keeping: CaT on the calf stop (margin −0.053 → +0.084 rad, hardware score 0.14 → 0.70) and the evaluator contact itself (speed on evaluator physics rose 4.68 → 4.79 between iterations 900 and 1900). `model_1999` stays the submission candidate.

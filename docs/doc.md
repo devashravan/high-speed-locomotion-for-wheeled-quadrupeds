@@ -1051,3 +1051,27 @@ Things a new Claude session (or teammate) would otherwise miss. The full handoff
 - **Soumil's clock-teacher plan was never read.** `docs/superpowers/plans/2026-11-06-clock-teacher-distilled-student.md` exists only on GitHub (pushed after our last fetch of `soumil_old`). The private repo couldn't be reached from the cloud: GitHub API 403, raw 404. To read it, `git fetch origin soumil_old` on the PC or cluster, then `git show origin/soumil_old:docs/superpowers/plans/2026-11-06-clock-teacher-distilled-student.md`. It's still open work (`docs/soumil_gap_analysis.md` sections 4–5).
 - **`model_9799` is known only from the team's sim-gap message** (section 16.1): 4.65 m/s in the evaluator, 5.79 m/s with condim 3, about 5.75 m/s in mjlab. Its run folder, task and branch aren't recorded here. Add them when known, since it's a candidate warm start for the condim 6 fine-tune alongside `gait_mirror/model_1999`.
 
+---
+
+## 18. `highspeed_stride3_gait_eval`: ❌ failed experiment (7–8 Nov)
+
+Task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitEval-Dhav1w-Phase3` (CHANGES.md §9; plan: project doc `claude/next-run-plan.md`), warm-started from gait mirror `model_1999`. One run that combined:
+- the evaluator's wheel contact (condim 6, rolling 0.01 m);
+- rolling-friction, contact-softness and motor-strength randomisation;
+- CaT on calf stop, hip tuck, tilt, motor region and calf speed (p_max 0.05);
+- forward tracking ×(1 + 1.5g) with its std cap 2.8 → 1.2 m/s;
+- yaw envelope 3.0 m/s²;
+- lr 1e-4.
+
+It ran on cluster GPU 1 (`~/rith-hsl`, run `2026-11-07_18-48-54`) and was stopped at about iteration 2100.
+
+**Result.** The proxy gave `model_1900` 4.79 m/s top and 22.4 s over 100 m, against 4.88 m/s and 21.6 s for the donor, and 23/23 on the gate. But **from standstill, a 2.0–3.5 m/s command leaves the robot almost still** (0.02–0.13 m/s): every yaw-at-speed, slalom and 2 m/s uneven test stalled, and the yaw-at-speed score fell from 0.80 to 0.30. The viewer confirms it. Only the calf margin improved (−0.053 → +0.084 rad). Full table: CHANGES.md §9.
+
+**Likely cause (not isolated).** CaT with the motor-region and calf-speed constraints makes a hard launch lose most of its future value (0.95 per violating step), while standing still loses nothing. Only the large speed-gated rewards above about 3.7 m/s make launching worth it.
+
+**Lessons:**
+- Never gate on 23/23 alone; check that `vx_mean` follows the command in every sweep and yaw scenario.
+- Change one or two things per run.
+- If CaT is used again, keep it to calf stop, hip tuck and tilt with p_max ≤ 0.02.
+- `model_1999` stays the candidate.
+
