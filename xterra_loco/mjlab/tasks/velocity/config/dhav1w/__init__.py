@@ -30,6 +30,7 @@ from .velocity_estimator_new_env_cfg import dhav1w_velocity_estimator_new_env_cf
 from .xml_wheel_contact_env_cfg import dhav1w_velocity_estimator_xml_wheel_env_cfg
 from .fall_penalty_env_cfg import dhav1w_velocity_estimator_fall_penalty_env_cfg
 from .episode_continuation_env_cfg import dhav1w_episode_continuation_env_cfg
+from .speed6_env_cfg import dhav1w_fall_penalty_speed6_env_cfg, dhav1w_speed6_env_cfg
 from .moe_stable_lr_rl_cfg import dhav1w_moe_stable_lr_ppo_runner_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
 from .vpies_env_cfg import dhav1w_vpies_env_cfg
@@ -143,3 +144,17 @@ register_mjlab_task(
     rl_cfg=dhav1w_moe_stable_lr_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeRunner,
 )
+
+# M3bEstV2 and M3bEstV2Cont with the speed curriculum raised to 6 m/s
+# (cap-scaled error bars, lateral-acceleration yaw limit, tracking weights
+# rising with the cap). Env-only change: an M3bEst / V2 / V2Cont checkpoint
+# resumes onto either.
+for _tag, _env_fn in (("M3bEstV2S6", dhav1w_fall_penalty_speed6_env_cfg),
+                      ("M3bEstV2ContS6", dhav1w_speed6_env_cfg)):
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeedMoe{_tag}-Dhav1w-Phase1",
+        env_cfg=_env_fn(),
+        play_env_cfg=_env_fn(play=True),
+        rl_cfg=dhav1w_moe_stable_lr_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+        runner_cls=Dhav1wMoeRunner,
+    )

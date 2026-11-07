@@ -237,6 +237,21 @@ class XTerraVelocityCommand(UniformVelocityCommand):
     def _resample_command(self, env_ids: torch.Tensor) -> None:
         self._resample_lanes(env_ids)
         self._apply_terrain_speed_caps(env_ids)
+        self._apply_lat_acc_limit(env_ids)
+
+    def _apply_lat_acc_limit(self, env_ids: torch.Tensor | slice) -> None:
+        """|wz| <= max_lat_acc / |vx|: a turn at speed v and rate wz needs a
+        sideways acceleration v * wz, which the wheels must hold by friction and
+        the stance must hold against rollover. Only commands the robot can
+        physically follow are sampled (Margolis et al., RSS 2022)."""
+        a = getattr(self.cfg, "max_lat_acc", None)
+        if a is None:
+            return
+        vx = self.vel_command_b[env_ids, 0].abs().clamp_min(1e-3)
+        lim = float(a) / vx
+        wz = torch.maximum(torch.minimum(self.vel_command_b[env_ids, 2], lim), -lim)
+        self.vel_command_b[env_ids, 2] = wz
+        self.vel_command_w[env_ids, 2] = wz
 
     def _terrain_cap_table(self) -> torch.Tensor | None:
         """Per-column ``||cmd_xy||`` cap (inf = none), or None when unused.
@@ -295,7 +310,8 @@ class XTerraVelocityCommand(UniformVelocityCommand):
     def _update_command(self) -> None:
         super()._update_command()
         # Heading envs rewrite the yaw command every step (clipped to the cfg
-        # range only), so the per-column yaw cap must be re-applied here.
+        # range only), so the yaw limits must be re-applied here.
+        self._apply_lat_acc_limit(slice(None))
         table = self._terrain_cap_table()
         if table is None:
             return
@@ -548,6 +564,10 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     curriculum mode. Empty (default) caps nothing."""
     terrain_yaw_caps: dict[str, float] = field(default_factory=dict)
     """``{sub_terrain name: max |wz|}`` [rad/s], same mechanism."""
+    max_lat_acc: float | None = None
+    """Max sideways acceleration |vx * wz| [m/s^2] of a sampled command: the
+    yaw command is clipped to ``max_lat_acc / |vx|`` at every resample and
+    step. None (default) = off."""
 
     def build(self, env: ManagerBasedRlEnv) -> XTerraVelocityCommand:
         return XTerraVelocityCommand(self, env)

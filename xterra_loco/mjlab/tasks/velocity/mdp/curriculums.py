@@ -149,6 +149,8 @@ def speed_from_tracking(
     max_abs_err_up: float | None = None,
     max_abs_err_down: float | None = None,
     cooldown_steps: int = 480,
+    max_abs_err_up_frac: float | None = None,
+    max_abs_err_down_frac: float | None = None,
 ) -> dict[str, torch.Tensor]:
     """Fleet-wide forward speed cap gated on tracking AT the cap.
 
@@ -179,6 +181,12 @@ def speed_from_tracking(
     mean absolute at-cap error is at or above it; ``max_abs_err_down`` (m/s,
     None = off) lowers the cap while that error is above it, so a cap that
     has run past what the robot reaches comes back down.
+
+    ``max_abs_err_up_frac`` / ``max_abs_err_down_frac`` (None = off) scale those
+    two absolute bars with the cap: the bar is ``max(bar, frac * cap)``. A fixed
+    0.35 m/s is 10.6% of a 3.3 m/s cap but 5.8% of 6 m/s, a far stricter test
+    than the relative ``promote_err``; scaled, the bars stay ~10% / ~15% of the
+    cap above 3.5 m/s and are unchanged below it.
 
     State lives on ``env._xt_speed_*`` so the runner checkpoints it.
     """
@@ -241,9 +249,14 @@ def speed_from_tracking(
             err_bad = rel_err > demote_err and abs_err > 2.0 * promote_abs_err
             # Optional absolute ceiling on raising: at high caps a small RELATIVE
             # error is still a large shortfall (15% at 4 m/s = 0.6 m/s).
-            if max_abs_err_up is not None and abs_err >= max_abs_err_up:
+            up_bar, down_bar = max_abs_err_up, max_abs_err_down
+            if up_bar is not None and max_abs_err_up_frac is not None:
+                up_bar = max(up_bar, max_abs_err_up_frac * cap)
+            if down_bar is not None and max_abs_err_down_frac is not None:
+                down_bar = max(down_bar, max_abs_err_down_frac * cap)
+            if up_bar is not None and abs_err >= up_bar:
                 err_ok = False
-            if max_abs_err_down is not None and abs_err > max_abs_err_down:
+            if down_bar is not None and abs_err > down_bar:
                 err_bad = True
             if err_ok and fall_frac < max_fall_frac_up:
                 cap += step
@@ -279,3 +292,32 @@ def episode_continuation(
     of the resetting envs.
     """
     return env.command_manager.get_term(command_name).capture(env_ids)
+
+
+def tracking_weight_from_speed_cap(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    terms: tuple[str, ...],
+    cap_ref: float,
+    cap_full: float,
+    gain: float,
+) -> dict[str, torch.Tensor]:
+    """Raise the tracking rewards' weights as the speed cap rises (HOUND).
+
+    HOUND (Shin et al., arXiv 2312.17507, Sec. III-E.3): the penalties that grow
+    with speed (joint torque, joint speed, ...) make a fast robot give up
+    tracking, so the tracking weights are raised gradually with the command
+    range. Here weight = base * (1 + gain * clip((cap - cap_ref) /
+    (cap_full - cap_ref), 0, 1)), with the cap from ``speed_from_tracking``
+    (this term must come after it). The scale is a function of the cap alone,
+    so a resume, which restores the cap, restores it too.
+    """
+    rm = env.reward_manager
+    if not hasattr(env, "_xt_trackw_base"):
+        env._xt_trackw_base = {t: float(rm.get_term_cfg(t).weight) for t in terms}
+    cap = float(getattr(env, "_xt_speed_cap_x", cap_ref))
+    frac = min(max((cap - cap_ref) / (cap_full - cap_ref), 0.0), 1.0)
+    scale = 1.0 + gain * frac
+    for t, w in env._xt_trackw_base.items():
+        rm.get_term_cfg(t).weight = w * scale
+    return {"weight_scale": torch.tensor(scale)}
