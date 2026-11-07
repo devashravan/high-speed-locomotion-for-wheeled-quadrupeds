@@ -1041,3 +1041,64 @@ gait (the bound) selected by the command through a clock-free reward, with the
 whole policy as the "correction". Plan B if the bound does not emerge from
 rewards: a clock-conditioned teacher with a nominal bound, distilled into the
 stateless student (no published quadruped precedent).
+
+## Stage 5e — the evaluator's wheels, and the Sprint re-weighting
+
+**Finding (`scripts/sim_gap_sweep.py`, model_9799, evaluator driver unmodified, flat, 5 m/s,
+30 s):** 4.65 m/s / 100 m in 22.46 s as scored; 5.79 m/s / 18.46 s with only the wheel contact
+type set to 3. Every solver setting (timestep 5 ms, implicitfast, impratio 10, iterations 10/20)
+changes nothing (4.64–4.66). Cause: training built the robot with `FULL_COLLISION` (condim-3
+wheels, friction 0.6, solimp width 0.023, condim-1 body geoms); the evaluator loads
+`xmls/dhav1w.xml` as written (condim-6 wheels, friction 0.8 / 0.02 / 0.01, i.e. torsional and
+ROLLING friction, solimp 0.001, condim-3 body geoms). `EVAL_COLLISION` reproduces the MJCF
+(`tests/test_eval_contact.py` compares every geom). `scripts/mjlab_speed_check.py`: 9799 reads
+4.66 m/s on `Phase3-EvalContact` in mjlab (5.76 on stock Phase3).
+
+**Physics of the wall (9799 dash trace, steady state):** body 4.65 m/s, wheels 38.2 rad/s =
+3.29 m/s rim, so every grounded wheel skids forward 1.36 m/s and brakes (kinetic friction 0.8);
+9799 keeps each wheel airborne 65 % of the time, 1.38 wheels on the ground on average.
+
+**EvalContact fine-tune** (`p3_s5e_evalcontact`, `--resume_from runs/p3_s5b/model_9799.pt`,
+9799 → 11798): plateaued at ~10200; dash 22.37–24.34 s across checkpoints (9799: 22.50 ± 0.05
+over 5 headings), all-four-airborne 0 % from 9900 on. Speed cap 3.7 → 3.3: raise gates shut
+(falls at cap 13–15 % vs 8 % allowed; abs err 0.24–0.30 vs 0.35). `wheel_air_time` earned
+~0.003 (mean air time ~0.04 s); the four touch-priced penalties (soft_landing −0.37,
+wheel_contact_cycles −0.18, GRF-moving −0.16, wheel_air_dwell −0.07) totalled −0.78 against
++0.27 for the four speed rewards (`analysis/reward_audit_stage5.md`).
+
+**Task `…-Phase3-Sprint`** = EvalContact plus (`phase3_env_cfg._sprint_rewards`):
+
+| change | stage 5 | Sprint |
+|---|---|---|
+| speed gate (command) | 3.2 → 4.2 | **3.0 → 3.5** (full from the lane floor; a 3.5 command was 30 % gated) |
+| `soft_landing` | uncapped, no fade | `max_force` 300 N, fade 0.8 |
+| `ground_reaction_force_moving` reference | 100 N | 250 N (100 N saturates once <2.25 wheels carry the 225 N) |
+| `action_rate`, `smoothness` fade | 0.5 | 0.8 |
+| `sprint_speed` | 1.0 | 2.0 |
+| `wheel_air_time` | 0.3, any air time | 1.0, only past a 0.05 s floor (`min_air`) |
+| `wheel_brake` (new, `rewards.wheel_brake`) | — | −1e-3 · Σ \|F_i\| · clamp(v_axle,x − ω_i R, 0, 2): friction power lost to skidding wheels, gated |
+| speed exam raise gates | fall 0.08, abs err 0.35 | fall 0.15, abs err 0.50 |
+
+Not done: HOUND's episode continuation (25 % of episodes resume from their end state) and
+BlackPanther2's command sampling near the achieved speed.
+
+`scripts/sim_gap_sweep.py --repeats N` runs each config at N start headings (0, ±0.05, ±0.10
+rad …) and prints the 100 m mean ± spread; `scripts/probe_tg_teacher.py --eval-contact
+--no-delay` probes on the evaluator's wheels (TG teacher model_3250: bound 4.16–4.36 m/s,
+trot 3.92–3.99 vs 9799 4.65–4.66; lock 0.58–0.71).
+
+**Obstacle course (`eval_course_dhav1w.py`, 0 kg):** 7299 finishes at 1.0 m/s, stuck at the
+blocks at 2.0, falls in the corridor at 3.0, falls at the blocks at 5.0; 9799 finishes at 1.0,
+stuck in the corridor at 2.0, falls in the corridor at 3.0, falls at the stairs at 5.0. The
+stairs column was capped at 1.0 m/s from stage 3 on, so neither was ever trained on stairs
+faster than that.
+
+Run (Mars, venv `~/venvs/dhav`, `PYTHONPATH=~/hsl_soumil:$PYTHONPATH MUJOCO_GL=egl
+PYOPENGL_PLATFORM=egl XT_STAGE=5 PYTHONUTF8=1`):
+
+    python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Sprint \
+        --num_envs 4096 --device cuda:0 --max_iterations 2000 --experiment_name mjlab/dhav1w/highspeed \
+        --run_name p3_s5f_sprint --logger tensorboard --headless --resume_from runs/p3_s5b/model_9799.pt
+
+Judge every checkpoint with `sim_gap_sweep.py --policy <ckpt> --configs eval --repeats 5`
+against 9799's 22.50 ± 0.05 s.

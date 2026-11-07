@@ -156,20 +156,22 @@ def analyse(trace: Path, warmup: float) -> dict:
     }
 
 
-def run_config(name: str, opts: dict, args) -> dict:
+def run_config(name: str, opts: dict, args, spawn_yaw: float = 0.0, tag: str = "") -> dict:
+    """One evaluator rollout. ``spawn_yaw`` perturbs the start heading (rad): a rollout is
+    deterministic, so repeats at different headings are how run-to-run spread is measured."""
     out = Path(args.out)
-    trace = out / f"trace_{name}.csv"
-    log = out / f"log_{name}.txt"
+    trace = out / f"trace_{name}{tag}.csv"
+    log = out / f"log_{name}{tag}.txt"
     driver_argv = [
         "--model", str(args.scene), "--policy", str(args.policy),
         "--cmd-vel", str(args.cmd), "0", "0", "--duration", str(args.duration),
-        "--trace-out", str(trace),
+        "--spawn-yaw", str(spawn_yaw), "--trace-out", str(trace),
     ]
     cmd = [sys.executable, str(Path(__file__).resolve()), "--child", json.dumps(opts), "--", *driver_argv]
     env = {**os.environ, "PYTHONUTF8": "1", "MUJOCO_GL": os.environ.get("MUJOCO_GL", "egl" if os.name != "nt" else "glfw")}
     with open(log, "w", encoding="utf-8") as fh:
         rc = subprocess.run(cmd, stdout=fh, stderr=subprocess.STDOUT, env=env, cwd=str(REPO)).returncode
-    row = {"config": name, "opts": json.dumps(opts), "rc": rc}
+    row = {"config": name + tag, "opts": json.dumps(opts), "rc": rc, "spawn_yaw": spawn_yaw}
     if rc == 0 and trace.exists():
         row.update(analyse(trace, args.warmup))
     else:
@@ -200,18 +202,32 @@ def main() -> None:
     ap.add_argument("--duration", type=float, default=30.0, help="seconds per config")
     ap.add_argument("--warmup", type=float, default=8.0, help="seconds excluded from mean speed")
     ap.add_argument("--configs", nargs="+", default=list(CONFIGS), choices=list(CONFIGS))
-    ap.add_argument("--jobs", type=int, default=3, help="configs run in parallel")
+    ap.add_argument("--jobs", type=int, default=3, help="rollouts run in parallel")
+    ap.add_argument("--repeats", type=int, default=1,
+                    help="rollouts per config at different start headings (0, +-0.05, +-0.10 rad ...); "
+                         "the summary then also prints the mean and spread of the 100 m time")
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     print(f"[sim_gap] policy {args.policy}  cmd {args.cmd} m/s  {args.duration} s  configs {args.configs}",
           flush=True)
+    yaws = [0.05 * ((k + 1) // 2) * (1 if k % 2 else -1) for k in range(args.repeats)]  # 0, +.05, -.05, +.1 ...
+    jobs = [(n, yaw, f"_r{k}" if args.repeats > 1 else "") for n in args.configs for k, yaw in enumerate(yaws)]
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        rows = list(pool.map(lambda n: run_config(n, CONFIGS[n], args), args.configs))
+        rows = list(pool.map(lambda j: run_config(j[0], CONFIGS[j[0]], args, j[1], j[2]), jobs))
     print("\n=== summary (evaluator driver, flat, cmd %.1f m/s) ===" % args.cmd)
     for r in rows:
         print(_fmt(r))
-    keys = ["config", "opts", "rc", "mean_v", "t_100m", "dist", "drift_y", "air_all4", "air_any",
+    if args.repeats > 1:
+        print(f"--- per config over {args.repeats} headings: 100 m time mean +- spread (min..max), speed ---")
+        for n in args.configs:
+            rs = [r for r in rows if r["config"].startswith(n + "_r") and "t_100m" in r]
+            if rs:
+                t = np.array([r["t_100m"] for r in rs], dtype=float)
+                v = np.array([r["mean_v"] for r in rs], dtype=float)
+                print(f"{n:>15}  100 m {np.nanmean(t):6.2f} +- {np.nanstd(t):4.2f} s "
+                      f"({np.nanmin(t):.2f}..{np.nanmax(t):.2f})  v {np.nanmean(v):.2f} m/s  n={len(t)}")
+    keys = ["config", "opts", "rc", "spawn_yaw", "mean_v", "t_100m", "dist", "drift_y", "air_all4", "air_any",
             "min_base_z", "error"]
     with open(args.out / "summary.csv", "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=keys, extrasaction="ignore")

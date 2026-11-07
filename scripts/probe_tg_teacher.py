@@ -204,11 +204,19 @@ def _mark_picks(rows: list[dict]) -> None:
             r["pick"] = "*" if r is pick else ""
 
 
-def _build_cfg(task: str, cmd: float, payload_kg: float, num_envs: int, first: tuple):
-    """Play cfg: flat plane, training actuator delay, pinned twist, pinned payload."""
+def _build_cfg(task: str, cmd: float, payload_kg: float, num_envs: int, first: tuple,
+               eval_contact: bool = False, delay: bool = True):
+    """Play cfg: flat plane, training actuator delay, pinned twist, pinned payload.
+
+    ``eval_contact``: the evaluator's contact parameters (condim-6 wheels with rolling friction,
+    ``dhav1w_constants.EVAL_COLLISION``) instead of the training ones. ``delay`` False: no actuator
+    delay, as in the evaluator."""
     from mjlab.tasks.registry import load_env_cfg
 
-    from xterra_loco.mjlab.assets.dhav1w.dhav1w_constants import DHAV1W_ARTICULATION_DELAYED
+    from xterra_loco.mjlab.assets.dhav1w.dhav1w_constants import (
+        DHAV1W_ARTICULATION, DHAV1W_ARTICULATION_DELAYED,
+    )
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w.phase3_env_cfg import use_eval_contact
 
     if task == TASK:
         from xterra_loco.mjlab.tasks.velocity.config.dhav1w.phase3_env_cfg import dhav1w_phase3_tg_teacher_env_cfg
@@ -219,7 +227,10 @@ def _build_cfg(task: str, cmd: float, payload_kg: float, num_envs: int, first: t
         cfg = load_env_cfg(task, play=True)
     cfg.scene.num_envs = num_envs
     robot = cfg.scene.entities["robot"]
-    cfg.scene.entities["robot"] = dataclasses.replace(robot, articulation=DHAV1W_ARTICULATION_DELAYED)
+    cfg.scene.entities["robot"] = dataclasses.replace(
+        robot, articulation=DHAV1W_ARTICULATION_DELAYED if delay else DHAV1W_ARTICULATION)
+    if eval_contact:
+        use_eval_contact(cfg)
     cfg.scene.terrain.terrain_type = "plane"
     cfg.scene.terrain.terrain_generator = None
     cfg.events.pop("randomize_terrain", None)
@@ -252,13 +263,14 @@ def _build_cfg(task: str, cmd: float, payload_kg: float, num_envs: int, first: t
     return cfg
 
 
-def _build(task: str, ckpt: Path, cmd: float, payload_kg: float, num_envs: int, device: str, first: tuple):
+def _build(task: str, ckpt: Path, cmd: float, payload_kg: float, num_envs: int, device: str, first: tuple,
+           eval_contact: bool = False, delay: bool = True):
     import xterra_loco.mjlab.tasks  # noqa: F401  (registers the tasks)
     from mjlab.envs import ManagerBasedRlEnv
     from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
     from mjlab.tasks.registry import load_rl_cfg, load_runner_cls
 
-    cfg = _build_cfg(task, cmd, payload_kg, num_envs, first)
+    cfg = _build_cfg(task, cmd, payload_kg, num_envs, first, eval_contact=eval_contact, delay=delay)
     agent_cfg = load_rl_cfg(task)
     with warnings.catch_warnings():
         for msg in ("Entity 'robot' has", "Attach conflict"):
@@ -337,6 +349,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--warmup", type=float, default=5.0)
     ap.add_argument("--mass", type=float, default=ROBOT_MASS_KG, help="robot mass for the CoT [kg] (payload added)")
     ap.add_argument("--device", default="cuda:0")
+    ap.add_argument("--eval-contact", action="store_true",
+                    help="evaluator's contact (condim-6 wheels, rolling friction) for every row, control included")
+    ap.add_argument("--no-delay", action="store_true", help="no actuator delay (the evaluator has none)")
     ap.add_argument("--out", type=Path, default=None)
     return ap
 
@@ -357,7 +372,8 @@ def main() -> None:
     control: dict = {}
 
     def run(task, ckpt, payload, cmd, settings, is_control=False):
-        env, policy = _build(task, ckpt, cmd, payload, a.num_envs, a.device, settings[0])
+        env, policy = _build(task, ckpt, cmd, payload, a.num_envs, a.device, settings[0],
+                             eval_contact=a.eval_contact, delay=not a.no_delay)
         try:
             for st in settings:
                 r = _run_setting(env, policy, st, a.duration, a.warmup, a.mass + payload)

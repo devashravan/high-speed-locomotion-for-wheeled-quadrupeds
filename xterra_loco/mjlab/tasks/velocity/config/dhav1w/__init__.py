@@ -24,6 +24,7 @@ from .phase3_env_cfg import (
     STUDENT_GAIT_DEFAULT,
     dhav1w_phase3_env_cfg,
     dhav1w_phase3_eval_contact_env_cfg,
+    dhav1w_phase3_sprint_env_cfg,
     dhav1w_phase3_tg_student_env_cfg,
     dhav1w_phase3_tg_teacher_env_cfg,
     parse_student_gait,
@@ -76,6 +77,17 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-EvalContact",
     env_cfg=dhav1w_phase3_eval_contact_env_cfg(stage=_P3_STAGE),
     play_env_cfg=dhav1w_phase3_eval_contact_env_cfg(play=True, stage=_P3_STAGE),
+    rl_cfg=dhav1w_phase3_ppo_runner_cfg(stage=_P3_STAGE),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+# Phase3-Sprint: EvalContact + the speed stack re-weighted for leg propulsion on the evaluator's
+# wheels (wheel_brake penalty, gate from 3.0, flight floor, looser exam gates). Resume a Phase3
+# checkpoint into it with --resume_from (same obs/actions/actor).
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Sprint",
+    env_cfg=dhav1w_phase3_sprint_env_cfg(stage=_P3_STAGE),
+    play_env_cfg=dhav1w_phase3_sprint_env_cfg(play=True, stage=_P3_STAGE),
     rl_cfg=dhav1w_phase3_ppo_runner_cfg(stage=_P3_STAGE),
     runner_cls=Dhav1wVelocityRunner,
 )

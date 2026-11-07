@@ -152,3 +152,24 @@ def test_probe_load_is_not_a_resume(tmp_path):
     r.load(str(ck), load_cfg=dict(PROBE_LOAD_CFG), strict=True, map_location="cpu")
     assert seen["cfg"]["actor"] is True and r.current_learning_iteration == 0
     assert r.alg.entropy_coef == 0.01 and r._tg_entropy_switch_iter is None
+
+
+@pytest.mark.parametrize("task", ["xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-TG-Teacher",
+                                  "xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3"])
+def test_build_cfg_eval_contact_and_delay(task, monkeypatch):
+    """--eval-contact swaps in the evaluator's contact (EVAL_COLLISION) and --no-delay the undelayed
+    articulation, for the teacher rows and the 9799 control rows alike; defaults are unchanged."""
+    monkeypatch.setenv("XT_STAGE", "5")
+    import xterra_loco.mjlab.tasks  # noqa: F401  (registers the tasks)
+    from probe_tg_teacher import _build_cfg
+    from xterra_loco.mjlab.assets.dhav1w.dhav1w_constants import (
+        DHAV1W_ARTICULATION, DHAV1W_ARTICULATION_DELAYED, EVAL_COLLISION,
+    )
+
+    first = (5.0, "bound", 2.5, 0.65, 0.05)
+    base = _build_cfg(task, 5.0, 0.0, 4, first).scene.entities["robot"]
+    assert base.collisions != (EVAL_COLLISION,)
+    assert base.articulation == DHAV1W_ARTICULATION_DELAYED
+    ev = _build_cfg(task, 5.0, 0.0, 4, first, eval_contact=True, delay=False).scene.entities["robot"]
+    assert ev.collisions == (EVAL_COLLISION,)
+    assert ev.articulation == DHAV1W_ARTICULATION
