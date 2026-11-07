@@ -729,8 +729,8 @@ def _tg_teacher_curriculum(cfg: ManagerBasedRlEnvCfg) -> None:
     twist.sprint_range = (3.5, 4.5)
     cfg.curriculum["sprint_lane"] = CurriculumTermCfg(
         func=sprint_lane_switch,
-        params={"command_name": "twist", "cap_on": 3.0, "hi0": 4.5, "hi_step": 0.25, "hi_max": _X_SPRINT,
-                "margin": 1.0, "window_iters": 50, "rel_on": 0.7, "lo": 3.5,
+        params={"command_name": "twist", "clock_name": _TG_CLOCK, "cap_on": 3.0, "hi0": 4.5, "hi_step": 0.25,
+                "hi_max": _X_SPRINT, "max_deficit": 0.3, "window_iters": 50, "rel_on": 0.7, "lo": 3.5,
                 "steps_per_iter": _TG_STEPS_PER_ITER},
     )
     cfg.rewards["sprint_speed"].weight = 0.5

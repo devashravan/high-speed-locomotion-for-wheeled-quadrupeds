@@ -214,6 +214,12 @@ class GaitClockCommand(CommandTerm):
         self.metrics["phase_lock_cnt"] = z()
         self.metrics["tg_clamp_frac_sum"] = z()
         self.metrics["tg_clamp_frac_cnt"] = z()
+        # Sprint envs on the flat column: commanded and achieved body vx (the sprint lane widens
+        # on the flat deficit, spec 6 / 7 v2.4; rough is capped at 4.5 m/s, so a flat + rough mean
+        # cannot certify the top of the lane).
+        self.metrics["sprint_flat_cmd_sum"] = z()
+        self.metrics["sprint_flat_v_sum"] = z()
+        self.metrics["sprint_flat_cnt"] = z()
         for g in self.gait_names:
             self.metrics[f"frac_{g}"] = z()
 
@@ -318,10 +324,42 @@ class GaitClockCommand(CommandTerm):
         self.metrics["tg_clamp_frac_sum"] += n_clamped
         self.metrics["tg_clamp_frac_cnt"] += n_stance
 
+    def _flat_column(self) -> torch.Tensor | None:
+        """``[B]`` bool: env spawned on the ``cfg.flat_terrain`` column (curriculum mode only:
+        random tiles carry no column meaning, so None there and when the scene has no generator)."""
+        terrain = getattr(self._env.scene, "terrain", None)
+        gen = getattr(getattr(getattr(getattr(self._env, "cfg", None), "scene", None), "terrain", None),
+                      "terrain_generator", None)
+        if terrain is None or gen is None or not gen.curriculum:
+            return None
+        cols = list(gen.sub_terrains.keys())
+        if self.cfg.flat_terrain not in cols:
+            return None
+        return terrain.terrain_types.long() == cols.index(self.cfg.flat_terrain)
+
+    def _update_sprint_flat(self) -> None:
+        try:
+            twist = self._env.command_manager.get_term(self.cfg.twist_name)
+        except KeyError:
+            return
+        is_sprint = getattr(twist, "is_sprint_env", None)
+        if is_sprint is None:
+            return
+        flat = self._flat_column()
+        if flat is None:
+            return
+        m = (is_sprint & flat).float()
+        cmd_vx = self._env.command_manager.get_command(self.cfg.twist_name)[:, 0]
+        v_b = twist.robot.data.root_link_lin_vel_b[:, 0]
+        self.metrics["sprint_flat_cmd_sum"] += cmd_vx * m
+        self.metrics["sprint_flat_v_sum"] += v_b * m
+        self.metrics["sprint_flat_cnt"] += m
+
     def _update_metrics(self) -> None:
         on = self.on.float()
         self.metrics["phase_lock_sum"] += self.lock_now() * on
         self.metrics["phase_lock_cnt"] += on
+        self._update_sprint_flat()
         for i, g in enumerate(self.gait_names):
             self.metrics[f"frac_{g}"].copy_((self.row_idx == i).float())  # in place, see _update_command
 
@@ -342,6 +380,8 @@ class GaitClockCommandCfg(CommandTermCfg):
     contact_sensor_name: str = "wheels_ground_contact"
     contact_threshold: float = 10.0
     """Contact force [N] above which a wheel counts as in stance for ``phase_lock``."""
+    flat_terrain: str = "flat"
+    """Sub-terrain whose sprint envs feed ``sprint_flat_{cmd,v}_sum`` / ``sprint_flat_cnt``."""
     resampling_time_range: tuple[float, float] = (1e9, 1e9)
 
     def build(self, env: ManagerBasedRlEnv) -> GaitClockCommand:

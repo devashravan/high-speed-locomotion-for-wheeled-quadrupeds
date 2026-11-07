@@ -276,11 +276,12 @@ def sprint_lane_switch(
     env: "ManagerBasedRlEnv",
     env_ids: torch.Tensor,
     command_name: str = "twist",
+    clock_name: str = "gait_clock",
     cap_on: float = 3.0,
     hi0: float = 4.5,
     hi_step: float = 0.25,
     hi_max: float = 6.0,
-    margin: float = 1.0,
+    max_deficit: float = 0.3,
     window_iters: int = 50,
     rel_on: float = 0.7,
     lo: float = 3.5,
@@ -292,12 +293,17 @@ def sprint_lane_switch(
     the first call at or above it the lane switches on for good (``rel_sprint_envs = rel_on``) and
     the iteration is stored in ``env._xt_speed_sprint_on_iter`` (0-d tensor, -1 while off). The
     top of the lane, ``env._xt_speed_sprint_hi`` (0-d tensor, ``hi0`` at start), rises by
-    ``hi_step`` (to ``hi_max``) whenever the sprint-lane mean speed of the episodes that ended in
-    the last ``window_iters`` iterations (twist ``sprint_v_sum / sprint_cnt``) exceeds
-    ``hi - margin``; then the window restarts. The command range is ``sprint_range = (lo, hi)``.
+    ``hi_step`` (to ``hi_max``) whenever, over the episodes that ended in the last
+    ``window_iters`` iterations, the FLAT-terrain sprint tracking keeps up: mean achieved vx >=
+    mean commanded vx - ``max_deficit`` (the clock's ``sprint_flat_v_sum`` /
+    ``sprint_flat_cmd_sum`` / ``sprint_flat_cnt``, sprint envs on the flat column only; spec 6
+    v2.4). Rough is capped at 4.5 m/s, so a flat + rough mean (twist ``sprint_v_sum``) reads at
+    most 4.38 for a perfect tracker and cannot certify the top of the lane. Then the window
+    restarts. The command range is ``sprint_range = (lo, hi)``.
 
     Every piece of state is an ``_xt_speed*`` attribute, so the runner's curriculum save /
-    restore carries it. Logs ``sprint_on_iter`` and ``sprint_hi``.
+    restore carries it. Logs ``sprint_on_iter``, ``sprint_hi`` and the last closed window's flat
+    means ``sprint_win_mean_v`` / ``sprint_win_mean_cmd``.
     """
     term = env.command_manager.get_term(command_name)
     assert term is not None
@@ -307,8 +313,13 @@ def sprint_lane_switch(
         env._xt_speed_sprint_hi = torch.tensor(float(hi0))
         env._xt_speed_sprint_win_start = 0
         env._xt_speed_sprint_win_v = 0.0
+        env._xt_speed_sprint_win_cmd = 0.0
         env._xt_speed_sprint_win_cnt = 0.0
         env._xt_speed_sprint_win_mean = float("nan")
+        env._xt_speed_sprint_win_mean_cmd = float("nan")
+    if not hasattr(env, "_xt_speed_sprint_win_cmd"):  # curriculum state saved before v2.4
+        env._xt_speed_sprint_win_cmd = 0.0
+        env._xt_speed_sprint_win_mean_cmd = float("nan")
     on_iter = float(env._xt_speed_sprint_on_iter)
     hi = float(env._xt_speed_sprint_hi)
 
@@ -318,24 +329,29 @@ def sprint_lane_switch(
             on_iter = float(it)
             env._xt_speed_sprint_on_iter = torch.tensor(on_iter)
             env._xt_speed_sprint_win_start = it
-            env._xt_speed_sprint_win_v = env._xt_speed_sprint_win_cnt = 0.0
+            env._xt_speed_sprint_win_v = env._xt_speed_sprint_win_cmd = env._xt_speed_sprint_win_cnt = 0.0
     else:
         if env_ids.numel() > 0:
-            v, n = torch.stack((
-                term.metrics["sprint_v_sum"][env_ids].sum(),
-                term.metrics["sprint_cnt"][env_ids].sum(),
+            clock = env.command_manager.get_term(clock_name)
+            v, c, n = torch.stack((
+                clock.metrics["sprint_flat_v_sum"][env_ids].sum(),
+                clock.metrics["sprint_flat_cmd_sum"][env_ids].sum(),
+                clock.metrics["sprint_flat_cnt"][env_ids].sum(),
             )).tolist()
             env._xt_speed_sprint_win_v += v
+            env._xt_speed_sprint_win_cmd += c
             env._xt_speed_sprint_win_cnt += n
         if it - env._xt_speed_sprint_win_start >= window_iters:
             cnt = env._xt_speed_sprint_win_cnt
-            mean = env._xt_speed_sprint_win_v / cnt if cnt > 0 else float("nan")
-            env._xt_speed_sprint_win_mean = mean
-            if cnt > 0 and mean > hi - margin:
+            mean_v = env._xt_speed_sprint_win_v / cnt if cnt > 0 else float("nan")
+            mean_cmd = env._xt_speed_sprint_win_cmd / cnt if cnt > 0 else float("nan")
+            env._xt_speed_sprint_win_mean = mean_v
+            env._xt_speed_sprint_win_mean_cmd = mean_cmd
+            if cnt > 0 and mean_v >= mean_cmd - max_deficit:
                 hi = min(hi + hi_step, hi_max)
                 env._xt_speed_sprint_hi = torch.tensor(hi)
             env._xt_speed_sprint_win_start = it
-            env._xt_speed_sprint_win_v = env._xt_speed_sprint_win_cnt = 0.0
+            env._xt_speed_sprint_win_v = env._xt_speed_sprint_win_cmd = env._xt_speed_sprint_win_cnt = 0.0
 
     term.cfg.rel_sprint_envs = float(rel_on) if on_iter >= 0.0 else 0.0
     term.cfg.sprint_range = (float(lo), hi)
@@ -343,6 +359,7 @@ def sprint_lane_switch(
         "sprint_on_iter": torch.tensor(on_iter),
         "sprint_hi": torch.tensor(hi),
         "sprint_win_mean_v": torch.tensor(env._xt_speed_sprint_win_mean),
+        "sprint_win_mean_cmd": torch.tensor(env._xt_speed_sprint_win_mean_cmd),
     }
 
 

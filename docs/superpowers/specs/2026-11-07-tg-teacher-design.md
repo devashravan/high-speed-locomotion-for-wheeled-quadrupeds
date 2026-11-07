@@ -1,7 +1,8 @@
 # Stage 5d — trajectory-generator teacher (arXiv 2601.10723's method, running gaits), distilled into the blind student
 
 Date: 2026-11-07. Branch: `soumil_old`. Status: draft v2 for Soumil's review, not implemented; v2.1 (§3A library, §3B step 7) changed by the
-pre-flight gate; v2.2 (§3 IK frame, §3B steps 2, 3, 5, 6, 7, 9, §10 decision 5) changed after the Task 6 review.
+pre-flight gate; v2.2 (§3 IK frame, §3B steps 2, 3, 5, 6, 7, 9, §10 decision 5) changed after the Task 6 review;
+v2.4 (§5 action-rate family, §6 sprint-lane widening, §7 go/no-go 4, §10) changed after the final review.
 Replaces the reverted stage 5c (tag `stage5c-attempt1`), whose post-mortem is in `CHANGES.md`.
 v2 folds in an adversarial review: 34 findings, 22 serious; each serious one was put to two independent
 refuters; 20 survived and are applied here, 2 were refuted (listed in section 13). All 12 minor findings are applied.
@@ -316,10 +317,14 @@ for logging only.
   cooldown 480 steps). Teacher-only exam overrides: `max_fall_frac_up` 0.12, `max_abs_err_up` 0.50,
   `max_abs_err_down` 0.70, `min_fall_frac_down` 0.25 (model_9799 stalled at 3.7–3.9 on the stock 0.08 / 0.35).
 - Sprint lane: off until the exam cap reaches 3.0 m/s; then `rel_sprint_envs` 0.7 on flat + rough with
-  `sprint_range` (3.5, hi), hi starting at 4.5, +0.25 (max 6.0) whenever the sprint-lane mean speed over the
-  last 50 iterations exceeds hi − 1.0. The switch-on iteration is stored as `env._xt_sprint_on_iter` and hi as
-  `env._xt_speed_sprint_hi` (0-d tensors, so the existing `_curriculum_state` / `_restore_curriculum` carry
-  them), logged as `Curriculum/sprint_on_iter` and `Curriculum/sprint_hi`.
+  `sprint_range` (3.5, hi), hi starting at 4.5, +0.25 (max 6.0) whenever, over the episodes that ended in the
+  last 50 iterations, the FLAT-terrain sprint envs track: mean achieved body vx ≥ mean commanded vx − 0.3
+  (v2.4, final review: the gait clock accumulates `sprint_flat_cmd_sum`, `sprint_flat_v_sum`, `sprint_flat_cnt`
+  for sprint envs on the flat column; random_rough is capped at 4.5 m/s, so the old flat + rough mean
+  `sprint_v_sum ÷ sprint_cnt` > hi − 1.0 read at most 4.38 for a perfect tracker and stalled hi at 5.5).
+  The switch-on iteration is stored as `env._xt_speed_sprint_on_iter` and hi as `env._xt_speed_sprint_hi`
+  (0-d tensors, so the existing `_curriculum_state` / `_restore_curriculum` carry them), logged as
+  `Curriculum/sprint_lane/sprint_on_iter` and `Curriculum/sprint_lane/sprint_hi`.
 - Gait row per episode as in 3A; the driving row below 3.5 m/s so the teacher also learns to roll.
 - `sprint_speed` weight 0.5 → 1.0 via `mdp.reward_curriculum` between iterations sprint_on_iter and
   sprint_on_iter + 1000.
@@ -332,15 +337,19 @@ entropy 0.01 until the lock ratio ≥ 0.75, then 0.003 (switched in `Dhav1wTGTea
 5000 iterations (≈ 5 h at 3.6 s/it), checkpoints every 250.
 
 Watch: `Episode_Reward/swing_force`, `swing_clear`, `stance_load`, `Metrics/gait_clock/phase_lock_sum÷cnt`,
-`tg_clamp_frac`, `Metrics/twist/sprint_v_sum÷sprint_cnt`, `Curriculum/speed_levels/speed_cap_x`,
-`Curriculum/sprint_on_iter`, `Curriculum/sprint_hi`, `Loss/entropy`.
+`tg_clamp_frac`, `Metrics/gait_clock/sprint_flat_{cmd,v}_sum÷sprint_flat_cnt`, `Metrics/twist/sprint_v_sum÷sprint_cnt`,
+`Curriculum/speed_levels/speed_cap_x`, `Curriculum/sprint_lane/sprint_on_iter`, `Curriculum/sprint_lane/sprint_hi`,
+`Loss/entropy`.
 
 Go/no-go, relative to the sprint lane switch-on (review S11):
 
 - lane still off at iteration 2000 → stop: the exam is failing, not the gait.
 - lock ≤ 0.55 at sprint_on_iter + 500 → stop, apply the multiplicative-gate fallback (one more run, no more).
 - lock < 0.75 at sprint_on_iter + 1500 → no-go.
-- sprint speed < 4.3 m/s at sprint_on_iter + 2000 → no-go.
+- at sprint_on_iter + 2000: `Curriculum/sprint_lane/sprint_hi` ≥ 5.5 and flat deficit
+  (`Metrics/gait_clock/sprint_flat_cmd_sum` − `sprint_flat_v_sum`) ÷ `sprint_flat_cnt` ≤ 0.3 m/s, else no-go
+  (v2.4, final review; replaces "sprint speed < 4.3 m/s", which a perfect tracker on the 4.5-capped rough
+  column could barely meet).
 
 ## 8. Probe, gate, student
 

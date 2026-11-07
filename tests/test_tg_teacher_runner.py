@@ -133,21 +133,31 @@ def _lane_env(stub_env, cap: float, n: int = 4):
         cfg=SimpleNamespace(rel_sprint_envs=0.7, sprint_range=(3.5, 6.0)),
         metrics={"sprint_v_sum": torch.zeros(n), "sprint_cnt": torch.zeros(n)},
     )
-    env = stub_env(n, 0.0, terms={"twist": twist})
+    clock = SimpleNamespace(metrics={k: torch.zeros(n) for k in (
+        "sprint_flat_cmd_sum", "sprint_flat_v_sum", "sprint_flat_cnt")})
+    env = stub_env(n, 0.0, terms={"twist": twist, "gait_clock": clock})
     env.common_step_counter = 0
     env._xt_speed_cap_x = cap
     return env, twist
 
 
-def _lane(env, it: int, v: float | None = None, cnt: float = 100.0):
-    """One curriculum call at iteration ``it``; every env ends an episode with mean sprint speed v."""
+def _lane(env, it: int, v: float | None = None, cnt: float = 100.0, cmd: float = 5.0,
+          v_mixed: float | None = None):
+    """One curriculum call at iteration ``it``; every env ends an episode whose FLAT sprint steps
+    had mean commanded speed ``cmd`` and mean achieved speed ``v``. ``v_mixed`` (default ``v``)
+    is the twist's flat + rough sprint mean, which the lane must ignore."""
     env.common_step_counter = it * STEPS
     twist = env.command_manager.get_term("twist")
+    clock = env.command_manager.get_term("gait_clock")
     if v is not None:
+        clock.metrics["sprint_flat_cnt"][:] = cnt
+        clock.metrics["sprint_flat_cmd_sum"][:] = cmd * cnt
+        clock.metrics["sprint_flat_v_sum"][:] = v * cnt
         twist.metrics["sprint_cnt"][:] = cnt
-        twist.metrics["sprint_v_sum"][:] = v * cnt
+        twist.metrics["sprint_v_sum"][:] = (v if v_mixed is None else v_mixed) * cnt
     ids = torch.arange(env.num_envs)
-    return xc.sprint_lane_switch(env, ids, command_name="twist", steps_per_iter=STEPS)
+    return xc.sprint_lane_switch(env, ids, command_name="twist", clock_name="gait_clock",
+                                 steps_per_iter=STEPS)
 
 
 def test_sprint_lane_switch_and_widen(stub_env):
@@ -164,16 +174,18 @@ def test_sprint_lane_switch_and_widen(stub_env):
     assert torch.is_tensor(env._xt_speed_sprint_on_iter) and env._xt_speed_sprint_on_iter.ndim == 0
     assert float(env._xt_speed_sprint_on_iter) == 100.0 and float(out["sprint_on_iter"]) == 100.0
     assert torch.is_tensor(env._xt_speed_sprint_hi) and env._xt_speed_sprint_hi.ndim == 0
-    # mean sprint speed 4.0 > hi - 1 = 3.5, but the 50-iteration window is not over yet
-    _lane(env, 120, v=4.0)
+    # flat deficit 4.0 - 3.75 = 0.25 <= 0.3, but the 50-iteration window is not over yet
+    _lane(env, 120, v=3.75, cmd=4.0)
     assert float(env._xt_speed_sprint_hi) == 4.5
-    out = _lane(env, 150, v=4.0)
+    out = _lane(env, 150, v=3.75, cmd=4.0)
     assert float(env._xt_speed_sprint_hi) == 4.75 and float(out["sprint_hi"]) == 4.75
+    assert float(out["sprint_win_mean_v"]) == pytest.approx(3.75)
+    assert float(out["sprint_win_mean_cmd"]) == pytest.approx(4.0)
     assert tuple(twist.cfg.sprint_range) == (3.5, 4.75)
-    # 3.7 < hi - 1 = 3.75: no widening
-    _lane(env, 200, v=3.7)
+    # flat deficit 4.1 - 3.7 = 0.4 > 0.3: no widening, even with a fast mixed-terrain mean
+    _lane(env, 200, v=3.7, cmd=4.1, v_mixed=9.0)
     assert float(env._xt_speed_sprint_hi) == 4.75
-    # an empty window (no sprint steps) does not widen
+    # an empty window (no flat sprint steps) does not widen
     _lane(env, 250, v=0.0, cnt=0.0)
     assert float(env._xt_speed_sprint_hi) == 4.75
     # fast lane: widens one step per window, capped at 6.0
@@ -186,6 +198,30 @@ def test_sprint_lane_switch_and_widen(stub_env):
     env._xt_speed_cap_x = 2.5
     _lane(env, it + 1)
     assert twist.cfg.rel_sprint_envs == 0.7 and float(env._xt_speed_sprint_on_iter) == 100.0
+
+
+def _mixed_mean(hi: float, rough_cap: float = 4.5) -> float:
+    """Mean of a perfect tracker's speed over flat (U(3.5, hi)) and rough (same, capped) halves."""
+    u = torch.linspace(3.5, hi, 10001)
+    return 0.5 * float(u.mean()) + 0.5 * float(u.clamp(max=rough_cap).mean())
+
+
+def test_sprint_lane_perfect_flat_tracker_reaches_hi_max(stub_env):
+    """A perfect flat tracker widens hi to 6.0 one step per window. The flat + rough mean it would
+    have been judged on before (rough capped at 4.5) is at most 4.38 and stalled hi at 5.5."""
+    env, twist = _lane_env(stub_env, cap=3.0)
+    _lane(env, 0)                                                  # switch-on at iteration 0
+    assert twist.cfg.rel_sprint_envs == 0.7
+    assert _mixed_mean(5.5) < 5.5 - 1.0                            # the old rule's stall
+    it, his = 0, []
+    for _ in range(8):
+        it += 50
+        lo, hi = twist.cfg.sprint_range
+        cmd = 0.5 * (lo + hi)                                      # mean flat command on U(lo, hi)
+        _lane(env, it, v=cmd, cmd=cmd, v_mixed=_mixed_mean(hi))
+        his.append(float(env._xt_speed_sprint_hi))
+    assert his[:6] == [4.75, 5.0, 5.25, 5.5, 5.75, 6.0] and his[6:] == [6.0, 6.0]
+    assert tuple(twist.cfg.sprint_range) == (3.5, 6.0)
 
 
 def test_reward_weight_ramp(stub_env):
@@ -239,6 +275,8 @@ def test_teacher_curriculum_cfg():
             exam["min_fall_frac_down"]) == (0.12, 0.50, 0.70, 0.25)
     lane = cfg.curriculum["sprint_lane"]
     assert lane.func is xc.sprint_lane_switch
+    assert lane.params["clock_name"] == "gait_clock" and lane.params["max_deficit"] == 0.3
+    assert "margin" not in lane.params
     assert lane.params["steps_per_iter"] == rl_cfg.dhav1w_phase3_tg_teacher_ppo_runner_cfg().num_steps_per_env
     ramp = cfg.curriculum["sprint_weight"]
     assert ramp.func is xc.reward_weight_ramp and ramp.params["term_name"] == "sprint_speed"

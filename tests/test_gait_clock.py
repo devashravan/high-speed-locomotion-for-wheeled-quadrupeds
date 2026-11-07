@@ -1,4 +1,5 @@
 import math
+from types import SimpleNamespace
 
 import torch
 
@@ -143,6 +144,42 @@ def test_phase_lock_not_counted_while_clock_off(stub_env):
     term = _fixed(env)
     term._update_metrics()
     assert float(term.metrics["phase_lock_cnt"][0]) == 0.0 and float(term.metrics["phase_lock_sum"][0]) == 0.0
+
+
+def _sprint_stub(stub_env, terrain_types, is_sprint, vx_body, cmd_vx=5.2, curriculum=True):
+    n = len(terrain_types)
+    env = stub_env(n, twist_vx=cmd_vx, contact_force=torch.zeros(n, 4, 3))
+    v_b = torch.zeros(n, 3)
+    v_b[:, 0] = torch.tensor(vx_body)
+    twist = SimpleNamespace(is_sprint_env=torch.tensor(is_sprint),
+                            robot=SimpleNamespace(data=SimpleNamespace(root_link_lin_vel_b=v_b)))
+    env.command_manager._terms["twist"] = twist
+    env.scene.terrain = SimpleNamespace(terrain_types=torch.tensor(terrain_types))
+    gen = SimpleNamespace(curriculum=curriculum, sub_terrains={"flat": None, "random_rough": None})
+    env.cfg = SimpleNamespace(scene=SimpleNamespace(terrain=SimpleNamespace(terrain_generator=gen)))
+    return env
+
+
+def test_sprint_flat_tracking_metrics(stub_env):
+    # env 0 flat sprint, 1 rough sprint, 2 flat non-sprint, 3 flat sprint
+    env = _sprint_stub(stub_env, [0, 1, 0, 0], [True, True, False, True], [5.0, 4.0, 3.0, 4.8])
+    term = _fixed(env)
+    term._update_metrics()
+    term._update_metrics()
+    m = term.metrics
+    assert m["sprint_flat_cnt"].tolist() == [2.0, 0.0, 0.0, 2.0]
+    assert torch.allclose(m["sprint_flat_cmd_sum"], torch.tensor([10.4, 0.0, 0.0, 10.4]))
+    assert torch.allclose(m["sprint_flat_v_sum"], torch.tensor([10.0, 0.0, 0.0, 9.6]))
+    # random tiles (no curriculum): columns carry no terrain meaning, nothing is counted
+    env = _sprint_stub(stub_env, [0, 0], [True, True], [5.0, 5.0], curriculum=False)
+    term = _fixed(env)
+    term._update_metrics()
+    assert term.metrics["sprint_flat_cnt"].tolist() == [0.0, 0.0]
+    # no XTerraVelocityCommand twist (no sprint lane): zeros, no error
+    env = stub_env(2, twist_vx=5.0, contact_force=torch.zeros(2, 4, 3))
+    term = _fixed(env)
+    term._update_metrics()
+    assert term.metrics["sprint_flat_cnt"].tolist() == [0.0, 0.0]
 
 
 def test_clamp_count_accumulates(stub_env):

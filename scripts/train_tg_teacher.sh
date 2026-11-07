@@ -21,10 +21,17 @@
 #   Metrics/gait_clock/phase_lock_sum / phase_lock_cnt   (the ratio is the lock;
 #       Train/phase_lock_ratio logs it per iteration)
 #   Metrics/gait_clock/tg_clamp_frac_sum / tg_clamp_frac_cnt
-#   Metrics/twist/sprint_v_sum / sprint_cnt              (achieved sprint speed)
+#   Metrics/gait_clock/sprint_flat_cmd_sum, sprint_flat_v_sum, sprint_flat_cnt
+#       (sprint envs on the flat column: commanded / achieved vx; the deficit
+#       (cmd_sum - v_sum) / cnt is what widens the lane)
+#   Metrics/twist/sprint_v_sum / sprint_cnt              (flat + rough sprint
+#       speed; rough is capped at 4.5 m/s, so this reads <= 4.38 even for a
+#       perfect tracker: context only)
 #   Curriculum/speed_levels/speed_cap_x
 #   Curriculum/sprint_lane/sprint_on_iter  (-1 while the lane is off)
-#   Curriculum/sprint_lane/sprint_hi, sprint_win_mean_v
+#   Curriculum/sprint_lane/sprint_hi  (+0.25 per 50-iteration window whose flat
+#       deficit is <= 0.3 m/s, max 6.0)
+#   Curriculum/sprint_lane/sprint_win_mean_v, sprint_win_mean_cmd  (flat window means)
 #   Curriculum/sprint_weight/sprint_speed_weight
 #   Loss/entropy_coef  (0.01, drops to 0.003 once the lock ratio reaches 0.75)
 #
@@ -34,8 +41,9 @@
 #   2. lock <= 0.55 at sprint_on_iter + 500 -> stop, apply the
 #      multiplicative-gate fallback (one more run, no more).
 #   3. lock < 0.75 at sprint_on_iter + 1500 -> no-go.
-#   4. sprint speed (Metrics/twist/sprint_v_sum / sprint_cnt) < 4.3 m/s at
-#      sprint_on_iter + 2000 -> no-go.
+#   4. at sprint_on_iter + 2000: Curriculum/sprint_lane/sprint_hi >= 5.5 and
+#      flat deficit (Metrics/gait_clock/sprint_flat_cmd_sum - sprint_flat_v_sum)
+#      / sprint_flat_cnt <= 0.3 m/s, else no-go.
 #SBATCH --job-name=p3_s5d_t
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
