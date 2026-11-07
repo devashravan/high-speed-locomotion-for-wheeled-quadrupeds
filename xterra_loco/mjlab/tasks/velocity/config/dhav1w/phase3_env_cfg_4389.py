@@ -26,8 +26,8 @@ Rewards (on top of Phase 1's), keyed on a per-wheel riser flag
   - ``pair_double_lift`` -1: both wheels of a pair airborne while flagged (hop).
   - ``terrain_rise`` +3: ground climbed under the base while flagged (a hop
     changes clearance, not ground, so it pays nothing).
-  - ``heading_hold`` -0.5: heading drift on straight commands (stops "turn
-    away from the stair and drive on").
+  - ``heading_hold`` (the base's, -0.5) also stops "turn away from the stair
+    and drive on".
   - While a wheel is flagged: ``wheel_air_dwell`` ramp 0.30 s and x0.2,
     ``joint_pos_penalty`` x0.4.
 """
@@ -69,7 +69,6 @@ def _phase3_4389_rewards() -> dict[str, RewardTermCfg]:
             weight=3.0,
             params={"height_sensor_name": "base_clearance", "h_ref": 0.10},
         ),
-        "heading_hold": R(func=xr.heading_hold, weight=-0.5, params={"command_name": "twist"}),
     }
 
 
