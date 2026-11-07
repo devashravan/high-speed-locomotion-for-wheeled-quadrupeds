@@ -23,6 +23,7 @@ from .phase2_env_cfg import dhav1w_phase2_env_cfg
 from .phase3_env_cfg import (
     STUDENT_GAIT_DEFAULT,
     dhav1w_phase3_env_cfg,
+    dhav1w_phase3_eval_contact_env_cfg,
     dhav1w_phase3_tg_student_env_cfg,
     dhav1w_phase3_tg_teacher_env_cfg,
     parse_student_gait,
@@ -64,6 +65,17 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3",
     env_cfg=dhav1w_phase3_env_cfg(stage=_P3_STAGE),
     play_env_cfg=dhav1w_phase3_env_cfg(play=True, stage=_P3_STAGE),
+    rl_cfg=dhav1w_phase3_ppo_runner_cfg(stage=_P3_STAGE),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+# Phase3 on the EVALUATOR's contact (EVAL_COLLISION: condim-6 wheels with rolling friction, as in
+# xmls/dhav1w.xml). Same stage, rewards, obs and actions as the Phase3 task, so a Phase3 checkpoint
+# of the same XT_STAGE resumes into it (--resume_from). See dhav1w_constants.EVAL_COLLISION.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-EvalContact",
+    env_cfg=dhav1w_phase3_eval_contact_env_cfg(stage=_P3_STAGE),
+    play_env_cfg=dhav1w_phase3_eval_contact_env_cfg(play=True, stage=_P3_STAGE),
     rl_cfg=dhav1w_phase3_ppo_runner_cfg(stage=_P3_STAGE),
     runner_cls=Dhav1wVelocityRunner,
 )
