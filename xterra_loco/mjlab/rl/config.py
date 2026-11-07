@@ -28,6 +28,8 @@ class VpiesActorCfg(RslRlModelCfg):
     long_strides: tuple[int, ...] = (4, 1, 1)
     long_out_dim: int = 64  # d_l (not in paper)
     est_hidden_dims: tuple[int, ...] = (128, 64, 32)  # velocity estimator
+    mirror: bool = False
+    """Left/right mirror-equivariant mean action (velocity_estimator.mirror_maps)."""
 
 
 @dataclass

@@ -6,6 +6,8 @@ requirements.txt) with one addition from Ma et al. RA-L 2026:
 * A velocity-estimator step per minibatch with its own optimizer (Eq. 21,
   Algorithm 1 line 16). f_V is excluded from the PPO optimizer AND from the
   PPO gradient clip, and its grads are cleared (set to None) after its step.
+  With the actor's ``mirror`` on, the step averages the loss on the history
+  and on its mirror image (target vy flipped).
 
 Checkpoints also carry the adaptive learning rate, the estimator optimizer and
 the RNG state, so a ``--resume`` continues exactly where the run stopped.
@@ -150,9 +152,16 @@ class VpiesPPO(PPO):
     # ------------------------------------------------------------ helpers
     def _estimator_step(self, obs: TensorDict) -> float:
         self.est_optimizer.zero_grad(set_to_none=True)
-        pred = self._raw_actor.estimate_velocity(obs)
+        actor = self._raw_actor
+        pred = actor.estimate_velocity(obs)
         target = obs[VEL_TARGET_OBS_GROUP]
         loss = (pred - target).square().sum(dim=-1).mean()  # Eq. 21: ||f_V - v||_2^2, batch mean
+        if actor.mirror:
+            # The mirror branch feeds f_V mirrored histories; teach it those
+            # too (mirrored velocity = vy flipped).
+            pred_m = actor.estimate_velocity(obs, mirrored=True)
+            loss_m = (pred_m - target * actor.mirror_vel_sgn).square().sum(dim=-1).mean()
+            loss = 0.5 * (loss + loss_m)
         loss.backward()
         if self.is_multi_gpu:
             for p in self._est_params:

@@ -21,6 +21,20 @@ apart: ``o_t = H[:, -1]``, short = ``H[:, -Ws:]``, long = ``H[:, -Wl:]``.
 Gradient routing:
   PPO surrogate/entropy -> head, f_S, f_L
   L_vel                 -> f_V only   (h_long detached; v_hat detached into the head)
+
+Optional left/right mirror symmetry (``mirror``, soumil's Phase3 stage 4): the
+mean action is made exactly equivariant under the robot's x-z mirror,
+
+    mu(s) = 0.5 * [ f(s) + M_a f(M_s s) ]
+
+with f the whole actor above and M_s / M_a the maps of
+``velocity_estimator.mirror_maps`` (left and right legs swapped, hip sign
+flipped; vy, wz, gyro roll and yaw, gravity y and pose roll flipped). Then
+mu(M_s s) = M_a mu(s) for any weights, so the policy cannot carry a built-in
+turn on a straight command. f_V is also trained on the mirrored history with
+the mirrored target (vy flipped). The maps are buffers that are not saved, so
+a checkpoint loads with or without ``mirror``; the mirror point is the zero
+vector, so it needs ``obs_normalization=False``.
 """
 
 from __future__ import annotations
@@ -34,10 +48,14 @@ from tensordict import TensorDict
 
 from rsl_rl.models import MLPModel
 from rsl_rl.modules import MLP, HiddenState
-from rsl_rl.utils import resolve_nn_activation
+from rsl_rl.utils import resolve_nn_activation, unpad_trajectories
+
+from .velocity_estimator import ACTOR_TERMS, mirror_maps
 
 # Observation group the env provides for the estimator target (training only).
 VEL_TARGET_OBS_GROUP = "vel_target"
+# Mirrored body velocity (vx, vy, vz): vy flips.
+VEL_TARGET_MIRROR_SIGN = (1.0, -1.0, 1.0)
 
 
 def term_major_to_frame_major_index(term_dims: tuple[int, ...], history: int) -> torch.Tensor:
@@ -136,6 +154,7 @@ class VpiesActor(MLPModel):
         long_strides: tuple[int, ...] = (4, 1, 1),
         long_out_dim: int = 64,
         est_hidden_dims: tuple[int, ...] = (128, 64, 32),
+        mirror: bool = False,
     ) -> None:
         if history_short > history_long:
             raise ValueError("history_short must be <= history_long")
@@ -172,15 +191,39 @@ class VpiesActor(MLPModel):
         # f_V, Table I [128, 64, 32] -> base linear velocity (3)
         self.velocity_estimator = MLP(self.long_out_dim, 3, est_hidden_dims, activation)
 
+        self.mirror = bool(mirror)
+        if self.mirror:
+            if obs_normalization:
+                raise ValueError("mirror=True needs obs_normalization=False (the mirror point must be 0)")
+            if self.term_dims != tuple(d for _, d in ACTOR_TERMS):
+                raise ValueError(
+                    f"mirror=True needs the dhav1w actor layout {list(ACTOR_TERMS)}; got term_dims {self.term_dims}"
+                )
+            oi, os_, ai, as_ = mirror_maps(self.obs_dim)
+            self.register_buffer("mirror_obs_idx", oi, persistent=False)
+            self.register_buffer("mirror_obs_sgn", os_, persistent=False)
+            self.register_buffer("mirror_act_idx", ai, persistent=False)
+            self.register_buffer("mirror_act_sgn", as_, persistent=False)
+            self.register_buffer("mirror_vel_sgn", torch.tensor(VEL_TARGET_MIRROR_SIGN), persistent=False)
+
     # ------------------------------------------------------------ layout
     def _get_latent_dim(self) -> int:
         return self.short_out_dim + self.long_out_dim + self.frame_dim + 3
 
-    def frames(self, obs: TensorDict) -> torch.Tensor:
+    def frames(self, obs: TensorDict, mirrored: bool = False) -> torch.Tensor:
         """Actor history as (B, H, F), oldest first, after the actor normalizer."""
         x = torch.cat([obs[g] for g in self.obs_groups], dim=-1)
+        if mirrored:
+            x = self.mirror_obs(x)
+        return self._frames_flat(x)
+
+    def _frames_flat(self, x: torch.Tensor) -> torch.Tensor:
         x = self.obs_normalizer(x)
         return x.index_select(1, self.frame_index).view(x.shape[0], self.history_long, self.frame_dim)
+
+    def mirror_obs(self, x: torch.Tensor) -> torch.Tensor:
+        """M_s on the flat term-major actor vector."""
+        return x.index_select(-1, self.mirror_obs_idx) * self.mirror_obs_sgn
 
     def encode(self, seq: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """(h_short, h_long) from a frame-major history."""
@@ -189,11 +232,44 @@ class VpiesActor(MLPModel):
         return h_short, h_long
 
     # ----------------------------------------------------------- forward
-    def estimate_velocity(self, obs: TensorDict) -> torch.Tensor:
-        """f_V(sg(h_long)): gradient reaches f_V only (Eq. 21)."""
+    def estimate_velocity(self, obs: TensorDict, mirrored: bool = False) -> torch.Tensor:
+        """f_V(sg(h_long)): gradient reaches f_V only (Eq. 21). ``mirrored``
+        estimates from M_s of the history (the mirror branch's input)."""
         with torch.no_grad():
-            _, h_long = self.encode(self.frames(obs))
+            _, h_long = self.encode(self.frames(obs, mirrored))
         return self.velocity_estimator(h_long)
+
+    def forward(
+        self,
+        obs: TensorDict,
+        masks: torch.Tensor | None = None,
+        hidden_state: HiddenState = None,
+        stochastic_output: bool = False,
+    ) -> torch.Tensor:
+        # MLPModel.forward with, under ``mirror``, the mean made left/right
+        # equivariant (one batched pass over s and M_s s).
+        obs = unpad_trajectories(obs, masks) if masks is not None and not self.is_recurrent else obs
+        x = torch.cat([obs[g] for g in self.obs_groups], dim=-1)
+        if self.mirror:
+            n = x.shape[0]
+            both = self._mean(torch.cat([x, self.mirror_obs(x)], dim=0))
+            mlp_output = 0.5 * (both[:n] + both[n:].index_select(-1, self.mirror_act_idx) * self.mirror_act_sgn)
+        else:
+            mlp_output = self._mean(x)
+        if self.distribution is not None:
+            if stochastic_output:
+                self.distribution.update(mlp_output)
+                return self.distribution.sample()
+            return self.distribution.deterministic_output(mlp_output)
+        return mlp_output
+
+    def _mean(self, x: torch.Tensor) -> torch.Tensor:
+        """Head output for flat actor vectors (no mirror)."""
+        seq = self._frames_flat(x)
+        h_short, h_long = self.encode(seq)
+        with torch.no_grad():
+            v_hat = self.velocity_estimator(h_long)  # detached: PPO never trains f_V
+        return self.mlp(torch.cat([h_short, h_long, seq[:, -1], v_hat], dim=-1))
 
     def get_latent(
         self, obs: TensorDict, masks: torch.Tensor | None = None, hidden_state: HiddenState = None
@@ -229,15 +305,36 @@ class _JitVpiesActor(nn.Module):
         self.history_long = m.history_long
         self.history_short = m.history_short
         self.frame_dim = m.frame_dim
+        # TorchScript needs every attribute, so the buffers exist even with the
+        # mirror off (empty then); ``has_mirror`` selects the path.
+        self.has_mirror: bool = bool(getattr(m, "mirror", False))
+        if self.has_mirror:
+            oi, os_, ai, as_ = m.mirror_obs_idx, m.mirror_obs_sgn, m.mirror_act_idx, m.mirror_act_sgn
+        else:
+            oi = ai = torch.zeros(0, dtype=torch.long)
+            os_ = as_ = torch.zeros(0)
+        self.register_buffer("mirror_obs_idx", oi.clone())
+        self.register_buffer("mirror_obs_sgn", os_.clone())
+        self.register_buffer("mirror_act_idx", ai.clone())
+        self.register_buffer("mirror_act_sgn", as_.clone())
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def _mean(self, x: torch.Tensor) -> torch.Tensor:
         x = self.obs_normalizer(x)
         b = x.shape[0]
         seq = x.index_select(1, self.frame_index).view(b, self.history_long, self.frame_dim)
         h_short = self.short_encoder(seq[:, seq.shape[1] - self.history_short :].flatten(1))
         h_long = self.long_encoder(seq)
         v_hat = self.velocity_estimator(h_long)
-        out = self.mlp(torch.cat([h_short, h_long, seq[:, -1], v_hat], dim=-1))
+        return self.mlp(torch.cat([h_short, h_long, seq[:, -1], v_hat], dim=-1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.has_mirror:
+            n = x.shape[0]
+            x_m = x.index_select(1, self.mirror_obs_idx) * self.mirror_obs_sgn
+            both = self._mean(torch.cat([x, x_m], dim=0))
+            out = 0.5 * (both[:n] + both[n:].index_select(1, self.mirror_act_idx) * self.mirror_act_sgn)
+        else:
+            out = self._mean(x)
         return self.deterministic_output(out)
 
     @torch.jit.export

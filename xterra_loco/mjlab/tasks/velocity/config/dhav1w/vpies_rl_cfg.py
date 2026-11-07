@@ -38,6 +38,9 @@ def dhav1w_vpies_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
         activation=base_actor.activation,
         obs_normalization=base_actor.obs_normalization,
         distribution_cfg=dict(base_actor.distribution_cfg),
+        # Left/right equivariant mean action: no built-in turn on a straight
+        # command (soumil's model_7299 drifted +0.089 rad/s at 3 m/s without it).
+        mirror=True,
     )
     base_alg = cfg.algorithm
     cfg.algorithm = VpiesPpoCfg(**{k: v for k, v in vars(base_alg).items() if k != "class_name"})
