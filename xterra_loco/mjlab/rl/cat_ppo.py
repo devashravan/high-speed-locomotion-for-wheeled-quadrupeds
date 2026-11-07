@@ -24,10 +24,11 @@ from __future__ import annotations
 import torch
 
 from .symmetric_ppo import SymmetricVelocityEstimatorPPO
+from .velocity_estimator_ppo import VelocityEstimatorPPO
 
 
-class CaTSymmetricVelocityEstimatorPPO(SymmetricVelocityEstimatorPPO):
-    """:class:`SymmetricVelocityEstimatorPPO` + CaT soft terminations."""
+class _CaTMixin:
+    """CaT soft terminations for any rsl-rl PPO subclass (put it first in the bases)."""
 
     def __init__(self, actor, critic, storage, *, cat_group: str = "cat", **kwargs) -> None:
         super().__init__(actor, critic, storage, **kwargs)
@@ -69,3 +70,13 @@ class CaTSymmetricVelocityEstimatorPPO(SymmetricVelocityEstimatorPPO):
         loss_dict["cat_delta_mean"] = self._cat_sum / max(self._cat_n, 1)
         self._cat_sum, self._cat_n = 0.0, 0
         return loss_dict
+
+
+class CaTSymmetricVelocityEstimatorPPO(_CaTMixin, SymmetricVelocityEstimatorPPO):
+    """:class:`SymmetricVelocityEstimatorPPO` + CaT soft terminations."""
+
+
+class CaTVelocityEstimatorPPO(_CaTMixin, VelocityEstimatorPPO):
+    """:class:`VelocityEstimatorPPO` + CaT soft terminations: for the
+    mirror-equivariant actor, whose mean is symmetric by construction (no
+    augmentation or mirror loss needed)."""

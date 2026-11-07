@@ -83,3 +83,13 @@ class CaTSymmetricVelocityEstimatorPpoCfg(SymmetricVelocityEstimatorPpoCfg):
     cat_group: str = "cat"
     """Observation group holding the per-step termination probability."""
     class_name: str = "xterra_loco.mjlab.rl.cat_ppo:CaTSymmetricVelocityEstimatorPPO"
+
+
+@dataclass
+class CaTVelocityEstimatorPpoCfg(VelocityEstimatorPpoCfg):
+    """PPO cfg for :class:`xterra_loco.mjlab.rl.cat_ppo.CaTVelocityEstimatorPPO`:
+    the velocity-estimator PPO (mirror-equivariant actor) + Constraints-as-Terminations."""
+
+    cat_group: str = "cat"
+    """Observation group holding the per-step termination probability."""
+    class_name: str = "xterra_loco.mjlab.rl.cat_ppo:CaTVelocityEstimatorPPO"

@@ -150,6 +150,22 @@ FULL_COLLISION = CollisionCfg(
     conaffinity=0,
 )
 
+# xTerra's evaluator (scripts/sim2sim_mujoco_dhav1w.py) loads xmls/dhav1w.xml as
+# written: condim-6 wheels with friction 0.8 / 0.02 / 0.01 (rolling resistance
+# 0.01 m, ~26 N of drag on the 22.9 kg robot) and solimp width 0.001, condim-3
+# body geoms. FULL_COLLISION above (condim-3 wheels: no rolling or torsional
+# friction) stays as it was, so older tasks and checkpoints are unchanged. Same
+# values as Soumil's EVAL_COLLISION on ``tg-teacher-wip`` (9e4cafc).
+EVAL_COLLISION = CollisionCfg(
+    geom_names_expr=(".*_collision",),
+    condim={_wheel_regex: 6, ".*_collision": 3},
+    priority={_wheel_regex: 1},
+    friction={_wheel_regex: (0.8, 0.02, 0.01)},
+    solimp={_wheel_regex: (0.9, 0.95, 0.001)},
+    contype=1,
+    conaffinity=1,
+)
+
 DHAV1W_ARTICULATION = EntityArticulationInfoCfg(
     actuators=(
         DHAV1W_HIP_ACTUATOR_CFG,

@@ -270,3 +270,25 @@ Before submitting:
 - pass the stability gate.
 
 Full session log: `docs/doc.md` (sections 11–12: Phase 0 results and stride3).
+
+## 9. `highspeed_stride3_gait_eval` (implemented, not trained)
+
+One fine-tune of gait mirror `model_1999` on the evaluator's physics. Plan and reasoning: project doc `claude/next-run-plan.md`; details in the docstrings of `config/dhav1w/highspeed_stride3_gait_eval_{env,rl}_cfg.py`.
+
+Task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitEval-Dhav1w-Phase3`, experiment `mjlab/dhav1w_highspeed_stride3_gait_eval`, `--warm_start` from gait mirror `model_1999.pt`, 3000 iterations.
+
+| | Change |
+|---|---|
+| E1 | `EVAL_COLLISION` (new in `dhav1w_constants.py`; `FULL_COLLISION` unchanged): wheels condim 6, friction 0.8 / 0.02 / 0.01, solimp width 0.001; body condim 3; self-collision on. Also in play mode |
+| E2 | `wheel_contact_softness` per episode: rolling 0.005–0.015 m, contact time constant 0.02–0.03 s |
+| E3 | `motor_strength_scale` ×U(0.9, 1.1) per episode |
+| C1 | CaT (`cat` group, p_max 0.05): calf stop margin 0.02 rad, hip tuck 0.25 rad, tilt 35°, motor region, calf speed 90 %; new `CaTVelocityEstimatorPPO` (`rl/cat_ppo.py` now shares a `_CaTMixin`; the stride3 CaT class is unchanged in behaviour) |
+| S1 | forward tracking ×(1 + 1.5g) (was 1 + g) |
+| S2 | forward tracking std cap 2.8 → 1.2 m/s (`track_lin_vel_x`), 1.89 → 0.8 (`track_avg_lin_vel_xy`) |
+| S3 | speed cap starts at 4.6 m/s, ceiling 6.5 |
+| Y1 | lateral-acceleration envelope 2.5 → 3.0 m/s²; yaw tracking ×(1 + 1.5g) |
+| P | lr 1e-4 at the start (fresh Adam on a warm start), entropy 0.003 |
+
+Why: on condim-6 wheels a loaded stance wheel at 38 rad/s brakes (net −1.56 N·m, −18 N); it only pushes below ~34 rad/s, so 5.3 m/s needs a ~2.4 m/s stance stroke, which a drag-free policy never learned.
+
+Tools: `scripts/mjlab/check_wheel_contact_dr.py <task>` (prints the trained wheel condim and per-env friction / solref ranges; must print `RESULT: OK` before training), `scripts/mjlab/condim6_speed_check.py` (a policy's speed with training vs evaluator wheels).

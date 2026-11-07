@@ -33,6 +33,8 @@ from .highspeed_stride3_gait_rl_cfg import (
     dhav1w_highspeed_stride3_gait_mirror_ppo_runner_cfg,
     dhav1w_highspeed_stride3_gait_ppo_runner_cfg,
 )
+from .highspeed_stride3_gait_eval_env_cfg import dhav1w_highspeed_stride3_gait_eval_env_cfg
+from .highspeed_stride3_gait_eval_rl_cfg import dhav1w_highspeed_stride3_gait_eval_ppo_runner_cfg
 from .highspeed_stride3_hist_env_cfg import dhav1w_highspeed_stride3_hist_env_cfg
 from .highspeed_stride3_hist_rl_cfg import dhav1w_highspeed_stride3_hist_ppo_runner_cfg
 from .highspeed_stride3_rl_cfg import (
@@ -203,5 +205,17 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride3_gait_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride3_gait_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride3_gait_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# highspeed_stride3_gait_eval_*: the gait-mirror task on xTerra's evaluator wheel
+# contact (condim 6, rolling 0.01 m) + ground / motor DR, CaT on calf stop, hip
+# tuck, tilt and motor region, sharper and larger forward tracking at speed,
+# wider yaw envelope, lr 1e-4. --warm_start from gait mirror model_1999.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitEval-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_eval_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_eval_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_eval_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )
