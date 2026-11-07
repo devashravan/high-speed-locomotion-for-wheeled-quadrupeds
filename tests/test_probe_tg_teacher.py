@@ -44,28 +44,46 @@ def test_analyse_warmup_and_falls():
 
 
 def _row(**kw):
-    base = {"mean_v": 5.8, "lock": 0.9, "falls": 0, "f": 2.5, "s": 0.65,
+    base = {"mean_v": 6.5, "lock": 0.9, "falls": 0, "f": 2.5, "s": 0.65, "cmd": 5.0, "payload": 0.0,
             "leg_strides_per_s": 2.5, "duty_meas": 0.35, "clamp": 0.0}
     base.update(kw)
     return base
+
+
+CONTROL = {(5.0, 0.0): 6.1, (5.0, 10.0): 5.7}
 
 
 def test_gate_requires_lock_stride_duty_clamp():
     from probe_tg_teacher import gate
 
     failing = [
-        _row(mean_v=5.4),             # too slow
+        _row(mean_v=6.2),             # 9799 + 0.1: not faster by the margin
         _row(lock=0.6),               # not locked to the clock
         _row(leg_strides_per_s=1.9),  # stride frequency off the clock by > 0.3 Hz
         _row(duty_meas=0.55),         # stance fraction off 1 - s by > 0.10
         _row(clamp=0.05),             # stance clamp fraction >= 1 %
         _row(falls=1),
+        _row(payload=10.0, mean_v=5.8),  # compared with the 10 kg control (5.7), not the 0 kg one
     ]
-    ok, best = gate(failing)
+    ok, best = gate(failing, CONTROL)
     assert not ok and best is not None
-    ok, row = gate([*failing, _row(mean_v=5.7)])
-    assert ok and row["mean_v"] == 5.7
-    assert gate([])[0] is False
+    ok, row = gate([*failing, _row(mean_v=6.35)], CONTROL)  # 9799 + 0.25
+    assert ok and row["mean_v"] == 6.35
+    assert gate([_row(payload=10.0, mean_v=5.95)], CONTROL)[0]
+    assert gate([], CONTROL)[0] is False
+
+
+def test_touchdown_chatter_does_not_count():
+    T = 500
+    found = torch.zeros(T, 1, 4, dtype=torch.bool)
+    t = torch.arange(T)
+    found[:, 0, :] = ((t % 20) < 13)[:, None]  # clean 2.5 Hz stride
+    clean = analyse(torch.full((T, 1), 5.0), found, torch.zeros(T, 1), 0.02, 22.9, warmup_s=0.0)
+    chatter = found.clone()
+    chatter[3::20, 0, :] = False  # a one-step unloading inside every stance
+    r = analyse(torch.full((T, 1), 5.0), chatter, torch.zeros(T, 1), 0.02, 22.9, warmup_s=0.0)
+    assert r["leg_strides_per_s"] == pytest.approx(clean["leg_strides_per_s"], abs=0.05)
+    assert r["leg_strides_per_s"] == pytest.approx(2.5, abs=0.1)
 
 
 def test_expected_fail_marking():

@@ -25,7 +25,8 @@ unloaded), lock (mean ``lock_now`` while the clock is on), clamp (tg_clamp_frac_
 row and then the lowest CoT within 0.15 m/s of it. Written to
 ``analysis/probe_tg_teacher/<run>/summary.csv``.
 
-Gate: some fall-free row with mean_v > 5.5, lock >= 0.75, stride frequency within 0.3 Hz of f, duty
+Gate (relative): some fall-free row with mean_v > v_9799(cmd, payload) + 0.2 (a 9799 control row is
+run through the same harness for every cmd x payload), lock >= 0.75, stride frequency within 0.3 Hz of f, duty
 within 0.10 of 1 - s and clamp < 1 %.
 """
 from __future__ import annotations
@@ -34,6 +35,7 @@ import argparse
 import csv
 import dataclasses
 import math
+import os
 import sys
 import warnings
 from dataclasses import asdict
@@ -41,11 +43,17 @@ from pathlib import Path
 
 import torch
 
+os.environ.setdefault("XT_STAGE", "5")  # the control row builds the stage-5 task; the teacher task ignores it
+
 REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 TASK = "xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-TG-Teacher"
+CONTROL_TASK = "xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3"
+CONTROL_CKPT = "runs/p3_s5b/model_9799.pt"
+MARGIN = 0.2  # m/s a teacher row must beat the 9799 control by
+MIN_UNLOADED = 2  # control steps a wheel must be unloaded before a touchdown counts
 ROBOT_MASS_KG = 22.9
 TRUNK_MASS_KG = 7.312
 SPEED_TOL = 0.15  # m/s: rows this close to the fastest compete on CoT
@@ -113,11 +121,20 @@ def analyse(
         peak_v = float(v.max()) if v.numel() else 0.0
     f = found[k0:]
     flight_frac = float((~f.any(dim=-1)).float().mean()) if f.numel() else 0.0
-    front = f[..., :2].any(dim=-1)  # [T', B]
-    onsets = (front[1:] & ~front[:-1]).float().sum(dim=0)  # [B]
     span_s = max((f.shape[0] - 1) * dt, 1e-6)
-    strides_per_s = float(onsets.mean() / span_s)
-    leg_on = (f[1:] & ~f[:-1]).float().sum(dim=0)  # [B, 4] touchdowns per leg
+
+    def touchdowns(x: torch.Tensor) -> torch.Tensor:
+        # onset after >= MIN_UNLOADED unloaded steps: a one-step contact chatter is not a stride
+        m = MIN_UNLOADED
+        if x.shape[0] <= m:
+            return torch.zeros(x.shape[1:], device=x.device)
+        quiet = torch.ones_like(x[m:])
+        for j in range(1, m + 1):
+            quiet &= ~x[m - j:-j]
+        return (x[m:] & quiet).float().sum(dim=0)
+
+    strides_per_s = float(touchdowns(f[..., :2].any(dim=-1)).mean() / span_s)  # front pair
+    leg_on = touchdowns(f)  # [B, 4] touchdowns per leg
     leg_strides_per_s = float(leg_on.mean() / span_s)
     duty_meas = float(f.float().mean()) if f.numel() else 0.0
     p = float(power[k0:].float().mean())
@@ -136,17 +153,20 @@ def analyse(
 
 def gate(
     rows: list[dict],
-    v_min: float = 5.5,
+    control: dict,
+    margin: float = MARGIN,
     lock_min: float = 0.75,
     f_tol: float = 0.3,
     duty_tol: float = 0.10,
     clamp_max: float = 0.01,
 ) -> tuple[bool, dict | None]:
-    """Spec gate: SOME fall-free row faster than ``v_min`` whose gait is the clocked one: lock >=
-    ``lock_min``, stride frequency within ``f_tol`` of f, duty within ``duty_tol`` of 1 - s, stance
-    clamp fraction < ``clamp_max``. Returns (passed, best passing row, else the fastest row)."""
+    """Relative gate: SOME fall-free row faster than the 9799 control by ``margin`` (``control[(cmd,
+    payload)]`` = control mean_v, same harness) whose gait is the clocked one: lock >= ``lock_min``,
+    stride frequency within ``f_tol`` of f, duty within ``duty_tol`` of 1 - s, stance clamp fraction
+    < ``clamp_max``. Returns (passed, best passing row, else the fastest row)."""
     def ok(r: dict) -> bool:
-        return (r["falls"] == 0 and r["mean_v"] > v_min and r["lock"] >= lock_min
+        return (r["falls"] == 0 and r["mean_v"] > control[(r["cmd"], r["payload"])] + margin
+                and r["lock"] >= lock_min
                 and abs(r["leg_strides_per_s"] - r["f"]) <= f_tol
                 and abs(r["duty_meas"] - (1.0 - r["s"])) <= duty_tol
                 and r["clamp"] < clamp_max)
@@ -248,6 +268,8 @@ def _run_setting(env, policy, setting: tuple, duration: float, warmup: float, ma
     steps = int(round(duration / dt))
     vx, found, power, lock, dps = [], [], [], [], []
     falls = 0
+    k0 = min(int(round(warmup / dt)), max(steps - 1, 0))
+    snap = None
     # set_fixed, reset and the rollout share ONE inference_mode block: mjlab's actuator delay buffer
     # raises on a reset outside it once a step ran inside it.
     with torch.inference_mode():
@@ -255,14 +277,16 @@ def _run_setting(env, policy, setting: tuple, duration: float, warmup: float, ma
             clk.set_fixed(row, f, s, h_s)
         uenv.reset()
         obs = env.get_observations()
-        for _ in range(steps):
+        for k in range(steps):
+            if clk is not None and k == k0:
+                snap = (clk.metrics["tg_clamp_frac_sum"].clone(), clk.metrics["tg_clamp_frac_cnt"].clone())
             obs, _, _, _ = env.step(policy(obs))
             vx.append(robot.data.root_link_lin_vel_b[:, 0].clone())
             found.append((contact.data.force.norm(dim=-1) > CONTACT_N).clone())
             power.append(torch.clamp(robot.data.qfrc_actuator * robot.data.joint_vel, min=0.0).sum(dim=1))
             if clk is not None:
                 on = clk.on
-                if bool(on.any()):
+                if k >= k0 and bool(on.any()):
                     lock.append(clk.lock_now()[on].mean())
             if tg is not None:
                 dps.append(tg.residual_action[:, 4:16].abs().mean() * DP_UNIT_M)
@@ -270,7 +294,8 @@ def _run_setting(env, policy, setting: tuple, duration: float, warmup: float, ma
         clamp = 0.0
         if clk is not None:
             m = clk.metrics
-            clamp = float(m["tg_clamp_frac_sum"].sum() / m["tg_clamp_frac_cnt"].sum().clamp(min=1.0))
+            c0, n0 = snap if snap is not None else (0.0, 0.0)
+            clamp = float((m["tg_clamp_frac_sum"] - c0).sum() / (m["tg_clamp_frac_cnt"] - n0).sum().clamp(min=1.0))
     r = analyse(torch.stack(vx), torch.stack(found), torch.stack(power), dt, mass, warmup, n_falls=falls)
     r["lock"] = float(torch.stack(lock).mean()) if lock else 0.0
     r["clamp"] = clamp
@@ -278,7 +303,7 @@ def _run_setting(env, policy, setting: tuple, duration: float, warmup: float, ma
     return r
 
 
-COLS = ["pick", "payload", "cmd", "row", "f", "s", "h_s", "expected_fail", "mean_v", "peak_v", "leg_strides_per_s",
+COLS = ["pick", "payload", "cmd", "row", "f", "s", "h_s", "expected_fail", "v_9799", "margin", "mean_v", "peak_v", "leg_strides_per_s",
         "duty_meas", "flight_frac", "lock", "clamp", "dp", "cot", "falls"]
 
 
@@ -286,6 +311,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ckpt", type=Path, required=True)
     ap.add_argument("--task", default=TASK)
+    ap.add_argument("--control-ckpt", type=Path, default=Path(CONTROL_CKPT),
+                    help="9799 control run through the same harness on the stage-5 task (default %(default)s)")
+    ap.add_argument("--no-control", action="store_true", help="skip the control rows (no relative gate)")
     ap.add_argument("--rows", nargs="+", default=None, choices=["trot", "bound", "gallop"],
                     help="gait rows (default: all library rows)")
     ap.add_argument("--f", type=float, nargs="+", default=None, help="filter library f [Hz]")
@@ -315,38 +343,52 @@ def main() -> None:
 
     clocked = a.task == TASK
     rows: list[dict] = []
+    control: dict = {}
+
+    def run(task, ckpt, payload, cmd, settings, is_control=False):
+        env, policy = _build(task, ckpt, cmd, payload, a.num_envs, a.device, settings[0])
+        try:
+            for st in settings:
+                r = _run_setting(env, policy, st, a.duration, a.warmup, a.mass + payload)
+                _, row, f, s, h = st
+                r.update(payload=payload, cmd=cmd, row=row, f=f, s=s, h_s=h, margin=MARGIN,
+                         expected_fail=int(clocked and not is_control and not feasible_at(row, f, s, cmd)))
+                tag = "CONTROL" if is_control else ""
+                print(f"{tag:7s}pl {payload:4.1f} cmd {cmd:.1f} {row:6s} f {f:4.2f} s {s:4.2f} h {h:4.2f}"
+                      f"{' [xfail]' if r['expected_fail'] else ''}  v {r['mean_v']:4.2f} (peak {r['peak_v']:4.2f})  "
+                      f"str {r['leg_strides_per_s']:.2f} duty {r['duty_meas']:.2f} fl {r['flight_frac']:.2f} "
+                      f"lock {r['lock']:.2f} clamp {r['clamp']:.3f} dp {r['dp']:.3f} cot {r['cot']:.3f} "
+                      f"falls {r['falls']}", flush=True)
+                yield r
+        finally:
+            env.close()
+
+    none = lambda cmd: [(cmd, "none", float("nan"), float("nan"), float("nan"))]  # noqa: E731
     for payload in a.payloads:
         for cmd in a.cmds:
             if clocked:
                 settings = default_settings([cmd], a.rows, a.f, a.s, a.h_s)
-            else:  # clock-free control: one setting per command
-                settings = [(cmd, "none", float("nan"), float("nan"), float("nan"))]
-            if not settings:
-                continue
-            env, policy = _build(a.task, a.ckpt, cmd, payload, a.num_envs, a.device, settings[0])
-            try:
-                for st in settings:
-                    r = _run_setting(env, policy, st, a.duration, a.warmup, a.mass + payload)
-                    _, row, f, s, h = st
-                    r.update(payload=payload, cmd=cmd, row=row, f=f, s=s, h_s=h,
-                             expected_fail=int(clocked and not feasible_at(row, f, s, cmd)))
+                if not settings:
+                    continue
+                if not a.no_control:
+                    r = next(run(CONTROL_TASK, a.control_ckpt, payload, cmd, none(cmd), True))
+                    control[(cmd, payload)] = r["mean_v"]
+                for r in run(a.task, a.ckpt, payload, cmd, settings):
+                    r["v_9799"] = control.get((cmd, payload), float("nan"))
                     rows.append(r)
-                    print(f"pl {payload:4.1f} cmd {cmd:.1f} {row:6s} f {f:4.2f} s {s:4.2f} h {h:4.2f}"
-                          f"{' [xfail]' if r['expected_fail'] else ''}  v {r['mean_v']:4.2f} (peak {r['peak_v']:4.2f})  "
-                          f"str {r['leg_strides_per_s']:.2f} duty {r['duty_meas']:.2f} fl {r['flight_frac']:.2f} "
-                          f"lock {r['lock']:.2f} clamp {r['clamp']:.3f} dp {r['dp']:.3f} cot {r['cot']:.3f} "
-                          f"falls {r['falls']}", flush=True)
-            finally:
-                env.close()
+            else:  # clock-free run (the control itself): one setting per command
+                for r in run(a.task, a.ckpt, payload, cmd, none(cmd)):
+                    r["v_9799"] = r["mean_v"]
+                    rows.append(r)
     _mark_picks(rows)
     with open(out / "summary.csv", "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=COLS)
         w.writeheader()
         w.writerows({k: r[k] for k in COLS} for r in rows)
     print(f"\n* = pick per (payload, command). Wrote {out / 'summary.csv'}")
-    if clocked:
-        ok, best = gate(rows)
-        print("Gate (fall-free, v > 5.5, lock >= 0.75, stride +-0.3 Hz, duty +-0.10, clamp < 1 %): "
+    if clocked and control:
+        ok, best = gate(rows, control)
+        print(f"Gate (fall-free, v > v_9799 + {MARGIN}, lock >= 0.75, stride +-0.3 Hz, duty +-0.10, clamp < 1 %): "
               + ("PASS" if ok else "not met")
               + (f" ({best['row']} s {best['s']:.2f} cmd {best['cmd']:.1f}: v {best['mean_v']:.2f} lock {best['lock']:.2f})"
                  if best else ""))

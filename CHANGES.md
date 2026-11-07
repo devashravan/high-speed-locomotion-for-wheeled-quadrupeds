@@ -867,6 +867,24 @@ tail -f ~/hsl/slurm_*.out
 
 Defaults: 4096 envs, 5000 iterations, run name `p3_s5d_tg_teacher` (override with `NUM_ENVS`, `MAX_ITER`, `RUN_NAME`). The watch list and the four go/no-go rules (relative to `Curriculum/sprint_lane/sprint_on_iter`) are in the header of `scripts/train_tg_teacher.sh` and in spec section 7.
 
+### Probe calibration (Task 9 fix round 1)
+
+`scripts/probe_tg_teacher.py` measures speed correctly. model_9799 on the stage-5 task, command 5.0 m/s, flat,
+no resets in the window (reviewer scripts, 32 envs):
+
+| variant | mean vx_b |
+|---|---|
+| probe harness, training actuator delay (cmd 5.0) | **6.10** (6.07 at cmd 5.5, 5.97 at cmd 6.0) |
+| same, no actuator delay | 5.75 |
+| old stage-5c harness (finite play terrain, 7/32 envs reset with `bad_root_state`) | 5.54 |
+
+The old 5.31 came from the widened 9799 on the stage-5c teacher task, in that old harness, where 7-12 of 32 robots
+ran off the play terrain and reset. The mjlab-vs-sim2sim offset for 9799 is therefore ≈ 1.5 m/s (6.10 vs ≈ 4.6),
+not 0.7. Ruling: the speed gate is relative. The probe runs 9799 (`--control-ckpt`, default
+`runs/p3_s5b/model_9799.pt`, stage-5 task) through the same harness for every (command, payload) and a teacher row
+passes speed iff `mean_v > v_9799 + 0.2`; the CSV has `v_9799` and `margin`. Lock and `tg_clamp_frac` are measured
+after the warm-up only; a touchdown counts only after >= 2 consecutive unloaded control steps.
+
 ## Stage 6 — sideways (stepping gait)
 
 - New `rewards.lateral_trot_sync`, weight +0.5, active when |vy_cmd| > 0.15:

@@ -21,12 +21,12 @@ Teach the robot named running gaits (running trot, bound, rotary gallop) in whic
 faster than the wheels can roll, and deploy that behaviour inside the unchanged contract: a stateless
 360 → 16 TorchScript policy on 6 frames of proprioception at 50 Hz.
 
-mjlab reads ~0.7 m/s higher than xTerra's sim2sim evaluator (measured on model_9799: 5.3 vs 4.6).
+mjlab reads ~1.5 m/s higher than xTerra's sim2sim evaluator (model_9799: 6.10 under the probe harness vs ≈ 4.6; v2.3, probe calibration. The earlier 5.3 came from a harness where 7-12 of 32 robots ran off the play terrain and reset).
 
 | | mjlab flat probe | sim2sim evaluator |
 |---|---|---|
-| model_9799 today (skating) | 5.3 m/s | 4.6 m/s, 100 m in 22.4 s |
-| gate to continue to distillation | > 5.5 m/s, fall-free, phase-locked (section 8) | — |
+| model_9799 today (skating) | 6.10 m/s (probe harness, cmd 5.0, flat, delayed actuators; 5.75 undelayed) | 4.6 m/s, 100 m in 22.4 s |
+| gate to continue to distillation | > 9799 + 0.2 m/s in the same harness, fall-free, phase-locked (section 8, v2.3) | — |
 | leaderboard leader | ≈ 5.85 | 5.15 |
 | xTerra baseline | ≈ 6.25 | 5.54 |
 
@@ -352,7 +352,7 @@ duty, flight fraction, `phase_lock`, `tg_clamp_frac`, mean |Δp|, CoT, falls. Wh
 `torch.inference_mode()`; UTF-8 stdout. Rows outside the 5.5 m/s feasible subset (3A) are reported but
 marked expected-fail at 5.5 and 6.0 m/s.
 
-Gate: some fall-free row with mean_v > 5.5 (mjlab), lock ≥ 0.75, stride within ±0.3 Hz of f, duty within
+Gate (v2.3, probe calibration; relative): the probe runs a 9799 control row (stage-5 task, same harness) for every (command, payload); some fall-free row with mean_v > v_9799(cmd, payload) + 0.2, lock ≥ 0.75, stride within ±0.3 Hz of f, duty within
 ±0.10 of 1 − s, `tg_clamp_frac` < 1 %. Pick: fastest, then lowest CoT within 0.15 m/s.
 
 ### Student — `…-Phase3-TG-Student`, `rl/distill.py`, `rl/runner.py`
@@ -464,7 +464,7 @@ Unit (pytest, CPU):
 - Export fallback: student checkpoint exports identically to the equivalent actor checkpoint.
 
 Smoke: 10 iterations of teacher and student at 64 envs. Probe control row: model_9799 on the stage-5 task
-through the probe harness (≈ 5.3 m/s).
+through the probe harness (≈ 6.10 m/s at cmd 5.0, 0 kg; v2.3, probe calibration).
 
 ## 12. Known risks
 
@@ -479,7 +479,7 @@ through the probe harness (≈ 5.3 m/s).
 - Gate verdicts sit within 0.005 cycle / 0.01 m/s of thresholds on several corners; the air test has no stance
   load.
 - The nominal landing is 2–3 cm long at 15–20 ms command lag; the residual policy must absorb it.
-- The 0.7 m/s mjlab-vs-sim2sim offset was measured on a skate and may differ for a running gait.
+- The mjlab-vs-sim2sim offset is ≈ 1.5 m/s for 9799 (6.10 vs ≈ 4.6; v2.3, probe calibration) and was measured on a skate; it may differ for a running gait.
 
 ## 13. Review record
 
