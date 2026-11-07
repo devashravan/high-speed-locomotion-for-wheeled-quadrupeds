@@ -297,7 +297,98 @@ class XTerraVpiesRunner(XTerraOnPolicyRunner):
 
 
 
-class XTerraMoeRunner(XTerraOnPolicyRunner):
+class TerrainCurriculumMixin:
+    """Per-env terrain levels and columns carried through save/load.
+
+    The base runner persists only the speed-curriculum state, so without this a
+    ``--resume`` puts every robot back on terrain row 0. Mixed in before
+    :class:`XTerraOnPolicyRunner`; the runner calls :meth:`_save_terrain` after
+    writing a checkpoint and :meth:`_load_terrain` on a true resume only (a warm
+    start restarts the curriculum).
+    """
+
+    def _terrain_state(self) -> dict:
+        """Per-env terrain level and column, for curriculum-mode terrains."""
+        uenv = getattr(self.env, "unwrapped", self.env)
+        terrain = getattr(getattr(uenv, "scene", None), "terrain", None)
+        if terrain is None or getattr(terrain, "terrain_origins", None) is None:
+            return {}
+        return {
+            "terrain_levels": terrain.terrain_levels.detach().cpu(),
+            "terrain_types": terrain.terrain_types.detach().cpu(),
+            "num_cols": int(terrain.terrain_origins.shape[1]),
+        }
+
+    def _restore_terrain(self, state: dict) -> None:
+        uenv = getattr(self.env, "unwrapped", self.env)
+        terrain = getattr(getattr(uenv, "scene", None), "terrain", None)
+        if terrain is None or getattr(terrain, "terrain_origins", None) is None:
+            return
+        if not uenv.cfg.curriculum:  # play/eval: no curriculum to resume
+            return
+        levels = state["terrain_levels"]
+        types = state["terrain_types"]
+        if levels.shape[0] != uenv.num_envs:
+            print(
+                "[WARN] terrain levels not restored (num_envs changed "
+                f"{levels.shape[0]} -> {uenv.num_envs}); the speed curriculum "
+                "restarts from its floor."
+            )
+            return
+        num_rows, num_cols = terrain.terrain_origins.shape[:2]
+        # Old checkpoints carry no column count: infer it from the column ids.
+        saved_cols = int(state.get("num_cols", int(types.max()) + 1))
+        if saved_cols != num_cols:
+            # Restoring the old column ids would leave any new column empty, so
+            # keep the freshly sampled columns and restart levels at 0. The
+            # speed-curriculum state is restored separately and is kept.
+            print(
+                f"[WARN] terrain grid columns changed ({saved_cols} -> {num_cols}); "
+                "terrain levels restart at 0, speed cap kept."
+            )
+            return
+        if int(levels.max()) >= num_rows or int(types.max()) >= num_cols:
+            print("[WARN] terrain levels not restored: terrain grid changed.")
+            return
+        terrain.terrain_levels[:] = levels.to(terrain.terrain_levels.device)
+        terrain.terrain_types[:] = types.to(terrain.terrain_types.device)
+        terrain.env_origins[:] = terrain.terrain_origins[
+            terrain.terrain_levels, terrain.terrain_types
+        ]
+        # Re-derive the speed cap now, not at the next reset, so the first
+        # resumed rollouts are not sampled from the floor.
+        term = uenv.cfg.curriculum.get("speed_levels")
+        cap = None
+        if term is not None:
+            # No env finished an episode here: pass an empty id set so a
+            # tracking-gated curriculum does not pool half-run episodes.
+            no_ids = torch.zeros(0, dtype=torch.long, device=uenv.device)
+            out = term.func(uenv, no_ids, **term.params)
+            cap = float(out["speed_cap_x"]) if isinstance(out, dict) else None
+        print(
+            "[INFO] restored terrain curriculum: mean level "
+            f"{float(levels.float().mean()):.2f}"
+            + (f", speed cap {cap:.2f} m/s" if cap is not None else "")
+        )
+
+    def _save_terrain(self, path: str) -> None:
+        terrain = self._terrain_state()
+        if not terrain:
+            return
+        ckpt = torch.load(path, map_location="cpu", weights_only=False)
+        ckpt["xt_terrain"] = terrain
+        torch.save(ckpt, path)
+
+    def _load_terrain(self, path: str) -> None:
+        terrain = torch.load(path, map_location="cpu", weights_only=False).get("xt_terrain") or {}
+        if terrain:
+            self._restore_terrain(terrain)
+        else:
+            print(f"[WARN] {os.path.basename(path)} carries no terrain levels (saved before they were "
+                  "persisted): terrain levels restart at row 0; the speed cap is restored separately.")
+
+
+class XTerraMoeRunner(TerrainCurriculumMixin, XTerraOnPolicyRunner):
     """XTerra runner for the Mixture-of-Experts actor (``rl/moe.py``, ``rl/moe_ppo.py``).
 
     On top of :class:`XTerraOnPolicyRunner`:
@@ -309,7 +400,9 @@ class XTerraMoeRunner(XTerraOnPolicyRunner):
       scripts and sim2sim rebuild only plain MLPs from state dicts);
     * ``--warm_start`` from a single-MLP donor: the donor MLP is copied into
       every expert (the policy is then exactly the donor's) and the gate keeps
-      its fresh init; a MoE donor loads strictly as usual.
+      its fresh init; a MoE donor loads strictly as usual;
+    * per-env terrain levels and columns carried through save/load
+      (:class:`TerrainCurriculumMixin`), so a resume keeps the terrain curriculum.
     """
 
     def __init__(self, env: VecEnv, train_cfg: dict, log_dir: str | None = None,
@@ -422,8 +515,16 @@ class XTerraMoeRunner(XTerraOnPolicyRunner):
             self.export_policy_to_jit(os.path.dirname(path), f"{stem}_jit.pt")
         except Exception as e:  # noqa: BLE001
             print(f"[WARN] MoE jit export failed for {path}: {e}")
+        self._save_terrain(path)
 
-class XTerraVelocityEstimatorRunner(XTerraOnPolicyRunner):
+    def load(self, path: str, load_cfg: dict | None = None, strict: bool = True,
+             map_location: str | None = None) -> dict:
+        infos = super().load(path, load_cfg, strict, map_location)
+        if load_cfg is None or load_cfg.get("iteration", True):  # a resume, not a warm start
+            self._load_terrain(path)
+        return infos
+
+class XTerraVelocityEstimatorRunner(TerrainCurriculumMixin, XTerraOnPolicyRunner):
     """XTerra runner for the velocity-estimator actor (``rl/velocity_estimator.py``).
 
     On top of :class:`XTerraOnPolicyRunner`:
@@ -479,71 +580,6 @@ class XTerraVelocityEstimatorRunner(XTerraOnPolicyRunner):
                 f"  env:   {got}\n  model: {list(ACTOR_TERMS)}"
             )
 
-    # ----------------------------------------------------------- curriculum
-    def _terrain_state(self) -> dict:
-        """Per-env terrain level and column, for curriculum-mode terrains."""
-        uenv = getattr(self.env, "unwrapped", self.env)
-        terrain = getattr(getattr(uenv, "scene", None), "terrain", None)
-        if terrain is None or getattr(terrain, "terrain_origins", None) is None:
-            return {}
-        return {
-            "terrain_levels": terrain.terrain_levels.detach().cpu(),
-            "terrain_types": terrain.terrain_types.detach().cpu(),
-            "num_cols": int(terrain.terrain_origins.shape[1]),
-        }
-
-    def _restore_terrain(self, state: dict) -> None:
-        uenv = getattr(self.env, "unwrapped", self.env)
-        terrain = getattr(getattr(uenv, "scene", None), "terrain", None)
-        if terrain is None or getattr(terrain, "terrain_origins", None) is None:
-            return
-        if not uenv.cfg.curriculum:  # play/eval: no curriculum to resume
-            return
-        levels = state["terrain_levels"]
-        types = state["terrain_types"]
-        if levels.shape[0] != uenv.num_envs:
-            print(
-                "[WARN] terrain levels not restored (num_envs changed "
-                f"{levels.shape[0]} -> {uenv.num_envs}); the speed curriculum "
-                "restarts from its floor."
-            )
-            return
-        num_rows, num_cols = terrain.terrain_origins.shape[:2]
-        # Old checkpoints carry no column count: infer it from the column ids.
-        saved_cols = int(state.get("num_cols", int(types.max()) + 1))
-        if saved_cols != num_cols:
-            # Restoring the old column ids would leave any new column empty, so
-            # keep the freshly sampled columns and restart levels at 0. The
-            # speed-curriculum state is restored separately and is kept.
-            print(
-                f"[WARN] terrain grid columns changed ({saved_cols} -> {num_cols}); "
-                "terrain levels restart at 0, speed cap kept."
-            )
-            return
-        if int(levels.max()) >= num_rows or int(types.max()) >= num_cols:
-            print("[WARN] terrain levels not restored: terrain grid changed.")
-            return
-        terrain.terrain_levels[:] = levels.to(terrain.terrain_levels.device)
-        terrain.terrain_types[:] = types.to(terrain.terrain_types.device)
-        terrain.env_origins[:] = terrain.terrain_origins[
-            terrain.terrain_levels, terrain.terrain_types
-        ]
-        # Re-derive the speed cap now, not at the next reset, so the first
-        # resumed rollouts are not sampled from the floor.
-        term = uenv.cfg.curriculum.get("speed_levels")
-        cap = None
-        if term is not None:
-            # No env finished an episode here: pass an empty id set so a
-            # tracking-gated curriculum does not pool half-run episodes.
-            no_ids = torch.zeros(0, dtype=torch.long, device=uenv.device)
-            out = term.func(uenv, no_ids, **term.params)
-            cap = float(out["speed_cap_x"]) if isinstance(out, dict) else None
-        print(
-            "[INFO] restored terrain curriculum: mean level "
-            f"{float(levels.float().mean()):.2f}"
-            + (f", speed cap {cap:.2f} m/s" if cap is not None else "")
-        )
-
     # ----------------------------------------------------------- checkpoint
     def save(self, path: str, infos=None) -> None:
         # Resuming at a multiple of save_interval makes rsl_rl save
@@ -560,12 +596,7 @@ class XTerraVelocityEstimatorRunner(XTerraOnPolicyRunner):
             return
         super().save(path, infos)
         self._export_jit(path)
-        terrain = self._terrain_state()
-        if not terrain:
-            return
-        ckpt = torch.load(path, map_location="cpu", weights_only=False)
-        ckpt["xt_terrain"] = terrain
-        torch.save(ckpt, path)
+        self._save_terrain(path)
 
     def _export_jit(self, ckpt_path: str) -> None:
         """Write ``model_<N>_jit.pt`` next to ``model_<N>.pt``.
@@ -596,8 +627,5 @@ class XTerraVelocityEstimatorRunner(XTerraOnPolicyRunner):
         if load_cfg is not None and not load_cfg.get("iteration", True):
             return infos
         self._resumed_iter = int(self.current_learning_iteration)
-        loaded = torch.load(path, map_location="cpu", weights_only=False)
-        terrain = loaded.get("xt_terrain") or {}
-        if terrain:
-            self._restore_terrain(terrain)
+        self._load_terrain(path)
         return infos

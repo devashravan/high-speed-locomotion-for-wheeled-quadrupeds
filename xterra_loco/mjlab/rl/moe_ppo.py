@@ -24,6 +24,13 @@ it is trained by a supervised MSE pass with its own Adam, as in
 rollout's v_hat is then exactly the one PPO re-evaluates, so the first
 minibatch's ratio is 1). The PPO loss never reaches it (v_hat is detached).
 
+With ``kl_on_kept_routes`` the adaptive learning rate is stepped on the KL of
+the minibatch states that kept their rollout expert. A re-routed state's mean
+is another expert's output, so its KL measures the switch, not the update
+size; averaged in, it holds the KL above 2 x desired_kl and the LR at its 1e-5
+floor. ``Loss/moe/kl_all`` (stock) and ``moe/kl_kept`` are both logged, with
+``moe/kept_frac``. The PPO loss itself is unchanged (all samples, clipped).
+
 Unsupported here (raises): recurrent actor/critic, RND, symmetry.
 """
 
@@ -39,6 +46,9 @@ from rsl_rl.algorithms import PPO
 from .moe import MoeActor, moe_aux_loss
 
 
+_ROLLOUT_EXPERT_KEY = "_moe_rollout_expert"
+
+
 class MoePPO(PPO):
     actor: MoeActor
 
@@ -52,6 +62,7 @@ class MoePPO(PPO):
         wheel_action_ids: tuple[int, ...] = (),
         speed_band_edges: tuple[float, ...] = (),
         estimator_learning_rate: float = 1.0e-3,
+        kl_on_kept_routes: bool = False,
         **kwargs,
     ) -> None:
         super().__init__(actor, critic, storage, **kwargs)
@@ -67,6 +78,7 @@ class MoePPO(PPO):
         self.moe_dead_frac = float(moe_dead_frac)
         self.wheel_action_ids = tuple(int(i) for i in wheel_action_ids)
         self.speed_band_edges = tuple(float(e) for e in speed_band_edges)
+        self.kl_on_kept_routes = bool(kl_on_kept_routes)
         self._terrain_columns: Callable[[], torch.Tensor] | None = None
         self._terrain_names: list[str] = []
         est = self._raw_actor.estimator
@@ -83,11 +95,17 @@ class MoePPO(PPO):
     # ------------------------------------------------------------- update
     def update(self) -> dict[str, float]:  # noqa: C901
         before = self._routing_stats()
+        if self.kl_on_kept_routes:
+            # The rollout's expert per sample rides along in the minibatches
+            # (indexed with the observations); removed before the next rollout.
+            obs = self.storage.observations
+            obs[_ROLLOUT_EXPERT_KEY] = before["selected"].view(*obs.batch_size)
 
         mean_value_loss = 0.0
         mean_surrogate_loss = 0.0
         mean_entropy = 0.0
         mean_aux_loss = 0.0
+        mean_kl_all = mean_kl_kept = mean_kept = 0.0
 
         generator = self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
         for batch in generator:
@@ -106,6 +124,17 @@ class MoePPO(PPO):
                 with torch.inference_mode():
                     kl = self.actor.get_kl_divergence(batch.old_distribution_params, distribution_params)  # type: ignore
                     kl_mean = torch.mean(kl)
+                    mean_kl_all += kl_mean.item()
+                    if self.kl_on_kept_routes:
+                        # A state whose expert changed gets a different mean
+                        # outright (top-1), so its KL measures the gate's switch,
+                        # not the step size; on all samples it pins the LR at its
+                        # floor. Step the LR on the states that kept their expert.
+                        kept = self._raw_actor.selected_expert(batch.observations) == batch.observations[_ROLLOUT_EXPERT_KEY]
+                        mean_kept += kept.float().mean().item()
+                        if kept.any():
+                            kl_mean = kl[kept].mean()
+                        mean_kl_kept += kl_mean.item()
                     if self.is_multi_gpu:
                         torch.distributed.all_reduce(kl_mean, op=torch.distributed.ReduceOp.SUM)
                         kl_mean /= self.gpu_world_size
@@ -161,6 +190,8 @@ class MoePPO(PPO):
         num_updates = self.num_learning_epochs * self.num_mini_batches
         est_loss = self._update_estimator()
         rerouted = (before["selected"] != self._rollout_selected()).float().mean().item()
+        if self.kl_on_kept_routes:
+            del self.storage.observations[_ROLLOUT_EXPERT_KEY]
         self.storage.clear()
 
         loss_dict = {
@@ -172,6 +203,11 @@ class MoePPO(PPO):
         }
         if est_loss is not None:
             loss_dict["estimator"] = est_loss
+        if self.desired_kl is not None and self.schedule == "adaptive":
+            loss_dict["moe/kl_all"] = mean_kl_all / num_updates
+            if self.kl_on_kept_routes:
+                loss_dict["moe/kl_kept"] = mean_kl_kept / num_updates
+                loss_dict["moe/kept_frac"] = mean_kept / num_updates
         loss_dict.update(before["log"])
         return loss_dict
 

@@ -303,3 +303,52 @@ def test_estimator_optimizer_saved_and_restored():
     assert b.estimator_optimizer.state_dict()["state"].keys() == a.estimator_optimizer.state_dict()["state"].keys()
     obs = _obs(8, seed=4)
     torch.testing.assert_close(b.get_policy().as_jit()(obs["actor"]), a.get_policy().as_jit()(obs["actor"]))
+
+
+# ----------------------------------------------- LR schedule on kept routes
+def _kept_build(**kw) -> MoePPO:
+    torch.manual_seed(0)
+    cfg = copy.deepcopy(_cfg(**kw))
+    cfg["algorithm"]["kl_on_kept_routes"] = True
+    return MoePPO.construct_algorithm(_obs(), _FakeEnv(), cfg, "cpu")
+
+
+def test_kept_route_kl_logged_and_rollout_key_removed():
+    alg = _kept_build(routing="sparse_st")
+    for seed in (1, 2):  # a second rollout must still fit the storage
+        _rollout(alg, seed)
+        out = alg.update()
+        assert "_moe_rollout_expert" not in alg.storage.observations.keys()
+        assert 0.0 <= out["moe/kept_frac"] <= 1.0
+        assert math.isfinite(out["moe/kl_kept"]) and math.isfinite(out["moe/kl_all"])
+
+
+def test_without_rerouting_kept_kl_is_the_stock_kl():
+    # sparse + aux 0: the gate gets no gradient, so no state changes expert.
+    alg = _kept_build(routing="sparse", aux=0.0)
+    _rollout(alg)
+    out = alg.update()
+    assert out["moe/kept_frac"] == 1.0 and out["moe/rerouted_frac"] == 0.0
+    assert out["moe/kl_kept"] == pytest.approx(out["moe/kl_all"])
+
+
+def test_schedule_reads_only_the_kept_states(monkeypatch):
+    alg = _kept_build(routing="sparse", aux=0.0)
+    _rollout(alg)
+    real = alg._raw_actor.selected_expert
+
+    def half_rerouted(obs):  # pretend every state with actor[:, 0] < 0 switched expert
+        sel = real(obs)
+        return torch.where(obs["actor"][:, 0] < 0, 1 - sel, sel)
+
+    monkeypatch.setattr(alg._raw_actor, "selected_expert", half_rerouted)
+    out = alg.update()
+    assert 0.2 < out["moe/kept_frac"] < 0.8
+    assert out["moe/kl_kept"] != pytest.approx(out["moe/kl_all"])
+
+
+def test_flag_off_keeps_the_stock_schedule_and_logs():
+    alg = _build(routing="sparse_st")
+    _rollout(alg)
+    out = alg.update()
+    assert "moe/kl_kept" not in out and "moe/kl_all" in out

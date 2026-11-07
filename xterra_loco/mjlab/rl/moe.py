@@ -225,6 +225,11 @@ class MoeActor(MLPModel):
         return self.mlp.gate_probs(self.get_latent(obs))
 
     @torch.no_grad()
+    def selected_expert(self, obs: TensorDict) -> torch.Tensor:
+        """Argmax expert [B] under the current gate."""
+        return torch.argmax(self.gate_probs(obs), dim=-1)
+
+    @torch.no_grad()
     def routing_summary(self, obs: TensorDict) -> dict[str, torch.Tensor]:
         """Routing of a batch, for logging: probs [B,N], selected expert [B],
         expert means [B,N,A], raw actor vector [B,D]."""

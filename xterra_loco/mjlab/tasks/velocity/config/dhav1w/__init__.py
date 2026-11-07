@@ -27,6 +27,10 @@ from .moe_rl_cfg import (
     dhav1w_moe_ppo_runner_cfg,
 )
 from .velocity_estimator_new_env_cfg import dhav1w_velocity_estimator_new_env_cfg
+from .xml_wheel_contact_env_cfg import dhav1w_velocity_estimator_xml_wheel_env_cfg
+from .fall_penalty_env_cfg import dhav1w_velocity_estimator_fall_penalty_env_cfg
+from .episode_continuation_env_cfg import dhav1w_episode_continuation_env_cfg
+from .moe_stable_lr_rl_cfg import dhav1w_moe_stable_lr_ppo_runner_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
 from .vpies_env_cfg import dhav1w_vpies_env_cfg
 from .vpies_rl_cfg import Dhav1wVpiesRunner, dhav1w_vpies_ppo_runner_cfg
@@ -103,3 +107,39 @@ for _tag, (_rl_fn, _rl_kwargs, _runner) in _MOE_EST_STUDY.items():
         rl_cfg=_rl_fn(**_rl_kwargs),
         runner_cls=_runner,
     )
+
+# The estimator rows on the wheel contact of dhav1w.xml (condim 6, friction
+# 0.8/0.02/0.01, default solimp), which xTerra's evaluator simulates; the rows
+# above use FULL_COLLISION's condim-3 wheel. Env-only change: warm-start from
+# the matching row above.
+for _tag in ("M0Est", "M3bEst"):
+    _rl_fn, _rl_kwargs, _runner = _MOE_EST_STUDY[_tag]
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeedMoe{_tag}Xml-Dhav1w-Phase1",
+        env_cfg=dhav1w_velocity_estimator_xml_wheel_env_cfg(),
+        play_env_cfg=dhav1w_velocity_estimator_xml_wheel_env_cfg(play=True),
+        rl_cfg=_rl_fn(**_rl_kwargs),
+        runner_cls=_runner,
+    )
+
+# M3bEst, second round: LR schedule on the KL of states that kept their expert,
+# entropy 0.005, and a fall penalty. Same network and experiment name as
+# M3bEst, so an M3bEst checkpoint resumes onto it.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2-Dhav1w-Phase1",
+    env_cfg=dhav1w_velocity_estimator_fall_penalty_env_cfg(),
+    play_env_cfg=dhav1w_velocity_estimator_fall_penalty_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_stable_lr_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeRunner,
+)
+
+# M3bEstV2 + HOUND's episode state continuation (25% of eligible endings carry
+# their state into the next episode, |dcmd| <= 2 m/s) and 1 s start ramp.
+# Env-only change: an M3bEst / M3bEstV2 checkpoint resumes onto it.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2Cont-Dhav1w-Phase1",
+    env_cfg=dhav1w_episode_continuation_env_cfg(),
+    play_env_cfg=dhav1w_episode_continuation_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_stable_lr_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeRunner,
+)

@@ -263,3 +263,19 @@ def speed_from_tracking(
         "atcap_abs_err": torch.tensor(getattr(env, "_xt_speed_abs_err", float("nan"))),
         "atcap_fall_frac": torch.tensor(env._xt_speed_fall_frac),
     }
+
+
+def episode_continuation(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    command_name: str = "continuation",
+) -> dict[str, float]:
+    """Capture hook for :class:`.commands.EpisodeContinuationCommand`.
+
+    Not a curriculum: it rides on the curriculum manager because that is the
+    only manager mjlab runs at reset BEFORE ``sim.reset`` wipes the terminal
+    state. It moves no difficulty level and no speed range (the speed cap stays
+    with ``speed_from_tracking``). Logs ``eligible_frac`` / ``continue_frac``
+    of the resetting envs.
+    """
+    return env.command_manager.get_term(command_name).capture(env_ids)

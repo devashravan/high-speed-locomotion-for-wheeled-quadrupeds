@@ -163,3 +163,67 @@ def test_moe_estimator_rows(tag, routing):
     assert a.class_name == "xterra_loco.mjlab.rl.moe:MoeActor"
     assert (a.routing, a.num_experts, a.top_k) == (routing, 2, 1)
     assert load_rl_cfg(_task(tag)).algorithm.moe_aux_coef == 0.01
+
+
+# ------------------------------------------- robot-file wheel contact (Xml rows)
+XML_TAGS = ("M0EstXml", "M3bEstXml")
+
+
+def _compiled_geoms(robot_cfg) -> dict:
+    """Edit the robot file's spec with the entity's collision cfgs, as mjlab does."""
+    spec = robot_cfg.spec_fn()
+    for c in robot_cfg.collisions:
+        c.edit_spec(spec)
+    return {g.name: (g.condim, tuple(g.friction), tuple(g.solimp), tuple(g.solref), g.priority,
+                     g.contype, g.conaffinity) for g in spec.geoms if g.name.endswith("_collision")}
+
+
+@pytest.mark.parametrize("tag", XML_TAGS)
+def test_xml_rows_simulate_the_robot_files_wheel(tag):
+    from xterra_loco.mjlab.assets.dhav1w.dhav1w_constants import get_spec
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w.xml_wheel_contact_env_cfg import WHEEL_GEOM_NAMES
+
+    spec = get_spec()  # keep a reference: geoms of a freed spec read as garbage
+    raw = {g.name: (g.condim, tuple(g.friction), tuple(g.solimp), tuple(g.solref)) for g in spec.geoms}
+    for play in (False, True):
+        got = _compiled_geoms(load_env_cfg(_task(tag), play=play).scene.entities["robot"])
+        base = _compiled_geoms(load_env_cfg(_task(tag.removesuffix("Xml")), play=play).scene.entities["robot"])
+        for name in WHEEL_GEOM_NAMES:
+            assert got[name][:4] == raw[name], name
+            assert got[name][0] == 6 and got[name][1] == (0.8, 0.02, 0.01) and got[name][2][2] == 0.001
+            assert got[name][4:] == base[name][4:]  # priority, contype, conaffinity kept
+            assert base[name][0] == 3  # the parent row really is condim 3
+        assert {k: v for k, v in got.items() if k not in WHEEL_GEOM_NAMES} == \
+               {k: v for k, v in base.items() if k not in WHEEL_GEOM_NAMES}
+
+
+@pytest.mark.parametrize("tag", XML_TAGS)
+def test_xml_rows_change_only_the_wheel_contact(tag):
+    parent = _task(tag.removesuffix("Xml"))
+    env, ref = load_env_cfg(_task(tag)), load_env_cfg(parent)
+    strip = lambda c: dataclasses.replace(c.scene.entities["robot"], collisions=())  # noqa: E731
+    assert _norm(strip(env)) == _norm(strip(ref))
+    env.scene.entities["robot"] = ref.scene.entities["robot"]
+    assert _norm(env) == _norm(ref)
+    assert _norm(load_rl_cfg(_task(tag))) == _norm(load_rl_cfg(parent))
+    assert load_runner_cls(_task(tag)) is load_runner_cls(parent)
+    # Sliding friction stays randomised on axis 0 only: torsion/rolling keep the file's values.
+    assert env.events["foot_friction"].params.get("axes") in (None, [0])
+
+
+# ------------------------------------- M3bEstV2: stable LR + fall penalty
+def test_m3best_v2_is_m3best_plus_lr_fix_entropy_and_fall_penalty():
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w.fall_penalty_env_cfg import FALL_PENALTY_WEIGHT
+
+    v2, base = _task("M3bEstV2"), _task("M3bEst")
+    assert load_runner_cls(v2) is Dhav1wMoeRunner
+    for play in (False, True):
+        env, ref = load_env_cfg(v2, play=play), load_env_cfg(base, play=play)
+        fall = env.rewards.pop("fall_penalty")
+        assert fall.func.__name__ == "is_terminated" and fall.weight == FALL_PENALTY_WEIGHT < 0
+        assert _norm(env) == _norm(ref)
+    cfg, ref = load_rl_cfg(v2), load_rl_cfg(base)
+    assert cfg.algorithm.kl_on_kept_routes is True and cfg.algorithm.entropy_coef == 0.005
+    assert ref.algorithm.kl_on_kept_routes is False and ref.algorithm.entropy_coef == 0.01
+    cfg.algorithm.kl_on_kept_routes, cfg.algorithm.entropy_coef = False, 0.01
+    assert _norm(cfg) == _norm(ref)  # same network, experiment name and resume pattern

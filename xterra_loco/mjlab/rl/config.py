@@ -88,3 +88,5 @@ class MoePpoCfg(RslRlPpoAlgorithmCfg):
     speed_band_edges: tuple[float, ...] = ()
     """|vx_cmd| edges (m/s) of the routing-per-speed-band log."""
     estimator_learning_rate: float = 1.0e-3  # only used with an actor estimator
+    kl_on_kept_routes: bool = False
+    """Step the adaptive LR on the KL of states that kept their rollout expert."""

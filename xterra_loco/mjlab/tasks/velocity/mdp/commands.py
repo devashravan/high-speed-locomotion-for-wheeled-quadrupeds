@@ -9,6 +9,7 @@ with its own observation term, so the HIM obs contract (``command`` first,
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -564,3 +565,290 @@ def upgrade_twist_command_cfg(env_cfg) -> None:
     env_cfg.commands["twist"] = XTerraVelocityCommandCfg(
         **{f.name: getattr(old, f.name) for f in _dc.fields(old)}
     )
+
+
+class EpisodeContinuationCommand(CommandTerm):
+    """Episode state continuation and start ramp (HOUND, arXiv 2312.17507, Sec. III-E.3).
+
+    HOUND starts 25% of episodes from the previous episode's final state, with
+    the new velocity command at most 2 m/s from the old one, and ramps the
+    command up over the first second of the other 75% (which start from rest),
+    so the policy learns abrupt accelerations and decelerations at speed
+    instead of always accelerating from a stop.
+
+    Two hooks, because mjlab's ``_reset_idx`` runs
+    curriculum -> ``sim.reset`` -> scene / reset events -> obs / action resets ->
+    command resets:
+
+    * :meth:`capture` (from the ``curriculums.episode_continuation`` term, i.e.
+      BEFORE ``sim.reset`` wipes the state) decides per resetting env whether
+      its next episode continues, and stores the exact terminal state.
+    * :meth:`reset` (command manager, AFTER the reset events and the obs/action
+      resets; this term must come after ``twist`` in ``cfg.commands``) writes
+      it back.
+
+    Carried over, for continuing envs:
+
+    * the generalized coordinates as the simulator stores them: free-joint
+      qpos/qvel and every joint's qpos/qvel. The base is moved to its (possibly
+      new) tile origin with its height above the wheels kept, so the wheels land
+      on the flat tile; orientation, every velocity and the joint state are
+      unchanged;
+    * every obs group's history buffer (frames and push counts), so the actor
+      sees an unbroken 6-frame history, as on hardware;
+    * the action manager's action / prev / prev-prev, so the ``actions`` obs
+      term and the action-rate penalties see the real previous action.
+
+    Not carried over: the actuators' command-delay buffers (1-4 physics steps
+    on the legs; refilled by the first new action) and the solver warm start.
+
+    Only valid, stable endings continue: a time-out at full episode length
+    (never a failure, never a manual ``env.reset()``), on a
+    ``terrain_names`` column, upright within ``max_tilt_deg`` and with the four
+    axles level within ``max_axle_height_spread`` (the robot stands on level
+    ground, so a flat tile keeps every wheel on the ground).
+
+    Commands: ``twist`` resamples as usual; for a continuing env each of the
+    x / y commands is then moved to within ``max_cmd_change`` of the previous
+    episode's command, never beyond the larger of the current range and the
+    fresh sample (probe lanes keep their margin). Yaw is not limited. Every
+    other episode ramps its x / y command linearly from 0 over ``ramp_time_s``
+    (body-frame target held; world-frame commands scaled after twist rotates
+    them); a twist resample during the ramp ends it.
+
+    ``command`` is ``[N, 1]``: 1 while the episode is a continuation. No obs
+    term reads it, and with no ``ranges`` it never reaches deploy.yaml.
+    """
+
+    cfg: EpisodeContinuationCommandCfg
+
+    def __init__(self, cfg: EpisodeContinuationCommandCfg, env: ManagerBasedRlEnv) -> None:
+        super().__init__(cfg, env)
+        self.robot: Entity = env.scene[cfg.entity_name]
+        n, dev = self.num_envs, self.device
+        idx = self.robot.data.indexing
+        nj = self.robot.data.joint_pos.shape[1]
+        self._pending = torch.zeros(n, dtype=torch.bool, device=dev)
+        self._continued = torch.zeros(n, dtype=torch.bool, device=dev)
+        self._root_q = torch.zeros(n, len(idx.free_joint_q_adr), device=dev)
+        self._root_v = torch.zeros(n, len(idx.free_joint_v_adr), device=dev)
+        self._joint_q = torch.zeros(n, nj, device=dev)
+        self._joint_v = torch.zeros(n, nj, device=dev)
+        self._base_above_ground = torch.zeros(n, device=dev)
+        self._prev_cmd = torch.zeros(n, 3, device=dev)
+        self._hist: dict[tuple[str, str], tuple[torch.Tensor, torch.Tensor]] = {}
+        self._act: tuple[torch.Tensor, ...] | None = None
+        self._ramp_active = torch.zeros(n, dtype=torch.bool, device=dev)
+        self._ramp_target = torch.zeros(n, 2, device=dev)
+        self._ramp_counter = torch.zeros(n, dtype=torch.long, device=dev)
+        self._axle_ids, _ = self.robot.find_sites(cfg.axle_site_expr)
+        if len(self._axle_ids) != 4:
+            raise ValueError(f"expected 4 axle sites for {cfg.axle_site_expr!r}, got {len(self._axle_ids)}")
+        self._cos_tilt = math.cos(math.radians(cfg.max_tilt_deg))
+        self._allowed_cols = self._terrain_columns(env)
+        self._checked = False
+        self.metrics["continued"] = torch.zeros(n, device=dev)
+
+    def __str__(self) -> str:
+        c = self.cfg
+        return (
+            "EpisodeContinuationCommand:\n"
+            f"\tcontinue prob: {c.continue_prob}, max cmd change: {c.max_cmd_change} m/s\n"
+            f"\tstart ramp: {c.ramp_time_s} s, terrains: {c.terrain_names}"
+        )
+
+    @property
+    def command(self) -> torch.Tensor:
+        return self._continued.float().unsqueeze(-1)
+
+    @property
+    def twist(self) -> XTerraVelocityCommand:
+        return self._env.command_manager.get_term(self.cfg.twist_command_name)
+
+    def _terrain_columns(self, env: ManagerBasedRlEnv) -> torch.Tensor | None:
+        """Allowed terrain column ids; None = any (no curriculum terrain grid)."""
+        gen = getattr(getattr(env.cfg.scene, "terrain", None), "terrain_generator", None)
+        if gen is None or not gen.curriculum:
+            return None
+        names = list(gen.sub_terrains.keys())
+        missing = [t for t in self.cfg.terrain_names if t not in names]
+        if missing:
+            raise ValueError(f"terrain_names {missing} not in sub_terrains {names}")
+        return torch.tensor([names.index(t) for t in self.cfg.terrain_names], device=self.device)
+
+    def _check_managers(self) -> None:
+        """Once: this term resets after twist, and no obs term has a delay buffer."""
+        if self._checked:
+            return
+        cm = self._env.command_manager
+        names = list(cm.active_terms)
+        mine = next(k for k in names if cm.get_term(k) is self)
+        if names.index(self.cfg.twist_command_name) > names.index(mine):
+            raise ValueError("the continuation command term must come after the twist term in cfg.commands")
+        om = self._env.observation_manager
+        delayed = [(g, t) for g, bufs in om._group_obs_term_delay_buffer.items() for t in bufs]
+        if delayed:
+            raise ValueError(f"episode continuation does not carry obs delay buffers: {delayed}")
+        self._checked = True
+
+    # ------------------------------------------------------------ capture
+    @torch.no_grad()
+    def capture(self, env_ids: torch.Tensor | slice) -> dict[str, float]:
+        """Decide continuation for the resetting envs and store their terminal state."""
+        self._check_managers()
+        if isinstance(env_ids, slice):
+            env_ids = torch.arange(self.num_envs, device=self.device)[env_ids]
+        self._pending[env_ids] = False
+        if len(env_ids) == 0:
+            return {"eligible_frac": 0.0, "continue_frac": 0.0}
+        tm = self._env.termination_manager
+        ok = tm.time_outs[env_ids] & ~tm.terminated[env_ids]
+        # The termination buffers keep the last step's values, so a manual
+        # ``env.reset()`` would read stale time-outs: require the full length.
+        ok &= self._env.episode_length_buf[env_ids] >= self._env.max_episode_length
+        if self._allowed_cols is not None:
+            cols = self._env.scene.terrain.terrain_types[env_ids].long()
+            ok &= torch.isin(cols, self._allowed_cols)
+        data = self.robot.data
+        ok &= -data.projected_gravity_b[env_ids, 2] >= self._cos_tilt
+        axle_z = data.site_pos_w[env_ids][:, self._axle_ids, 2]
+        ok &= (axle_z.max(-1).values - axle_z.min(-1).values) <= self.cfg.max_axle_height_spread
+        cont = ok & (torch.rand(len(env_ids), device=self.device) < self.cfg.continue_prob)
+        ids = env_ids[cont]
+        if len(ids) > 0:
+            idx = data.indexing
+            self._root_q[ids] = data.data.qpos[ids][:, idx.free_joint_q_adr]
+            self._root_v[ids] = data.data.qvel[ids][:, idx.free_joint_v_adr]
+            self._joint_q[ids] = data.joint_pos[ids]
+            self._joint_v[ids] = data.joint_vel[ids]
+            ground = axle_z[cont].mean(-1) - self.cfg.wheel_radius
+            self._base_above_ground[ids] = self._root_q[ids, 2] - ground
+            self._prev_cmd[ids] = self.twist.vel_command_b[ids]
+            om = self._env.observation_manager
+            for g, bufs in om._group_obs_term_history_buffer.items():
+                for t, buf in bufs.items():
+                    if buf._buffer is None:
+                        continue
+                    if (g, t) not in self._hist:
+                        self._hist[(g, t)] = (torch.zeros_like(buf._buffer), torch.zeros_like(buf._num_pushes))
+                    frames, pushes = self._hist[(g, t)]
+                    frames[:, ids] = buf._buffer[:, ids]
+                    pushes[ids] = buf._num_pushes[ids]
+            am = self._env.action_manager
+            src = (am._action, am._prev_action, am._prev_prev_action)
+            if self._act is None:
+                self._act = tuple(torch.zeros_like(a) for a in src)
+            for dst, a in zip(self._act, src):
+                dst[ids] = a[ids]
+            self._pending[ids] = True
+        return {"eligible_frac": ok.float().mean().item(), "continue_frac": cont.float().mean().item()}
+
+    # -------------------------------------------------------------- reset
+    def reset(self, env_ids: torch.Tensor | slice | None) -> dict[str, float]:
+        extras = super().reset(env_ids)  # metrics + timer; _resample_command is a no-op
+        assert isinstance(env_ids, torch.Tensor)
+        cont = self._pending[env_ids]
+        ids, fresh = env_ids[cont], env_ids[~cont]
+        self._pending[env_ids] = False
+        self._continued[env_ids] = cont
+        self.metrics["continued"][env_ids] = cont.float()
+        self._ramp_active[env_ids] = False
+        if len(ids) > 0:
+            self._restore(ids)
+        if self.cfg.ramp_time_s > 0.0 and len(fresh) > 0:
+            twist = self.twist
+            self._ramp_active[fresh] = True
+            self._ramp_target[fresh] = twist.vel_command_b[fresh, :2]
+            self._ramp_counter[fresh] = twist.command_counter[fresh]
+        return extras
+
+    @torch.no_grad()
+    def _restore(self, ids: torch.Tensor) -> None:
+        data = self.robot.data
+        idx = data.indexing
+        root_q = self._root_q[ids].clone()
+        origin = self._env.scene.env_origins[ids]
+        root_q[:, :2] = origin[:, :2]
+        root_q[:, 2] = origin[:, 2] + self._base_above_ground[ids]
+        rows = ids.unsqueeze(-1)
+        data.data.qpos[rows, idx.free_joint_q_adr.unsqueeze(0)] = root_q
+        data.data.qvel[rows, idx.free_joint_v_adr.unsqueeze(0)] = self._root_v[ids]
+        self.robot.write_joint_state_to_sim(self._joint_q[ids], self._joint_v[ids], env_ids=ids)
+
+        om = self._env.observation_manager
+        for (g, t), (frames, pushes) in self._hist.items():
+            buf = om._group_obs_term_history_buffer[g][t]
+            buf._buffer[:, ids] = frames[:, ids]
+            buf._num_pushes[ids] = pushes[ids]
+        if self._act is not None:
+            am = self._env.action_manager
+            for dst, a in zip((am._action, am._prev_action, am._prev_prev_action), self._act):
+                dst[ids] = a[ids]
+        self._limit_command_change(ids)
+
+    def _limit_command_change(self, ids: torch.Tensor) -> None:
+        twist = self.twist
+        new = twist.vel_command_b[ids, :2]
+        prev = self._prev_cmd[ids, :2]
+        d = self.cfg.max_cmd_change
+        out = prev + torch.clamp(new - prev, -d, d)
+        r = twist.cfg.ranges
+        lo = torch.tensor([r.lin_vel_x[0], r.lin_vel_y[0]], device=self.device)
+        hi = torch.tensor([r.lin_vel_x[1], r.lin_vel_y[1]], device=self.device)
+        out = torch.maximum(torch.minimum(out, torch.maximum(new, hi)), torch.minimum(new, lo))
+        changed = (out != new).any(-1)
+        if changed.any():
+            c = ids[changed]
+            # The limited command is a moving body-frame command: twist's update
+            # must neither zero it (standing) nor rebuild it from the world frame.
+            twist.vel_command_b[c, :2] = out[changed]
+            twist.is_standing_env[c] = False
+            twist.is_world_env[c] = False
+            twist.vel_command_w[c] = twist.vel_command_b[c]
+
+    # ------------------------------------------------------------- update
+    def _resample_command(self, env_ids: torch.Tensor) -> None:
+        pass
+
+    def _update_command(self) -> None:
+        if not self._ramp_active.any():
+            return
+        twist = self.twist
+        active = self._ramp_active & (twist.command_counter == self._ramp_counter)
+        t = self._env.episode_length_buf.float() * self._env.step_dt
+        frac = torch.clamp(t / self.cfg.ramp_time_s, 0.0, 1.0)
+        world = twist.is_world_env
+        body_ids = (active & ~world).nonzero(as_tuple=False).flatten()
+        world_ids = (active & world).nonzero(as_tuple=False).flatten()
+        twist.vel_command_b[body_ids, :2] = self._ramp_target[body_ids] * frac[body_ids].unsqueeze(-1)
+        twist.vel_command_b[world_ids, :2] *= frac[world_ids].unsqueeze(-1)
+        self._ramp_active &= active & (frac < 1.0)
+
+    def _update_metrics(self) -> None:
+        pass
+
+
+@dataclass(kw_only=True)
+class EpisodeContinuationCommandCfg(CommandTermCfg):
+    """Config for :class:`EpisodeContinuationCommand` (defaults from HOUND Sec. III-E.3)."""
+
+    resampling_time_range: tuple[float, float] = (1.0e9, 1.0e9)
+    entity_name: str = "robot"
+    twist_command_name: str = "twist"
+    continue_prob: float = 0.25
+    """Probability that an eligible ending continues into the next episode."""
+    max_cmd_change: float = 2.0
+    """Max |new - previous| per x / y command on a continuation [m/s]."""
+    ramp_time_s: float = 1.0
+    """Linear x / y command ramp from 0 at the start of every other episode [s]; 0 = off."""
+    terrain_names: tuple[str, ...] = ("flat",)
+    """Sub-terrains whose robots may continue (placed back on the same flat column)."""
+    max_tilt_deg: float = 20.0
+    """An ending must be upright within this tilt to continue."""
+    max_axle_height_spread: float = 0.03
+    """An ending must have the four axles level within this [m] (level ground)."""
+    axle_site_expr: str = "^[FR][LR]_axle$"
+    wheel_radius: float = 0.086
+
+    def build(self, env: ManagerBasedRlEnv) -> EpisodeContinuationCommand:
+        return EpisodeContinuationCommand(self, env)
