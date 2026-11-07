@@ -25,6 +25,7 @@ from .phase3_env_cfg import (
     dhav1w_phase3_env_cfg,
     dhav1w_phase3_eval_contact_env_cfg,
     dhav1w_phase3_sprint_env_cfg,
+    dhav1w_phase3_sprint2_env_cfg,
     dhav1w_phase3_tg_student_env_cfg,
     dhav1w_phase3_tg_teacher_env_cfg,
     parse_student_gait,
@@ -37,6 +38,7 @@ from .rl_cfg import (
     dhav1w_phase1_ppo_runner_cfg,
     dhav1w_phase2_ppo_runner_cfg,
     dhav1w_phase3_ppo_runner_cfg,
+    dhav1w_phase3_sprint2_ppo_runner_cfg,
     dhav1w_phase3_tg_student_runner_cfg,
     dhav1w_phase3_tg_teacher_ppo_runner_cfg,
 )
@@ -89,6 +91,16 @@ register_mjlab_task(
     env_cfg=dhav1w_phase3_sprint_env_cfg(stage=_P3_STAGE),
     play_env_cfg=dhav1w_phase3_sprint_env_cfg(play=True, stage=_P3_STAGE),
     rl_cfg=dhav1w_phase3_ppo_runner_cfg(stage=_P3_STAGE),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+# Phase3-Sprint2: Sprint + speed-exam hysteresis (demote > 0.70) + stage 8's exploration (entropy
+# 0.001, std cap 0.4). Resume the best Sprint checkpoint into it.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Sprint2",
+    env_cfg=dhav1w_phase3_sprint2_env_cfg(stage=_P3_STAGE),
+    play_env_cfg=dhav1w_phase3_sprint2_env_cfg(play=True, stage=_P3_STAGE),
+    rl_cfg=dhav1w_phase3_sprint2_ppo_runner_cfg(stage=_P3_STAGE),
     runner_cls=Dhav1wVelocityRunner,
 )
 

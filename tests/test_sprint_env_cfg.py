@@ -73,3 +73,21 @@ def test_sprint_task_registered():
                          text=True, encoding="utf-8", errors="replace", timeout=300)
     assert out.returncode == 0, out.stderr[-2000:]
     assert "REGISTERED" in out.stdout
+
+
+def test_sprint2_exam_hysteresis_and_quieter_policy():
+    """Round 2: demote only above 0.70 m/s at-cap error (promote < 0.50 -> a hysteresis band; the
+    Sprint run cycled 3.2 <-> 4.0 with both at 0.50), std cap 0.4 and entropy 0.001 (stage 8's
+    values: the Sprint run ended with all hips and wheels pinned at the 0.5 cap)."""
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w import rl_cfg
+
+    c2 = p3.dhav1w_phase3_sprint2_env_cfg(stage=5)
+    p = c2.curriculum["speed_levels"].params
+    assert p["max_abs_err_up"] == 0.50 and p["max_abs_err_down"] == 0.70
+    assert "wheel_brake" in c2.rewards and c2.rewards["sprint_speed"].weight == 2.0
+    r = rl_cfg.dhav1w_phase3_sprint2_ppo_runner_cfg(stage=5)
+    assert r.algorithm.entropy_coef == 0.001
+    assert r.actor.distribution_cfg["std_range"][1] == 0.4
+    assert r.actor.mirror is True
+    base = rl_cfg.dhav1w_phase3_ppo_runner_cfg(stage=5)
+    assert base.algorithm.entropy_coef == 0.003 and base.actor.distribution_cfg["std_range"][1] == 0.5

@@ -1102,3 +1102,19 @@ PYOPENGL_PLATFORM=egl XT_STAGE=5 PYTHONUTF8=1`):
 
 Judge every checkpoint with `sim_gap_sweep.py --policy <ckpt> --configs eval --repeats 5`
 against 9799's 22.50 ± 0.05 s.
+
+### Sprint result (run `2026-11-07_18-24-38_p3_s5f_sprint`, 9799 → 11798) and round 2
+
+5-heading evaluator dash (`sim_gap_sweep.py --repeats 5`, 5 m/s, flat), 100 m mean ± spread / steady
+speed: 9799 22.50 ± 0.05 / 4.65; 10100 21.38 / 4.93; 10600 20.83 / 5.06; 10700 20.92 / 5.04;
+**11000 20.60 ± 0.04 / 5.12**; 11100 21.17 / 4.99; 11200 21.17 / 5.00; 11700 21.03 / 5.03; 11798
+21.56 / 4.93; worst 10900 22.88 and 11500 22.91 (neighbouring checkpoints swing ~1 s). Training:
+`sprint_speed` 0.36 → 0.45 (peak 10500–10700) → 0.39; `stance_retraction` 0.14 → 0.15 → 0.14;
+`wheel_brake` −0.011 and `wheel_air_time` 0.008 throughout (the gain is leg push, not flight); flat
+falls 14 % → 29 % at the end; mean std 0.40 → 0.45 with all four hips and wheels at the 0.5 cap
+(thigh/calf ~0.40); speed cap cycled 3.2 ↔ 4.0 (raise and lower both at 0.50 m/s abs err, measured
+0.38–0.58).
+
+Task `…-Phase3-Sprint2` (resume the best Sprint checkpoint): speed exam demotes only above 0.70 m/s
+abs err (hysteresis band 0.50–0.70); entropy 0.003 → 0.001, std cap 0.5 → 0.4 (stage 8's values).
+Rewards unchanged from Sprint.
