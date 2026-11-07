@@ -288,6 +288,7 @@ def column_speed_and_terrain_levels(
     demote_ratio: float = 0.4,
     min_expected_m: float = 2.0,
     fixed_columns: tuple[str, ...] = ("flat",),
+    promote_ratio_by_column: dict[str, float] | None = None,
 ) -> dict[str, torch.Tensor]:
     """One forward speed cap per terrain column; rows promote once it is reached.
 
@@ -330,7 +331,9 @@ def column_speed_and_terrain_levels(
               min_expected_m and r >= promote_ratio
         down: a real fall, or |E| >= min_expected_m and r < demote_ratio
 
-    Passing the top row sends the env to a random row (mjlab). Envs on
+    ``promote_ratio_by_column`` overrides ``promote_ratio`` per column name
+    (stairs: covering 90 % of the commanded run while stepping is out of
+    reach). Passing the top row sends the env to a random row (mjlab). Envs on
     ``fixed_columns`` (flat: every row is the same) never move.
 
     State lives on ``env._xt_speed_col_*`` (plain lists) so the runner
@@ -346,6 +349,13 @@ def column_speed_and_terrain_levels(
     if unknown:
         raise ValueError(f"column_fracs names {unknown} not in sub_terrains {names}")
     ceil = [float(target) * float(column_fracs.get(n, 1.0)) for n in names]
+    by_col = promote_ratio_by_column or {}
+    unknown = sorted(set(by_col) - set(names))
+    if unknown:
+        raise ValueError(f"promote_ratio_by_column names {unknown} not in sub_terrains {names}")
+    promote_at = torch.tensor(
+        [float(by_col.get(n, promote_ratio)) for n in names], device=env_ids.device
+    )
     floor = [min(float(x_min), c) for c in ceil]
     cooldown = env.max_episode_length if cooldown_steps is None else int(cooldown_steps)
 
@@ -381,7 +391,7 @@ def column_speed_and_terrain_levels(
     for name in fixed_columns:
         if name in names:
             movable[names.index(name)] = False
-    move_up = at_ceil[types] & ~fell & tested & (ratio >= promote_ratio)
+    move_up = at_ceil[types] & ~fell & tested & (ratio >= promote_at[types])
     move_down = fell | (tested & (ratio < demote_ratio))
     move_up &= movable[types] & started
     move_down &= movable[types] & started

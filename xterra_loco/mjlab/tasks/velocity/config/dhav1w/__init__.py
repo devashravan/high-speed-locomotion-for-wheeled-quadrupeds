@@ -15,6 +15,8 @@ from mjlab.tasks.registry import register_mjlab_task
 
 from .base_env_cfg_4389 import with_actor_history
 from .phase1_env_cfg_4389 import dhav1w_phase1_4389_env_cfg
+from .phase2_env_cfg_4389 import dhav1w_phase2_4389_env_cfg
+from .phase3_env_cfg_4389 import dhav1w_phase3_4389_env_cfg
 from .phase1_highspeed_env_cfg import dhav1w_phase1_highspeed_env_cfg
 from .rl_cfg import (
     Dhav1wVelocityRunner,
@@ -59,6 +61,52 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed4389VelocityEstimator-Dhav1w-Phase1",
     env_cfg=dhav1w_phase1_4389_env_cfg(),
     play_env_cfg=dhav1w_phase1_4389_env_cfg(play=True),
+    rl_cfg=dhav1w_velocity_estimator_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# Phase 2: Phase 1 + DR and pushes; warm-start each from its Phase 1 run.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed4389-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_4389_env_cfg(),
+    play_env_cfg=dhav1w_phase2_4389_env_cfg(play=True),
+    rl_cfg=dhav1w_phase1_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed4389Vpies-Dhav1w-Phase2",
+    env_cfg=with_actor_history(dhav1w_phase2_4389_env_cfg(), _VPIES_HISTORY),
+    play_env_cfg=with_actor_history(dhav1w_phase2_4389_env_cfg(play=True), _VPIES_HISTORY),
+    rl_cfg=dhav1w_vpies_ppo_runner_cfg(),
+    runner_cls=Dhav1wVpiesRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed4389VelocityEstimator-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_4389_env_cfg(),
+    play_env_cfg=dhav1w_phase2_4389_env_cfg(play=True),
+    rl_cfg=dhav1w_velocity_estimator_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# Phase 3: Phase 2 + stairs and riser stepping; warm-start each from its Phase 2 run.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed4389-Dhav1w-Phase3",
+    env_cfg=dhav1w_phase3_4389_env_cfg(),
+    play_env_cfg=dhav1w_phase3_4389_env_cfg(play=True),
+    rl_cfg=dhav1w_phase1_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed4389Vpies-Dhav1w-Phase3",
+    env_cfg=with_actor_history(dhav1w_phase3_4389_env_cfg(), _VPIES_HISTORY),
+    play_env_cfg=with_actor_history(dhav1w_phase3_4389_env_cfg(play=True), _VPIES_HISTORY),
+    rl_cfg=dhav1w_vpies_ppo_runner_cfg(),
+    runner_cls=Dhav1wVpiesRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed4389VelocityEstimator-Dhav1w-Phase3",
+    env_cfg=dhav1w_phase3_4389_env_cfg(),
+    play_env_cfg=dhav1w_phase3_4389_env_cfg(play=True),
     rl_cfg=dhav1w_velocity_estimator_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

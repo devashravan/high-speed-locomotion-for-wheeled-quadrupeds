@@ -89,6 +89,10 @@ class BoxStairHillsTerrainCfg(SubTerrainCfg):
     """Side of the flat square spawn platform at the tile centre, in metres."""
     edge_margin: float = 0.5
     """Flat ground kept along the tile edge, in metres."""
+    max_radius: float | None = None
+    """Half-side, in metres, of the square the hills fill around the tile
+    centre; flat ground beyond it. None fills the tile. On large tiles a robot
+    covers a fraction of the tile per episode, and every riser is a box geom."""
 
     def function(
         self, difficulty: float, spec: mujoco.MjSpec, rng: np.random.Generator
@@ -118,6 +122,8 @@ class BoxStairHillsTerrainCfg(SubTerrainCfg):
 
         r = 0.5 * self.platform_width
         r_max = 0.5 * min(sx, sy) - self.edge_margin
+        if self.max_radius is not None:
+            r_max = min(r_max, float(self.max_radius))
         while r + hill_width <= r_max:
             for width, level in hill:
                 self._add_ring(body, geometries, cx, cy, r, r + width, level * h,

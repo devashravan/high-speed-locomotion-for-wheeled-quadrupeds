@@ -1,0 +1,126 @@
+"""dhav1w team 4389 ladder, Phase 2: Phase 1 plus domain randomisation and pushes.
+
+Builds on :func:`.phase1_env_cfg_4389.dhav1w_phase1_4389_env_cfg` and adds
+training events only, so the network contract (actor, critic, label groups)
+and the rewards are Phase 1's and this phase warm-starts from a Phase 1
+checkpoint. Ranges follow the problem statement (xTerra PDF):
+
+  - Wheel friction 0.25-1.5, one draw per episode ("friction cannot be
+    assumed").
+  - Payload on the trunk, one draw per episode: -1.1 to +11.05 kg (PDF: at
+    least 10 kg), 20 % of envs unloaded. The COM shift is applied to the trunk
+    but sized for the WHOLE robot (PDF: "the robot's COM could easily vary
+    with at least +-7 cm in x & y and +14 cm in z"), see below.
+  - Pushes: 150-250 N in a random horizontal direction for 0.1 s on the base,
+    every 5-10 s (PDF: lateral push of 250 N for 0.1 s).
+  - Encoder bias +-0.015 rad per joint, one draw per episode.
+  - Constant yaw moment +-1.5 N m per episode, 0 in 30 % of envs (unmodelled
+    asymmetry the policy must steer against).
+
+Every band applies in full from step 0 (no event ramp). Play keeps Phase 1's
+nominal robot.
+
+The warm start does not carry the curriculum over: the column speed caps
+restart at 0.5 m/s and every env at row 0, then climb back under DR.
+"""
+
+from mjlab.envs import ManagerBasedRlEnvCfg
+from mjlab.envs.mdp import dr
+from mjlab.managers import EventTermCfg
+from mjlab.managers.scene_entity_config import SceneEntityCfg
+
+from xterra_loco.mjlab.tasks.velocity.mdp import domain_randomization as xdr
+
+from .env_cfgs import LEG_ORDER, PAYLOAD_ALPHA_RANGE, PAYLOAD_ZERO_FRAC
+from .phase1_env_cfg_4389 import dhav1w_phase1_4389_env_cfg
+
+_WHEEL_GEOMS = tuple(f"{leg}_wheel_collision" for leg in LEG_ORDER)
+_FRICTION = (0.25, 1.5)
+
+# Payload. alpha is log-scale: trunk mass x e^{2 alpha} against the 8.079 kg
+# trunk, i.e. -1.1 to +11.05 kg (robot 22.91 kg nominal).
+# The pseudo-inertia t shift moves the TRUNK COM by t metres; the whole robot
+# moves by t x m_trunk / m_robot, which is 0.35 unloaded and 0.56 at +11 kg.
+# Sized so the fully loaded robot reaches the PDF envelope:
+#   x/y  0.07 / 0.563 = 0.124 m  ->  +-7.0 cm loaded, +-4.4 cm unloaded
+#   z    0.14 / 0.563 = 0.249 m  ->  +14 cm loaded,   +8.8 cm unloaded
+# (the -3 cm floor stays: a payload on top never lowers the COM by much).
+_PAYLOAD_T_XY = (-0.124, 0.124)
+_PAYLOAD_T_Z = (-0.03, 0.249)
+
+_PUSH_FORCE_N = (150.0, 250.0)
+_PUSH_DURATION_S = (0.1, 0.1)
+_PUSH_COOLDOWN_S = (5.0, 10.0)
+_ENCODER_BIAS = (-0.015, 0.015)
+_YAW_MOMENT_NM = (-1.5, 1.5)
+_YAW_MOMENT_ZERO_FRAC = 0.3
+
+
+def _phase2_4389_events() -> dict[str, EventTermCfg]:
+    """Phase 2 DR and pushes; the base removed every non-reset event."""
+    base = SceneEntityCfg("robot", body_names=("base",))
+    return {
+        "foot_friction": EventTermCfg(
+            func=dr.geom_friction,
+            mode="reset",
+            params={
+                "asset_cfg": SceneEntityCfg("robot", geom_names=_WHEEL_GEOMS),
+                "operation": "abs",
+                "ranges": _FRICTION,
+                "shared_random": True,  # one surface: all four wheels alike
+            },
+        ),
+        "encoder_bias": EventTermCfg(
+            func=dr.encoder_bias,
+            mode="reset",
+            params={"asset_cfg": SceneEntityCfg("robot"), "bias_range": _ENCODER_BIAS},
+        ),
+        "base_inertia": EventTermCfg(
+            func=xdr.pseudo_inertia_with_zero_frac,
+            mode="reset",
+            params={
+                "asset_cfg": base,
+                "alpha_range": PAYLOAD_ALPHA_RANGE,
+                "t1_range": _PAYLOAD_T_XY,
+                "t2_range": _PAYLOAD_T_XY,
+                "t3_range": _PAYLOAD_T_Z,
+                "zero_frac": PAYLOAD_ZERO_FRAC,
+                # Reset mode: a fresh unloaded set each draw, so no env is
+                # pinned to the nominal robot for the whole run.
+                "fixed_zero": False,
+            },
+        ),
+        # The PS push as a force, so payload changes its effect.
+        "push_force": EventTermCfg(
+            func=xdr.horizontal_push_impulse,
+            mode="step",
+            params={
+                "asset_cfg": base,
+                "force_magnitude": _PUSH_FORCE_N,
+                "duration_s": _PUSH_DURATION_S,
+                "cooldown_s": _PUSH_COOLDOWN_S,
+            },
+        ),
+        # After push_force in the dict, so it runs after it each step: the push
+        # zeroes the whole base wrench when it expires, this rewrites the torque.
+        "yaw_moment": EventTermCfg(
+            func=xdr.constant_yaw_moment,
+            mode="step",
+            params={
+                "asset_cfg": base,
+                "torque_range": _YAW_MOMENT_NM,
+                "zero_frac": _YAW_MOMENT_ZERO_FRAC,
+            },
+        ),
+    }
+
+
+def dhav1w_phase2_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+    cfg = dhav1w_phase1_4389_env_cfg(play=play)
+    if play:
+        return cfg
+
+    # ================= events: DR and pushes =================
+    cfg.events.update(_phase2_4389_events())
+
+    return cfg
