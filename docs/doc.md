@@ -1036,3 +1036,18 @@ Script: `/tmp/claude-0/probe/condim6_test.py` (not committed). It builds the `xT
 
 3. Combine with the open weaknesses from section 15.5 (calf stop, yaw at speed).
 
+---
+
+## 17. Session handoff notes (7 Nov)
+
+Things a new Claude session (or teammate) would otherwise miss. The full handoff is the project doc `claude/context.md` (machines, env names, paths, commands, traps).
+
+- **The Claude cloud workspace is wiped between sessions.** Gone are:
+  - the smoke-test script `condim6_test.py` (section 16.2);
+  - the installed packages (torch 2.13.0, mjlab 1.5.3, mujoco 3.10.0, mujoco-warp 3.10.0.3, warp-lang 1.15.0, rsl-rl-lib 5.4.0);
+  - the repo copy that was bundled there for CPU tests.
+
+  A new session has to rebuild that environment. `download.pytorch.org` is blocked, and PyPI downloads run at ~330 kB/s per connection. The steps that worked (resolve with `pip --dry-run --report`, download the wheels with parallel ranged `curl`, then install offline) are in `claude/context.md` section 2. The condim 6 speed check (section 16.4) still has to be rewritten and rerun, preferably as a script under `scripts/`.
+- **Soumil's clock-teacher plan was never read.** `docs/superpowers/plans/2026-11-06-clock-teacher-distilled-student.md` exists only on GitHub (pushed after our last fetch of `soumil_old`). The private repo couldn't be reached from the cloud: GitHub API 403, raw 404. To read it, `git fetch origin soumil_old` on the PC or cluster, then `git show origin/soumil_old:docs/superpowers/plans/2026-11-06-clock-teacher-distilled-student.md`. It's still open work (`docs/soumil_gap_analysis.md` sections 4–5).
+- **`model_9799` is known only from the team's sim-gap message** (section 16.1): 4.65 m/s in the evaluator, 5.79 m/s with condim 3, about 5.75 m/s in mjlab. Its run folder, task and branch aren't recorded here. Add them when known, since it's a candidate warm start for the condim 6 fine-tune alongside `gait_mirror/model_1999`.
+
