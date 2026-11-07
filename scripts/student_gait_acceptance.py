@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """TG student acceptance (spec 8): the blind student against the clocked teacher on the pinned row.
 
-    python scripts/student_gait_acceptance.py --student runs/p3_s5d_student/model_1499.pt \
-        --teacher runs/p3_s5d_teacher/model_4999.pt --gait bound,2.5,0.65,0.05
+    python scripts/student_gait_acceptance.py \
+        --student logs/him_rsl_rl/mjlab/highspeed/highspeed/<date>_p3_s5d_tg_student/model_1499.pt \
+        --teacher logs/him_rsl_rl/mjlab/highspeed/highspeed/<date>_p3_s5d_tg_teacher/model_4999.pt --gait bound,2.5,0.65,0.05
     python scripts/student_gait_acceptance.py --student <smoke>/model_9.pt --teacher <smoke>/model_9.pt \
         --cmds 5.0 --payloads 0 --num-envs 8 --duration 4 --warmup 2          # smoke (numbers meaningless)
 

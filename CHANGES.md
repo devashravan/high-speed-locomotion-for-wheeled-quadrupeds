@@ -865,7 +865,19 @@ cd ~/hsl && git pull origin tg-teacher-wip && sbatch scripts/train_tg_teacher.sh
 tail -f ~/hsl/slurm_*.out
 ```
 
-Defaults: 4096 envs, 5000 iterations, run name `p3_s5d_tg_teacher` (override with `NUM_ENVS`, `MAX_ITER`, `RUN_NAME`). The watch list and the four go/no-go rules (relative to `Curriculum/sprint_lane/sprint_on_iter`) are in the header of `scripts/train_tg_teacher.sh` and in spec section 7.
+Defaults: 4096 envs, 5000 iterations, run name `p3_s5d_tg_teacher` (override with `NUM_ENVS`, `MAX_ITER`, `RUN_NAME`). The watch list and the four go/no-go rules (relative to `Curriculum/sprint_lane/sprint_on_iter`) are in the header of `scripts/train_tg_teacher.sh` and in spec section 7. Checkpoints land in `logs/him_rsl_rl/mjlab/highspeed/highspeed/<date>_p3_s5d_tg_teacher/model_<N>.pt`.
+
+Before the student run, probe the cluster teacher checkpoint (spec section 8 gate; its pick is the student's `XT_STUDENT_GAIT`, a trot or bound cell):
+
+```
+cd ~/hsl && conda activate dhav && PYTHONUTF8=1 MUJOCO_GL=egl \
+  srun --gres=gpu:1 --cpus-per-task=8 --mem=32G --time=02:00:00 \
+  python scripts/probe_tg_teacher.py \
+    --ckpt logs/him_rsl_rl/mjlab/highspeed/highspeed/<date>_p3_s5d_tg_teacher/model_<N>.pt \
+    --device cuda:0
+```
+
+Defaults: every library cell x h_s 0.04 / 0.06, commands 5.0 / 5.5 / 6.0 m/s, payloads 0 and 10 kg, 32 envs, 10 s with a 5 s warm-up, and model_9799 control rows (`--control-ckpt`, default `runs/p3_s5b/model_9799.pt`). It prints the table, the pick (`*`) per command and payload and the gate line, and writes `analysis/probe_tg_teacher/<date>_p3_s5d_tg_teacher/summary.csv`.
 
 ### Probe calibration (Task 9 fix round 1)
 
@@ -900,7 +912,7 @@ a privileged `teacher` obs group. Training only: obstacle and slope columns capp
   to 0.1.
 - 10-iteration smoke (64 envs, laptop, 9799 defaults): Loss/behavior 0.092 -> 0.011, Loss/estimator 0.007 -> 0.005,
   Loss/beta 0.997 -> 0.967, Loss/tg_label_frac 0.20-0.30, ~6.3 s per iteration.
-- Export: `export_policy_jit.py --submission <run>/model_N.pt` accepts a student checkpoint (`student_state_dict`).
+- Export: `export_policy_jit.py --submission logs/him_rsl_rl/mjlab/highspeed/highspeed/<date>_p3_s5d_tg_student/model_<N>.pt` accepts a student checkpoint (`student_state_dict`).
 
 ### Acceptance (spec section 8) — `scripts/student_gait_acceptance.py`
 
@@ -920,8 +932,9 @@ with the contacts (> 10 N). It runs the student and the teacher on the same pinn
 | 10 s zero-command hold | no wheel rises > 2 cm ("stepping") |
 
 ```
-python scripts/student_gait_acceptance.py --student runs/p3_s5d_student/model_N.pt \
-    --teacher runs/p3_s5d_teacher/model_M.pt --gait bound,2.5,0.65,0.05 \
+python scripts/student_gait_acceptance.py \
+    --student logs/him_rsl_rl/mjlab/highspeed/highspeed/<date>_p3_s5d_tg_student/model_<N>.pt \
+    --teacher logs/him_rsl_rl/mjlab/highspeed/highspeed/<date>_p3_s5d_tg_teacher/model_<M>.pt --gait bound,2.5,0.65,0.05 \
     --cmds 5.0 5.5 --payloads 0 10 --num-envs 32 --duration 10 --warmup 5
 ```
 
@@ -932,18 +945,43 @@ completion, FAIL as expected; the numbers mean nothing.
 
 ```
 cd ~/hsl && git pull origin tg-teacher-wip \
-  && TEACHER=runs/p3_s5d_tg_teacher/model_N.pt XT_STUDENT_GAIT=bound,2.5,0.65,0.05 \
+  && TEACHER=logs/him_rsl_rl/mjlab/highspeed/highspeed/<date>_p3_s5d_tg_teacher/model_<N>.pt \
+     XT_STUDENT_GAIT=bound,2.5,0.65,0.05 \
      sbatch scripts/train_tg_student.sh && squeue -u $USER
 ```
 
-`TEACHER` is required; `XT_STUDENT_GAIT` is the probe's pick (default bound,2.5,0.65,0.05); `XTERRA_LOW_TEACHER_CKPT`
+`TEACHER` is required; `XT_STUDENT_GAIT` is the probe's pick (default bound,2.5,0.65,0.05; gallop is refused, its v_max 5.0 m/s is below the student's 6.0 m/s top command; a malformed value warns at import and the student runner refuses to start); `XTERRA_LOW_TEACHER_CKPT`
 and `STUDENT_INIT` default to `runs/p3_s5b/model_9799.pt`; `NUM_ENVS` 4096, `MAX_ITER` 1500, `RUN_NAME`
 `p3_s5d_tg_student`. Then the acceptance, the unchanged battery, and, only if both pass and the sim2sim top speed
 beats 4.6 m/s:
 
 ```
-python scripts/export_policy_jit.py --submission runs/p3_s5d_student/model_N.pt
+python scripts/export_policy_jit.py --submission logs/him_rsl_rl/mjlab/highspeed/highspeed/<date>_p3_s5d_tg_student/model_<N>.pt
 ```
+
+### Final review fixes (spec v2.4)
+
+- Sprint lane judged on flat ground. The gait clock accumulates commanded and achieved body vx for sprint envs on
+  the flat column (`Metrics/gait_clock/sprint_flat_cmd_sum`, `sprint_flat_v_sum`, `sprint_flat_cnt`).
+  `sprint_lane` widens hi by 0.25 (max 6.0) per 50-iteration window whose flat mean_v >= mean_cmd - 0.3 and logs
+  `sprint_win_mean_v` / `sprint_win_mean_cmd` (flat window means). The old rule (flat + rough mean > hi - 1.0)
+  capped a perfect tracker at 4.38 m/s, because random_rough is capped at 4.5, and stalled hi at 5.5. Go/no-go 4
+  is now: at sprint_on_iter + 2000, `Curriculum/sprint_lane/sprint_hi` >= 5.5 and flat deficit
+  (`sprint_flat_cmd_sum` - `sprint_flat_v_sum`) / `sprint_flat_cnt` <= 0.3 m/s, else no-go.
+- Action-rate family on the 20-d residual. `action_rate` / `smoothness` (dphi + dp, stage-5 weights, relax 0.5)
+  and `wheel_action_rate` / `wheel_action_smoothness` (dv, -0.01 / -0.005) read the policy output. The decoded
+  rate charged the TG's own stride, -0.34 per step at 5.0 m/s and -1.04 at 5.5 for a zero residual.
+- Sample-mode clock: an env that is on with |vx| above its row's v_max is redrawn in place. Before, gallop kept
+  running when a command rose from 4.5 to 5.5 m/s without crossing v_on.
+- Probe: lock = `phase_lock_sum / cnt` since the warm-up snapshot (the training convention). `lock_now()` after
+  `env.step` scored the next phase. Checkpoints load with `{"actor": True, "iteration": False}`, so no curriculum,
+  terrain or entropy state reaches the play env.
+- Student: gallop is refused (v_max 5.0 < the 6.0 m/s top command). A malformed `XT_STUDENT_GAIT` warns at
+  import (every task still registers) and `Dhav1wTGStudentRunner` refuses to start.
+- Smoke after the fixes (64 envs, 10 iterations, laptop): exit 0, 6.7-7.4 s per iteration. The new tags
+  `Metrics/gait_clock/sprint_flat_{cmd_sum,v_sum,cnt}` and `Curriculum/sprint_lane/sprint_win_mean_cmd` are
+  logged (0 / nan while the lane is off). A real-env check with every command a sprint command counted exactly
+  the 32 flat-column sprint envs, and none on rough.
 
 ## Stage 6 — sideways (stepping gait)
 

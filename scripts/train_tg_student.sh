@@ -1,9 +1,23 @@
 #!/usr/bin/env bash
 # Stage 5d: distil the TG teacher into the blind 360 -> 16 student on the cluster (sbatch).
 #
+# Before this job: probe the cluster TEACHER checkpoint and take its pick (a trot or bound cell; the
+# student refuses gallop, whose v_max 5.0 m/s is below the student's 6.0 m/s top command):
+#
+#   cd ~/hsl && conda activate dhav && PYTHONUTF8=1 MUJOCO_GL=egl \
+#     srun --gres=gpu:1 --cpus-per-task=8 --mem=32G --time=02:00:00 \
+#     python scripts/probe_tg_teacher.py \
+#       --ckpt logs/him_rsl_rl/mjlab/highspeed/highspeed/<date>_p3_s5d_tg_teacher/model_<N>.pt \
+#       --device cuda:0
+#   (every library cell x h_s 0.04 / 0.06, cmds 5.0 5.5 6.0, payloads 0 and 10 kg, 32 envs, 10 s with a
+#    5 s warm-up, model_9799 control rows from runs/p3_s5b/model_9799.pt; prints the table, the pick (*)
+#    and the gate line, writes analysis/probe_tg_teacher/<date>_p3_s5d_tg_teacher/summary.csv)
+#
+# Then the student, with the probe's pick:
+#
 #   cd ~/hsl && git pull origin tg-teacher-wip \
-#     && TEACHER=runs/p3_s5d_tg_teacher/model_4999.pt sbatch scripts/train_tg_student.sh && squeue -u $USER
-#   TEACHER=... XT_STUDENT_GAIT=trot,2.5,0.65,0.05 sbatch scripts/train_tg_student.sh   # another picked cell
+#     && TEACHER=logs/him_rsl_rl/mjlab/highspeed/highspeed/<date>_p3_s5d_tg_teacher/model_<N>.pt \
+#        XT_STUDENT_GAIT=bound,2.5,0.65,0.05 sbatch scripts/train_tg_student.sh && squeue -u $USER
 #   tail -f ~/hsl/slurm_*.out
 #
 # Task ...-Phase3-TG-Student = the stage-5 env (stock 8 Pos_*/Vel_* terms, 360-d actor) with the gait clock
@@ -25,13 +39,16 @@
 #   Metrics/twist/sprint_v_sum / sprint_cnt   achieved sprint speed of the student itself
 #
 # After training:
-#   1. no probe; run the acceptance (student vs teacher on the pinned row, flat, 0 and 10 kg):
-#        python scripts/student_gait_acceptance.py --student <run>/model_N.pt \
+#   1. the student itself is not probed (the probe needs the clocked teacher and ran before this job);
+#      run the acceptance (student vs teacher on the pinned row, flat, 0 and 10 kg):
+#        python scripts/student_gait_acceptance.py \
+#            --student logs/him_rsl_rl/mjlab/highspeed/highspeed/<date>_p3_s5d_tg_student/model_<N>.pt \
 #            --teacher "$TEACHER" --gait "$XT_STUDENT_GAIT"
 #   2. the unchanged battery (top_speed.py, 100 m dash, robust_probe, test_suite_dhav1w.py,
 #      eval_obstacle_course.py, eval_course_dhav1w), 0 and 10 kg
 #   3. only if 1 and 2 pass and the sim2sim top speed beats 4.6 m/s:
-#        python scripts/export_policy_jit.py --submission <run>/model_N.pt
+#        python scripts/export_policy_jit.py \
+#            --submission logs/him_rsl_rl/mjlab/highspeed/highspeed/<date>_p3_s5d_tg_student/model_<N>.pt
 #SBATCH --job-name=p3_s5d_s
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
@@ -44,7 +61,7 @@ source "$(conda info --base)/etc/profile.d/conda.sh"
 conda activate "${CONDA_ENV:-dhav}"
 cd "${REPO:-$HOME/hsl}"
 
-: "${TEACHER:?set TEACHER=<TG teacher model_N.pt> (e.g. TEACHER=runs/p3_s5d_tg_teacher/model_4999.pt)}"
+: "${TEACHER:?set TEACHER=<TG teacher model_N.pt> (e.g. TEACHER=logs/him_rsl_rl/mjlab/highspeed/highspeed/<date>_p3_s5d_tg_teacher/model_4999.pt)}"
 export XT_STUDENT_GAIT="${XT_STUDENT_GAIT:-bound,2.5,0.65,0.05}"
 LOW_TEACHER="${XTERRA_LOW_TEACHER_CKPT:-runs/p3_s5b/model_9799.pt}"
 STUDENT_INIT="${STUDENT_INIT:-runs/p3_s5b/model_9799.pt}"

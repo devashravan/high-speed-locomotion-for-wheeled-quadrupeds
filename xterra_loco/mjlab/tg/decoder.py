@@ -125,7 +125,7 @@ def action_scale16(dtype: torch.dtype = torch.float32, device: str | torch.devic
 # ---------------------------------------------------------------------------------------------
 
 def decode_residual(residual: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """[B, 20] raw residual -> dphi [B, 4] cycle, dp [B, 4, 3] m (gravity-aligned hip frame),
+    """[B, 20] raw residual -> dphi [B, 4] cycle, dp [B, 4, 3] m (body-fixed hip frame, v2.2),
     dv [B, 4] rad/s, each scaled and clipped."""
     dphi = (DPHI_SCALE * residual[:, 0:4]).clamp(-DPHI_CLIP, DPHI_CLIP)
     dp = (DP_SCALE * residual[:, 4:16]).clamp(-DP_CLIP, DP_CLIP).reshape(-1, 4, 3)

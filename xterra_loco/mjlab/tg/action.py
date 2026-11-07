@@ -108,7 +108,7 @@ class GaitTGAction(ActionTerm):
 
     @property
     def p_n(self) -> torch.Tensor:
-        """[B, 4, 3] nominal axle targets (gravity-aligned hip frame)."""
+        """[B, 4, 3] nominal axle targets (body-fixed hip frame, v2.2)."""
         return self._p_n
 
     @property

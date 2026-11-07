@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """TG teacher probe (spec 8): speed, lock, stride, duty, clamp and CoT per library cell x command x payload.
 
-    python scripts/probe_tg_teacher.py --ckpt <run>/model_9799.pt
+    python scripts/probe_tg_teacher.py --ckpt logs/him_rsl_rl/mjlab/highspeed/highspeed/<date>_p3_s5d_tg_teacher/model_<N>.pt
     python scripts/probe_tg_teacher.py --ckpt <smoke>/model_9.pt --rows trot --s 0.65 --h-s 0.04 0.06 \
         --cmds 5 --payloads 0 --num-envs 8 --duration 4
     XT_STAGE=5 python scripts/probe_tg_teacher.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3 \

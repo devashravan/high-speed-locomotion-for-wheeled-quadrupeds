@@ -2,7 +2,8 @@
 
 Date: 2026-11-07. Branch: `soumil_old`. Status: draft v2 for Soumil's review, not implemented; v2.1 (§3A library, §3B step 7) changed by the
 pre-flight gate; v2.2 (§3 IK frame, §3B steps 2, 3, 5, 6, 7, 9, §10 decision 5) changed after the Task 6 review;
-v2.4 (§5 action-rate family, §6 sprint-lane widening, §7 go/no-go 4, §10) changed after the final review.
+v2.4 (§3A clock redraw above v_max and flat-sprint metrics, §3C residual history, §5 action-rate family, §6 sprint-lane
+widening, §7 go/no-go 4, §8 probe lock / load and student gait, §10 decisions 11-12, §11) changed after the final review.
 Replaces the reverted stage 5c (tag `stage5c-attempt1`), whose post-mortem is in `CHANGES.md`.
 v2 folds in an adversarial review: 34 findings, 22 serious; each serious one was put to two independent
 refuters; 20 survived and are applied here, 2 were refuted (listed in section 13). All 12 minor findings are applied.
@@ -95,14 +96,18 @@ and 3.0 Hz / 0.70–0.75 (review S0, S4). Flight exists for the two-beat rows if
 (flight fraction 2s − 1); the gallop row flies iff s > 0.6. Lifts are floored at 4 cm (review minor: a 3 cm
 lift makes the clearance guard too weak) and capped at 6 cm (knee speed).
 
-- Row, f, s, h_s drawn at episode reset and when the twist command crosses v_on; never mid-episode otherwise.
+- Row, f, s, h_s drawn at episode reset and when the twist command crosses v_on; in sample mode also, in
+  place and by the same draw, whenever the clock is on and |vx_cmd| exceeds the current row's v_max (v2.4,
+  final review: a gallop env whose command rose 4.5 → 5.5 without a crossing ran gallop above 5.0); never
+  mid-episode otherwise.
 - `_update_command`: φ ← frac(φ + f·step_dt), IN PLACE (`add_().remainder_()`); runs while off.
   Command vector (10): `[sin 2πφ_i, cos 2πφ_i] × 4, s, f/4`, zero while off.
 - Onset phase: `mode="sample"` (teacher) draws φ ~ U(0,1) at reset and at each upward crossing of v_on;
   `mode="fixed"` (student, probe) pins φ = 0 at reset and at each upward crossing, so the label at a command
   step is single-valued (φ = 0 is inside the teacher's U(0,1) distribution).
 - `set_fixed(row, f, s, h_s)`; exposes `planned_stance()`, `swing_progress()`, `lock_now()` (contact > 10 N
-  matches the plan), `time_on`, per-env `h_s`; metrics `phase_lock_sum/cnt`, `frac_<row>`, `tg_clamp_frac`.
+  matches the plan), `time_on`, per-env `h_s`; metrics `phase_lock_sum/cnt`, `frac_<row>`, `tg_clamp_frac`,
+  `sprint_flat_{cmd,v}_sum` / `sprint_flat_cnt` (sprint envs on the flat column, v2.4).
   All buffers preallocated in `__init__`; every per-step write in place (rollouts run under `inference_mode`).
 
 ### B. `GaitTGDecoder` — new `xterra_loco/mjlab/tg/decoder.py` (pure torch, stateless, shared)
@@ -362,7 +367,11 @@ Go/no-go, relative to the sprint lane switch-on (review S11):
 
 Flat ground, no noise/push, 32 envs, 10 s (5 s warm-up), commands {5.0, 5.5, 6.0} m/s, payload {0, 10 kg},
 every library cell × h_s {0.04, 0.06}. Per row: mean/peak speed, stride frequency (touchdowns/s per leg),
-duty, flight fraction, `phase_lock`, `tg_clamp_frac`, mean |Δp|, CoT, falls. Whole setting under
+duty, flight fraction, `phase_lock`, `tg_clamp_frac`, mean |Δp|, CoT, falls. `phase_lock` and `tg_clamp_frac`
+are the gait clock's own `_sum` / `_cnt` accumulators differenced from a snapshot at the end of the warm-up
+(v2.4, final review: the training convention, which scores the phase the action was decoded from; reading
+`lock_now()` after `env.step` scored the next phase). The checkpoint is loaded actor-only with
+`iteration` False, so no curriculum, terrain or entropy-switch state reaches the play env. Whole setting under
 `torch.inference_mode()`; UTF-8 stdout. Rows outside the 5.5 m/s feasible subset (3A) are reported but
 marked expected-fail at 5.5 and 6.0 m/s.
 
@@ -373,6 +382,8 @@ Gate (v2.3, probe calibration; relative): the probe runs a 9799 control row (sta
 
 Env: the stage-5 env with its stock 8 `Pos_*`/`Vel_*` terms (16-d, contract intact) + `gait_clock` in fixed
 mode at the pick + the `teacher` group built by the same builder from the student's stock `actions` term.
+The pick must be a trot or bound cell (v2.4, final review): the student is commanded up to 6.0 m/s and gallop's
+v_max is 5.0, so TG labels above 5.0 would come from a cell the sample-mode teacher never ran there.
 Obstacle and slope columns get `terrain_speed_caps` of 3.1 m/s in the student env only, so every
 command ≥ 3.5 m/s lands on flat or random_rough, the terrain the TG teacher saw (review S15). Every teacher
 term must evaluate in this env (unit test, section 11).
@@ -411,7 +422,7 @@ mean_t mean_legs[(F_i > 10 N) == planned_stance_i(φ_ref)].
 
 Export (review S19): re-apply the tag's `_as_actor_checkpoint()` in `scripts/export_policy_jit.py` (a
 checkpoint with `student_state_dict` and no `actor_state_dict` is exported from a temporary copy with
-`actor_state_dict = student_state_dict`), so `--submission runs/<student>/model_N.pt` produces `final.pt`,
+`actor_state_dict = student_state_dict`), so `--submission logs/him_rsl_rl/mjlab/highspeed/highspeed/<date>_p3_s5d_tg_student/model_<N>.pt` produces `final.pt`,
 `deploy.yaml`, `agent.yaml`. Keep the tag's `tests/test_export_fallback.py`.
 `deploy.yaml lin_vel_x` max = measured steady top speed + 0.3.
 
