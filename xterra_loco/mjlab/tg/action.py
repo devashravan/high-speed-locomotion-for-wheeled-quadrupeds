@@ -2,8 +2,8 @@
 
 The policy emits a 20-d residual (dphi 4 | dp 12 | dv 4, raw units, see ``tg.decoder``). Once per
 control step ``process_actions`` runs the stateless ``GaitTGDecoder`` on the state the policy
-observed (the ``gait_clock`` command term, the twist command, the robot's TRUE projected gravity)
-and stores 12 leg joint targets, 4 wheel velocity targets and the decoded 16-d action ``r16`` in
+observed (the ``gait_clock`` command term, the twist command, the robot's TRUE projected gravity and
+TRUE forward base velocity) and stores 12 leg joint targets, 4 wheel velocity targets and the decoded 16-d action ``r16`` in
 the stock deploy order and units (``Pos_FL, Vel_FL, ...``: what the student's eight stock terms
 would have to output to produce the same targets). ``apply_actions`` (every physics substep) writes
 those targets exactly as the stock ``JointPositionAction`` / ``JointVelocityAction`` do: position
@@ -116,7 +116,8 @@ class GaitTGAction(ActionTerm):
         cm = self._env.command_manager
         clock = cm.get_term(self.cfg.clock_name)
         twist = cm.get_command(self.cfg.twist_name)
-        out = self._decoder(clock, twist, self._entity.data.projected_gravity_b, actions)
+        data = self._entity.data
+        out = self._decoder(clock, twist, data.projected_gravity_b, actions, data.root_link_lin_vel_b[:, 0])
         self._residual.copy_(actions)
         self._q_des.copy_(out.q_des)
         self._w_des.copy_(out.w_des)

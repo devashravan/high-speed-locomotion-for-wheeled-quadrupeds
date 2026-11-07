@@ -66,7 +66,7 @@ def test_r16_equals_decoder_output(tg_env):
     robot = env.scene["robot"]
     res = 0.5 * torch.randn(env.num_envs, 20, device=env.device)
     dec = GaitTGDecoder(env.num_envs, env.device, default_q16(device=env.device), step_dt=env.step_dt)
-    want = dec(clock, twist, robot.data.projected_gravity_b, res)
+    want = dec(clock, twist, robot.data.projected_gravity_b, res, robot.data.root_link_lin_vel_b[:, 0])
     term.process_actions(res)
     assert torch.allclose(term.r16, want.raw16, atol=1e-6)
 
@@ -96,7 +96,8 @@ def test_clamp_count_reaches_clock(tg_env):
     clock = env.command_manager.get_term("gait_clock")
     robot = env.scene["robot"]
     dec = GaitTGDecoder(env.num_envs, env.device, default_q16(device=env.device), step_dt=env.step_dt)
-    want = dec(clock, env.command_manager.get_command("twist"), robot.data.projected_gravity_b, _zeros(env))
+    want = dec(clock, env.command_manager.get_command("twist"), robot.data.projected_gravity_b, _zeros(env),
+               robot.data.root_link_lin_vel_b[:, 0])
     cnt0 = clock.metrics["tg_clamp_frac_cnt"].clone()
     sum0 = clock.metrics["tg_clamp_frac_sum"].clone()
     term.process_actions(_zeros(env))
@@ -145,7 +146,8 @@ def _corners():
 
 def test_switch_on_fixed_onset_no_jump(tg_env):
     """Real clock + action term, fixed mode (student / probe: phase 0 at the crossing): the first
-    on-step targets are finite and within 0.5 rad of the last off-step targets on every joint."""
+    on-step targets are finite and within 0.5 rad of the last off-step targets on every joint (v2.2:
+    equal to them, the ramp starts at 0), and so is every control step of the 0.2 s ramp."""
     env, term = tg_env, _term(tg_env)
     clock = env.command_manager.get_term("gait_clock")
     twist = env.command_manager.get_term("twist")
@@ -165,44 +167,63 @@ def test_switch_on_fixed_onset_no_jump(tg_env):
             term.process_actions(_zeros(env))
             assert bool(torch.isfinite(term.q_des).all())
             jump = float((term.q_des - q_off).abs().max())
-            worst = max(worst, jump)
             assert jump <= 0.5, (row, f, s, vx, jump)
+            assert jump < 1e-5, (row, f, s, vx, jump)
+            prev = term.q_des.clone()
+            for _ in range(10):                                  # the 0.2 s ramp
+                clock._update_command()
+                term.process_actions(_zeros(env))
+                step = float((term.q_des - prev).abs().max())
+                assert bool(torch.isfinite(term.q_des).all()) and step <= 0.5, (row, f, s, vx, step)
+                worst = max(worst, step)
+                prev = term.q_des.clone()
     finally:
         twist.vel_command_b.copy_(saved_cmd)
         clock.cfg.mode, clock.cfg.fixed = saved_mode
         with torch.inference_mode():
             env.reset()
-    assert worst > 0.05   # the switch-on step does move the legs
+    assert worst > 0.05   # the ramp does move the legs
 
 
-def _switch_on_jumps(n_phase=200):
+def _switch_on_jumps(n_phase=200, ramp_steps=10):
+    """Sample-mode onset (every phase) with the body at 3.4 m/s: (first on-step targets, jump from
+    the last off step, largest control-step change over the 0.2 s ramp that follows)."""
     dec = GaitTGDecoder(n_phase, "cpu", default_q16())
     g = torch.tensor([0.0, 0.0, -1.0]).expand(n_phase, 3)
     res = torch.zeros(n_phase, 20)
     phase = torch.arange(n_phase) / n_phase
+    vb = torch.full((n_phase,), 3.4)
     out = {}
     for row, f, s, vx in _corners():
-        on = SimpleNamespace(phase=phase, freq=torch.full((n_phase,), f), swing=torch.full((n_phase,), s),
-                             h_s=torch.full((n_phase,), 0.06),
-                             offsets=torch.tensor(GAIT_TABLE[row].offsets).expand(n_phase, 4),
-                             time_on=torch.zeros(n_phase), on=torch.ones(n_phase, dtype=torch.bool))
-        off = SimpleNamespace(**{**vars(on), "on": torch.zeros(n_phase, dtype=torch.bool)})
-        q_off = dec(off, torch.tensor([3.4, 0.0, 0.0]).expand(n_phase, 3), g, res).q_des
-        q_on = dec(on, torch.tensor([vx, 0.0, 0.0]).expand(n_phase, 3), g, res).q_des
-        out[(row, f, s, vx)] = (q_on, (q_on - q_off).abs().max().item())
+        def clk(t, on=True):
+            return SimpleNamespace(phase=(phase + f * t) % 1.0, freq=torch.full((n_phase,), f),
+                                   swing=torch.full((n_phase,), s), h_s=torch.full((n_phase,), 0.06),
+                                   offsets=torch.tensor(GAIT_TABLE[row].offsets).expand(n_phase, 4),
+                                   time_on=torch.full((n_phase,), t), on=torch.full((n_phase,), on))
+        tw = torch.tensor([vx, 0.0, 0.0]).expand(n_phase, 3)
+        q_off = dec(clk(0.0, on=False), torch.tensor([3.4, 0.0, 0.0]).expand(n_phase, 3), g, res, vb).q_des
+        q_on = dec(clk(0.0), tw, g, res, vb).q_des
+        prev, ramp = q_on, 0.0
+        for k in range(1, ramp_steps + 1):
+            q = dec(clk(0.02 * k), tw, g, res, vb).q_des
+            ramp = max(ramp, (q - prev).abs().max().item())
+            prev = q
+        out[(row, f, s, vx)] = (q_on, (q_on - q_off).abs().max().item(), ramp)
     return out
 
 
 def test_switch_on_sample_onset_finite():
     """Sample mode (teacher: any onset phase): finite targets at every phase and corner."""
-    for key, (q_on, _) in _switch_on_jumps().items():
+    for key, (q_on, _, _) in _switch_on_jumps().items():
         assert bool(torch.isfinite(q_on).all()), key
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Known (Task 6 report, ruling 6): with a random onset phase the first on-step jumps up to "
-    "0.54 rad at 5.0 m/s and 1.49-1.72 rad at 5.5-6.0 m/s (position-lead spike near the reach-clamp "
-    "kink plus the full stance sweep at time_on 0). Decoder fix deferred to the final review."))
 def test_switch_on_sample_onset_no_jump():
-    worst = {k: j for k, (_, j) in _switch_on_jumps().items()}
-    assert max(worst.values()) <= 0.5, worst
+    """v2.2 switch-on ramp: sweep, lift and lead start at 0 (time_on 0), so the first on-step equals
+    the driving row (v2.1: up to 1.72 rad); the 0.2 s ramp that follows moves < 0.5 rad per step."""
+    jumps = _switch_on_jumps()
+    worst = max(j for _, j, _ in jumps.values())
+    assert worst <= 0.5, {k: j for k, (_, j, _) in jumps.items()}
+    assert worst < 1e-5
+    ramp = max(r for _, _, r in jumps.values())
+    assert ramp <= 0.5, {k: r for k, (_, _, r) in jumps.items()}

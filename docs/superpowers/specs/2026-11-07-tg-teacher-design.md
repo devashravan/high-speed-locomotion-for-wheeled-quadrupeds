@@ -1,7 +1,7 @@
 # Stage 5d — trajectory-generator teacher (arXiv 2601.10723's method, running gaits), distilled into the blind student
 
 Date: 2026-11-07. Branch: `soumil_old`. Status: draft v2 for Soumil's review, not implemented; v2.1 (§3A library, §3B step 7) changed by the
-pre-flight gate.
+pre-flight gate; v2.2 (§3 IK frame, §3B steps 2, 3, 5, 6, 7, 9, §10 decision 5) changed after the Task 6 review.
 Replaces the reverted stage 5c (tag `stage5c-attempt1`), whose post-mortem is in `CHANGES.md`.
 v2 folds in an adversarial review: 34 findings, 22 serious; each serious one was put to two independent
 refuters; 20 survived and are applied here, 2 were refuted (listed in section 13). All 12 minor findings are applied.
@@ -60,9 +60,9 @@ term; PPO from scratch, 4096 envs, 4000 epochs.
 Leg order everywhere: FL, FR, RL, RR. Joint order inside a leg: hip (abduction, x axis), thigh, calf, wheel.
 The 16-d deploy vector is the stock interleaved order `Pos_FL, Vel_FL, Pos_FR, Vel_FR, …` = [hip, thigh, calf,
 wheel] × (FL, FR, RL, RR); leg columns {0,1,2, 4,5,6, 8,9,10, 12,13,14}, wheel columns {3, 7, 11, 15}.
-IK frame: body-fixed, at the hip joint. TG targets are produced in the yaw-free gravity-aligned hip frame
-(z opposite projected gravity, x the projection of body x) and rotated into the body-fixed hip frame by
-roll and pitch before IK, as in the paper's repo. Physical constants (Kp, Kd, damping, wheel losses, radius,
+IK frame: body-fixed, at the hip joint. **v2.2, changed after Task 6 review:** TG targets are produced
+directly in the body-fixed hip frame on all rows (v2.1 produced them in the yaw-free gravity-aligned hip
+frame and rotated them by roll and pitch, as in the paper's repo; see §10 decision 5). Physical constants (Kp, Kd, damping, wheel losses, radius,
 limits) are imported from `dhav1w_constants.py`, never written as literals.
 
 ### A. `GaitClockCommand` — `mdp/commands.py` (revived from `stage5c-attempt1`, edited)
@@ -107,20 +107,28 @@ lift makes the clearance guard too weak) and capped at 6 cm (knee speed).
 ### B. `GaitTGDecoder` — new `xterra_loco/mjlab/tg/decoder.py` (pure torch, stateless, shared)
 
 Used by the teacher's action term (C) and by the distillation labeller (section 8), with identical inputs:
-the `gait_clock` command term, the twist command, the robot's TRUE `projected_gravity_b` (read from the env,
-not from the noisy observation copy), and the 20-d residual. Outputs: 12 joint targets, 4 wheel velocity
+the `gait_clock` command term, the twist command, the robot's TRUE `projected_gravity_b` and (v2.2) TRUE
+forward base velocity `vx_body = root_link_lin_vel_b[:, 0]` (both read from the env, not from the noisy
+observation copy), and the 20-d residual. Outputs: 12 joint targets, 4 wheel velocity
 targets, nominal axle targets p_n (12), decoded raw-16.
 
 1. Phase: φ'_i = frac(φ_i + clamp(Δφ_i, ±0.10)).
-2. Speeds (shared helper `tg_speeds(twist, clock)`, also used by the `tg_state` observation):
-   v_hub = min(|vx_cmd|, 3.44)·sign(vx_cmd); v_ret = |vx_cmd| − |v_hub| (≥ 0);
-   T_st = (1 − s)/f, T_sw = s/f; sweep L = v_ret · T_st (0 on the driving row).
+2. Speeds (shared helper `tg_speeds(vx_cmd, on, s, f, vx_body)`, also used by the `tg_state` observation).
+   **v2.2, changed after Task 6 review** (achieved-speed reference): v_ref = clamp(vx_cmd, vx_body − 1.0,
+   vx_body + 1.0) m/s; v_hub = min(|v_ref|, 3.44)·sign(v_ref); v_ret = |v_ref| − |v_hub| (≥ 0);
+   T_st = (1 − s)/f, T_sw = s/f; sweep L = v_ret · T_st (0 on the driving row). The clock (on/off, row draw)
+   still follows vx_cmd. v2.1 used vx_cmd directly: a step command from standstill saturated the wheel torque
+   (traction-limited overspin, ~20–24° nose-up) and the driving row flipped at launch.
+   `tg_state` reads the same true velocity (privileged; the labeller reads it from the student env).
 3. Centring: driving row x_c = default-pose axle (+0.0056 m front, −0.0842 m rear; reproduces the
    0.44049 m stance and the 0.537 m wheelbase); running rows x_c = 0 on all four legs (wheelbase 0.447 m;
    keeps every library row inside the ±0.222 m soft reach up to 6.2 m/s). x_c ramps linearly from the
-   driving value to 0 over the first 0.2 s of `time_on` (a function of the clock, stateless w.r.t. the policy).
+   driving value to 0 over the first 0.2 s of `time_on` (a function of the clock, stateless w.r.t. the policy):
+   α = clamp(time_on / 0.2 s, 0, 1), 0 while off. **v2.2, changed after Task 6 review:** the sweep L, the lift
+   h_s and the step-7 lead are multiplied by the same α, so the first on-step equals the driving row (v2.1:
+   swing legs got the full lift and the lead at time_on 0, up to 1.72 rad of joint jump at switch-on).
    y_c = ±0.14412 m (left +); z_c = −0.3545 m.
-4. Nominal axle target (gravity-aligned hip frame):
+4. Nominal axle target (body-fixed hip frame, v2.2; gravity-aligned hip frame in v2.1):
    - stance (φ'_i < 1 − s): x = x_c + L/2 − L·(φ'_i/(1 − s)), z = z_c.
    - swing: z = z_c + h_s·H(ψ), H the paper's cubic Hermite pair (−16ψ³ + 12ψ² for ψ ≤ 0.5,
      16ψ³ − 36ψ² + 24ψ − 4 after). x = x_c + L·X(ψ), X a time-optimal recovery with X(0) = −1/2,
@@ -132,24 +140,42 @@ targets, nominal axle targets p_n (12), decoded raw-16.
      4-segment piecewise profile; whichever is chosen must pass the utilisation test in section 11.
    - driving row: x = x_c, z = z_c.
    y = y_c in all cases.
-5. Residual: p_des = p_n + clamp(Δp, ±0.15 m); rotate into the body-fixed hip frame by roll and pitch; clamp
-   the radius into 0.17–0.45 m from the hip and thigh-plane reach ≤ 0.428 m.
+5. Residual: p_des = p_n + clamp(Δp, ±0.15 m) (Δp in the body-fixed hip frame); clamp the radius into
+   0.17–0.45 m from the hip and thigh-plane reach ≤ 0.428 m. **v2.2, changed after Task 6 review:** no
+   roll/pitch retargeting. v2.1 rotated p_des from the gravity-aligned frame into the body by roll and pitch;
+   in the real env that is a positive feedback with the wheel-torque pitch-up (the body pitches nose-up, the
+   retargeted stance reaches forward, the base pitches further): 4–10 flips per 0.6 s on the driving row vs 0
+   with level gravity. The teacher terrain is flat + rough, so slopes do not need it; the nominal stance now
+   tilts with the body and the residual Δp corrects pitch.
 6. IK (closed form, `dhav1w_leg_ik.md`): L_Y = 0.14412 (= 0.09815 + 0.04597), s_y = +1 left, −1 right,
    L2 = 0.25, L3 = 0.22088. z' = −sqrt(max(p_y² + p_z² − L_Y², ε)); θ_hip = atan2(p_z, p_y) − atan2(z', s_y L_Y);
    c3 = clamp((p_x² + z'² − L2² − L3²)/(2 L2 L3), −1, 1); θ_calf = −acos(c3);
    θ_thigh = atan2(−p_x, −z') − atan2(L3 sin θ_calf, L2 + L3 cos θ_calf). Never NaN.
-7. Position lead (review S3/S9; **v2.1, changed by the pre-flight gate**). Half-step advance: steps 4–6 are
-   evaluated at φ'_i + f·step_dt/2, because the target is held for one 20 ms control step. q̇_nom and q̈_nom
-   come from central differences of steps 4–6 in φ (δφ = 1e-3), scaled by f and f². Then, on all three leg
-   joints (hip, thigh, calf):
-   q_des = q_IK + (τ_ID + Kd q̇_nom)/Kp, with τ_ID = M(q) q̈_nom + C(q, q̇_nom) q̇_nom + g(q) + b q̇_nom
-   (`tg.dynamics.leg_lead`).
+   **v2.2:** IK is also run on the UNCLAMPED p_des (q_free), for the step-7 derivatives only; q_IK (of the
+   clamped p_des) stays the target. With zero residual no library target reaches full extension
+   (max thigh-plane radius 0.436 m < L2 + L3 = 0.471 m at 6 m/s); a residual Δp can (0.642 m), where q_free
+   saturates at the IK's acos clamp.
+7. Position lead (review S3/S9; **v2.1, changed by the pre-flight gate**; **v2.2, changed after Task 6
+   review**). Half-step advance: steps 4–6 are evaluated at φ'_i + f·step_dt/2, because the target is held
+   for one 20 ms control step. q̇_nom and q̈_nom come from central differences in φ (δφ = 1e-3), scaled by
+   f and f², of the UNCLAMPED IK path q_free (v2.2; v2.1 differentiated the reach-clamped path, whose kink
+   put a stencil spike of up to 12.8 rad into the lead at 6 m/s; now ≤ 1.70 rad). Then, on all three leg
+   joints (hip, thigh, calf), split by the planned contact at the advanced phase (v2.2):
+   - planned swing: q_des = q_IK + α (τ_ID + Kd q̇_nom)/Kp, with
+     τ_ID = M(q) q̈_nom + C(q, q̇_nom) q̇_nom + g(q) + b q̇_nom (`tg.dynamics.leg_lead`);
+   - planned stance: q_des = q_IK + α Kd q̇_nom/Kp (velocity feed-forward only; the airborne ID and
+     gravity lead is wrong for a loaded leg);
+   - α the switch-on ramp of step 3.
+   Remaining peak (recorded, not changed): at lift-off the time-optimal swing brakes at full torque
+   (calf q̈ ≈ −950 rad/s² at 6 m/s), a lead of ≈ 1.7 rad entered within one control step; the control-step
+   target change over a bound cycle is 0.79 rad at 5.0 m/s, 1.38 at 5.5, 1.73 at 6.0.
    - τ_ID is the full 3-D inverse dynamics of the hip → thigh → calf → wheel chain, with the wheel locked to
      the calf. M includes the armature. g uses `projected_gravity_b`. Parameters come from the compiled MJCF;
      b = 0.1, Kd 1, Kp 40 from the actuator cfgs. It is tested against `mj_inverse` to 1e-6 N m.
    - There is no friction feed-forward: compensating the 0.2 N m frictionloss overshoots MuJoCo's soft
      constraint.
-   - The lead is identically zero on the driving row. It goes through the POSITION target only; the leg
+   - The lead is identically zero on the driving row (v2.1: `projected_gravity_b` feeds the ID; v2.2: the
+     swing-leg ID only). It goes through the POSITION target only; the leg
      velocity/effort channels stay zero because the 16-d student cannot emit them.
    - Why v2 was rejected: its lead (diagonal M_j only, 0.168 / 0.175 / 0.058, hip 0, no advance) failed all
      40 v2 corners. The calf coupling M_tc 0.050 is about as large as M_cc, and with a zero hip lead the leg
@@ -161,7 +187,7 @@ targets, nominal axle targets p_n (12), decoded raw-16.
    the loss feed-forward that makes the free-spin equilibrium exactly ω_hub (43.1 rad/s at the 3.44 m/s rim;
    a plain 40 rad/s target settles at 37.1). Same for stance and swing (pre-spin to the touchdown ground speed)
    plus the paper's Eq. 3 lateral/yaw correction. ω_des = clamp(ω_n + clamp(Δv, ±8), ±DHAV1W_WHEEL_VEL_LIMIT = 45).
-   Driving row: the same with ω_hub = vx_cmd / R capped at 40.
+   Driving row: the same with ω_hub = v_ref / R capped at 40 (v2.2; v2.1 used vx_cmd).
 10. Decoded raw-16 in the deploy order: legs (q_des − q_default)/scale (hip 0.125, thigh/calf 0.25),
     wheels ω_des / 5.
 
@@ -398,7 +424,9 @@ std kept), only if the battery shows a stairs/obstacle regression.
 3. Library = cells inside the time-optimal thigh bound (3A); lifts 4–6 cm.
 4. Wheel commanded to the target that holds hub speed under the DC cap (loss feed-forward, ≤ 45 rad/s);
    stance retraction carries the rest.
-5. Gravity-aligned TG frame (paper) for all rows; running rows centred under the hip.
+5. Body-fixed TG frame for all rows (**v2.2, changed after Task 6 review**; v2/v2.1 used the paper's
+   gravity-aligned frame, whose roll/pitch retargeting fed the wheel-torque pitch-up back into the leg
+   targets); running rows centred under the hip.
 6. Position lead in the decoder; Δφ is a small timing correction.
 7. Clock on at 3.5 m/s; driving row and stride penalties below it.
 8. Additive guards first; multiplicative gate as the documented fallback.

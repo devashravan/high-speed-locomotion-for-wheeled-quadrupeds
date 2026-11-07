@@ -272,14 +272,18 @@ def tg_state(
     env: ManagerBasedRlEnv,
     clock_name: str = "gait_clock",
     twist_name: str = "twist",
+    asset_name: str = "robot",
 ) -> torch.Tensor:
     """``[B, 8]`` TG teacher state (spec 3D): ``[w_n / 45 x 4, s, f / 4, h_s / 0.1, v_ret / 3]``.
 
-    A function of the ``gait_clock`` command term and the twist command only (never of the action
-    term), through the decoder's shared ``tg_speeds`` / ``wheel_nominal``, so it evaluates the same
-    in the student env. ``w_n`` (FL, FR, RL, RR) is the nominal wheel speed the decoder commands
-    before the residual (also on the driving row); ``s``, ``f``, ``h_s`` and ``v_ret`` are zero
-    while the clock is off, as the clock's own command vector is.
+    A function of the ``gait_clock`` command term, the twist command and the robot's TRUE forward
+    base velocity (``root_link_lin_vel_b[:, 0]``, privileged: the decoder's achieved-speed
+    reference v_ref = clamp(vx_cmd, vx_body -+ 1), spec 3B step 2 v2.2), never of the action term,
+    through the decoder's shared ``tg_speeds`` / ``wheel_nominal``; it evaluates the same in the
+    student env (the labeller reads the same true velocity there). ``w_n`` (FL, FR, RL, RR) is the
+    nominal wheel speed the decoder commands before the residual (also on the driving row); ``s``,
+    ``f``, ``h_s`` and ``v_ret`` are zero while the clock is off, as the clock's own command vector
+    is. ``s`` and ``h_s`` are the clock's values (not the decoder's switch-on-ramped ones).
     """
     from xterra_loco.mjlab.assets.dhav1w.dhav1w_constants import DHAV1W_WHEEL_VEL_LIMIT
     from xterra_loco.mjlab.tg.decoder import tg_speeds, wheel_nominal
@@ -287,7 +291,8 @@ def tg_state(
     clock = env.command_manager.get_term(clock_name)
     twist = env.command_manager.get_command(twist_name)
     on = torch.as_tensor(clock.on).bool()
-    v_hub, v_ret, _ = tg_speeds(twist[:, 0], on, clock.swing, clock.freq)
+    vx_body = env.scene[asset_name].data.root_link_lin_vel_b[:, 0]
+    v_hub, v_ret, _ = tg_speeds(twist[:, 0], on, clock.swing, clock.freq, vx_body)
     w_n = wheel_nominal(v_hub, twist[:, 1], twist[:, 2])
     onf = on.to(twist.dtype)
     scalars = torch.stack(

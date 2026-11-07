@@ -28,9 +28,13 @@ def _clock(phase, offsets=BOUND, swing=0.65, h_s=0.05, freq=2.5, on=True):
     )
 
 
-def _env(stub_env, clock, vx=5.0, force=None, heights=None):
+def _env(stub_env, clock, vx=5.0, force=None, heights=None, vx_body=None):
     B = clock.phase.shape[0]
-    return stub_env(B, twist_vx=vx, contact_force=force, heights=heights, terms={"gait_clock": clock})
+    env = stub_env(B, twist_vx=vx, contact_force=force, heights=heights, terms={"gait_clock": clock})
+    v = torch.zeros(B, 3)
+    v[:, 0] = vx if vx_body is None else vx_body
+    env.scene._sensors["robot"] = SimpleNamespace(data=SimpleNamespace(root_link_lin_vel_b=v))
+    return env
 
 
 def test_desired_contact_prob_edges():
@@ -150,16 +154,19 @@ def test_residual_l1_blocks(stub_env):
 def test_tg_state_layout(stub_env):
     clock = _clock([0.3, 0.7], offsets=(0.6, 0.5, 0.0, 0.1), swing=0.72, h_s=0.05, freq=2.5)
     clock.on[1] = False
-    env = _env(stub_env, clock, vx=5.0)
+    env = _env(stub_env, clock, vx=5.0, vx_body=4.2)      # v_ref = clamp(5.0, 3.2, 5.2) = 5.0
     twist = env.command_manager.get_command("twist")
     twist[:, 1] = 0.2
     twist[:, 2] = 0.4
     obs = xo.tg_state(env, clock_name="gait_clock", twist_name="twist")
     assert obs.shape == (2, 8)
-    v_hub, v_ret, _ = tg_speeds(twist[:, 0], clock.on, clock.swing, clock.freq)
+    v_hub, v_ret, _ = tg_speeds(twist[:, 0], clock.on, clock.swing, clock.freq, torch.full((2,), 4.2))
     w = wheel_nominal(v_hub, twist[:, 1], twist[:, 2])
     assert torch.allclose(obs[:, 0:4], w / 45.0, atol=1e-6)
     assert torch.allclose(obs[0, 4:], torch.tensor([0.72, 2.5 / 4.0, 0.5, (5.0 - 3.44) / 3.0]), atol=1e-3)
+    # the true body speed enters through v_ref: from 3.0 m/s the reference is 4.0, not 5.0
+    slow = xo.tg_state(_env(stub_env, clock, vx=5.0, vx_body=3.0), clock_name="gait_clock", twist_name="twist")
+    assert abs(float(slow[0, 7]) - (4.0 - 3.44) / 3.0) < 1e-5
     assert torch.count_nonzero(obs[1, 4:]) == 0          # scalars zero while the clock is off
     assert float(obs[1, 0]) > 0.0                        # the driving row still rolls
 

@@ -264,9 +264,10 @@ def test_mirror_maps_involution_and_equivariance(stub_env):
     g = torch.nn.functional.normalize(torch.tensor([0.0, 0.0, -1.0]) + 0.1 * torch.randn(B, 3), dim=-1)
     res = 0.5 * torch.randn(B, 20)
     dec = GaitTGDecoder(B, "cpu", default_q16())
-    out = dec(clk, tw, g, res).raw16
+    vb = tw[:, 0] - 0.5 * torch.rand(B)                    # body forward speed: mirror-invariant
+    out = dec(clk, tw, g, res, vb).raw16
     out_m = dec(clk_m, tw * torch.tensor([1.0, -1.0, -1.0]), g * torch.tensor([1.0, -1.0, 1.0]),
-                res[:, ai] * asg).raw16
+                res[:, ai] * asg, vb).raw16
     assert torch.allclose(out_m, out[:, list(_LEG_PERM)] * torch.tensor(_LEG_SIGN), atol=1e-5)
 
     # The clock block perm matches the clock command of the mirrored gait (other-lead gallop).

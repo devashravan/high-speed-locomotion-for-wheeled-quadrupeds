@@ -1,8 +1,9 @@
 """The TG teacher's trajectory generator + IK + position lead + wheel feed-forward (batched torch).
 
 Spec ``docs/superpowers/specs/2026-11-07-tg-teacher-design.md`` section 3B, steps 1-10 (step 7 is
-v2.1, changed by the pre-flight gate). Used with identical inputs by the teacher's action term and
-by the distillation labeller, so the decoder is a STATELESS function of
+v2.1, changed by the pre-flight gate; steps 2, 5, 7 and the switch-on ramp are v2.2, changed after
+the Task 6 review). Used with identical inputs by the teacher's action term and by the distillation
+labeller, so the decoder is a STATELESS function of
 
     clock      the ``gait_clock`` command term, or any object with its attributes ``phase`` [B],
                ``freq`` [B], ``swing`` [B], ``h_s`` [B], ``offsets`` [B, 4], ``time_on`` [B],
@@ -10,30 +11,37 @@ by the distillation labeller, so the decoder is a STATELESS function of
     twist      [B, 3] commanded (vx, vy, wz)
     gravity_b  [B, 3] the robot's TRUE unit projected gravity (``robot.data.projected_gravity_b``)
     residual   [B, 20] policy output, raw units: dphi 4 | dp 12 (leg-major x, y, z) | dv 4
+    vx_body    [B] the robot's TRUE forward base velocity (``robot.data.root_link_lin_vel_b[:, 0]``)
 
 It holds only constant, non-persistent buffers (no parameters, empty ``state_dict``).
 
 Pipeline (leg order FL, FR, RL, RR; joint order hip, thigh, calf):
 
 1.  phi'_i = frac(phase + offset_i + clamp(dphi_i, +-0.10)).
-2.  ``tg_speeds``: v_hub = clamp(vx, +-3.44) (the 40 rad/s rim), v_ret = |vx| - |v_hub|,
-    sweep L = v_ret (1 - s) / f; v_ret = L = 0 while the clock is off (driving row).
+2.  ``tg_speeds`` (v2.2, achieved-speed reference): v_ref = clamp(vx_cmd, vx_body - 1, vx_body + 1);
+    v_hub = clamp(v_ref, +-3.44) (the 40 rad/s rim), v_ret = |v_ref| - |v_hub|,
+    sweep L = v_ret (1 - s) / f; v_ret = L = 0 while the clock is off (driving row). The clock
+    (on / off, row draw) still follows the COMMAND.
 3.  Centre: driving row = FK(q_default) (the default-pose axle, = ``X_C_DEFAULT`` / ``Z_C`` to 1e-4 m
-    and exact, so the driving-row parity holds to 1e-9); running rows (0, Y_C, Z_C); linear ramp
-    between them over the first 0.2 s of ``time_on``.
-4.  Nominal axle target in the gravity-aligned hip frame ``p_n``: stance x = c + L stance_x(u),
-    swing x = c + L swing_x(psi), z = c + h_s hermite_lift(psi); the sweep carries the sign of vx
-    (a backwards sprint mirrors it in x). Driving row: the centre.
-5.  p_des = p_n + clamp(dp, +-0.15); rotated into the body-fixed hip frame by roll / pitch;
-    reach clamp: radius 0.17-0.45 m from the hip and thigh-plane reach <= 0.428 m, applied in the
-    thigh plane (|p|^2 = rho^2 + L_Y^2, the hip angle is kept, so the clamped point stays on the
-    IK's reachable set).
-6.  Closed-form IK.
-7.  Position lead (v2.1): steps 4-6 are evaluated at the half-step-advanced phase
-    phi'' = phi' + f step_dt / 2 (the target is held for one control step), q._nom / q.._nom by
-    central differences of steps 4-6 in phi (dphi 1e-3) scaled by f and f^2, and
-    q_des = q_IK + leg_lead(q_IK, q._nom, q.._nom, gravity_b) on hip, thigh and calf
-    (``tg.dynamics``: full 3-D inverse dynamics, PD damping fed forward, no friction).
+    and exact, so the driving-row parity holds to 1e-9); running rows (0, Y_C, Z_C). Switch-on ramp
+    alpha = clamp(time_on / 0.2 s, 0, 1) (0 while off): the centre moves from the driving to the
+    running value, and (v2.2) the sweep L, the lift h_s and the step-7 lead are scaled by alpha.
+4.  Nominal axle target in the BODY-FIXED hip frame ``p_n``: stance x = c + L stance_x(u),
+    swing x = c + L swing_x(psi), z = c + h_s hermite_lift(psi); the sweep carries the sign of
+    v_ref (a backwards sprint mirrors it in x). Driving row: the centre.
+5.  p_des = p_n + clamp(dp, +-0.15) (v2.2: no roll / pitch retargeting, the targets tilt with the
+    body); reach clamp: radius 0.17-0.45 m from the hip and thigh-plane reach <= 0.428 m, applied
+    in the thigh plane (|p|^2 = rho^2 + L_Y^2, the hip angle is kept, so the clamped point stays on
+    the IK's reachable set).
+6.  Closed-form IK of the clamped target -> q_IK, and (v2.2) of the UNCLAMPED target -> q_free.
+7.  Position lead: steps 4-6 are evaluated at the half-step-advanced phase
+    phi'' = phi' + f step_dt / 2 (the target is held for one control step); q._nom / q.._nom are
+    central differences of q_free (v2.2: the reach-clamp kink cannot enter them) in phi
+    (dphi 1e-3) scaled by f and f^2. v2.2 split by the planned contact at phi'':
+    swing legs  q_des = q_IK + alpha leg_lead(q_IK, q._nom, q.._nom, gravity_b)
+                (``tg.dynamics``: full 3-D inverse dynamics, PD damping fed forward, no friction);
+    stance legs q_des = q_IK + alpha Kd q._nom / Kp (velocity feed-forward only: the airborne ID
+                and gravity lead is wrong for a loaded leg).
     Identically zero on the driving row.
 8.  Clamp q_des to the soft joint limits.
 9.  ``wheel_nominal``: paper Eq. 3 per wheel, w_i = (v_hub - y_i wz) / R, plus the loss
@@ -58,10 +66,8 @@ from typing import Callable, NamedTuple
 import torch
 
 from xterra_loco.mjlab.assets.dhav1w import dhav1w_constants as C
-from xterra_loco.mjlab.tg.dynamics import leg_lead
-from xterra_loco.mjlab.tg.kinematics import (
-    HIP_POS_B, L_Y, SIDE, SOFT_HI, SOFT_LO, Y_C, Z_C, gravity_aligned_to_body, leg_fk, leg_ik,
-)
+from xterra_loco.mjlab.tg.dynamics import KD, KP, leg_lead
+from xterra_loco.mjlab.tg.kinematics import HIP_POS_B, L_Y, SIDE, SOFT_HI, SOFT_LO, Y_C, Z_C, leg_fk, leg_ik
 from xterra_loco.mjlab.tg.profiles import (
     DEFAULT_TABLE_PATH, SwingTable, hermite_lift, stance_x, swing_x,
 )
@@ -73,7 +79,8 @@ WHEEL_COLS = tuple(4 * i + 3 for i in range(4))
 
 V_RIM = C.WHEEL_MAX_SPEED * C.DHAV1W_WHEEL_RADIUS   # 3.44 m/s: the hub speed the wheel reaches
 STEP_DT = 0.02                                       # control step [s]
-RAMP_S = 0.2                                         # x_c ramp after switch-on [s]
+RAMP_S = 0.2                                         # switch-on ramp (x_c, L, h_s, lead) [s]
+V_REF_BAND = 1.0                                     # |v_ref - vx_body| bound [m/s]
 D_PHI = 1e-3                                         # finite-difference step in phase [cycle]
 
 DPHI_SCALE, DPHI_CLIP = 0.02, 0.10                   # raw -> cycle
@@ -126,15 +133,24 @@ def decode_residual(residual: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor,
     return dphi, dp, dv
 
 
-def tg_speeds(vx_cmd: torch.Tensor, clock_on: torch.Tensor, swing: torch.Tensor, freq: torch.Tensor
-              ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """[B] each -> (v_hub, v_ret, sweep) [B]. v_hub = clamp(vx, +-3.44) keeps the command's sign;
-    v_ret = |vx| - |v_hub| >= 0 and sweep L = v_ret T_st >= 0 (T_st = (1 - s) / f) are zero while
-    the clock is off. Finite for any clock state (an unset clock has s = f = 0)."""
+def speed_reference(vx_cmd: torch.Tensor, vx_body: torch.Tensor, band: float = V_REF_BAND) -> torch.Tensor:
+    """[B] v_ref = clamp(vx_cmd, vx_body - band, vx_body + band): the command, but never more than
+    ``band`` m/s away from the TRUE forward base velocity (spec 3B step 2, v2.2)."""
+    vb = torch.as_tensor(vx_body, device=vx_cmd.device).to(vx_cmd.dtype)
+    return torch.maximum(torch.minimum(vx_cmd, vb + band), vb - band)
+
+
+def tg_speeds(vx_cmd: torch.Tensor, clock_on: torch.Tensor, swing: torch.Tensor, freq: torch.Tensor,
+              vx_body: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """[B] each -> (v_hub, v_ret, sweep) [B], from v_ref = ``speed_reference(vx_cmd, vx_body)``.
+    v_hub = clamp(v_ref, +-3.44) keeps its sign; v_ret = |v_ref| - |v_hub| >= 0 and sweep
+    L = v_ret T_st >= 0 (T_st = (1 - s) / f) are zero while the clock is off. Finite for any clock
+    state (an unset clock has s = f = 0)."""
     on = clock_on.bool()
-    v_hub = vx_cmd.clamp(-V_RIM, V_RIM)
+    v_ref = speed_reference(vx_cmd, vx_body)
+    v_hub = v_ref.clamp(-V_RIM, V_RIM)
     zero = torch.zeros_like(vx_cmd)
-    v_ret = torch.where(on, vx_cmd.abs() - v_hub.abs(), zero)
+    v_ret = torch.where(on, v_ref.abs() - v_hub.abs(), zero)
     s = torch.where(on, swing.to(vx_cmd), torch.full_like(vx_cmd, 0.5)).clamp(1e-3, 1.0 - 1e-3)
     f = torch.where(on, freq.to(vx_cmd), torch.ones_like(vx_cmd)).clamp_min(1e-3)
     sweep = torch.where(on, v_ret * (1.0 - s) / f, zero)
@@ -198,7 +214,7 @@ def _reach_clamp(p: torch.Tensor) -> torch.Tensor:
 class TGOut(NamedTuple):
     q_des: torch.Tensor       # [B, 12] leg joint targets, leg-major (hip, thigh, calf) x 4
     w_des: torch.Tensor       # [B, 4] wheel velocity targets [rad/s]
-    p_n: torch.Tensor         # [B, 4, 3] nominal axle targets, gravity-aligned hip frame (at phi'')
+    p_n: torch.Tensor         # [B, 4, 3] nominal axle targets, body-fixed hip frame (at phi'')
     raw16: torch.Tensor       # [B, 16] decoded action in deploy units / order
     n_clamped: torch.Tensor   # [B] planned-stance legs moved > 1 mm / 1e-3 rad by a clamp
     n_stance: torch.Tensor    # [B] planned-stance legs
@@ -210,27 +226,29 @@ class TGContext(NamedTuple):
     phi: torch.Tensor         # [B, 4] phi'' = frac(phase + offset + dphi + f step_dt / 2)
     s: torch.Tensor           # [B, 1] swing fraction (safe value while off)
     f: torch.Tensor           # [B] Hz (0 while off)
-    h: torch.Tensor           # [B, 1] lift [m] (0 while off)
+    h: torch.Tensor           # [B, 1] lift [m] x ramp (0 while off)
     v_hub: torch.Tensor       # [B]
     v_ret: torch.Tensor       # [B, 1]
-    sweep: torch.Tensor       # [B, 1] signed sweep (sign of vx), 0 while off
+    sweep: torch.Tensor       # [B, 1] signed sweep (sign of v_ref) x ramp, 0 while off
+    ramp: torch.Tensor        # [B] switch-on ramp alpha in [0, 1] (0 while off)
     centre: torch.Tensor      # [B, 4, 3]
     dp: torch.Tensor          # [B, 4, 3]
     dv: torch.Tensor          # [B, 4]
-    gravity: torch.Tensor     # [B, 3] unit
+    gravity: torch.Tensor     # [B, 3] unit (used by the swing-leg lead only)
 
 
 class TGPath(NamedTuple):
-    p_n: torch.Tensor         # [K, B, 4, 3] nominal, gravity-aligned
-    q: torch.Tensor           # [K, B, 4, 3] IK joints
+    p_n: torch.Tensor         # [K, B, 4, 3] nominal, body-fixed hip frame
+    q: torch.Tensor           # [K, B, 4, 3] IK joints of the reach-clamped target
+    q_free: torch.Tensor      # [K, B, 4, 3] IK joints of the unclamped target (lead derivatives)
     moved: torch.Tensor       # [K, B, 4] reach-clamp displacement [m]
     stance: torch.Tensor      # [K, B, 4] bool, planned stance (always on the driving row)
 
 
 class TGNominal(NamedTuple):
     q: torch.Tensor           # [B, 4, 3] q_IK at phi''
-    qd: torch.Tensor          # [B, 4, 3]
-    qdd: torch.Tensor         # [B, 4, 3]
+    qd: torch.Tensor          # [B, 4, 3] of q_free
+    qdd: torch.Tensor         # [B, 4, 3] of q_free
     p_n: torch.Tensor         # [B, 4, 3]
     moved: torch.Tensor       # [B, 4]
     stance: torch.Tensor      # [B, 4]
@@ -294,34 +312,33 @@ class GaitTGDecoder(torch.nn.Module):
 
     # -- steps 1-3 ---------------------------------------------------------------------------
 
-    def context(self, clock, twist: torch.Tensor, gravity_b: torch.Tensor, residual: torch.Tensor
-                ) -> TGContext:
+    def context(self, clock, twist: torch.Tensor, gravity_b: torch.Tensor, residual: torch.Tensor,
+                vx_body: torch.Tensor) -> TGContext:
         ref = self.q_default16
         cast = lambda t: torch.as_tensor(t, device=ref.device).to(ref.dtype)  # noqa: E731
         twist, residual = cast(twist), cast(residual)
         on = torch.as_tensor(clock.on, device=ref.device).bool()
         vx = twist[:, 0]
         swing, freq = cast(clock.swing), cast(clock.freq)
-        v_hub, v_ret, sweep = tg_speeds(vx, on, swing, freq)
+        v_hub, v_ret, sweep = tg_speeds(vx, on, swing, freq, cast(vx_body))
+        alpha = torch.where(on, (cast(clock.time_on) / RAMP_S).clamp(0.0, 1.0), torch.zeros_like(freq))
         s = torch.where(on, swing, torch.full_like(swing, 0.5)).clamp(1e-3, 1.0 - 1e-3)
         f = torch.where(on, freq, torch.zeros_like(freq))
-        h = torch.where(on, cast(clock.h_s), torch.zeros_like(freq))
-        sweep = torch.where(vx < 0, -sweep, sweep)
+        h = torch.where(on, cast(clock.h_s), torch.zeros_like(freq)) * alpha
+        sweep = torch.where(v_hub < 0, -sweep, sweep) * alpha
         dphi, dp, dv = decode_residual(residual)
         phase = cast(clock.phase)
         phi = (phase[:, None] + cast(clock.offsets) + dphi + (f * (0.5 * self.step_dt))[:, None]).remainder(1.0)
-        alpha = torch.where(on, (cast(clock.time_on) / RAMP_S).clamp(0.0, 1.0), torch.zeros_like(freq))
         centre = self.p_driving + alpha[:, None, None] * (self.p_running - self.p_driving)
         g = torch.nn.functional.normalize(cast(gravity_b), dim=-1)
         return TGContext(on=on[:, None], phi=phi, s=s[:, None], f=f, h=h[:, None], v_hub=v_hub,
-                         v_ret=v_ret[:, None], sweep=sweep[:, None], centre=centre, dp=dp, dv=dv,
-                         gravity=g)
+                         v_ret=v_ret[:, None], sweep=sweep[:, None], ramp=alpha, centre=centre, dp=dp,
+                         dv=dv, gravity=g)
 
     # -- steps 4-6 ---------------------------------------------------------------------------
 
     def path(self, ctx: TGContext, phi: torch.Tensor) -> TGPath:
         """Steps 4-6 at leg phases ``phi`` [K, B, 4] (K stencil points)."""
-        K, B = phi.shape[0], phi.shape[1]
         s, on = ctx.s, ctx.on
         stance_ph = phi < 1.0 - s
         u = (phi / (1.0 - s)).clamp(0.0, 1.0)
@@ -331,32 +348,39 @@ class GaitTGDecoder(torch.nn.Module):
         x_off = torch.where(on, ctx.sweep * x_unit, zero)
         z_off = torch.where(on & ~stance_ph, ctx.h * hermite_lift(psi), zero)
         p_n = ctx.centre + torch.stack([x_off, zero, z_off], dim=-1)
-        p_ga = (p_n + ctx.dp).reshape(K * B, 4, 3)
-        g = ctx.gravity.expand(K, B, 3).reshape(K * B, 3)
-        p_b = gravity_aligned_to_body(p_ga, g)
+        p_b = p_n + ctx.dp                                   # body-fixed hip frame, no retargeting
         p_c = _reach_clamp(p_b)
-        q = leg_ik(p_c).reshape(K, B, 4, 3)
-        moved = (p_c - p_b).norm(dim=-1).reshape(K, B, 4)
-        return TGPath(p_n=p_n, q=q, moved=moved, stance=stance_ph | ~on)
+        q = leg_ik(p_c)
+        q_free = leg_ik(p_b)
+        moved = (p_c - p_b).norm(dim=-1)
+        return TGPath(p_n=p_n, q=q, q_free=q_free, moved=moved, stance=stance_ph | ~on)
 
-    def nominal(self, clock, twist: torch.Tensor, gravity_b: torch.Tensor, residual: torch.Tensor
-                ) -> TGNominal:
-        return self._nominal(self.context(clock, twist, gravity_b, residual))
+    def nominal(self, clock, twist: torch.Tensor, gravity_b: torch.Tensor, residual: torch.Tensor,
+                vx_body: torch.Tensor) -> TGNominal:
+        return self._nominal(self.context(clock, twist, gravity_b, residual, vx_body))
 
     def _nominal(self, ctx: TGContext) -> TGNominal:
         pth = self.path(ctx, phase_stencil(ctx.phi))
-        q, qd, qdd = stencil_derivatives(pth.q, ctx.f)
-        return TGNominal(q=q, qd=qd, qdd=qdd, p_n=pth.p_n[1], moved=pth.moved[1], stance=pth.stance[1])
+        _, qd, qdd = stencil_derivatives(pth.q_free, ctx.f)
+        return TGNominal(q=pth.q[1], qd=qd, qdd=qdd, p_n=pth.p_n[1], moved=pth.moved[1],
+                         stance=pth.stance[1])
+
+    def lead(self, nom: TGNominal, ctx: TGContext) -> torch.Tensor:
+        """[B, 4, 3] step-7 position lead: the full ID lead on planned-swing legs, Kd q._nom / Kp on
+        planned-stance legs, times the switch-on ramp; exactly 0 on the driving row."""
+        full = leg_lead(nom.q, nom.qd, nom.qdd, gravity_b=ctx.gravity)
+        vel = nom.qd * (KD / KP).to(nom.qd)
+        lead = torch.where(nom.stance[..., None], vel, full) * ctx.ramp[:, None, None]
+        return torch.where(ctx.on[..., None], lead, torch.zeros_like(lead))
 
     # -- steps 7-10 --------------------------------------------------------------------------
 
-    def forward(self, clock, twist: torch.Tensor, gravity_b: torch.Tensor, residual: torch.Tensor
-                ) -> TGOut:
-        ctx = self.context(clock, twist, gravity_b, residual)
+    def forward(self, clock, twist: torch.Tensor, gravity_b: torch.Tensor, residual: torch.Tensor,
+                vx_body: torch.Tensor) -> TGOut:
+        ctx = self.context(clock, twist, gravity_b, residual, vx_body)
         nom = self._nominal(ctx)
         B = nom.q.shape[0]
-        lead = leg_lead(nom.q, nom.qd, nom.qdd, gravity_b=ctx.gravity)            # step 7
-        q_raw = nom.q + torch.where(ctx.on[..., None], lead, torch.zeros_like(lead))
+        q_raw = nom.q + self.lead(nom, ctx)                                         # step 7
         q_des = torch.maximum(torch.minimum(q_raw, self.q_hi), self.q_lo)          # step 8
         clamped = (nom.moved > CLAMP_TOL) | ((q_des - q_raw).abs().amax(-1) > CLAMP_TOL)
         n_clamped = (clamped & nom.stance).sum(-1).to(q_des.dtype)
