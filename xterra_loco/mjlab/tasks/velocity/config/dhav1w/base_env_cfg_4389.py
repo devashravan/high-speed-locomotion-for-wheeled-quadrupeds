@@ -13,8 +13,9 @@ Simulation
   - 10 s episodes. At 4 m/s that is 40 m, inside the 50 m from the tile
     centre to its edge, so a run stays on its own tile.
 Scene
-  - Self-collisions ON (robot geoms collide with each other), as in the MJCF
-    that sim2sim and xTerra's evaluator load.
+  - The evaluator's contact (``EVAL_COLLISION``, copied from the MJCF that
+    sim2sim and xTerra's evaluator load): condim-6 wheels with rolling
+    resistance, condim-3 body geoms, self-collisions on.
   - Sensors: phase1's (``wheels_ground_contact``, ``terrain_scan``,
     ``foot_terrain_patch``, ``trunk_ground_touch``) plus ``base_clearance``
     (height above terrain), ``leg_terrain_contact`` and ``self_contact``.
@@ -87,6 +88,7 @@ from mjlab.terrains import (
     TerrainGeneratorCfg,
 )
 
+from xterra_loco.mjlab.assets.dhav1w import EVAL_COLLISION
 from xterra_loco.mjlab.tasks.velocity.mdp import go2_parity_rewards as gpr
 from xterra_loco.mjlab.tasks.velocity.mdp import observations as xo
 from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
@@ -322,13 +324,11 @@ def dhav1w_base_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     if not play:
         cfg.episode_length_s = _EPISODE_LENGTH_S
 
-    # ================= scene: self-collisions ON =================
-    # Copies, not in-place edits: the entity cfg is shared with other tasks.
+    # ================= scene: the evaluator's contact =================
+    # EVAL_COLLISION includes self-collisions (conaffinity 1). A copy, not an
+    # in-place edit: the entity cfg is shared with other tasks.
     robot = cfg.scene.entities["robot"]
-    cfg.scene.entities["robot"] = dataclasses.replace(
-        robot,
-        collisions=tuple(dataclasses.replace(c, conaffinity=1) for c in robot.collisions),
-    )
+    cfg.scene.entities["robot"] = dataclasses.replace(robot, collisions=(EVAL_COLLISION,))
 
     # ================= scene: sensors =================
     cfg.scene.sensors = (cfg.scene.sensors or ()) + (

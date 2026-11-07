@@ -150,6 +150,23 @@ FULL_COLLISION = CollisionCfg(
     conaffinity=0,
 )
 
+# The evaluator's contact, copied from the MJCF it loads (xmls/dhav1w.xml):
+# condim-6 wheels (sliding 0.8, torsional 0.02, rolling 0.01 m friction,
+# solimp width 0.001), condim-3 body geoms, self-collision on. FULL_COLLISION
+# (xTerra's starter code) has condim-3 wheels with no rolling resistance, so a
+# policy trained on it meets ~12 % of body weight in rolling drag only when
+# scored (model_9799: 5.79 m/s on FULL_COLLISION, 4.65 m/s in the evaluator).
+# FULL_COLLISION stays as it was so older tasks and checkpoints are unchanged.
+EVAL_COLLISION = CollisionCfg(
+    geom_names_expr=(".*_collision",),
+    condim={_wheel_regex: 6, ".*_collision": 3},
+    priority={_wheel_regex: 1},
+    friction={_wheel_regex: (0.8, 0.02, 0.01)},
+    solimp={_wheel_regex: (0.9, 0.95, 0.001)},
+    contype=1,
+    conaffinity=1,
+)
+
 DHAV1W_ARTICULATION = EntityArticulationInfoCfg(
     actuators=(
         DHAV1W_HIP_ACTUATOR_CFG,
@@ -169,10 +186,11 @@ DHAV1W_ARTICULATION_DELAYED = EntityArticulationInfoCfg(
 )
 
 
-def get_dhav1w_robot_cfg(delayed: bool = False) -> EntityCfg:
+def get_dhav1w_robot_cfg(delayed: bool = False, eval_contact: bool = False) -> EntityCfg:
+    """``eval_contact``: the evaluator's contact (EVAL_COLLISION) instead of FULL_COLLISION."""
     return EntityCfg(
         init_state=INIT_STATE,
-        collisions=(FULL_COLLISION,),
+        collisions=(EVAL_COLLISION if eval_contact else FULL_COLLISION,),
         spec_fn=get_spec,
         articulation=DHAV1W_ARTICULATION_DELAYED if delayed else DHAV1W_ARTICULATION,
     )
