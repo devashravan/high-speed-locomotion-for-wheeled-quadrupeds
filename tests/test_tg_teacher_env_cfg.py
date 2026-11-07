@@ -161,14 +161,19 @@ def test_reward_table():
         assert (t.params["_v0"], t.params["_v1"]) == (3.2, 4.2), name
     assert R["soft_landing"].params["max_force"] == 300.0
     assert R["soft_landing"].weight == s5["soft_landing"].weight
-    # decoded action-rate family
-    for name, inner, cols, w in (("action_rate", "decoded_action_rate_l2", LEG_COLS, s5["action_rate"].weight),
-                                 ("smoothness", "decoded_smoothness", LEG_COLS, s5["smoothness"].weight),
-                                 ("wheel_action_rate", "decoded_action_rate_l2", WHEEL_COLS, -0.01),
-                                 ("wheel_action_smoothness", "decoded_smoothness", WHEEL_COLS, -0.005)):
+    # action-rate family on the 20-d residual (v2.4): legs = dphi + dp blocks, wheels = dv block
+    legs, wheels = ("phi", "p"), ("v",)
+    for name, inner, blocks, w in (("action_rate", "residual_action_rate_l2", legs, s5["action_rate"].weight),
+                                   ("smoothness", "residual_smoothness", legs, s5["smoothness"].weight),
+                                   ("wheel_action_rate", "residual_action_rate_l2", wheels, -0.01),
+                                   ("wheel_action_smoothness", "residual_smoothness", wheels, -0.005)):
         t = R[name]
         assert _inner_name(t) == f"{MOD}.{inner}" and t.weight == w, name
-        assert tuple(t.params["cols"]) == cols and t.params["action_name"] == "tg", name
+        assert tuple(t.params["blocks"]) == blocks and t.params["action_name"] == "tg", name
+        assert "cols" not in t.params, name
+    # the wheel terms are not speed-relaxed
+    assert R["wheel_action_rate"].func is xr.residual_action_rate_l2
+    assert R["wheel_action_smoothness"].func is xr.residual_smoothness
     # guards
     slip = R["stance_slip"]
     assert slip.func is xr.clock_on_gated and slip.weight == -0.5

@@ -176,7 +176,8 @@ class GaitClockCommand(CommandTerm):
     Command ``[B, 10] = [sin, cos] x (FL, FR, RL, RR), s, f/4``; all zero while
     the clock is OFF (|commanded vx| < ``v_on``). Row, f, s, h_s are drawn at
     reset and at each upward crossing of ``v_on`` (the row set allowed by the
-    twist's |vx| at that moment). The phase advances in place and keeps running
+    twist's |vx| at that moment) and, in sample mode, whenever the clock is on and
+    |vx| exceeds the current row's ``v_max``. The phase advances in place and keeps running
     while off. Every per-step write is in place: rollouts run under
     ``torch.inference_mode()``.
     """
@@ -299,6 +300,13 @@ class GaitClockCommand(CommandTerm):
         crossed = (on & ~self._was_on).nonzero(as_tuple=True)[0]
         if len(crossed) > 0:
             self._resample_command(crossed)  # new draw, time_on = 0, phase per mode
+        if self.cfg.mode == "sample":
+            # A row is never run above its v_max: an env whose command rose past it without a
+            # reset or an upward crossing of v_on (gallop 4.5 -> 5.5) is redrawn the same way.
+            leak = (on & (self._abs_vx() > self._v_max[self.row_idx])).nonzero(as_tuple=True)[0]
+            if len(leak) > 0:
+                self._resample_command(leak)
+                crossed = torch.cat((crossed, leak))
         self.time_on.add_(on.float() * self._env.step_dt)
         self.time_on[crossed] = 0.0
         self._was_on.copy_(on)

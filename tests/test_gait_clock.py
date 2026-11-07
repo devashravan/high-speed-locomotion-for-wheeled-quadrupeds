@@ -91,6 +91,33 @@ def test_redraw_on_upward_crossing(stub_env):
     assert torch.allclose(term.time_on, torch.full((256,), 0.02))
 
 
+def test_sample_mode_redraws_gallop_above_v_max(stub_env):
+    """A gallop env whose command rises 4.5 -> 5.5 without crossing v_on is redrawn in place
+    (trot / bound only above gallop's v_max 5.0); other rows keep their draw."""
+    n = 512
+    env = stub_env(n, twist_vx=4.5)
+    term = GaitClockCommandCfg(mode="sample").build(env)
+    term._resample_command(ALL(n))
+    term._update_command()
+    g = term.gait_names.index("gallop")
+    gallop = term.row_idx == g
+    assert int(gallop.sum()) > 30 and bool(term.on.all())
+    keep_row, keep_swing = term.row_idx[~gallop].clone(), term.swing[~gallop].clone()
+    env.command_manager.get_command("twist")[:, 0] = 5.5
+    term._update_command()
+    assert not bool((term.row_idx == g).any())
+    assert torch.equal(term.row_idx[~gallop], keep_row) and torch.equal(term.swing[~gallop], keep_swing)
+    off = term._offset_table[term.row_idx]
+    assert torch.equal(term.offsets, off)
+    assert torch.all(term.time_on[gallop] == 0.0) and torch.all(term.time_on[~gallop] > 0.0)
+    # fixed mode pins the row: no redraw (the probe / student choose the cell)
+    env2 = stub_env(4, twist_vx=4.5)
+    t2 = _fixed(env2, ("gallop", 2.5, 0.70, 0.05))
+    env2.command_manager.get_command("twist")[:, 0] = 5.5
+    t2._update_command()
+    assert bool((t2.row_idx == t2.gait_names.index("gallop")).all())
+
+
 def test_fixed_mode_pins_onset_phase(stub_env):
     env = stub_env(4, twist_vx=3.0)
     term = _fixed(env)

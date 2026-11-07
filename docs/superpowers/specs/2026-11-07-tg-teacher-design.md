@@ -201,7 +201,8 @@ this 20-d residual; nothing stock reads a term's `raw_action` except `mdp.last_a
 
 - `process_actions` (once per control step, before physics, on the state the policy observed): run the
   decoder; write `q_des` (12), `ω_des` (4), `p_n`; shift three preallocated (N, 16) buffers in place,
-  `r16_prev_prev ← r16_prev ← r16 ← decoded` (same timing as the ActionManager's own shift).
+  `r16_prev_prev ← r16_prev ← r16 ← decoded` (same timing as the ActionManager's own shift), and the same
+  shift on two (N, 20) residual buffers, `residual_prev_prev ← residual_prev ← residual ← a_t` (v2.4).
 - `apply_actions` (per substep): `set_joint_position_target` on the 12 leg joints and
   `set_joint_velocity_target` on the 4 wheels, exactly as the stock `Pos_*` / `Vel_*` terms do (encoder bias
   subtracted at apply; actuators untouched).
@@ -274,17 +275,21 @@ Relaxed with `speed_gate(3.2 → 4.2)` (existing `_speed_relax`): `lin_vel_z` 0.
 `flat_orientation` 0.5, `energy_eff` 1.0 (off; the energy pass is a later teacher run), `soft_landing`
 capped at 300 N and halved at speed.
 
-Action-rate family re-pointed to the decoded buffers (review S5/S12; the stock terms read the 20-d
-`am.action` through `_action_term_cols` and assert on `Pos_*`/`Vel_*` names). New
-`decoded_action_rate_l2(env, action_name="tg", cols)` and `decoded_smoothness(env, action_name="tg", cols)`
-read `r16`, `r16_prev`, `r16_prev_prev`:
+Action-rate family on the 20-d RESIDUAL a_t, the policy output (**v2.4, final review**; supersedes v2–v2.3's
+"act on the decoded 16-d targets", which charged the TG's own nominal motion: −0.34/step at 5.0 m/s and −1.04
+at 5.5 under the stage-5 weights for a zero residual, paying the policy to flatten the gait; arXiv 2601.10723's
+smoothness term is on a_t). The stock terms are not used (they read `am.action` through `_action_term_cols`
+and assert on `Pos_*`/`Vel_*` names). `residual_action_rate_l2(env, action_name="tg", blocks)` and
+`residual_smoothness(env, action_name="tg", blocks)` read `residual_action`, `residual_prev`,
+`residual_prev_prev`; legs = the Δφ + Δp blocks (16 dims), wheels = the Δv block (4 dims). The decoded
+`r16` history and `decoded_action_rate_l2` / `decoded_smoothness` stay for the actor obs and diagnostics.
 
-| Term | Columns | Weight |
+| Term | Residual blocks | Weight |
 |---|---|---|
-| `action_rate` | leg columns | stage-5 weight, `_speed_relax` 0.5 |
-| `smoothness` | leg columns | stage-5 weight, `_speed_relax` 0.5 |
-| `wheel_action_rate` | wheel columns | −0.01 |
-| `wheel_action_smoothness` | wheel columns | −0.005 |
+| `action_rate` | Δφ + Δp (16) | stage-5 weight, `_speed_relax` 0.5 |
+| `smoothness` | Δφ + Δp (16) | stage-5 weight, `_speed_relax` 0.5 |
+| `wheel_action_rate` | Δv (4) | −0.01 |
+| `wheel_action_smoothness` | Δv (4) | −0.005 |
 
 Dropped: `bound_gait`, `wheel_air_time`, `stance_retraction` (the TG imposes the stride).
 
@@ -441,6 +446,11 @@ std kept), only if the battery shows a stairs/obstacle regression.
 8. Additive guards first; multiplicative gate as the documented fallback.
 9. From scratch; two-labeller distillation routed at 3.5 m/s; student init model_9799 with std reset to 0.1.
 10. Teacher terrain flat + rough only; student terrain stage-5 mix with obstacle/slope columns capped at 3.1 m/s.
+11. Action-rate family on the 20-d residual, not the decoded targets (**v2.4, final review**): the decoded rate
+    charges the TG's nominal stride (−0.34/step at 5.0 m/s, −1.04 at 5.5), so the policy would be paid to
+    cancel the gait; the residual rate is zero for the open-loop TG.
+12. Sprint-lane widening and go/no-go 4 judged on flat-terrain sprint tracking (**v2.4, final review**):
+    random_rough is capped at 4.5 m/s, so a flat + rough mean caps a perfect tracker at 4.38 and stalls hi at 5.5.
 
 If step 4 misses: the probe's stride/duty/flight/lock columns separate the two answers. A locked gait that is
 slow (plateau near 5.0–5.3 m/s, which the feasibility model predicts as this leg's ceiling) is a physics
@@ -463,7 +473,8 @@ Unit (pytest, CPU):
   atol=1e-9)` and raw-16 = 0; second case at 10° pitch shows the known 6.2 cm body-x shift of the target.
 - Clock: advance, wrap, in place under inference mode; onset phase pinned in fixed mode.
 - Action term: `raw_action` is 16-d in deploy order; buffer shift and reset; actor group 360 with the
-  re-pointed `actions` term; decoded action-rate rewards read the decoded buffers.
+  re-pointed `actions` term; the action-rate rewards read the residual buffers (v2.4), the decoded ones stay
+  for diagnostics.
 - Mirror maps: involution and equivariance for the 385-d teacher obs and the 20-d action.
 - Teacher group parity: built in the teacher env and in the student env, identical active terms and dims;
   every term evaluates in the student env (no reference to a `tg` action term).

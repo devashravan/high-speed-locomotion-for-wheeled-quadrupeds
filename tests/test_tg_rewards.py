@@ -115,7 +115,8 @@ def test_clock_off_gated(stub_env):
 def _action_env(stub_env, B=2):
     term = SimpleNamespace(
         r16=torch.zeros(B, 16), r16_prev=torch.zeros(B, 16), r16_prev_prev=torch.zeros(B, 16),
-        residual_action=torch.zeros(B, 20),
+        residual_action=torch.zeros(B, 20), residual_prev=torch.zeros(B, 20),
+        residual_prev_prev=torch.zeros(B, 20),
     )
     am = SimpleNamespace(
         action=torch.zeros(B, 20), prev_action=torch.zeros(B, 20), prev_prev_action=torch.zeros(B, 20),
@@ -138,6 +139,24 @@ def test_decoded_rate_reads_r16(stub_env):
     smooth_wheel = xr.decoded_smoothness(env, action_name="tg", cols=WHEEL_COLS)
     assert torch.allclose(smooth_leg, torch.full((2,), 0.25))
     assert torch.allclose(smooth_wheel, torch.full((2,), 4.0))
+    assert torch.count_nonzero(am.action) == 0 and torch.count_nonzero(am.prev_action) == 0
+
+
+def test_residual_rate_reads_residual(stub_env):
+    """v2.4: the action-rate family acts on the 20-d residual; legs = dphi + dp, wheels = dv."""
+    env, term, am = _action_env(stub_env)
+    term.r16[:] = 3.0               # the decoded action (TG nominal motion) is not read
+    term.residual_action[:, 0] = 0.5        # dphi FL
+    term.residual_action[:, 5] = 0.5        # dp (a leg dim)
+    term.residual_prev_prev[:, 17] = 2.0    # dv FR, two steps back
+    legs, wheels = ("phi", "p"), ("v",)
+    assert torch.allclose(xr.residual_action_rate_l2(env, action_name="tg", blocks=legs), torch.full((2,), 0.5))
+    assert torch.count_nonzero(xr.residual_action_rate_l2(env, action_name="tg", blocks=wheels)) == 0
+    assert torch.allclose(xr.residual_smoothness(env, action_name="tg", blocks=legs), torch.full((2,), 0.5))
+    assert torch.allclose(xr.residual_smoothness(env, action_name="tg", blocks=wheels), torch.full((2,), 4.0))
+    term.residual_prev[:, 0] = 0.5
+    term.residual_prev[:, 5] = 0.5
+    assert torch.count_nonzero(xr.residual_action_rate_l2(env, action_name="tg", blocks=legs)) == 0
     assert torch.count_nonzero(am.action) == 0 and torch.count_nonzero(am.prev_action) == 0
 
 

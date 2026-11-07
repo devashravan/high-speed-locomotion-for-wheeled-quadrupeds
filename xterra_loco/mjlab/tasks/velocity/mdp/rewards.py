@@ -2886,10 +2886,37 @@ def tg_residual_l1(env: "ManagerBasedRlEnv", action_name: str = "tg", block: str
     return res[:, a:b].abs().sum(dim=1)
 
 
+def _residual_cols(blocks, device) -> torch.Tensor:
+    return _cols([c for b in blocks for c in range(*_RESIDUAL_BLOCKS[b])], device)
+
+
+def residual_action_rate_l2(env: "ManagerBasedRlEnv", action_name: str = "tg", blocks=("phi", "p")) -> torch.Tensor:
+    """``sum((a_t - a_{t-1})^2)`` over ``blocks`` of the TG term's 20-d RESIDUAL (the policy output;
+    spec 5 v2.4). Legs = ``("phi", "p")`` (16 dims), wheels = ``("v",)`` (4 dims). The TG's own
+    nominal motion is not charged: a zero residual pays nothing (the decoded 16-d targets move
+    -0.34/step at 5.0 m/s and -1.04 at 5.5 under the stage-5 weight, which would pay the policy to
+    flatten the gait)."""
+    term = env.action_manager.get_term(action_name)
+    a = term.residual_action
+    c = _residual_cols(blocks, a.device)
+    return torch.sum(torch.square(a[:, c] - term.residual_prev[:, c]), dim=1)
+
+
+def residual_smoothness(env: "ManagerBasedRlEnv", action_name: str = "tg", blocks=("phi", "p")) -> torch.Tensor:
+    """``sum((a_t - 2 a_{t-1} + a_{t-2})^2)`` over ``blocks`` of the 20-d residual (arXiv
+    2601.10723's smoothness term is on the policy output a_t)."""
+    term = env.action_manager.get_term(action_name)
+    a = term.residual_action
+    c = _residual_cols(blocks, a.device)
+    jerk = a[:, c] - 2.0 * term.residual_prev[:, c] + term.residual_prev_prev[:, c]
+    return torch.sum(torch.square(jerk), dim=1)
+
+
 def decoded_action_rate_l2(env: "ManagerBasedRlEnv", action_name: str = "tg", cols=()) -> torch.Tensor:
     """``sum((r_t - r_{t-1})^2)`` over ``cols`` of the TG term's DECODED 16-d action (deploy order
     and units), i.e. the stock ``action_rate_l2_term`` with the meaning it has in the student env.
-    ``cols``: ``decoder.LEG_COLS`` or ``decoder.WHEEL_COLS``."""
+    ``cols``: ``decoder.LEG_COLS`` or ``decoder.WHEEL_COLS``. Diagnostic only since v2.4 (the teacher's
+    action-rate family uses :func:`residual_action_rate_l2`)."""
     term = env.action_manager.get_term(action_name)
     c = _cols(cols, term.r16.device)
     return torch.sum(torch.square(term.r16[:, c] - term.r16_prev[:, c]), dim=1)

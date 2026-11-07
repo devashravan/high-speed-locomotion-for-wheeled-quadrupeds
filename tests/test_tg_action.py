@@ -91,6 +91,34 @@ def test_buffer_shift_and_reset(tg_env):
     assert torch.count_nonzero(term.r16) + torch.count_nonzero(term.r16_prev_prev) == 0
 
 
+def test_residual_history_shift_and_reset(tg_env):
+    env, term = tg_env, _term(tg_env)
+    res = [torch.full((env.num_envs, 20), 0.2 * (k + 1), device=env.device) for k in range(3)]
+    ptrs = (term.residual_prev.data_ptr(), term.residual_prev_prev.data_ptr())
+    for r in res:
+        term.process_actions(r)
+    assert (term.residual_prev.data_ptr(), term.residual_prev_prev.data_ptr()) == ptrs  # in place
+    assert torch.equal(term.residual_action, res[2])
+    assert torch.equal(term.residual_prev, res[1]) and torch.equal(term.residual_prev_prev, res[0])
+    term.reset(env_ids=torch.tensor([1], device=env.device))
+    keep = [0, 2, 3]
+    for buf, want in ((term.residual_prev, res[1]), (term.residual_prev_prev, res[0])):
+        assert torch.count_nonzero(buf[1]) == 0 and torch.equal(buf[keep], want[keep])
+    term.reset(env_ids=None)
+    assert torch.count_nonzero(term.residual_prev) + torch.count_nonzero(term.residual_prev_prev) == 0
+
+
+def test_zero_residual_pays_no_action_rate(tg_env):
+    """v2.4: the TG's own nominal motion is not charged; the decoded targets do move."""
+    env, term = tg_env, _term(tg_env)
+    for _ in range(4):
+        env.step(_zeros(env))
+    legs = ("phi", "p")
+    assert torch.count_nonzero(xr.residual_action_rate_l2(env, "tg", legs)) == 0
+    assert torch.count_nonzero(xr.residual_smoothness(env, "tg", ("v",))) == 0
+    assert float(xr.decoded_action_rate_l2(env, "tg", LEG_COLS).max()) > 0.0
+
+
 def test_clamp_count_reaches_clock(tg_env):
     env, term = tg_env, _term(tg_env)
     clock = env.command_manager.get_term("gait_clock")

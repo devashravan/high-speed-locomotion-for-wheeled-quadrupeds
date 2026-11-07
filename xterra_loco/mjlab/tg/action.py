@@ -14,11 +14,14 @@ Read by:
 
 - ``raw_action`` -> ``r16`` [B, 16]: the actor / critic ``actions`` observation term
   (``mdp.last_action(action_name="tg")``), so the 360-d actor layout is unchanged.
-- ``r16`` / ``r16_prev`` / ``r16_prev_prev``: the decoded action-rate rewards. They shift in place
-  at every ``process_actions``, the same timing as the ActionManager's own history, and are zeroed
-  by ``reset`` as the ActionManager zeroes its rows.
-- ``residual_action`` [B, 20]: the residual L1 penalties. (The ActionManager's ``action`` holds
-  the same values; nothing stock reads it in the teacher env.)
+- ``r16`` / ``r16_prev`` / ``r16_prev_prev``: decoded-action history (diagnostics,
+  ``rewards.decoded_action_rate_l2``). They shift in place at every ``process_actions``, the same
+  timing as the ActionManager's own history, and are zeroed by ``reset`` as the ActionManager
+  zeroes its rows.
+- ``residual_action`` [B, 20]: the residual L1 penalties; with ``residual_prev`` /
+  ``residual_prev_prev`` (same shift and reset as ``r16``) the action-rate family
+  (``rewards.residual_action_rate_l2`` / ``residual_smoothness``, spec 5 v2.4). (The
+  ActionManager's ``action`` holds the same values; nothing stock reads it in the teacher env.)
 
 Every buffer is allocated in ``__init__`` and written in place (rollouts run under
 ``torch.inference_mode()``). The decoder computes in float64 internally; it is never cast.
@@ -67,6 +70,8 @@ class GaitTGAction(ActionTerm):
                                       soft_limits=soft)
         z = lambda *shape: torch.zeros(n, *shape, device=dev)  # noqa: E731
         self._residual = z(RESIDUAL_DIM)
+        self.residual_prev = z(RESIDUAL_DIM)
+        self.residual_prev_prev = z(RESIDUAL_DIM)
         self._q_default_legs = q16[list(LEG_COLS)].expand(n, 12).clone()
         self._q_des = self._q_default_legs.clone()
         self._w_des = z(4)
@@ -118,6 +123,8 @@ class GaitTGAction(ActionTerm):
         twist = cm.get_command(self.cfg.twist_name)
         data = self._entity.data
         out = self._decoder(clock, twist, data.projected_gravity_b, actions, data.root_link_lin_vel_b[:, 0])
+        self.residual_prev_prev.copy_(self.residual_prev)
+        self.residual_prev.copy_(self._residual)
         self._residual.copy_(actions)
         self._q_des.copy_(out.q_des)
         self._w_des.copy_(out.w_des)
@@ -137,6 +144,8 @@ class GaitTGAction(ActionTerm):
         if env_ids is None:
             env_ids = slice(None)
         self._residual[env_ids] = 0.0
+        self.residual_prev[env_ids] = 0.0
+        self.residual_prev_prev[env_ids] = 0.0
         self._q_des[env_ids] = self._q_default_legs[env_ids]
         self._w_des[env_ids] = 0.0
         self._p_n[env_ids] = 0.0

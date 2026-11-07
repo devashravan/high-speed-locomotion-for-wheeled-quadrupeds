@@ -596,8 +596,6 @@ def _speed_unrelax(R: dict, name: str) -> None:
 
 def _tg_teacher_rewards(R: dict) -> None:
     """Spec 5 on top of the stage-5 reward dict (terms not named here are kept verbatim)."""
-    from xterra_loco.mjlab.tg.decoder import LEG_COLS, WHEEL_COLS
-
     R["ground_reaction_force_moving"].params = {
         **R["ground_reaction_force_moving"].params, "reference_force": 250.0,
     }
@@ -611,15 +609,17 @@ def _tg_teacher_rewards(R: dict) -> None:
     # lin_vel_z 0.9, ang_vel_xy 0.8, flat_orientation 0.5, energy_eff 1.0 keep their stage-5 relax.
     R["soft_landing"].params = {**R["soft_landing"].params, "max_force": 300.0}
     _speed_relax(R, "soft_landing", 0.5)
-    # Action-rate family on the DECODED 16-d action (the stock terms read the 20-d residual).
-    for name, func, cols, weight, relax in (
-        ("action_rate", xr.decoded_action_rate_l2, LEG_COLS, R["action_rate"].weight, 0.5),
-        ("smoothness", xr.decoded_smoothness, LEG_COLS, R["smoothness"].weight, 0.5),
-        ("wheel_action_rate", xr.decoded_action_rate_l2, WHEEL_COLS, -0.01, None),
-        ("wheel_action_smoothness", xr.decoded_smoothness, WHEEL_COLS, -0.005, None),
+    # Action-rate family on the 20-d RESIDUAL (spec 5 v2.4, final review): legs = dphi + dp blocks,
+    # wheels = dv block. The decoded 16-d targets would charge the TG's own nominal motion.
+    legs, wheels = ("phi", "p"), ("v",)
+    for name, func, blocks, weight, relax in (
+        ("action_rate", xr.residual_action_rate_l2, legs, R["action_rate"].weight, 0.5),
+        ("smoothness", xr.residual_smoothness, legs, R["smoothness"].weight, 0.5),
+        ("wheel_action_rate", xr.residual_action_rate_l2, wheels, -0.01, None),
+        ("wheel_action_smoothness", xr.residual_smoothness, wheels, -0.005, None),
     ):
         R[name] = RewardTermCfg(func=func, weight=weight,
-                                params={"action_name": _TG_ACTION, "cols": tuple(cols)})
+                                params={"action_name": _TG_ACTION, "blocks": blocks})
         if relax is not None:
             _speed_relax(R, name, relax)
     # The TG imposes the stride.
