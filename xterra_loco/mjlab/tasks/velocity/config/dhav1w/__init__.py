@@ -72,14 +72,19 @@ register_mjlab_task(
     runner_cls=Dhav1wVelocityRunner,
 )
 
+# The EvalContact/Sprint/Sprint2 family is PINNED to stage 5 (the stage model_9799 and model_11000
+# were trained at): phase3_stage() defaults to 8 when XT_STAGE is unset, which would silently add
+# stage-6/7/8 terms (lateral_trot_sync, wheel_ff) to a stage-5 fine-tune.
+_SPRINT_STAGE = 5
+
 # Phase3 on the EVALUATOR's contact (EVAL_COLLISION: condim-6 wheels with rolling friction, as in
-# xmls/dhav1w.xml). Same stage, rewards, obs and actions as the Phase3 task, so a Phase3 checkpoint
-# of the same XT_STAGE resumes into it (--resume_from). See dhav1w_constants.EVAL_COLLISION.
+# xmls/dhav1w.xml). Same rewards, obs and actions as the stage-5 Phase3 task, so a stage-5 Phase3
+# checkpoint resumes into it (--resume_from). See dhav1w_constants.EVAL_COLLISION.
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-EvalContact",
-    env_cfg=dhav1w_phase3_eval_contact_env_cfg(stage=_P3_STAGE),
-    play_env_cfg=dhav1w_phase3_eval_contact_env_cfg(play=True, stage=_P3_STAGE),
-    rl_cfg=dhav1w_phase3_ppo_runner_cfg(stage=_P3_STAGE),
+    env_cfg=dhav1w_phase3_eval_contact_env_cfg(stage=_SPRINT_STAGE),
+    play_env_cfg=dhav1w_phase3_eval_contact_env_cfg(play=True, stage=_SPRINT_STAGE),
+    rl_cfg=dhav1w_phase3_ppo_runner_cfg(stage=_SPRINT_STAGE),
     runner_cls=Dhav1wVelocityRunner,
 )
 
@@ -88,9 +93,9 @@ register_mjlab_task(
 # checkpoint into it with --resume_from (same obs/actions/actor).
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Sprint",
-    env_cfg=dhav1w_phase3_sprint_env_cfg(stage=_P3_STAGE),
-    play_env_cfg=dhav1w_phase3_sprint_env_cfg(play=True, stage=_P3_STAGE),
-    rl_cfg=dhav1w_phase3_ppo_runner_cfg(stage=_P3_STAGE),
+    env_cfg=dhav1w_phase3_sprint_env_cfg(stage=_SPRINT_STAGE),
+    play_env_cfg=dhav1w_phase3_sprint_env_cfg(play=True, stage=_SPRINT_STAGE),
+    rl_cfg=dhav1w_phase3_ppo_runner_cfg(stage=_SPRINT_STAGE),
     runner_cls=Dhav1wVelocityRunner,
 )
 
@@ -98,9 +103,9 @@ register_mjlab_task(
 # 0.001, std cap 0.4). Resume the best Sprint checkpoint into it.
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Sprint2",
-    env_cfg=dhav1w_phase3_sprint2_env_cfg(stage=_P3_STAGE),
-    play_env_cfg=dhav1w_phase3_sprint2_env_cfg(play=True, stage=_P3_STAGE),
-    rl_cfg=dhav1w_phase3_sprint2_ppo_runner_cfg(stage=_P3_STAGE),
+    env_cfg=dhav1w_phase3_sprint2_env_cfg(stage=_SPRINT_STAGE),
+    play_env_cfg=dhav1w_phase3_sprint2_env_cfg(play=True, stage=_SPRINT_STAGE),
+    rl_cfg=dhav1w_phase3_sprint2_ppo_runner_cfg(stage=_SPRINT_STAGE),
     runner_cls=Dhav1wVelocityRunner,
 )
 

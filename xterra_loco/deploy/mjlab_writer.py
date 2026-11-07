@@ -120,6 +120,42 @@ def _per_joint_actuator_params(entity_cfg, joint_names: list[str]) -> dict[str, 
     return out
 
 
+def twist_envelope(commands_cfg, curriculum_cfg) -> dict | None:
+    """The TRAINED (lin_vel_x, lin_vel_y, ang_vel_z) envelope of the first twist command.
+
+    The descriptor is written at training start, when ``ranges`` still hold the curriculum's
+    starting box. Two things widen lin_vel_x afterwards, and both are in the cfg:
+
+    * a speed curriculum term on this command (``params["command_name"]``) with ``x_max`` /
+      ``x_reverse`` (``speed_from_tracking``): the exam cap ramps up to them;
+    * the sprint lane (``rel_sprint_envs > 0``): commanded up to ``sprint_range[1]``
+      independent of the cap.
+
+    y and yaw are not ramped by these terms and keep ``ranges``.
+    """
+    items = commands_cfg.items() if hasattr(commands_cfg, "items") else ()
+    for name, ccfg in items:
+        ranges = getattr(ccfg, "ranges", None)
+        if ranges is None or not all(
+                hasattr(ranges, a) for a in ("lin_vel_x", "lin_vel_y", "ang_vel_z")):
+            continue
+        lo, hi = float(ranges.lin_vel_x[0]), float(ranges.lin_vel_x[1])
+        cur_items = curriculum_cfg.items() if hasattr(curriculum_cfg, "items") else ()
+        for _cname, term in cur_items:
+            p = getattr(term, "params", None) or {}
+            if p.get("command_name") == name and "x_max" in p:
+                hi = max(hi, float(p["x_max"]))
+                lo = min(lo, -float(p.get("x_reverse", -lo)))
+        if float(getattr(ccfg, "rel_sprint_envs", 0.0) or 0.0) > 0.0:
+            hi = max(hi, float(ccfg.sprint_range[1]))
+        return {
+            "lin_vel_x": [lo, hi],
+            "lin_vel_y": [float(ranges.lin_vel_y[0]), float(ranges.lin_vel_y[1])],
+            "ang_vel_z": [float(ranges.ang_vel_z[0]), float(ranges.ang_vel_z[1])],
+        }
+    return None
+
+
 def _serialize_obs_terms(actor_group_cfg) -> list[dict]:
     """Ordered policy obs terms with canonical names, scale, clip, noise."""
     out = []
@@ -246,7 +282,6 @@ def dump_deploy_descriptor(
     #                  (the trained velocity envelope; the controller refuses
     #                  a configured deploy envelope beyond it)
     pose_command = None
-    twist_command = None
     commands_cfg = getattr(cfg, "commands", None) or {}
     for _cname, ccfg in (commands_cfg.items() if hasattr(commands_cfg, "items") else ()):
         ranges = getattr(ccfg, "ranges", None)
@@ -273,16 +308,7 @@ def dump_deploy_descriptor(
                 "pitch_range": [float(ranges.pitch[0]), float(ranges.pitch[1])],
                 "roll_range": [float(ranges.roll[0]), float(ranges.roll[1])],
             }
-        if (
-            twist_command is None
-            and all(hasattr(ranges, a)
-                    for a in ("lin_vel_x", "lin_vel_y", "ang_vel_z"))
-        ):
-            twist_command = {
-                "lin_vel_x": [float(ranges.lin_vel_x[0]), float(ranges.lin_vel_x[1])],
-                "lin_vel_y": [float(ranges.lin_vel_y[0]), float(ranges.lin_vel_y[1])],
-                "ang_vel_z": [float(ranges.ang_vel_z[0]), float(ranges.ang_vel_z[1])],
-            }
+    twist_command = twist_envelope(commands_cfg, getattr(cfg, "curriculum", None) or {})
 
     deploy = {
         "schema_version": 2,

@@ -91,3 +91,24 @@ def test_sprint2_exam_hysteresis_and_quieter_policy():
     assert r.actor.mirror is True
     base = rl_cfg.dhav1w_phase3_ppo_runner_cfg(stage=5)
     assert base.algorithm.entropy_coef == 0.003 and base.actor.distribution_cfg["std_range"][1] == 0.5
+
+
+def test_sprint_family_is_stage5_without_xt_stage():
+    """A3: phase3_stage() defaults to 8 when XT_STAGE is unset, which would silently build the
+    stage-8 env (lateral_trot_sync) and actor (wheel_ff) for a stage-5 fine-tune. The
+    EvalContact/Sprint/Sprint2 tasks are pinned to stage 5."""
+    code = (
+        "import xterra_loco.mjlab.tasks.velocity.config.dhav1w\n"
+        "from mjlab.tasks.registry import load_env_cfg, load_rl_cfg\n"
+        "for t in ('EvalContact', 'Sprint', 'Sprint2'):\n"
+        "    tid = 'xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-' + t\n"
+        "    assert 'lateral_trot_sync' not in load_env_cfg(tid).rewards, t\n"
+        "    assert getattr(load_rl_cfg(tid).actor, 'wheel_ff', None) is None, t\n"
+        "print('STAGE5')\n"
+    )
+    env = {k: v for k, v in os.environ.items() if k != "XT_STAGE"}
+    env.update(PYTHONUTF8="1", PYTHONPATH=str(REPO))
+    out = subprocess.run([sys.executable, "-c", code], cwd=REPO, env=env, capture_output=True,
+                         text=True, encoding="utf-8", errors="replace", timeout=600)
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert "STAGE5" in out.stdout

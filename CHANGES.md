@@ -1118,3 +1118,39 @@ falls 14 % → 29 % at the end; mean std 0.40 → 0.45 with all four hips and wh
 Task `…-Phase3-Sprint2` (resume the best Sprint checkpoint): speed exam demotes only above 0.70 m/s
 abs err (hysteresis band 0.50–0.70); entropy 0.003 → 0.001, std cap 0.5 → 0.4 (stage 8's values).
 Rewards unchanged from Sprint.
+
+### Stance width, frozen std and multi-metric checkpoint choice (A1–A4)
+
+Report: `reports/Stance width and stability at speed.md` (literature + audit). Measurements on the
+evaluator with `scripts/leg_width_probe.py` (wraps `mujoco.mj_step`; driver untouched), data in
+`analysis/leg_width/` and `analysis/a4/`:
+
+- The left-right wheel track narrows with speed in every model (hip adduction): 11000 front/rear
+  0.19/0.16 m at 5.10 m/s vs 0.42/0.39 at 1 m/s. Yaw tracking of a 0.5 rad/s command collapses
+  to 0.15–0.17 rad/s at 5 m/s in all four checkpoints (the sprint lane never commands yaw).
+- 11000's 8 cm stairs fall: a −14.5° yaw kick at stair entry that is never corrected (60 % of the
+  lateral drift; 40 % sideslip), front hips in 0.36 rad.
+- rsl_rl builds the Normal from `std_param.clamp(*std_range)`: an entry above the cap gets zero
+  gradient. 11000's wheel std_param is bit-identical to 9799's; Sprint2's 0.4 cap would have pinned
+  12 of 16 dims at exactly 0.4.
+
+Fixes:
+- **A1** `xterra_loco/mjlab/rl/std_unfreeze.py`: `XTerraOnPolicyRunner.load` moves every std entry
+  above THIS run's cap to 0.9 × cap and zeroes its Adam moments (prints `[INFO] std unfreeze`).
+- **A2** `mjlab_writer.twist_envelope`: deploy.yaml `twist_command.lin_vel_x` is the trained
+  envelope (speed-exam `x_max`/`x_reverse`, sprint lane `sprint_range[1]`) instead of the starting
+  box: Sprint/Sprint2 → [−1, 6]. `runs/p3_s5f/params/deploy.yaml` corrected to [−1, 6] (original
+  in `analysis/a4/deploy_p3_s5f_original.yaml`).
+- **A3** EvalContact/Sprint/Sprint2 are registered at stage 5 regardless of `XT_STAGE`.
+- **A4** battery (`analysis/a4/run_a4.sh`, summary `analysis/a4/summary.md`): stairs 8/10 cm ×
+  3 headings × 0/10 kg, turning at 3/4/5 m/s, straight at 5, suite and course:
+
+| model | dash cmd 5 (s) | 8 cm stairs falls | 10 cm falls | suite fails | course 2 / 3 / 5 m/s | roll-rate std at 5 m/s |
+|---|---|---|---|---|---|---|
+| 9799 | 22.50 | 0/6 | 1/6 | 3 | corridor / corridor / stairs | 0.61 |
+| **10600** | **20.83** | **0/6** | 1/6 | **2 (drop_2m only)** | **corridor / corridor / corridor** | **0.47** |
+| 10700 | 20.92 | 0/6 | 1/6 | 2 (drop_2m only) | corridor / blocks / blocks | 0.42 |
+| 11000 | 20.60 | 3/6 | 1/6 | 3 | corridor / blocks / corridor | 1.03 |
+
+10600 is the multi-metric pick: 0.23 s slower than 11000 on the dash, no stairs falls, every
+course run past the stairs, drop and hurdles.
