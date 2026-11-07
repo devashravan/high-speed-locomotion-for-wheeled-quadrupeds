@@ -13,17 +13,28 @@ subclass only asserts the interleaved deploy contract at startup (see
 ``rl_cfg.py``).
 """
 
+import os
+
 from mjlab.tasks.registry import register_mjlab_task
 
 from .phase1_highspeed_env_cfg import dhav1w_phase1_highspeed_env_cfg
 from .phase2_env_cfg import dhav1w_phase2_env_cfg
-from .phase3_env_cfg import dhav1w_phase3_env_cfg, dhav1w_phase3_tg_teacher_env_cfg, phase3_stage
+from .phase3_env_cfg import (
+    STUDENT_GAIT_DEFAULT,
+    dhav1w_phase3_env_cfg,
+    dhav1w_phase3_tg_student_env_cfg,
+    dhav1w_phase3_tg_teacher_env_cfg,
+    parse_student_gait,
+    phase3_stage,
+)
 from .rl_cfg import (
+    Dhav1wTGStudentRunner,
     Dhav1wTGTeacherRunner,
     Dhav1wVelocityRunner,
     dhav1w_phase1_ppo_runner_cfg,
     dhav1w_phase2_ppo_runner_cfg,
     dhav1w_phase3_ppo_runner_cfg,
+    dhav1w_phase3_tg_student_runner_cfg,
     dhav1w_phase3_tg_teacher_ppo_runner_cfg,
 )
 
@@ -65,4 +76,18 @@ register_mjlab_task(
     play_env_cfg=dhav1w_phase3_tg_teacher_env_cfg(play=True),
     rl_cfg=dhav1w_phase3_tg_teacher_ppo_runner_cfg(),
     runner_cls=Dhav1wTGTeacherRunner,
+)
+
+# Phase3 stage 5d: TG STUDENT (spec section 8). The stage-5 env with its stock 16-d action, the gait
+# clock pinned to the probe's pick (XT_STUDENT_GAIT="row,f,s,h_s", a cell of the clock library,
+# read here at registration), distilled from the TG teacher (|vx_cmd| >= 3.5 m/s) and model_9799
+# (below). Checkpoints come from XTERRA_TEACHER_CKPT / XTERRA_LOW_TEACHER_CKPT /
+# XTERRA_STUDENT_INIT (see rl/runner.py XTerraDistillationRunner).
+_STUDENT_GAIT = parse_student_gait(os.environ.get("XT_STUDENT_GAIT", STUDENT_GAIT_DEFAULT))
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-TG-Student",
+    env_cfg=dhav1w_phase3_tg_student_env_cfg(fixed=_STUDENT_GAIT),
+    play_env_cfg=dhav1w_phase3_tg_student_env_cfg(play=True, fixed=_STUDENT_GAIT),
+    rl_cfg=dhav1w_phase3_tg_student_runner_cfg(),
+    runner_cls=Dhav1wTGStudentRunner,
 )

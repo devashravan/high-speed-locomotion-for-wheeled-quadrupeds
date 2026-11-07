@@ -739,3 +739,75 @@ def _tg_teacher_curriculum(cfg: ManagerBasedRlEnvCfg) -> None:
         params={"term_name": "sprint_speed", "w0": 0.5, "w1": 1.0, "span_iters": 1000,
                 "steps_per_iter": _TG_STEPS_PER_ITER},
     )
+
+
+# ================= stage 5d: TG student (spec section 8) =========================================
+# The deployable policy: the stage-5 env with its STOCK 8 Pos_* / Vel_* action terms (16-d, deploy
+# contract intact), plus the ``gait_clock`` in fixed mode at the probe's pick and the ``teacher``
+# group built by ``build_teacher_groups`` from the stock ``actions`` term, which the TG labeller
+# reads (``tg.labeller``). Obstacle and slope columns are capped at 3.1 m/s so every command at or
+# above the 3.5 m/s routing threshold lands on flat or random_rough, the terrain the TG teacher saw.
+STUDENT_GAIT_DEFAULT = "bound,2.5,0.65,0.05"
+"""``XT_STUDENT_GAIT`` default: ``row,f,s,h_s`` (row, stride frequency [Hz], swing fraction, lift [m])."""
+_STUDENT_TERRAIN_CAPS = {"obstacles": 3.1, "hf_pyramid_slope": 3.1, "hf_pyramid_slope_inv": 3.1}
+_GAIT_TOL = 1e-9
+
+
+def check_student_gait(fixed) -> tuple[str, float, float, float]:
+    """``(row, f, s, h_s)`` as a typed tuple; ``ValueError`` unless it is a cell of the v2.1 clock
+    library (``commands.GAIT_TABLE``: trot s 0.65-0.70, bound 0.65, gallop 0.70-0.75, f 2.5, h_s
+    0.04-0.06), the only gaits the TG teacher was trained on."""
+    from xterra_loco.mjlab.tasks.velocity.mdp.commands import GAIT_TABLE
+
+    if len(fixed) != 4:
+        raise ValueError(f"student gait needs 4 fields (row, f, s, h_s), got {fixed!r}")
+    row, f, s, h = str(fixed[0]).strip(), float(fixed[1]), float(fixed[2]), float(fixed[3])
+    library = "; ".join(
+        f"{name}: f {c[0]}-{c[1]} Hz, s {c[2]}-{c[3]}, h_s {g.h_s[0]}-{g.h_s[1]} m"
+        for name, g in GAIT_TABLE.items() for c in g.cells
+    )
+    if row not in GAIT_TABLE:
+        raise ValueError(f"student gait row {row!r} is not in the clock library ({library})")
+    gait = GAIT_TABLE[row]
+    if not any(c[0] - _GAIT_TOL <= f <= c[1] + _GAIT_TOL and c[2] - _GAIT_TOL <= s <= c[3] + _GAIT_TOL
+               for c in gait.cells):
+        raise ValueError(f"student gait {row} f={f} s={s} is outside the clock library ({library})")
+    if not gait.h_s[0] - _GAIT_TOL <= h <= gait.h_s[1] + _GAIT_TOL:
+        raise ValueError(f"student gait {row} h_s={h} is outside the library's h_s range {gait.h_s} "
+                         f"({library})")
+    return row, f, s, h
+
+
+def parse_student_gait(spec: str) -> tuple[str, float, float, float]:
+    """``"row,f,s,h_s"`` (``XT_STUDENT_GAIT``) -> ``(row, f, s, h_s)``, checked against the library."""
+    fields = [x.strip() for x in str(spec).split(",")]
+    if len(fields) != 4:
+        raise ValueError(f"XT_STUDENT_GAIT must have 4 fields 'row,f,s,h_s', got {spec!r}")
+    try:
+        f, s, h = (float(x) for x in fields[1:])
+    except ValueError as e:
+        raise ValueError(f"XT_STUDENT_GAIT {spec!r}: f, s, h_s must be numbers") from e
+    return check_student_gait((fields[0], f, s, h))
+
+
+def dhav1w_phase3_tg_student_env_cfg(
+    play: bool = False,
+    fixed: tuple[str, float, float, float] = ("bound", 2.5, 0.65, 0.05),
+) -> ManagerBasedRlEnvCfg:
+    """Stage-5 env for the distilled student (spec 8): stock 8 action terms and actor / critic /
+    estimator groups, ``gait_clock`` in fixed mode at ``fixed`` (a library cell), the ``teacher``
+    group (385, built from the stock ``actions`` term) for the TG labeller, and (training) the
+    obstacle / slope columns capped at 3.1 m/s. No ``teacher_critic``: nothing reads it here."""
+    from xterra_loco.mjlab.tasks.velocity.mdp.commands import GaitClockCommandCfg
+
+    fixed = check_student_gait(fixed)
+    cfg = dhav1w_phase3_env_cfg(play=play, stage=5)
+    assert "twist" in cfg.commands and _TG_CLOCK not in cfg.commands
+    # After the twist: the clock reads its vx at reset and every step.
+    cfg.commands[_TG_CLOCK] = GaitClockCommandCfg(mode="fixed", fixed=fixed, twist_name="twist")
+    build_teacher_groups(cfg)
+    del cfg.observations["teacher_critic"]
+    if not play:  # play / eval tiles are uncapped (stage 5 sets no caps there either)
+        twist = cfg.commands["twist"]
+        twist.terrain_speed_caps = {**twist.terrain_speed_caps, **_STUDENT_TERRAIN_CAPS}
+    return cfg

@@ -25,7 +25,9 @@ Only three things are added on top of the stock runner:
 
 from __future__ import annotations
 
+import copy
 import os
+from pathlib import Path
 
 import torch
 from rsl_rl.env import VecEnv
@@ -232,7 +234,15 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
             and (not torch.is_tensor(v) or v.ndim <= 1)
         }
 
-    def _restore_curriculum(self, xt: dict) -> None:
+    def _restore_curriculum(self, xt: dict, rebase_clock: bool = False) -> None:
+        """Restore ``_xt_speed*`` env attributes from a checkpoint.
+
+        ``rebase_clock``: the donor's ``_xt_speed_last_change`` is in ITS step units. A run that
+        starts from another run's curriculum at ``common_step_counter`` 0 (the distillation
+        student from model_9799) would otherwise keep the exam frozen for the donor's whole step
+        count (``speed_from_tracking`` moves the cap only once ``common_step_counter -
+        _xt_speed_last_change >= cooldown``). A true resume restores the counter too and keeps it.
+        """
         uenv = getattr(self.env, "unwrapped", self.env)
         skipped = []
         for k, v in xt.items():
@@ -246,6 +256,9 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
             elif torch.is_tensor(v):
                 v = v.to(self.device)
             setattr(uenv, k, v)
+        if rebase_clock and "_xt_speed_last_change" in xt:
+            uenv._xt_speed_last_change = int(getattr(uenv, "common_step_counter", 0))
+            xt = {**xt, "_xt_speed_last_change": uenv._xt_speed_last_change}
         shown = {
             k: (
                 float(v)
@@ -392,3 +405,152 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         if terrain:
             self._restore_terrain(terrain)
         return infos
+
+
+# ------------------------------------------------------------- distillation
+_TEACHER_CKPT_ENV = "XTERRA_TEACHER_CKPT"
+_LOW_TEACHER_CKPT_ENV = "XTERRA_LOW_TEACHER_CKPT"
+_STUDENT_INIT_ENV = "XTERRA_STUDENT_INIT"
+_REPO = Path(__file__).resolve().parents[3]
+DEFAULT_LOW_TEACHER_CKPT = _REPO / "runs" / "p3_s5b" / "model_9799.pt"
+"""model_9799: the low-speed labeller and the student's initial weights (spec 8)."""
+STUDENT_INIT_STD = 0.1
+
+
+class XTerraDistillationRunner(XTerraOnPolicyRunner):
+    """rsl_rl distillation (``distill.MixedDistillation``) with the xTerra runner's save /
+    deploy.yaml / jit export / curriculum persistence (spec 8).
+
+    ``train_cfg`` carries ``student`` / ``teacher`` model cfgs instead of ``actor`` / ``critic``.
+    On a fresh start:
+
+    - the TG labeller's weights come from ``XTERRA_TEACHER_CKPT`` (a TG teacher PPO checkpoint's
+      ``actor_state_dict``, strict); no default;
+    - the low-speed labeller from ``XTERRA_LOW_TEACHER_CKPT`` (``actor_state_dict``, strict;
+      default ``runs/p3_s5b/model_9799.pt``);
+    - the student from ``XTERRA_STUDENT_INIT`` (``actor_state_dict`` or ``student_state_dict``,
+      strict; default model_9799), then ``distribution.std_param.fill_(0.1)`` (the strict load
+      copies 9799's std), and the speed / terrain curriculum of that checkpoint (same stage-5 env;
+      the exam clock rebased to this run's step 0).
+
+    ``--resume_from`` (``XTERRA_RESUME_FROM``) restores student, both labellers, optimizer, beta and
+    curriculum from a student checkpoint and ignores all three variables (reloading them would
+    restart from model_9799 on a resumed Adam state). The TG labeller is bound to the env here.
+    ``learn`` refuses to run unless both labellers are loaded.
+    """
+
+    def __init__(
+        self,
+        env: VecEnv,
+        train_cfg: dict,
+        log_dir: str | None = None,
+        device: str = "cpu",
+        **kwargs,
+    ) -> None:
+        for key in ("student", "teacher"):
+            if key in train_cfg:
+                for opt in ("cnn_cfg", "distribution_cfg"):
+                    if train_cfg[key].get(opt) is None:
+                        train_cfg[key].pop(opt, None)
+                if train_cfg[key].get("rnn_type") is None:
+                    for opt in ("rnn_type", "rnn_hidden_dim", "rnn_num_layers"):
+                        train_cfg[key].pop(opt, None)
+        if os.environ.get(_WARM_START_ENV):
+            raise SystemExit(
+                f"[ERROR] {_WARM_START_ENV} / --warm_start is not supported for distillation: "
+                f"set {_STUDENT_INIT_ENV} (student weights) or use --resume_from (student checkpoint)"
+            )
+        # The student IS the deploy actor: same layout contract as the PPO runs.
+        self._check_estimator_layout(env, {"actor": train_cfg["student"]})
+        student_cfg = copy.deepcopy(train_cfg["student"])  # construct_algorithm pops class_name
+        super().__init__(env, train_cfg, log_dir, device, **kwargs)
+        if log_dir is not None:
+            self._write_actor_alias(log_dir, student_cfg)
+
+        uenv = getattr(self.env, "unwrapped", self.env)
+        self.alg._raw_teacher.bind_env(uenv)
+
+        teacher, low, student = self._init_sources()
+        if teacher:
+            ckpt = self._load_ckpt(teacher, _TEACHER_CKPT_ENV)
+            if "actor_state_dict" not in ckpt:
+                raise SystemExit(f"[ERROR] {_TEACHER_CKPT_ENV}: {teacher} has no actor_state_dict "
+                                 "(expected a TG teacher PPO checkpoint)")
+            self.alg.load({"actor_state_dict": ckpt["actor_state_dict"]}, {"teacher": True}, strict=True)
+            print(f"[INFO] TG labeller loaded from {teacher}")
+        if low:
+            ckpt = self._load_ckpt(low, _LOW_TEACHER_CKPT_ENV)
+            if "actor_state_dict" not in ckpt:
+                raise SystemExit(f"[ERROR] {_LOW_TEACHER_CKPT_ENV}: {low} has no actor_state_dict")
+            self.alg.load_low_teacher(ckpt["actor_state_dict"], strict=True)
+            print(f"[INFO] low-speed labeller loaded from {low}")
+        if student:
+            ckpt = self._load_ckpt(student, _STUDENT_INIT_ENV)
+            sd = ckpt.get("actor_state_dict") or ckpt.get("student_state_dict")
+            if sd is None:
+                raise SystemExit(f"[ERROR] {_STUDENT_INIT_ENV}: {student} has neither actor_state_dict "
+                                 "nor student_state_dict")
+            self.alg._raw_student.load_state_dict(sd, strict=True)
+            with torch.no_grad():
+                self.alg._raw_student.distribution.std_param.fill_(STUDENT_INIT_STD)
+            print(f"[INFO] student initialised from {student}; std reset to {STUDENT_INIT_STD}")
+            xt = ckpt.get("xt_curriculum") or {}
+            if xt:
+                self._restore_curriculum(xt, rebase_clock=True)
+            terrain = ckpt.get("xt_terrain") or {}
+            if terrain:
+                self._restore_terrain(terrain)
+
+    def _load_ckpt(self, path: str, var: str) -> dict:
+        if not os.path.isfile(path):
+            raise SystemExit(f"[ERROR] {var}: no such checkpoint: {path}")
+        return torch.load(path, map_location=self.device, weights_only=False)
+
+    @staticmethod
+    def _init_sources() -> tuple[str | None, str | None, str | None]:
+        """(TG teacher ckpt, low labeller ckpt, student init) from the env, or all None on a full
+        resume (``XTERRA_RESUME_FROM`` already restored all of them)."""
+        if os.environ.get(_RESUME_FROM_ENV):
+            if any(os.environ.get(v) for v in (_TEACHER_CKPT_ENV, _LOW_TEACHER_CKPT_ENV, _STUDENT_INIT_ENV)):
+                print(f"[INFO] {_RESUME_FROM_ENV} set: ignoring {_TEACHER_CKPT_ENV} / "
+                      f"{_LOW_TEACHER_CKPT_ENV} / {_STUDENT_INIT_ENV}")
+            return None, None, None
+        return (
+            os.environ.get(_TEACHER_CKPT_ENV) or None,
+            os.environ.get(_LOW_TEACHER_CKPT_ENV) or str(DEFAULT_LOW_TEACHER_CKPT),
+            os.environ.get(_STUDENT_INIT_ENV) or str(DEFAULT_LOW_TEACHER_CKPT),
+        )
+
+    @staticmethod
+    def _write_actor_alias(log_dir: str, student_cfg: dict) -> None:
+        """Add an ``actor`` section (= the student cfg) to ``params/agent.yaml``.
+
+        The student is the deploy actor, and every consumer of a run's agent.yaml (the sim2sim
+        rebuild behind ``export_policy_jit.py``, the submission's agent.yaml) reads ``actor``:
+        without it a mirrored student would be rebuilt un-mirrored.
+        """
+        path = Path(log_dir) / "params" / "agent.yaml"
+        if not path.exists():
+            return
+        try:
+            import yaml
+            from mjlab.utils.os import dump_yaml
+
+            with open(path, encoding="utf-8") as f:
+                agent = yaml.unsafe_load(f) or {}
+            if "actor" not in agent:
+                agent["actor"] = student_cfg
+                dump_yaml(path, agent)
+        except Exception as e:  # noqa: BLE001
+            print(f"[WARN] could not add the actor section to {path}: {e}")
+
+    def learn(self, num_learning_iterations: int, init_at_random_ep_len: bool = False) -> None:
+        if not getattr(self.alg, "teacher_loaded", False):
+            raise ValueError(f"TG labeller not loaded: set {_TEACHER_CKPT_ENV}=<TG teacher model_N.pt> "
+                             "(or --resume_from a student checkpoint)")
+        if not getattr(self.alg, "low_teacher_loaded", False):
+            raise ValueError(f"low-speed labeller not loaded: set {_LOW_TEACHER_CKPT_ENV} (default "
+                             f"{DEFAULT_LOW_TEACHER_CKPT}) or --resume_from a student checkpoint")
+        if not self.alg._raw_teacher.bound:
+            raise ValueError("TG labeller is not bound to the env")
+        super().learn(num_learning_iterations, init_at_random_ep_len)

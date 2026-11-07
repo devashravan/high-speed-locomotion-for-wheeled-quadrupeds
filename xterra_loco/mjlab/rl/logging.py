@@ -32,6 +32,8 @@ _NON_LOSS_LABELS = {
     "disturber/nonfinite_skips": "non-finite skips",
     "diag/obs_clip_saturation": "obs clip saturation (peak)",
     "diag/obs_abs_max": "obs |max| (post-clip)",
+    "beta": "beta (label-driven rollout share)",
+    "tg_label_frac": "TG-labelled share",
 }
 _EXTRA_GROUPS = (
     "Episode_Reward/",

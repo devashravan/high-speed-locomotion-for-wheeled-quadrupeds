@@ -14,15 +14,17 @@ the MJCF joint nesting (see env_cfgs.py docstring).
 """
 
 import dataclasses
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from mjlab.rl import (
+    RslRlBaseRunnerCfg,
     RslRlModelCfg,
     RslRlOnPolicyRunnerCfg,
     RslRlPpoAlgorithmCfg,
 )
 
 from xterra_loco.mjlab.rl import XTerraOnPolicyRunner
+from xterra_loco.mjlab.rl.runner import XTerraDistillationRunner
 
 # 3 command + 3 base_ang_vel + 3 projected_gravity + 16 joint_pos (wheels
 # zeroed) + 16 joint_vel + 16 actions + 3 pose_commands. The runner derives
@@ -434,3 +436,93 @@ class Dhav1wTGTeacherRunner(XTerraOnPolicyRunner):
             print(f"[INFO] TG teacher: entropy_coef {TG_TEACHER_ENTROPY_COEF_LOCKED} "
                   f"(switched at iteration {switched})")
         return infos
+
+
+# --- Phase3 stage 5d: TG student (spec 2026-11-07-tg-teacher-design.md, section 8) --------------
+@dataclass
+class TGLabellerModelCfg(TeacherModelCfg):
+    """Teacher cfg of the distillation: :class:`xterra_loco.mjlab.tg.labeller.TeacherLabeller`, the
+    TG teacher's MLP (same fields as the PPO teacher's actor, so its ``actor_state_dict`` loads
+    strictly) followed by the TG decoder (16-d decoded label)."""
+
+    class_name: str = "xterra_loco.mjlab.tg.labeller:TeacherLabeller"
+
+
+@dataclass
+class DistillationAlgorithmCfg:
+    """Cfg for :class:`xterra_loco.mjlab.rl.distill.MixedDistillation`."""
+
+    class_name: str = "xterra_loco.mjlab.rl.distill:MixedDistillation"
+    num_learning_epochs: int = 5
+    gradient_length: int = 8
+    learning_rate: float = 5.0e-4
+    max_grad_norm: float = 1.0
+    loss_type: str = "mse"
+    optimizer: str = "adam"
+    beta_iters: int = 300
+    """Updates over which the label-driven share of the rollouts decays 1 -> 0."""
+    estimator_coef: float = 1.0
+    """Weight of the student's velocity-estimator loss next to the behaviour loss."""
+    route_v: float = 3.5
+    """|commanded vx| at or above which the TG labeller labels (else model_9799); = the clock's v_on."""
+    rnd_cfg: dict | None = None
+    symmetry_cfg: dict | None = None
+
+
+@dataclass
+class RslRlDistillationRunnerCfg(RslRlBaseRunnerCfg):
+    """Runner cfg for :class:`xterra_loco.mjlab.rl.runner.XTerraDistillationRunner`."""
+
+    class_name: str = "DistillationRunner"
+    student: EstimatorModelCfg = field(default_factory=EstimatorModelCfg)
+    teacher: TeacherModelCfg = field(default_factory=TGLabellerModelCfg)
+    algorithm: DistillationAlgorithmCfg = field(default_factory=DistillationAlgorithmCfg)
+    obs_groups: dict[str, tuple[str, ...]] = field(
+        default_factory=lambda: {"student": ("actor",), "teacher": ("teacher",)}
+    )
+
+
+TG_STUDENT_STD = 0.1
+"""Student action std: ``distribution.std_param`` is filled with it after the model_9799 init (the
+strict load copies 9799's std) and ``std_range`` pins it there (the behaviour loss is on the mean,
+so nothing else would move the std)."""
+
+
+def dhav1w_phase3_tg_student_runner_cfg() -> RslRlDistillationRunnerCfg:
+    """Distil the TG teacher (|vx_cmd| >= 3.5) and model_9799 (below) into the stage-5 student
+    (spec 8): the stage-5 actor cfg (360 -> 16, mirror, velocity estimator, no wheel feed-forward)
+    with std pinned at 0.1; MSE on the routed label + estimator loss 1.0, lr 5e-4, 5 epochs,
+    gradient_length 8, max_grad_norm 1.0, 64-step rollouts (4096 envs on the cluster), beta 1 -> 0
+    over 300 updates, 1500 iterations."""
+    base = dhav1w_phase3_ppo_runner_cfg(stage=5)
+    common = {f.name: getattr(base, f.name) for f in dataclasses.fields(RslRlBaseRunnerCfg)}
+    common.pop("obs_groups")
+    student = dataclasses.replace(
+        base.actor,
+        distribution_cfg={**base.actor.distribution_cfg, "init_std": TG_STUDENT_STD,
+                          "std_range": (TG_STUDENT_STD, TG_STUDENT_STD)},
+    )
+    ppo_teacher = dhav1w_phase3_tg_teacher_ppo_runner_cfg().actor
+    teacher = TGLabellerModelCfg(**{f.name: getattr(ppo_teacher, f.name)
+                                    for f in dataclasses.fields(TeacherModelCfg) if f.name != "class_name"})
+    cfg = RslRlDistillationRunnerCfg(**common, student=student, teacher=teacher,
+                                     algorithm=DistillationAlgorithmCfg())
+    cfg.num_steps_per_env = 64
+    cfg.max_iterations = 1500
+    cfg.save_interval = 50
+    cfg.experiment_name = "mjlab/dhav1w_phase3_tg_student"
+    return cfg
+
+
+class Dhav1wTGStudentRunner(XTerraDistillationRunner):
+    """Distillation runner for the TG student: asserts the dhav1w deploy contract (8 stock action
+    terms, 16 joints in deploy order) and the student layouts (``tg.labeller.check_student_layout``:
+    actor 360, ``teacher`` = ``TEACHER_TERMS``, fixed-mode gait clock with ``v_on`` = the routing
+    threshold, obs groups student -> actor, teacher -> teacher) before anything is built."""
+
+    def __init__(self, env, train_cfg, log_dir=None, device="cpu", **kwargs):
+        from xterra_loco.mjlab.tg.labeller import check_student_layout
+
+        _assert_dhav1w_deploy_contract(env)
+        check_student_layout(env, train_cfg)
+        super().__init__(env, train_cfg, log_dir, device, **kwargs)

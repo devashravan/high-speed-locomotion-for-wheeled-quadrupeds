@@ -16,7 +16,9 @@ input slices and the wheel feed-forward constants are all inside the file.
 The trainer writes ``model_<N>_jit.pt`` next to every checkpoint already
 (``XTerraOnPolicyRunner.save``); this script does the same for a checkpoint
 that was saved before that, and with ``--submission`` copies the result plus
-the run's ``deploy.yaml`` / ``agent.yaml`` into ``submission/``.
+the run's ``deploy.yaml`` / ``agent.yaml`` into ``submission/``. A distillation (TG student)
+checkpoint, ``student_state_dict`` and no ``actor_state_dict``, is exported as the equivalent actor
+checkpoint (``_as_actor_checkpoint``).
 
 The export is checked against the eager rebuild on random inputs before it is
 written anywhere; a mismatch is an error, not a warning.
@@ -47,10 +49,37 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _as_actor_checkpoint(ckpt: Path) -> Path | None:
+    """A distillation checkpoint (the TG student) stores the policy under ``student_state_dict``;
+    sim2sim's loader wants ``actor_state_dict``. Write a sibling copy with that key (same dir, so
+    ``params/`` resolves) and return it; None when ``ckpt`` already is an actor checkpoint (or
+    TorchScript). The rebuild reads the mirror / estimator flags from the ``actor`` section of the
+    run's ``params/agent.yaml`` (the distillation runner writes it): a student run without it
+    is refused rather than silently exported un-mirrored."""
+    try:
+        ck = torch.load(ckpt, map_location="cpu", weights_only=False)
+    except Exception:  # noqa: BLE001  (a TorchScript file: let the sim2sim loader handle it)
+        return None
+    if not isinstance(ck, dict) or "actor_state_dict" in ck or "student_state_dict" not in ck:
+        return None
+    if not drv._actor_cfg_from_run(str(ckpt)):
+        raise SystemExit(f"{ckpt} is a student checkpoint but params/agent.yaml next to it has no 'actor' "
+                         "section (the student cfg); the rebuild would lose the mirror flag")
+    tmp = ckpt.parent / f".{ckpt.stem}_student_as_actor.pt"
+    torch.save({**ck, "actor_state_dict": ck["student_state_dict"]}, tmp)
+    return tmp
+
+
 def export(ckpt: Path, out: Path) -> tuple[int, float]:
     """Script the rebuilt actor to ``out``; returns (input width, max |jit - eager|)."""
-    deploy_cfg = drv._resolve_deploy_cfg(str(ckpt), None)
-    kind, actor, n1, hist = drv._build_torch_policy(str(ckpt), deploy_cfg=deploy_cfg)
+    tmp = _as_actor_checkpoint(ckpt)
+    try:
+        src = tmp or ckpt
+        deploy_cfg = drv._resolve_deploy_cfg(str(src), None)
+        kind, actor, n1, hist = drv._build_torch_policy(str(src), deploy_cfg=deploy_cfg)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
     if kind != "mlp":
         raise SystemExit(f"{ckpt} is already a TorchScript policy (kind={kind!r}); nothing to export")
     module = actor.mlp  # _ExportEstimatorModel for our actor, nn.Sequential for a stock MLP
