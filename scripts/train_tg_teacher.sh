@@ -13,7 +13,7 @@
 # scratch (no warm start, no init file). Spec:
 # docs/superpowers/specs/2026-11-07-tg-teacher-design.md ; CHANGES.md, stage 5d.
 #
-# Logs: logs/him_rsl_rl/mjlab/dhav1w/highspeed/<date>_p3_s5d_tg_teacher/
+# Logs: logs/him_rsl_rl/mjlab/highspeed/highspeed/<date>_p3_s5d_tg_teacher/
 #   (TensorBoard events, model_<N>.pt every 250 iterations, params/deploy.yaml)
 #
 # Watch on TensorBoard (exact tags):

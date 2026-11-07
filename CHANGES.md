@@ -854,7 +854,7 @@ Stability gate (`scripts/tg_zero_residual_rollout.py`; PASS = at least 90 % of e
 | bound | 2.50 | 0.650 | 0.050 | 0.50 | 0.60 | 0.350 | 1.98 | -0.34 |
 | gallop | 2.50 | 0.725 | 0.050 | 0.50 | 0.59 | 0.275 | 1.87 | -0.34 |
 
-Exact TensorBoard tags: `Episode_Reward/{swing_force,swing_clear,stance_load,stance_slip,sprint_speed}`, `Metrics/gait_clock/{phase_lock,tg_clamp_frac}_{sum,cnt}`, `Curriculum/sprint_lane/{sprint_on_iter,sprint_hi,sprint_win_mean_v}`, `Curriculum/sprint_weight/sprint_speed_weight`, `Train/phase_lock_ratio`, `Loss/entropy_coef`. Real runs log under `logs/him_rsl_rl/mjlab/dhav1w/highspeed/` (train.py buckets the task by its last token).
+Exact TensorBoard tags: `Episode_Reward/{swing_force,swing_clear,stance_load,stance_slip,sprint_speed}`, `Metrics/gait_clock/{phase_lock,tg_clamp_frac}_{sum,cnt}`, `Curriculum/sprint_lane/{sprint_on_iter,sprint_hi,sprint_win_mean_v}`, `Curriculum/sprint_weight/sprint_speed_weight`, `Train/phase_lock_ratio`, `Loss/entropy_coef`. Real runs log under `logs/him_rsl_rl/mjlab/highspeed/highspeed/<date>_p3_s5d_tg_teacher/` (train.py splits experiment_name `mjlab/dhav1w/highspeed` into backend `mjlab`, robot segment `highspeed` = last part before `_`, env segment `highspeed`; `XTERRA_LOG_BUCKET` overrides the env segment).
 
 ### Running it
 
