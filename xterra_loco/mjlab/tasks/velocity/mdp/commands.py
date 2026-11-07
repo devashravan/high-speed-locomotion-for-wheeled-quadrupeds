@@ -848,6 +848,77 @@ class XTerraStrideVelocityCommandCfg(XTerraRunVelocityCommandCfg):
         return XTerraStrideVelocityCommand(self, env)
 
 
+class XTerraSprintVelocityCommand(XTerraStrideVelocityCommand):
+    """:class:`XTerraStrideVelocityCommand` plus a **step-start lane**.
+
+    ``rel_step_envs`` of the episode starts on the ``dash_terrains`` columns that
+    did not draw a dash become STEP episodes: the robot starts at rest and gets
+    ``vx ~ U(step_range)`` at once, with NO start ramp (``step_yaw_frac`` of them
+    also a yaw rate inside the lateral-acceleration envelope). This is exactly
+    the proxy's ``sweep_vx_*`` / ``yaw_speed_*`` start, where the
+    ``highspeed_stride3_gait_eval`` run stood still for 2.0-3.5 m/s commands
+    (CHANGES §9). Step episodes are not scored by the speed exam (no at-cap /
+    probe flags); later resamples in the episode are ordinary.
+    """
+
+    def __init__(self, cfg: "XTerraSprintVelocityCommandCfg", env: ManagerBasedRlEnv):
+        super().__init__(cfg, env)
+        self.is_step_episode = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+
+    def _apply_dash_lane(self, env_ids: torch.Tensor, start: torch.Tensor) -> None:
+        super()._apply_dash_lane(env_ids, start)
+        cfg = self.cfg
+        frac = float(cfg.rel_step_envs)
+        start_ids = env_ids[start]
+        self.is_step_episode[start_ids] = False
+        if frac <= 0.0 or start_ids.numel() == 0:
+            return
+        pick = torch.rand(start_ids.numel(), device=self.device) < frac
+        pick &= self._dash_column_mask(start_ids) & ~self.is_dash_episode[start_ids]
+        flags = getattr(self._env, "_xt_continued", None)
+        if flags is not None:  # continued episodes start at speed, not at rest
+            pick &= ~flags[start_ids]
+        ids = start_ids[pick]
+        if ids.numel() == 0:
+            return
+        lo, hi = cfg.step_range
+        n = ids.numel()
+        cmd = torch.zeros(n, 3, device=self.device)
+        cmd[:, 0] = lo + torch.rand(n, device=self.device) * (hi - lo)
+        turn = torch.rand(n, device=self.device) < float(cfg.step_yaw_frac)
+        lim = torch.clamp(self.yaw_envelope(cmd[:, 0]), max=float(cfg.step_wz_max))
+        cmd[:, 2] = torch.where(turn, (2.0 * torch.rand(n, device=self.device) - 1.0) * lim, 0.0)
+        self.vel_command_b[ids] = cmd
+        self.vel_command_w[ids] = cmd
+        self.is_standing_env[ids] = False
+        self.is_heading_env[ids] = False
+        self.is_world_env[ids] = False
+        self.is_atcap_env[ids] = False
+        self.is_lowspeed_env[ids] = False
+        self.is_axis_only_env[ids] = False
+        self.is_probe_env[ids] = False
+        self.is_step_episode[ids] = True
+
+    def _start_ramp(self, env_ids: torch.Tensor, ramp: torch.Tensor) -> None:
+        super()._start_ramp(env_ids, ramp & ~self.is_step_episode[env_ids])
+
+
+@dataclass(kw_only=True)
+class XTerraSprintVelocityCommandCfg(XTerraStrideVelocityCommandCfg):
+    """``XTerraStrideVelocityCommandCfg`` + the step-start lane."""
+
+    rel_step_envs: float = 0.0
+    """Share of episode starts (on ``dash_terrains``, non-dash) that are STEP episodes."""
+    step_range: tuple[float, float] = (1.5, 4.5)
+    """Forward step command [m/s], applied from rest with no ramp."""
+    step_yaw_frac: float = 0.3
+    """Share of step episodes that also turn (inside the yaw envelope)."""
+    step_wz_max: float = 0.8
+
+    def build(self, env: ManagerBasedRlEnv) -> XTerraSprintVelocityCommand:
+        return XTerraSprintVelocityCommand(self, env)
+
+
 def upgrade_twist_command_cfg(env_cfg) -> None:
     """Swap an inherited ``UniformVelocityCommandCfg`` twist term for the XTerra
     subclass IN PLACE, preserving every configured field. The subclass's own

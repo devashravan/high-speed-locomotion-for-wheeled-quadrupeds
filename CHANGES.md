@@ -318,3 +318,24 @@ Confirmed in the viewer: at a 2.5 m/s command from standstill the robot hardly m
 3. **Picking checkpoints by top speed and the gate alone.** The gate passed 23/23 while the robot refused to move at 2–3.5 m/s. Check `sweep_vx_2…3.5`, `yaw_speed_*`, `slalom` and `terrain_uneven10_v2` in `scenarios.csv` (`vx_mean` must follow `cmd_vx`) for every candidate.
 
 What worked and is worth keeping: CaT on the calf stop (margin −0.053 → +0.084 rad, hardware score 0.14 → 0.70) and the evaluator contact itself (speed on evaluator physics rose 4.68 → 4.79 between iterations 900 and 1900). `model_1999` stays the submission candidate.
+
+## 10. `highspeed_stride3_gait_sprint` (implemented, not trained)
+
+One run aimed at 5.15+ m/s on the evaluator while keeping gait mirror `model_1999`'s stability. Task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint-Dhav1w-Phase3`, experiment `mjlab/dhav1w_highspeed_stride3_gait_sprint`, `--warm_start` gait mirror `model_1999.pt`, 2500 iterations, lr 1e-4. Docstrings: `config/dhav1w/highspeed_stride3_gait_sprint_{env,rl}_cfg.py`.
+
+Evidence: Soumil's Sprint (`tg-teacher-wip` 274c757) took 9799 from 4.65 to 5.12 m/s steady (100 m 22.50 → 20.60 s) on the evaluator's wheels; our §9 run showed the evaluator contact helps speed and that calf CaT fixes the calf margin, but that CaT with the motor-region and calf-speed constraints (p_max 0.05) plus many other changes produced a stall band.
+
+| | Change |
+|---|---|
+| E1 | `EVAL_COLLISION` (evaluator wheel / body contact), also in play |
+| P1 | speed gate 3.2 → 4.2 becomes 3.0 → 3.5 on every gated reward term |
+| P2 | `soft_landing` max_force 300 N, fade 0.5 → 0.8; `ground_reaction_force_moving` reference 100 → 250 N |
+| P3 | `sprint_speed` +2.0 (ported from Soumil, capped at the command): linear pay per m/s above 3.0 on ≥ 3.5 m/s commands |
+| P4 | `wheel_brake` −1e-3 (ported): \|F\| × forward skid of grounded wheels |
+| P5 | speed exam fall bars above 3.4 m/s 10/20 % → 15/25 %; start cap 4.6 |
+| G1 | **step-start lane** (`commands.XTerraSprintVelocityCommand`): 15 % of flat / rough episode starts at rest with a step command U(1.5, 4.5) m/s, no ramp, 30 % also turning: the exact start that stalled in §9 |
+| G2 | CaT on calf stop (0.02 rad), hip tuck (0.25 rad) and tilt (35°) **only**, p_max 0.02 (`cat_constraint_delta(use_mor=False, use_calf_speed=False)`) |
+
+Not used (from the failed §9 run): sharp tracking kernel, ×1.5 tracking boosts, yaw envelope 3.0, CaT on motor region / calf speed, ground and motor DR.
+
+Tools: `scripts/stall_guard.py analysis/leaderboard/<label> …` checks that `vx_mean` follows the command in every sweep, yaw, slalom, terrain, payload and friction scenario (exit 1 on a stall or fall). On the existing results: mirror 1999 PASS, gait_eval 1900 FAIL (9 stalls).

@@ -34,6 +34,8 @@ from .highspeed_stride3_gait_rl_cfg import (
     dhav1w_highspeed_stride3_gait_ppo_runner_cfg,
 )
 from .highspeed_stride3_gait_eval_env_cfg import dhav1w_highspeed_stride3_gait_eval_env_cfg
+from .highspeed_stride3_gait_sprint_env_cfg import dhav1w_highspeed_stride3_gait_sprint_env_cfg
+from .highspeed_stride3_gait_sprint_rl_cfg import dhav1w_highspeed_stride3_gait_sprint_ppo_runner_cfg
 from .highspeed_stride3_gait_eval_rl_cfg import dhav1w_highspeed_stride3_gait_eval_ppo_runner_cfg
 from .highspeed_stride3_hist_env_cfg import dhav1w_highspeed_stride3_hist_env_cfg
 from .highspeed_stride3_hist_rl_cfg import dhav1w_highspeed_stride3_hist_ppo_runner_cfg
@@ -217,5 +219,17 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride3_gait_eval_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride3_gait_eval_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride3_gait_eval_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# highspeed_stride3_gait_sprint_*: the gait-mirror task on the evaluator's wheels +
+# Soumil's Sprint re-weighting (gate 3.0 -> 3.5, touchdown prices capped, linear
+# sprint pay, wheel_brake) + a step-start lane and calf / hip / tilt CaT (p_max
+# 0.02) against the gait_eval stall band. --warm_start from gait mirror model_1999.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

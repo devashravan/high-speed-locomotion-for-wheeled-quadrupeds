@@ -278,6 +278,8 @@ def cat_constraint_delta(
     tilt_band_deg: float = 20.0,
     hip_tuck_limit: float = 0.3,
     hip_tuck_band: float = 0.15,
+    use_mor: bool = True,
+    use_calf_speed: bool = True,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ) -> torch.Tensor:
     """``[B, 1]`` termination probability of Constraints-as-Terminations (CaT,
@@ -321,13 +323,14 @@ def cat_constraint_delta(
         bot = torch.clamp(sat * (-1.0 - v / vnl), min=-a.force_limit)
         ex = (torch.clamp(tau - top, min=0.0) + torch.clamp(bot - tau, min=0.0)) / sat
         worst = torch.maximum(worst, ex.max(dim=1).values)
-    c.append(worst / mor_tol)
+    if use_mor:  # off: a hard launch must not cost the run's future (stall band, CHANGES §9)
+        c.append(worst / mor_tol)
     vnl_calf = None
     for a in asset.actuators:
         vl = getattr(a, "velocity_limit_motor", None)
         if vl is not None and calf[0] in list(a.target_ids):
             vnl_calf = vl[:, [list(a.target_ids).index(j) for j in calf]]
-    if vnl_calf is not None:
+    if vnl_calf is not None and use_calf_speed:
         u = qd[:, calf].abs() / vnl_calf
         c.append(((u - calf_u0) / (1.0 - calf_u0)).max(dim=1).values)
     qmax = asset.data.joint_pos_limits[:, calf, 1]

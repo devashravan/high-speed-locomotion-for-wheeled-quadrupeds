@@ -3408,3 +3408,58 @@ def trot_gait_cleared(
     base = trot_gait(env, sensor_name, command_name, v0, v1, std, max_err, overlap_tol)
     q = clearance_quality(env, sensor_name, height_sensor_name, h_gate, wheel_radius)
     return base * (floor + (1.0 - floor) * q.mean(dim=1))
+
+
+# ================= Sprint (ported from soumil tg-teacher-wip 274c757) =================
+def wheel_brake(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    wheel_cfg: SceneEntityCfg,
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    wheel_radius: float = 0.086,
+    max_slip: float = 2.0,
+) -> torch.Tensor:
+    """Braking by skidding wheels, scaled by :func:`speed_gate`:
+    ``sum_i |F_i| * clamp(v_axle_x - omega_i * R, 0, max_slip)``, the friction
+    power [N m/s] lost by grounded wheels whose rim is slower than their axle.
+    Clean rolling, over-spinning and a stance leg sweeping the axle backward
+    without skid cost 0. On the evaluator's wheels (condim 6) a grounded wheel
+    above ~3.4 m/s of hub speed always skids, so the cheaper options are a
+    lighter, shorter contact, a wheel spun up to ground speed, or flight.
+    Weight ~-1e-3 (|F| ~ 100 N, slip ~ 1 m/s)."""
+    from mjlab.utils.lab_api.math import quat_apply_inverse
+
+    asset: Entity = env.scene[site_cfg.name]
+    force = _wheel_contact_force_mag(env, sensor_name)  # [B, W]
+    v_w = asset.data.site_lin_vel_w[:, site_cfg.site_ids, :]  # [B, W, 3]
+    B, W, _ = v_w.shape
+    quat = asset.data.root_link_quat_w.unsqueeze(1).expand(B, W, 4)
+    v_b = quat_apply_inverse(quat.reshape(-1, 4), v_w.reshape(-1, 3)).view(B, W, 3)
+    omega = asset.data.joint_vel[:, wheel_cfg.joint_ids]  # [B, W]
+    skid = torch.clamp(v_b[..., 0] - omega * wheel_radius, min=0.0, max=max_slip)
+    return speed_gate(env, command_name, v0, v1) * (force * skid).sum(dim=1)
+
+
+def sprint_speed(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    cmd_min: float = 3.5,
+    v_floor: float = 3.0,
+    v_ceiling: float = 6.0,
+    cap_at_command: bool = True,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Forward speed above ``v_floor`` [m/s], up to ``v_ceiling``, on envs
+    commanded at least ``cmd_min``: every 0.1 m/s past the rolling limit pays
+    linearly, whatever the exp tracking kernel thinks of the shortfall.
+    ``cap_at_command`` (not in Soumil's version) stops paying above the command,
+    so a 3.5 m/s command is not an invitation to sprint at 5."""
+    asset: Entity = env.scene[asset_cfg.name]
+    cmd = env.command_manager.get_command(command_name)[:, 0]
+    v = asset.data.root_link_lin_vel_b[:, 0]
+    if cap_at_command:
+        v = torch.minimum(v, cmd)
+    return (cmd >= cmd_min).float() * torch.clamp(v - v_floor, min=0.0, max=v_ceiling - v_floor)
