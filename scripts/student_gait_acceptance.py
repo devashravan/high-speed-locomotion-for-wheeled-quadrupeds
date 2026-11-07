@@ -76,22 +76,40 @@ def touchdown_times(contact: torch.Tensor, dt: float) -> torch.Tensor:
 
 
 def stride_freq(td: torch.Tensor, span_s: float) -> torch.Tensor:
-    """Touchdowns per second per leg, mean over legs: ``[B]``."""
-    return (~torch.isnan(td)).float().sum(dim=-1).mean(dim=-1) / max(span_s, 1e-6)
+    """Stride frequency per env ``[B]``: per leg (N - 1) / (t_last - t_first) over the debounced touchdowns
+    (not quantised by the window length), median over the legs that landed at least twice; falls back to
+    N / span_s when no leg has two touchdowns."""
+    n = (~torch.isnan(td)).float().sum(dim=-1)  # [B, 4]
+    first = torch.nan_to_num(td, nan=float("inf")).min(dim=-1).values
+    last = torch.nan_to_num(td, nan=float("-inf")).max(dim=-1).values
+    ok = n >= 2
+    f_leg = torch.where(ok, (n - 1) / (last - first).clamp(min=1e-6), torch.full_like(n, float("nan")))
+    f = torch.nanmedian(f_leg, dim=-1).values
+    fallback = n.mean(dim=-1) / max(span_s, 1e-6)
+    return torch.where(torch.isnan(f), fallback, f)
+
+
+F_SEARCH_HZ, F_SEARCH_N = 0.15, 7
 
 
 def aligned_lock(contact: torch.Tensor, f_hat: torch.Tensor, offsets, s: float, dt: float,
                  n_delta: int = 100) -> torch.Tensor:
-    """Offset-aligned lock ``[B]`` (spec 8). ``contact [T, B, 4]`` bool, ``f_hat [B]`` Hz."""
+    """Offset-aligned lock ``[B]`` (spec 8). ``contact [T, B, 4]`` bool, ``f_hat [B]`` Hz. The maximum is
+    taken jointly over the phase offset delta and a small frequency grid f_hat +- F_SEARCH_HZ (a
+    frequency error of 0.1 Hz drifts the reference by half a cycle over 5 s)."""
     T, B, _ = contact.shape
     dev = contact.device
     t = torch.arange(T, device=dev, dtype=torch.float64) * dt
     delta = torch.arange(n_delta, device=dev, dtype=torch.float64) / n_delta
     off = torch.as_tensor(offsets, device=dev, dtype=torch.float64)
-    phi = (f_hat.to(dev).double()[None, :, None] * t[:, None, None] + delta[None, None, :]).remainder(1.0)
-    planned = (phi[..., None] + off).remainder(1.0) < (1.0 - s)  # [T, B, D, 4]
-    match = (planned == contact[:, :, None, :]).float().mean(dim=(0, 3))  # [B, D]
-    return match.max(dim=-1).values.float()
+    best = torch.zeros(B, device=dev)
+    for df in torch.linspace(-F_SEARCH_HZ, F_SEARCH_HZ, F_SEARCH_N).tolist():
+        f = (f_hat.to(dev).double() + df).clamp(min=0.0)
+        phi = (f[None, :, None] * t[:, None, None] + delta[None, None, :]).remainder(1.0)
+        planned = (phi[..., None] + off).remainder(1.0) < (1.0 - s)  # [T, B, D, 4]
+        match = (planned == contact[:, :, None, :]).float().mean(dim=(0, 3))  # [B, D]
+        best = torch.maximum(best, match.max(dim=-1).values)
+    return best
 
 
 def circ_mean(x: torch.Tensor) -> float:
@@ -176,6 +194,15 @@ def _wheel_ids(robot) -> list[int]:
     return [ids[k] for k in ("FL", "FR", "RL", "RR") if k in ids]
 
 
+def fall_term_names(active_terms) -> list[str]:
+    """The termination terms that count as a fall. Raises if there are none: counting would silently read 0."""
+    terms = [t for t in ("fell_over", "base_contact") if t in active_terms]
+    if not terms:
+        raise RuntimeError("no fall termination (fell_over / base_contact) is active in this env: "
+                           f"falls cannot be counted (active: {list(active_terms)})")
+    return terms
+
+
 def _rollout(env, policy, gait: tuple, steps: int, schedule: dict[int, float] | None = None) -> dict:
     """Reset, pin the clock to ``gait`` and run ``steps`` control steps. ``schedule`` maps a step index to a
     new forward command applied before that step. Returns vx [T,B], found [T,B,4], wheel_z [T,B,4], falls."""
@@ -186,7 +213,7 @@ def _rollout(env, policy, gait: tuple, steps: int, schedule: dict[int, float] | 
     robot = uenv.scene["robot"]
     contact = uenv.scene[clk.cfg.contact_sensor_name]
     tm = uenv.termination_manager
-    fall_terms = [t for t in ("fell_over", "base_contact") if t in tm.active_terms]
+    fall_terms = fall_term_names(tm.active_terms)
     wids = _wheel_ids(robot)
     vx, found, wz = [], [], []
     falls = 0

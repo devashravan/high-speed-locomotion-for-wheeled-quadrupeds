@@ -47,3 +47,23 @@ def test_pair_offset_trot():
     contact = _periodic(TROT, 2.5, 0.65)
     off = pair_offset(touchdown_times(contact, DT), torch.full((8,), 2.5))
     assert float((off - 0.5).abs().max()) < 0.01
+
+
+def test_aligned_lock_tolerates_frequency_error():
+    contact = _periodic(BOUND, 2.5, 0.65)
+    lock = aligned_lock(contact, torch.full((8,), 2.6), BOUND, 0.65, DT)
+    assert float(lock.min()) >= 0.95
+
+
+def test_stride_freq_not_quantised():
+    from student_gait_acceptance import stride_freq
+    contact = _periodic(BOUND, 2.5, 0.65)
+    f = stride_freq(touchdown_times(contact, DT), 5.0)
+    assert float((f - 2.5).abs().max()) < 0.05
+
+
+def test_fall_terms_guard():
+    from student_gait_acceptance import fall_term_names
+    assert fall_term_names(["fell_over", "x"]) == ["fell_over"]
+    with pytest.raises(RuntimeError):
+        fall_term_names(["time_out"])
