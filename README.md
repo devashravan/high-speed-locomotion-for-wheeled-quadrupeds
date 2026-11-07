@@ -375,6 +375,8 @@ the real run is 60%. A great top speed with one fall scores zero on that run.
 | change the TG teacher rewards | `tasks/velocity/config/dhav1w/phase3_env_cfg.py` → `dhav1w_phase3_tg_teacher_env_cfg` |
 | re-run the TG pre-flight gate | `scripts/tg_preflight.py` |
 | train the TG teacher on the cluster | `scripts/train_tg_teacher.sh` |
+| train the TG student on the cluster (distillation) | `scripts/train_tg_student.sh` |
+| accept the TG student (aligned lock, transitions, hold) | `scripts/student_gait_acceptance.py` |
 
 ## 10. Read the papers — recent ones
 

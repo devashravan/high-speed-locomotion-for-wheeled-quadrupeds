@@ -885,6 +885,66 @@ not 0.7. Ruling: the speed gate is relative. The probe runs 9799 (`--control-ckp
 passes speed iff `mean_v > v_9799 + 0.2`; the CSV has `v_9799` and `margin`. Lock and `tg_clamp_frac` are measured
 after the warm-up only; a touchdown counts only after >= 2 consecutive unloaded control steps.
 
+### Student (Task 10, `23bc25e`)
+
+Task `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-TG-Student`: the stage-5 env (stock 8 `Pos_*`/`Vel_*` terms,
+360-d actor, 16-d actions) plus a `gait_clock` in fixed mode (`XT_STUDENT_GAIT`, default `bound,2.5,0.65,0.05`) and
+a privileged `teacher` obs group. Training only: obstacle and slope columns capped at 3.1 m/s, so every command
+>= 3.5 m/s lands on flat or random_rough, the terrain the TG teacher saw.
+
+- Labellers: `TeacherLabeller` (385 -> 20 teacher MLP -> `GaitTGDecoder` -> raw-16, deterministic, bound to the env)
+  and the frozen model_9799 actor. Routing per env by |vx_cmd| >= 3.5 m/s: TG labeller above, 9799 below.
+- `MixedDistillation` (`rl/distill.py`): the env action is the label with probability beta (1 -> 0 over 300
+  updates), otherwise the student's own; regression target always the label. MSE + estimator loss x 1.0, lr 5e-4,
+  5 epochs, gradient_length 8, 64 steps x 4096 envs, 1500 iterations. Student init = model_9799 (strict), std reset
+  to 0.1.
+- 10-iteration smoke (64 envs, laptop, 9799 defaults): Loss/behavior 0.092 -> 0.011, Loss/estimator 0.007 -> 0.005,
+  Loss/beta 0.997 -> 0.967, Loss/tg_label_frac 0.20-0.30, ~6.3 s per iteration.
+- Export: `export_policy_jit.py --submission <run>/model_N.pt` accepts a student checkpoint (`student_state_dict`).
+
+### Acceptance (spec section 8) — `scripts/student_gait_acceptance.py`
+
+The student does not observe the clock, so the raw lock reads ~0.55 for a perfect runner. The script scores an
+offset-aligned lock: per env, with the measured stride frequency f_hat, phi_ref(t) = frac(f_hat t + delta), planned
+stance iff frac(phi_ref + offset_i) < 1 - s, `lock_aligned` = max over delta in {0, 0.01, ..} of the mean agreement
+with the contacts (> 10 N). It runs the student and the teacher on the same pinned cell, flat, training actuator delay.
+
+| criterion | pass |
+|---|---|
+| speed | student >= teacher - 0.2 m/s |
+| stride frequency | within 0.3 Hz of the teacher's |
+| duty / flight fraction | each within 0.10 of the teacher's |
+| lock_aligned | >= 0.75 |
+| pair offset (RL - FL touchdown gap, cycles) | within 0.10 of the row's |
+| transitions 0->5, 5->0, 5->3 m/s | 0 falls (settle time to within 10 % of the command is reported) |
+| 10 s zero-command hold | no wheel rises > 2 cm ("stepping") |
+
+```
+python scripts/student_gait_acceptance.py --student runs/p3_s5d_student/model_N.pt \
+    --teacher runs/p3_s5d_teacher/model_M.pt --gait bound,2.5,0.65,0.05 \
+    --cmds 5.0 5.5 --payloads 0 10 --num-envs 32 --duration 10 --warmup 5
+```
+
+It prints the table and `ACCEPTANCE: PASS` / `FAIL`. Smoke (untrained smoke checkpoints, 8 envs, 4 s): runs to
+completion, FAIL as expected; the numbers mean nothing.
+
+### Running the student
+
+```
+cd ~/hsl && git pull origin tg-teacher-wip \
+  && TEACHER=runs/p3_s5d_tg_teacher/model_N.pt XT_STUDENT_GAIT=bound,2.5,0.65,0.05 \
+     sbatch scripts/train_tg_student.sh && squeue -u $USER
+```
+
+`TEACHER` is required; `XT_STUDENT_GAIT` is the probe's pick (default bound,2.5,0.65,0.05); `XTERRA_LOW_TEACHER_CKPT`
+and `STUDENT_INIT` default to `runs/p3_s5b/model_9799.pt`; `NUM_ENVS` 4096, `MAX_ITER` 1500, `RUN_NAME`
+`p3_s5d_tg_student`. Then the acceptance, the unchanged battery, and, only if both pass and the sim2sim top speed
+beats 4.6 m/s:
+
+```
+python scripts/export_policy_jit.py --submission runs/p3_s5d_student/model_N.pt
+```
+
 ## Stage 6 — sideways (stepping gait)
 
 - New `rewards.lateral_trot_sync`, weight +0.5, active when |vy_cmd| > 0.15:
