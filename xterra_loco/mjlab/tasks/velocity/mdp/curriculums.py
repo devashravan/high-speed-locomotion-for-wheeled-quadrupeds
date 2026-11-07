@@ -263,3 +263,108 @@ def speed_from_tracking(
         "atcap_abs_err": torch.tensor(getattr(env, "_xt_speed_abs_err", float("nan"))),
         "atcap_fall_frac": torch.tensor(env._xt_speed_fall_frac),
     }
+
+
+# ---------------------------------------------------------------- TG teacher (spec 6)
+def _iteration(env: "ManagerBasedRlEnv", steps_per_iter: int) -> int:
+    """PPO iteration from the env step counter (``common_step_counter`` is checkpointed by mjlab,
+    so the value survives a resume; ``steps_per_iter`` = the runner's ``num_steps_per_env``)."""
+    return int(env.common_step_counter) // int(steps_per_iter)
+
+
+def sprint_lane_switch(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    command_name: str = "twist",
+    cap_on: float = 3.0,
+    hi0: float = 4.5,
+    hi_step: float = 0.25,
+    hi_max: float = 6.0,
+    margin: float = 1.0,
+    window_iters: int = 50,
+    rel_on: float = 0.7,
+    lo: float = 3.5,
+    steps_per_iter: int = 24,
+) -> dict[str, torch.Tensor]:
+    """Sprint lane of the TG teacher (spec 6): off until the exam cap reaches ``cap_on``.
+
+    While ``env._xt_speed_cap_x < cap_on`` the twist term's ``rel_sprint_envs`` is held at 0. On
+    the first call at or above it the lane switches on for good (``rel_sprint_envs = rel_on``) and
+    the iteration is stored in ``env._xt_speed_sprint_on_iter`` (0-d tensor, -1 while off). The
+    top of the lane, ``env._xt_speed_sprint_hi`` (0-d tensor, ``hi0`` at start), rises by
+    ``hi_step`` (to ``hi_max``) whenever the sprint-lane mean speed of the episodes that ended in
+    the last ``window_iters`` iterations (twist ``sprint_v_sum / sprint_cnt``) exceeds
+    ``hi - margin``; then the window restarts. The command range is ``sprint_range = (lo, hi)``.
+
+    Every piece of state is an ``_xt_speed*`` attribute, so the runner's curriculum save /
+    restore carries it. Logs ``sprint_on_iter`` and ``sprint_hi``.
+    """
+    term = env.command_manager.get_term(command_name)
+    assert term is not None
+    it = _iteration(env, steps_per_iter)
+    if not hasattr(env, "_xt_speed_sprint_hi"):
+        env._xt_speed_sprint_on_iter = torch.tensor(-1.0)
+        env._xt_speed_sprint_hi = torch.tensor(float(hi0))
+        env._xt_speed_sprint_win_start = 0
+        env._xt_speed_sprint_win_v = 0.0
+        env._xt_speed_sprint_win_cnt = 0.0
+        env._xt_speed_sprint_win_mean = float("nan")
+    on_iter = float(env._xt_speed_sprint_on_iter)
+    hi = float(env._xt_speed_sprint_hi)
+
+    if on_iter < 0.0:
+        if float(env._xt_speed_cap_x) >= cap_on:
+            # Episodes ending now ran with the lane off: the first window starts empty.
+            on_iter = float(it)
+            env._xt_speed_sprint_on_iter = torch.tensor(on_iter)
+            env._xt_speed_sprint_win_start = it
+            env._xt_speed_sprint_win_v = env._xt_speed_sprint_win_cnt = 0.0
+    else:
+        if env_ids.numel() > 0:
+            v, n = torch.stack((
+                term.metrics["sprint_v_sum"][env_ids].sum(),
+                term.metrics["sprint_cnt"][env_ids].sum(),
+            )).tolist()
+            env._xt_speed_sprint_win_v += v
+            env._xt_speed_sprint_win_cnt += n
+        if it - env._xt_speed_sprint_win_start >= window_iters:
+            cnt = env._xt_speed_sprint_win_cnt
+            mean = env._xt_speed_sprint_win_v / cnt if cnt > 0 else float("nan")
+            env._xt_speed_sprint_win_mean = mean
+            if cnt > 0 and mean > hi - margin:
+                hi = min(hi + hi_step, hi_max)
+                env._xt_speed_sprint_hi = torch.tensor(hi)
+            env._xt_speed_sprint_win_start = it
+            env._xt_speed_sprint_win_v = env._xt_speed_sprint_win_cnt = 0.0
+
+    term.cfg.rel_sprint_envs = float(rel_on) if on_iter >= 0.0 else 0.0
+    term.cfg.sprint_range = (float(lo), hi)
+    return {
+        "sprint_on_iter": torch.tensor(on_iter),
+        "sprint_hi": torch.tensor(hi),
+        "sprint_win_mean_v": torch.tensor(env._xt_speed_sprint_win_mean),
+    }
+
+
+def reward_weight_ramp(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    term_name: str = "sprint_speed",
+    w0: float = 0.5,
+    w1: float = 1.0,
+    span_iters: int = 1000,
+    steps_per_iter: int = 24,
+) -> dict[str, torch.Tensor]:
+    """Reward weight ramped ``w0 -> w1`` over ``span_iters`` iterations from the sprint lane's
+    switch-on (``env._xt_speed_sprint_on_iter``, written by :func:`sprint_lane_switch`; ``w0``
+    while it is absent or -1). mjlab has no reward-weight curriculum: this writes the reward
+    term cfg's ``weight``, which the reward manager reads every step. Logs ``<term>_weight``."""
+    del env_ids
+    on_iter = float(getattr(env, "_xt_speed_sprint_on_iter", -1.0))
+    if on_iter < 0.0:
+        w = float(w0)
+    else:
+        frac = (_iteration(env, steps_per_iter) - on_iter) / max(float(span_iters), 1.0)
+        w = float(w0) + (float(w1) - float(w0)) * min(max(frac, 0.0), 1.0)
+    env.reward_manager.get_term_cfg(term_name).weight = w
+    return {f"{term_name}_weight": torch.tensor(w)}

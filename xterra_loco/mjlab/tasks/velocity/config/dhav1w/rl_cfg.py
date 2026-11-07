@@ -272,3 +272,165 @@ def dhav1w_phase3_ppo_runner_cfg(stage: int = 8) -> RslRlOnPolicyRunnerCfg:
         }
     cfg.experiment_name = "mjlab/dhav1w_phase3"
     return cfg
+
+
+# --- Phase3 stage 5d: TG teacher (spec 2026-11-07-tg-teacher-design.md, 3E and 7) ---------------
+@dataclass
+class TeacherModelCfg(RslRlModelCfg):
+    """Actor cfg for :class:`xterra_loco.mjlab.rl.teacher.TeacherMLPModel` (385-d ``teacher``
+    group -> 20-d TG residual, left/right mirror-averaged)."""
+
+    mirror: bool = True
+    class_name: str = "xterra_loco.mjlab.rl.teacher:TeacherMLPModel"
+
+
+TG_TEACHER_ENTROPY_COEF = 0.01
+TG_TEACHER_ENTROPY_COEF_LOCKED = 0.003
+TG_TEACHER_LOCK_SWITCH = 0.75
+"""Entropy bonus 0.01 until an iteration's episode lock ratio (``phase_lock_sum / phase_lock_cnt``)
+reaches 0.75, then 0.003 for good (spec 7)."""
+
+
+def dhav1w_phase3_tg_teacher_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    """PPO from scratch on the TG teacher env (spec 7): stage-5 actor / critic widths, a
+    :class:`TeacherModelCfg` actor (init std 1.0 on the 20 residual dims, cap 1.5, mirror on),
+    plain PPO (lr 1e-3 adaptive, KL 0.01, entropy 0.01 -> 0.003 in the runner), 5 epochs x 4
+    minibatches of 24-step rollouts, 5000 iterations, a checkpoint every 250. No warm start."""
+    cfg = dhav1w_phase3_ppo_runner_cfg(stage=5)
+    base = {f.name: getattr(cfg.actor, f.name)
+            for f in dataclasses.fields(RslRlModelCfg) if f.name != "class_name"}
+    base["distribution_cfg"] = {
+        "class_name": "GaussianDistribution",
+        "init_std": 1.0,
+        "std_type": "scalar",
+        "std_range": (1e-6, 1.5),
+    }
+    cfg.actor = TeacherModelCfg(**base, mirror=True)
+    cfg.algorithm = RslRlPpoAlgorithmCfg(
+        value_loss_coef=1.0,
+        use_clipped_value_loss=True,
+        clip_param=0.2,
+        entropy_coef=TG_TEACHER_ENTROPY_COEF,
+        num_learning_epochs=5,
+        num_mini_batches=4,
+        learning_rate=1.0e-3,
+        schedule="adaptive",
+        gamma=0.99,
+        lam=0.95,
+        desired_kl=0.01,
+        max_grad_norm=1.0,
+    )
+    cfg.obs_groups = {"actor": ("teacher",), "critic": ("teacher_critic",)}
+    cfg.num_steps_per_env = 24
+    cfg.max_iterations = 5_000
+    cfg.save_interval = 250
+    cfg.experiment_name = "mjlab/dhav1w_phase3_tg_teacher"
+    return cfg
+
+
+_LOCK_SUM = "Metrics/gait_clock/phase_lock_sum"
+_LOCK_CNT = "Metrics/gait_clock/phase_lock_cnt"
+
+
+class Dhav1wTGTeacherRunner(XTerraOnPolicyRunner):
+    """PPO runner for the TG teacher (spec 3E, 7).
+
+    Not :class:`Dhav1wVelocityRunner`: its deploy assert expects the 8 stock action terms, and the
+    teacher env has one 20-d ``tg`` term. At start it asserts the teacher layouts
+    (``teacher.check_teacher_layout``: actor 360 with a 16-d ``actions`` term, ``teacher`` =
+    ``TEACHER_TERMS``, ``teacher_critic`` = critic + 18, 20-d actions) and that the curriculum's
+    iteration count uses this cfg's ``num_steps_per_env``.
+
+    ``learn`` drops the entropy bonus to 0.003 after the first iteration whose episode lock ratio
+    (sum of the ``phase_lock_sum`` episode means / sum of the ``phase_lock_cnt`` means reported at
+    resets, i.e. the TensorBoard sum / cnt ratio) reaches 0.75; the switch is latched and carried in
+    the checkpoint ``infos``. The env and the TG decoder (float64 inside) are never cast here.
+    """
+
+    def __init__(self, env, train_cfg, log_dir=None, device="cpu", **kwargs):
+        from xterra_loco.mjlab.rl.teacher import check_teacher_layout
+
+        check_teacher_layout(env, train_cfg)
+        self._check_curriculum_steps(env, train_cfg)
+        self._tg_entropy_switch_iter: int | None = None
+        self._tg_reset_lock()
+        super().__init__(env, train_cfg, log_dir, device, **kwargs)
+
+    @staticmethod
+    def _check_curriculum_steps(env, train_cfg: dict) -> None:
+        uenv = getattr(env, "unwrapped", env)
+        steps = int(train_cfg["num_steps_per_env"])
+        for name, term in (uenv.cfg.curriculum or {}).items():
+            got = (term.params or {}).get("steps_per_iter") if term is not None else None
+            if got is not None and int(got) != steps:
+                raise RuntimeError(
+                    f"curriculum term {name!r} counts {got} env steps per iteration, the runner "
+                    f"collects {steps} (num_steps_per_env)"
+                )
+
+    # ------------------------------------------------------------ entropy switch
+    def _tg_reset_lock(self) -> None:
+        self._tg_lock_sum = 0.0
+        self._tg_lock_cnt = 0.0
+
+    def _tg_track(self, extras: dict) -> None:
+        """Accumulate the clock's episode lock metrics reported at this step's resets."""
+        log = extras.get("log") or extras.get("episode") or {}
+        if _LOCK_SUM in log and _LOCK_CNT in log:
+            self._tg_lock_sum += float(log[_LOCK_SUM])
+            self._tg_lock_cnt += float(log[_LOCK_CNT])
+
+    def _tg_lock_ratio(self) -> float:
+        return self._tg_lock_sum / self._tg_lock_cnt if self._tg_lock_cnt > 0 else float("nan")
+
+    def _tg_after_iteration(self, it: int) -> float:
+        """Judge this iteration's lock ratio, switch the entropy bonus once, restart the window."""
+        ratio = self._tg_lock_ratio()
+        if self._tg_entropy_switch_iter is None and ratio >= TG_TEACHER_LOCK_SWITCH:
+            self.alg.entropy_coef = TG_TEACHER_ENTROPY_COEF_LOCKED
+            self._tg_entropy_switch_iter = int(it)
+            print(f"[INFO] TG teacher: lock ratio {ratio:.3f} >= {TG_TEACHER_LOCK_SWITCH} at iteration "
+                  f"{it}: entropy_coef -> {TG_TEACHER_ENTROPY_COEF_LOCKED}")
+        self._tg_reset_lock()
+        return ratio
+
+    def learn(self, num_learning_iterations: int, init_at_random_ep_len: bool = False) -> None:
+        logger = self.logger
+        process_env_step, log = logger.process_env_step, logger.log
+
+        def _process_env_step(rewards, dones, extras, *args, **kwargs):
+            self._tg_track(extras)
+            return process_env_step(rewards, dones, extras, *args, **kwargs)
+
+        def _log(*args, **kwargs):
+            it = kwargs.get("it", args[0] if args else self.current_learning_iteration)
+            ratio = self._tg_after_iteration(it)
+            out = log(*args, **kwargs)
+            if logger.writer is not None:
+                if ratio == ratio:  # not nan
+                    logger.writer.add_scalar("Train/phase_lock_ratio", ratio, it)
+                logger.writer.add_scalar("Loss/entropy_coef", float(self.alg.entropy_coef), it)
+            return out
+
+        logger.process_env_step, logger.log = _process_env_step, _log
+        try:
+            super().learn(num_learning_iterations, init_at_random_ep_len)
+        finally:
+            del logger.process_env_step, logger.log
+
+    # ---------------------------------------------------------------- checkpoint
+    def save(self, path: str, infos=None) -> None:
+        super().save(path, {**(infos or {}), "tg_entropy_switch_iter": self._tg_entropy_switch_iter})
+
+    def load(self, path: str, load_cfg: dict | None = None, strict: bool = True,
+             map_location: str | None = None) -> dict:
+        infos = super().load(path, load_cfg, strict, map_location)
+        if load_cfg is not None and not load_cfg.get("iteration", True):
+            return infos  # warm start: the schedule starts fresh
+        switched = (infos or {}).get("tg_entropy_switch_iter")
+        if switched is not None:
+            self._tg_entropy_switch_iter = int(switched)
+            self.alg.entropy_coef = TG_TEACHER_ENTROPY_COEF_LOCKED
+            print(f"[INFO] TG teacher: entropy_coef {TG_TEACHER_ENTROPY_COEF_LOCKED} "
+                  f"(switched at iteration {switched})")
+        return infos

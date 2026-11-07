@@ -700,4 +700,42 @@ def dhav1w_phase3_tg_teacher_env_cfg(
             setattr(twist, attr, {k: v for k, v in caps.items() if k in _TG_TERRAINS})
     if not play:
         cfg.episode_length_s = _TG_EPISODE_S
+        _tg_teacher_curriculum(cfg)
     return cfg
+
+
+_TG_STEPS_PER_ITER = 24
+"""``num_steps_per_env`` of ``rl_cfg.dhav1w_phase3_tg_teacher_ppo_runner_cfg`` (the curriculum
+terms count iterations from ``common_step_counter``; the runner asserts the two agree)."""
+
+
+def _tg_teacher_curriculum(cfg: ManagerBasedRlEnvCfg) -> None:
+    """Spec 6: teacher-only exam overrides, the sprint lane switched on by the exam cap, and the
+    ``sprint_speed`` weight ramp. The stage-5 lane (0.7 on (3.5, 6.0) from the start) becomes
+    off / (3.5, 4.5) until ``sprint_lane_switch`` turns it on."""
+    from mjlab.managers import CurriculumTermCfg
+
+    from xterra_loco.mjlab.tasks.velocity.mdp.curriculums import reward_weight_ramp, sprint_lane_switch
+
+    cfg.curriculum["speed_levels"].params = {
+        **cfg.curriculum["speed_levels"].params,
+        "max_fall_frac_up": 0.12,
+        "max_abs_err_up": 0.50,
+        "max_abs_err_down": 0.70,
+        "min_fall_frac_down": 0.25,
+    }
+    twist = cfg.commands["twist"]
+    twist.rel_sprint_envs = 0.0
+    twist.sprint_range = (3.5, 4.5)
+    cfg.curriculum["sprint_lane"] = CurriculumTermCfg(
+        func=sprint_lane_switch,
+        params={"command_name": "twist", "cap_on": 3.0, "hi0": 4.5, "hi_step": 0.25, "hi_max": _X_SPRINT,
+                "margin": 1.0, "window_iters": 50, "rel_on": 0.7, "lo": 3.5,
+                "steps_per_iter": _TG_STEPS_PER_ITER},
+    )
+    cfg.rewards["sprint_speed"].weight = 0.5
+    cfg.curriculum["sprint_weight"] = CurriculumTermCfg(
+        func=reward_weight_ramp,
+        params={"term_name": "sprint_speed", "w0": 0.5, "w1": 1.0, "span_iters": 1000,
+                "steps_per_iter": _TG_STEPS_PER_ITER},
+    )

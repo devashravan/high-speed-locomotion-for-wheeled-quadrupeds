@@ -100,6 +100,7 @@ def tg_env():
     cfg = dhav1w_phase3_tg_teacher_env_cfg(play=False, clock_mode="sample")
     cfg.scene.num_envs = TG_ENV_NUM
     cfg.scene.terrain.terrain_generator.num_rows = 2
+    cfg.curriculum.pop("sprint_lane")  # it would hold the lane off below the 3.0 m/s exam cap
     twist = cfg.commands["twist"]
     twist.rel_sprint_envs = 1.0
     twist.rel_standing_envs = 0.0

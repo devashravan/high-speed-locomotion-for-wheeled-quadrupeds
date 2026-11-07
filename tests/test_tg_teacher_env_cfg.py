@@ -137,11 +137,14 @@ def test_reward_table():
     # kept verbatim
     for name in ("track_lin_vel_x", "track_lin_vel_x_lin", "track_avg_lin_vel_xy", "track_lin_vel_y",
                  "track_lin_vel_y_lin", "track_ang_vel_z", "track_ang_vel_z_lin", "directional_progress",
-                 "sprint_speed", "wheel_overspeed", "wheel_slip", "joint_torques", "joint_torque_rate",
+                 "wheel_overspeed", "wheel_slip", "joint_torques", "joint_torque_rate",
                  "joint_pos_limits", "self_collision", "leg_terrain_contact", "heading_hold", "stand_still",
                  "no_command_motion", "off_direction", "joint_deviation_hip"):
         assert R[name].func is s5[name].func and R[name].weight == s5[name].weight, name
         assert repr(R[name].params) == repr(s5[name].params), name
+    # sprint_speed: stage-5 term, weight ramped 0.5 -> 1.0 by the sprint_weight curriculum (spec 6)
+    assert R["sprint_speed"].func is s5["sprint_speed"].func and R["sprint_speed"].weight == 0.5
+    assert repr(R["sprint_speed"].params) == repr(s5["sprint_speed"].params)
     assert R["ground_reaction_force_moving"].params["reference_force"] == 250.0
     # clock-off gated, speed relaxation removed
     for name in ("wheel_air_dwell", "wheel_contact_cycles", "joint_pos_penalty", "base_height"):
