@@ -67,3 +67,18 @@ def test_fall_terms_guard():
     assert fall_term_names(["fell_over", "x"]) == ["fell_over"]
     with pytest.raises(RuntimeError):
         fall_term_names(["time_out"])
+
+
+GALLOP = (0.6, 0.5, 0.0, 0.1)
+
+
+def test_pair_offset_gallop():
+    # Leg i touches down at phi = 1 - o_i: FL at 0.4, RL at 0 (= 1.0), so the RL touchdown that
+    # follows an FL touchdown comes (o_FL - o_RL) mod 1 = 0.6 cycles later.
+    contact = _periodic(GALLOP, 2.5, 0.725)
+    off = pair_offset(touchdown_times(contact, DT), torch.full((8,), 2.5))
+    assert float((off - 0.6).abs().max()) < 0.01
+    from student_gait_acceptance import evaluate
+    st = {"v": 5.0, "stride": 2.5, "duty": 0.3, "flight": 0.1, "lock_al": 0.9, "pair": float(off.mean())}
+    assert evaluate(st, dict(st), GALLOP)["pair"]
+    assert not evaluate({**st, "pair": 0.4}, dict(st), GALLOP)["pair"]  # the RL - FL reading

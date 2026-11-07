@@ -14,6 +14,7 @@ subclass only asserts the interleaved deploy contract at startup (see
 """
 
 import os
+import sys
 
 from mjlab.tasks.registry import register_mjlab_task
 
@@ -83,7 +84,21 @@ register_mjlab_task(
 # read here at registration), distilled from the TG teacher (|vx_cmd| >= 3.5 m/s) and model_9799
 # (below). Checkpoints come from XTERRA_TEACHER_CKPT / XTERRA_LOW_TEACHER_CKPT /
 # XTERRA_STUDENT_INIT (see rl/runner.py XTerraDistillationRunner).
-_STUDENT_GAIT = parse_student_gait(os.environ.get("XT_STUDENT_GAIT", STUDENT_GAIT_DEFAULT))
+def _student_gait_at_import() -> tuple[str, float, float, float]:
+    """A bad ``XT_STUDENT_GAIT`` must not break importing the package (every task registers here):
+    warn and register the student task with the default; ``Dhav1wTGStudentRunner`` re-parses the
+    variable and refuses to start, so a student run cannot silently train the wrong gait."""
+    spec = os.environ.get("XT_STUDENT_GAIT", STUDENT_GAIT_DEFAULT)
+    try:
+        return parse_student_gait(spec)
+    except ValueError as e:
+        print(f"[xterra] WARNING: XT_STUDENT_GAIT={spec!r} rejected: {e}. The TG-Student task registers "
+              f"with the default {STUDENT_GAIT_DEFAULT}; a student run refuses to start until it is fixed.",
+              file=sys.stderr)
+        return parse_student_gait(STUDENT_GAIT_DEFAULT)
+
+
+_STUDENT_GAIT = _student_gait_at_import()
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-TG-Student",
     env_cfg=dhav1w_phase3_tg_student_env_cfg(fixed=_STUDENT_GAIT),

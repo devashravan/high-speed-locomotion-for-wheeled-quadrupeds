@@ -107,15 +107,54 @@ def test_student_gait_parse_and_library():
     assert p3.parse_student_gait(p3.STUDENT_GAIT_DEFAULT) == ("bound", 2.5, 0.65, 0.05)
     assert p3.STUDENT_GAIT_DEFAULT == "bound,2.5,0.65,0.05"
     assert p3.parse_student_gait(" trot , 2.5 , 0.675 , 0.04 ") == ("trot", 2.5, 0.675, 0.04)
-    assert p3.parse_student_gait("gallop,2.5,0.75,0.06") == ("gallop", 2.5, 0.75, 0.06)
     for bad, msg in (("bound,2.5,0.65", "4 fields"), ("pronk,2.5,0.65,0.05", "pronk"),
                      ("bound,3.0,0.65,0.05", "library"), ("bound,2.5,0.70,0.05", "library"),
-                     ("trot,2.5,0.60,0.05", "library"), ("gallop,2.5,0.65,0.05", "library"),
-                     ("trot,2.5,0.65,0.08", "h_s")):
+                     ("trot,2.5,0.60,0.05", "library"), ("trot,2.5,0.65,0.08", "h_s")):
         with pytest.raises(ValueError, match=msg):
             p3.parse_student_gait(bad)
     with pytest.raises(ValueError, match="library"):
         p3.dhav1w_phase3_tg_student_env_cfg(fixed=("bound", 2.5, 0.70, 0.05))
+
+
+def test_student_refuses_gallop():
+    """Gallop's v_max is 5.0 but the student is commanded up to 6.0: the TG labels above 5.0 would
+    come from a cell the sample-mode teacher never ran, so every gallop cell is refused."""
+    for spec in ("gallop,2.5,0.75,0.06", "gallop,2.5,0.70,0.04", "gallop,2.5,0.65,0.05"):
+        with pytest.raises(ValueError, match=r"gallop.*v_max 5\.0.*6\.0"):
+            p3.parse_student_gait(spec)
+    with pytest.raises(ValueError, match="never trained"):
+        p3.dhav1w_phase3_tg_student_env_cfg(fixed=("gallop", 2.5, 0.72, 0.05))
+
+
+def test_malformed_student_gait_does_not_break_registration():
+    """A bad XT_STUDENT_GAIT is reported at import and the package still registers every task
+    (the student task with the default gait); the student runner then refuses to start."""
+    import subprocess
+    import sys
+
+    code = (
+        "import xterra_loco.mjlab.tasks.velocity.config.dhav1w\n"
+        "from mjlab.tasks.registry import list_tasks, load_env_cfg\n"
+        "t = list_tasks()\n"
+        "assert 'xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3' in t, t\n"
+        "assert 'xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-TG-Teacher' in t, t\n"
+        "s = 'xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-TG-Student'\n"
+        "assert load_env_cfg(s).commands['gait_clock'].fixed == ('bound', 2.5, 0.65, 0.05)\n"
+        "print('REGISTERED')\n"
+    )
+    for bad in ("bound,2.5", "gallop,2.5,0.75,0.06"):
+        env = {**os.environ, "XT_STUDENT_GAIT": bad, "PYTHONUTF8": "1", "PYTHONPATH": str(REPO)}
+        out = subprocess.run([sys.executable, "-c", code], cwd=REPO, env=env, capture_output=True,
+                             text=True, encoding="utf-8", errors="replace", timeout=300)
+        assert out.returncode == 0, out.stderr[-2000:]
+        assert "REGISTERED" in out.stdout
+        assert "XT_STUDENT_GAIT" in out.stdout + out.stderr and "WARNING" in out.stdout + out.stderr
+
+
+def test_student_runner_refuses_malformed_gait(monkeypatch):
+    monkeypatch.setenv("XT_STUDENT_GAIT", "bound,2.5")
+    with pytest.raises(ValueError, match="XT_STUDENT_GAIT"):
+        rl_cfg.Dhav1wTGStudentRunner(None, {}, None, "cpu")
 
 
 def test_student_env_cfg():

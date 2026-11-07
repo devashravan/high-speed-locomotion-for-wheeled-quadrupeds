@@ -20,8 +20,8 @@ bound 0.65 feasible; 6.0: none.
 
 Measured per row (after ``--warmup`` s): mean_v, peak_v (0.5 s mean), leg_strides_per_s (touchdowns/s
 per leg, mean over legs), duty_meas (stance fraction per leg, mean), flight_frac (all four wheels
-unloaded), lock (mean ``lock_now`` while the clock is on), clamp (tg_clamp_frac_sum / cnt), dp (mean
-|delta p| in m), cot, falls. ``pick`` (``*``) marks, per command and payload, the fastest fall-free
+unloaded), lock (gait clock phase_lock_sum / cnt) and clamp (tg_clamp_frac_sum / cnt), both since the
+warm-up, dp (mean |delta p| in m), cot, falls. ``pick`` (``*``) marks, per command and payload, the fastest fall-free
 row and then the lowest CoT within 0.15 m/s of it. Written to
 ``analysis/probe_tg_teacher/<run>/summary.csv``.
 
@@ -59,6 +59,22 @@ TRUNK_MASS_KG = 7.312
 SPEED_TOL = 0.15  # m/s: rows this close to the fastest compete on CoT
 CONTACT_N = 10.0  # N, wheel loaded (same as the clock's contact_threshold)
 DP_UNIT_M = 0.05  # one unit of the residual p block
+PROBE_LOAD_CFG = {"actor": True, "iteration": False}
+"""Actor weights only: ``iteration`` False is not a resume, so the runners restore neither the
+curriculum / terrain state (``XTerraOnPolicyRunner.load``) nor the entropy switch
+(``Dhav1wTGTeacherRunner.load``) into the play env."""
+CLOCK_RATIOS = ("phase_lock", "tg_clamp_frac")
+
+
+def ratio_since(metrics: dict, snap: dict | None, name: str) -> float:
+    """``sum(<name>_sum - snap) / sum(<name>_cnt - snap)`` over envs: the clock's own episode
+    accumulators since the warm-up snapshot (``snap`` None = since reset); 0 when nothing counted."""
+    s, c = metrics[f"{name}_sum"], metrics[f"{name}_cnt"]
+    if snap is not None:
+        s, c = s - snap[f"{name}_sum"], c - snap[f"{name}_cnt"]
+    n = float(c.sum())
+    return float(s.sum()) / n if n > 0 else 0.0
+
 
 # Library v2.1: (row, f, s) corners. h_s is crossed in.
 LIBRARY = (
@@ -251,7 +267,7 @@ def _build(task: str, ckpt: Path, cmd: float, payload_kg: float, num_envs: int, 
     env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
     runner_cls = load_runner_cls(task) or MjlabOnPolicyRunner
     runner = runner_cls(env, asdict(agent_cfg), device=device)
-    runner.load(str(ckpt), load_cfg={"actor": True}, strict=True, map_location=device)
+    runner.load(str(ckpt), load_cfg=dict(PROBE_LOAD_CFG), strict=True, map_location=device)
     return env, runner.get_inference_policy(device=device)
 
 
@@ -266,7 +282,7 @@ def _run_setting(env, policy, setting: tuple, duration: float, warmup: float, ma
     fall_terms = [t for t in ("fell_over", "base_contact") if t in tm.active_terms]
     dt = float(uenv.step_dt)
     steps = int(round(duration / dt))
-    vx, found, power, lock, dps = [], [], [], [], []
+    vx, found, power, dps = [], [], [], []
     falls = 0
     k0 = min(int(round(warmup / dt)), max(steps - 1, 0))
     snap = None
@@ -278,26 +294,21 @@ def _run_setting(env, policy, setting: tuple, duration: float, warmup: float, ma
         uenv.reset()
         obs = env.get_observations()
         for k in range(steps):
-            if clk is not None and k == k0:
-                snap = (clk.metrics["tg_clamp_frac_sum"].clone(), clk.metrics["tg_clamp_frac_cnt"].clone())
+            if clk is not None and k == k0:  # lock and clamp count from here (after the warm-up)
+                snap = {f"{n}_{x}": clk.metrics[f"{n}_{x}"].clone() for n in CLOCK_RATIOS for x in ("sum", "cnt")}
             obs, _, _, _ = env.step(policy(obs))
             vx.append(robot.data.root_link_lin_vel_b[:, 0].clone())
             found.append((contact.data.force.norm(dim=-1) > CONTACT_N).clone())
             power.append(torch.clamp(robot.data.qfrc_actuator * robot.data.joint_vel, min=0.0).sum(dim=1))
-            if clk is not None:
-                on = clk.on
-                if k >= k0 and bool(on.any()):
-                    lock.append(clk.lock_now()[on].mean())
             if tg is not None:
                 dps.append(tg.residual_action[:, 4:16].abs().mean() * DP_UNIT_M)
             falls += sum(int(tm.get_term(t).sum()) for t in fall_terms)
-        clamp = 0.0
-        if clk is not None:
-            m = clk.metrics
-            c0, n0 = snap if snap is not None else (0.0, 0.0)
-            clamp = float((m["tg_clamp_frac_sum"] - c0).sum() / (m["tg_clamp_frac_cnt"] - n0).sum().clamp(min=1.0))
+        # The clock's own accumulators (training convention: the lock of step k scores phi_k, the phase
+        # the action was decoded from; lock_now() after env.step would score phi_{k+1}).
+        lock = ratio_since(clk.metrics, snap, "phase_lock") if clk is not None else 0.0
+        clamp = ratio_since(clk.metrics, snap, "tg_clamp_frac") if clk is not None else 0.0
     r = analyse(torch.stack(vx), torch.stack(found), torch.stack(power), dt, mass, warmup, n_falls=falls)
-    r["lock"] = float(torch.stack(lock).mean()) if lock else 0.0
+    r["lock"] = lock
     r["clamp"] = clamp
     r["dp"] = float(torch.stack(dps).mean()) if dps else 0.0
     return r

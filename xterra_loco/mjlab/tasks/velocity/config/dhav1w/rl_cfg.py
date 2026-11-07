@@ -14,6 +14,7 @@ the MJCF joint nesting (see env_cfgs.py docstring).
 """
 
 import dataclasses
+import os
 from dataclasses import dataclass, field
 
 from mjlab.rl import (
@@ -523,6 +524,14 @@ class Dhav1wTGStudentRunner(XTerraDistillationRunner):
     def __init__(self, env, train_cfg, log_dir=None, device="cpu", **kwargs):
         from xterra_loco.mjlab.tg.labeller import check_student_layout
 
+        from .phase3_env_cfg import parse_student_gait
+
+        spec = os.environ.get("XT_STUDENT_GAIT")
+        if spec is not None:  # registration falls back to the default on a bad value: refuse here
+            try:
+                parse_student_gait(spec)
+            except ValueError as e:
+                raise ValueError(f"XT_STUDENT_GAIT={spec!r}: {e}") from e
         _assert_dhav1w_deploy_contract(env)
         check_student_layout(env, train_cfg)
         super().__init__(env, train_cfg, log_dir, device, **kwargs)

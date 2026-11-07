@@ -180,7 +180,7 @@ def _build_student(ckpt: Path, cmd: float, payload: float, num_envs: int, device
     with tempfile.TemporaryDirectory() as d:  # the student IS the stage-5 actor: load it as one
         tmp = Path(d) / "student_as_actor.pt"
         torch.save({"actor_state_dict": sd, "infos": None}, tmp)
-        runner.load(str(tmp), load_cfg={"actor": True}, strict=True, map_location=device)
+        runner.load(str(tmp), load_cfg={"actor": True, "iteration": False}, strict=True, map_location=device)
     return env, runner.get_inference_policy(device=device)
 
 

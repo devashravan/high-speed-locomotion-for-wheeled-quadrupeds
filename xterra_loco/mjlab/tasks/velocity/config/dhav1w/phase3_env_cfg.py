@@ -755,8 +755,9 @@ _GAIT_TOL = 1e-9
 
 def check_student_gait(fixed) -> tuple[str, float, float, float]:
     """``(row, f, s, h_s)`` as a typed tuple; ``ValueError`` unless it is a cell of the v2.1 clock
-    library (``commands.GAIT_TABLE``: trot s 0.65-0.70, bound 0.65, gallop 0.70-0.75, f 2.5, h_s
-    0.04-0.06), the only gaits the TG teacher was trained on."""
+    library (``commands.GAIT_TABLE``: trot s 0.65-0.70, bound 0.65, f 2.5, h_s 0.04-0.06), the only
+    gaits the TG teacher was trained on, whose row runs up to the student's top command (6.0 m/s):
+    gallop (v_max 5.0) is refused, the sample-mode teacher never ran it above 5.0."""
     from xterra_loco.mjlab.tasks.velocity.mdp.commands import GAIT_TABLE
 
     if len(fixed) != 4:
@@ -769,6 +770,11 @@ def check_student_gait(fixed) -> tuple[str, float, float, float]:
     if row not in GAIT_TABLE:
         raise ValueError(f"student gait row {row!r} is not in the clock library ({library})")
     gait = GAIT_TABLE[row]
+    if gait.v_max < _X_SPRINT:
+        raise ValueError(
+            f"student gait {row}: the row's v_max {gait.v_max} m/s is below the student's top command "
+            f"{_X_SPRINT} m/s; TG labels above {gait.v_max} m/s would come from a cell the teacher never "
+            f"trained (the sample-mode clock redraws {row} away there). Pick a trot or bound cell.")
     if not any(c[0] - _GAIT_TOL <= f <= c[1] + _GAIT_TOL and c[2] - _GAIT_TOL <= s <= c[3] + _GAIT_TOL
                for c in gait.cells):
         raise ValueError(f"student gait {row} f={f} s={s} is outside the clock library ({library})")

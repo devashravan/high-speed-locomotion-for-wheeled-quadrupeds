@@ -115,3 +115,40 @@ def test_defaults_cover_library():
     assert at5 == want
     assert {(r, s) for c, r, _, s, _ in cells if c == 5.5} == {("trot", 0.65), ("trot", 0.70), ("bound", 0.65)}
     assert len(cells) == 10 + 6 + 6
+
+
+def test_ratio_since_snapshot():
+    """Lock and clamp are the clock's own sum / cnt accumulators, differenced from a k0 snapshot
+    (the training convention: lock scored on the phase the action was decoded from)."""
+    from probe_tg_teacher import ratio_since
+    m = {"phase_lock_sum": torch.tensor([3.0, 5.0]), "phase_lock_cnt": torch.tensor([4.0, 8.0])}
+    snap = {"phase_lock_sum": torch.tensor([1.0, 1.0]), "phase_lock_cnt": torch.tensor([2.0, 2.0])}
+    assert ratio_since(m, snap, "phase_lock") == pytest.approx(6.0 / 8.0)
+    assert ratio_since(m, None, "phase_lock") == pytest.approx(8.0 / 12.0)
+    assert ratio_since({"x_sum": torch.zeros(2), "x_cnt": torch.zeros(2)}, None, "x") == 0.0
+
+
+def test_probe_load_is_not_a_resume(tmp_path):
+    """The probe's load_cfg restores the actor only: no iteration, no curriculum / terrain state
+    and no entropy-switch state into the play env."""
+    from types import SimpleNamespace
+
+    from probe_tg_teacher import PROBE_LOAD_CFG
+
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w import rl_cfg
+
+    assert PROBE_LOAD_CFG == {"actor": True, "iteration": False}
+    ck = tmp_path / "model_1.pt"
+    torch.save({"iter": 1234, "infos": {"tg_entropy_switch_iter": 7},
+                "xt_curriculum": {"_xt_speed_cap_x": 3.9}, "xt_terrain": {"levels": [1]}}, ck)
+    r = object.__new__(rl_cfg.Dhav1wTGTeacherRunner)
+    seen = {}
+    r.alg = SimpleNamespace(entropy_coef=0.01,
+                            load=lambda d, cfg, strict: seen.setdefault("cfg", cfg).get("iteration", False))
+    r.current_learning_iteration = 0
+    r._tg_entropy_switch_iter = None
+    r._restore_curriculum = lambda xt: pytest.fail("curriculum restored")
+    r._restore_terrain = lambda t: pytest.fail("terrain restored")
+    r.load(str(ck), load_cfg=dict(PROBE_LOAD_CFG), strict=True, map_location="cpu")
+    assert seen["cfg"]["actor"] is True and r.current_learning_iteration == 0
+    assert r.alg.entropy_coef == 0.01 and r._tg_entropy_switch_iter is None
