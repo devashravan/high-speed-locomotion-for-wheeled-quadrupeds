@@ -82,11 +82,9 @@ def _phase1_4389_rewards() -> dict[str, RewardTermCfg]:
         # ---- rolling ----
         # Relaxed by up to 90 % under lateral (vy_ref 0.4) and yaw commands,
         # which need the wheels to step.
-        # Light: stops long hops on flat ground; stepping where it's needed
-        # (stalled at an obstacle, lateral / yaw commands) is nearly free.
         "wheel_air_dwell": R(
             func=xr.wheel_air_dwell,
-            weight=-0.2,
+            weight=-1.0,
             params={
                 "sensor_name": "wheels_ground_contact",
                 "grace": 0.01,
@@ -95,19 +93,20 @@ def _phase1_4389_rewards() -> dict[str, RewardTermCfg]:
                 "relax_max": 0.9,
                 "vy_ref": 0.4,
                 "wz_ref": _WZ_MAX,
-                "stall_relax": 0.8,
-                "stall_relax_hold": 0.5,
             },
         ),
-        # Nearly off while moving (legs free to step and absorb bumps); the
-        # standing scale keeps the standing posture at -1.0 as before.
+        "wheel_contact_cycles": R(
+            func=xr.wheel_touchdown_rate,
+            weight=-0.005,
+            params={"sensor_name": "wheels_ground_contact"},
+        ),
         "joint_pos_penalty": R(
             func=xr.joint_pos_penalty,
-            weight=-0.05,
+            weight=-0.50,
             params={
                 "command_name": "twist",
                 "asset_cfg": SceneEntityCfg("robot", joint_names=LEG_JOINT_NAMES),
-                "stand_still_scale": 20.0,
+                "stand_still_scale": 3.0,
                 "velocity_threshold": 0.1,
                 "command_threshold": 0.1,
             },
@@ -118,7 +117,7 @@ def _phase1_4389_rewards() -> dict[str, RewardTermCfg]:
         # Raw action 1 = 0.125 rad of hip target.
         "hip_action_straight": R(
             func=xr.hip_action_when_straight,
-            weight=-0.50,
+            weight=-0.25,
             params={
                 "command_name": "twist",
                 "action_term_names": POS_ACTION_TERMS,
