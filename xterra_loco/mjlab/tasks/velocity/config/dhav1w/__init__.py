@@ -84,3 +84,6 @@ register_mjlab_task(
 
 # Phase5 (speed above the rolling limit): registered in phase5_tasks.py.
 from . import phase5_tasks  # noqa: E402,F401
+
+# Phase6 (terrain x difficulty speed grid, adaptive gait/guidance): registered in phase6_tasks.py.
+from . import phase6_tasks  # noqa: E402,F401
