@@ -1,4 +1,4 @@
-"""dhav1w team 4389 ladder, Phase 3: lifting the legs (stairs and curbs).
+"""dhav1w team 4389 ladder, Phase 3: lifting the legs over curbs and blocks.
 
 Builds on :func:`.phase2_env_cfg_4389.dhav1w_phase2_4389_env_cfg` (DR and
 pushes stay on). Actor, critic and label groups are untouched, so this phase
@@ -6,19 +6,26 @@ warm-starts from a Phase 2 checkpoint; the critic already sees ``height_scan``.
 The stepping terms are soumil's Phase3 Stage 3 set (``new_env_cfg.py``), which
 climbed 20 steps of 8 and 10 cm with and without 10 kg.
 
+Why boxes: the base's ``obstacles`` column is a heightfield, and MuJoCo joins
+heightfield samples with straight lines, so with 0.2 m cells every block edge
+is a ramp one cell wide (37 deg for 15 cm). The wheel rolls or is pushed up it,
+and the riser flag (horizontal force > 1.5 x vertical) never fires. The PS's
+~10 cm obstacles are box geoms in MuJoCo: vertical faces.
+
 Terrain
-  - A ``stairs`` column (``BoxStairHillsTerrainCfg``), appended last so the
-    other column ids keep their meaning: risers 5 -> 12 cm by row (the PS asks
-    for ~10 cm obstacles; below 5 cm the wheel rolls over and only learns to
-    push), 1 -> 4 steps per staircase, treads 0.40 -> 0.20 m. Hills fill only
-    the central 30 x 30 m of the 100 m tile (a 10 s episode at 1 m/s covers
-    10 m), since every riser is a box geom.
-  - Proportions flat 0.3, uneven 0.25, obstacles 0.25, stairs 0.2.
-Commands (stairs column, training)
-  - Forward ceiling 1.0 m/s (the column curriculum), ||cmd_xy|| <= 1.0 m/s and
-    |wz| <= 0.3 rad/s.
+  - A ``blocks`` column (``BoxScatteredBlocksTerrainCfg``), appended last so
+    the other column ids keep their meaning: separate box blocks with vertical
+    faces, 0.4-1.2 m sides, at least 1 m of flat ground between them. Height
+    5 -> 12 cm by row, each block U[0.6, 1] x that (row 0: 3-5 cm, rollable;
+    top row: 7-12 cm, must be stepped), 40 -> 90 blocks in the central
+    24 x 24 m of the 100 m tile (a 10 s episode at 1 m/s reaches ~10 m), since
+    every block is a box geom.
+  - Proportions flat 0.3, uneven 0.25, obstacles 0.25, blocks 0.2.
+Commands (blocks column, training)
+  - Forward ceiling 1.0 m/s (the column curriculum), ||cmd_xy|| <= 1.0 m/s.
 Curriculum
-  - Stairs rows promote at 50 % of the commanded displacement (90 % elsewhere).
+  - Blocks rows promote at 70 % of the commanded displacement (90 %
+    elsewhere): each block costs a stall and a step.
 Rewards (on top of Phase 1's), keyed on a per-wheel riser flag
 (``rewards.riser_state``: horizontal-dominant wheel contact while stalled)
   - ``riser_lift`` +1: the flagged wheel (one per front / rear pair) swings.
@@ -26,7 +33,7 @@ Rewards (on top of Phase 1's), keyed on a per-wheel riser flag
   - ``pair_double_lift`` -1: both wheels of a pair airborne while flagged (hop).
   - ``terrain_rise`` +3: ground climbed under the base while flagged (a hop
     changes clearance, not ground, so it pays nothing).
-  - ``heading_hold`` (the base's, -0.5) also stops "turn away from the stair
+  - ``heading_hold`` (the base's, -0.5) also stops "turn away from the block
     and drive on".
   - While a wheel is flagged: ``wheel_air_dwell`` ramp 0.30 s and x0.2,
     ``joint_pos_penalty`` x0.4.
@@ -38,23 +45,24 @@ from mjlab.managers.scene_entity_config import SceneEntityCfg
 
 from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
 from xterra_loco.mjlab.tasks.velocity.mdp.commands import XTerraVelocityCommandCfg
-from xterra_loco.mjlab.terrains import BoxStairHillsTerrainCfg
+from xterra_loco.mjlab.terrains import BoxScatteredBlocksTerrainCfg
 
 from .env_cfgs import AXLE_SITES
 from .phase2_env_cfg_4389 import dhav1w_phase2_4389_env_cfg
 
-_PROPORTIONS = {"flat": 0.3, "uneven": 0.25, "obstacles": 0.25, "stairs": 0.2}
-_STEP_HEIGHT = (0.05, 0.12)  # m riser, row 0 -> top row
-_STAIR_MAX_STEPS = 4  # risers per staircase at the top row (1 at row 0)
-_TREAD = (0.20, 0.40)  # m, 0.40 at row 0 -> 0.20 at the top row
-_STAIRS_MAX_RADIUS = 15.0  # m half-side of the hill area around the tile centre
-_STAIRS_SPEED_CAP = 1.0  # m/s forward ceiling and max ||cmd_xy|| on stairs
-_STAIRS_YAW_CAP = 0.3  # rad/s
-_STAIRS_PROMOTE_RATIO = 0.5
+_PROPORTIONS = {"flat": 0.3, "uneven": 0.25, "obstacles": 0.25, "blocks": 0.2}
+_BLOCK_HEIGHT = (0.05, 0.12)  # m, row 0 -> top row; each block U[0.6, 1] x this
+_BLOCK_COUNT = (40, 90)  # blocks inside the placement square, row 0 -> top row (~90 fit with a 1 m gap)
+_BLOCK_SIZE = (0.4, 1.2)  # m block side, x and y drawn independently
+_BLOCK_GAP = 1.0  # m flat ground between blocks (no impassable clusters)
+_BLOCKS_MAX_RADIUS = 12.0  # m half-side of the placement square
+_BLOCKS_MAX_TRIES = 5000
+_BLOCKS_SPEED_CAP = 1.0  # m/s forward ceiling and max ||cmd_xy|| on blocks
+_BLOCKS_PROMOTE_RATIO = 0.7
 
 
 def _phase3_4389_rewards() -> dict[str, RewardTermCfg]:
-    """Stair stepping. Weights from new_env_cfg (soumil's Stage 3)."""
+    """Riser stepping. Weights from new_env_cfg (soumil's Stage 3)."""
     R = RewardTermCfg
     riser = {
         "sensor_name": "wheels_ground_contact",
@@ -80,12 +88,14 @@ def dhav1w_phase3_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     gen = cfg.scene.terrain.terrain_generator
     assert gen is not None
     subs = dict(gen.sub_terrains)
-    subs["stairs"] = BoxStairHillsTerrainCfg(
-        proportion=_PROPORTIONS["stairs"],
-        step_height_range=_STEP_HEIGHT,
-        max_steps=_STAIR_MAX_STEPS,
-        tread_range=_TREAD,
-        max_radius=_STAIRS_MAX_RADIUS,
+    subs["blocks"] = BoxScatteredBlocksTerrainCfg(
+        proportion=_PROPORTIONS["blocks"],
+        height_range=_BLOCK_HEIGHT,
+        count_range=_BLOCK_COUNT,
+        size_range=_BLOCK_SIZE,
+        min_gap=_BLOCK_GAP,
+        max_radius=_BLOCKS_MAX_RADIUS,
+        max_tries=_BLOCKS_MAX_TRIES,
     )
     for name, frac in _PROPORTIONS.items():
         subs[name].proportion = frac
@@ -112,16 +122,15 @@ def dhav1w_phase3_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     # ================= commands: twist (training) =================
     twist = cfg.commands["twist"]
     assert isinstance(twist, XTerraVelocityCommandCfg)
-    twist.terrain_speed_caps = {**twist.terrain_speed_caps, "stairs": _STAIRS_SPEED_CAP}
-    twist.terrain_yaw_caps = {**twist.terrain_yaw_caps, "stairs": _STAIRS_YAW_CAP}
+    twist.terrain_speed_caps = {**twist.terrain_speed_caps, "blocks": _BLOCKS_SPEED_CAP}
 
     # ================= curriculum =================
     params = cfg.curriculum["speed_terrain_levels"].params
     params["column_fracs"] = {
         **params["column_fracs"],
         # Ceiling = target x frac; fixed at 1.0 m/s whatever the target.
-        "stairs": _STAIRS_SPEED_CAP / float(params["target"]),
+        "blocks": _BLOCKS_SPEED_CAP / float(params["target"]),
     }
-    params["promote_ratio_by_column"] = {"stairs": _STAIRS_PROMOTE_RATIO}
+    params["promote_ratio_by_column"] = {"blocks": _BLOCKS_PROMOTE_RATIO}
 
     return cfg

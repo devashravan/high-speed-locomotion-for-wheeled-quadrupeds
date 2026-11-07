@@ -88,7 +88,7 @@ register_mjlab_task(
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )
 
-# Phase 3: Phase 2 + stairs and riser stepping; warm-start each from its Phase 2 run.
+# Phase 3: Phase 2 + box blocks and riser stepping; warm-start each from its Phase 2 run.
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed4389-Dhav1w-Phase3",
     env_cfg=dhav1w_phase3_4389_env_cfg(),

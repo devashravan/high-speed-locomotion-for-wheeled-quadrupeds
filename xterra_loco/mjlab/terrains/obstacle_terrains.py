@@ -78,6 +78,11 @@ class BoxScatteredBlocksTerrainCfg(SubTerrainCfg):
     """Keep blocks this far from the tile edge [m]."""
     max_tries: int = 2000
     """Placement attempts before giving up on reaching the target count."""
+    max_radius: float | None = None
+    """Half-side of the square around the tile centre that blocks are placed
+    in [m]; flat ground beyond it. None uses the whole tile. On large tiles a
+    robot covers a fraction of the tile per episode, and every block is a box
+    geom, so ``count_range`` counts blocks inside this square."""
     horizontal_scale: float = 0.2
     """Unused; accepted so this reads like the heightfield configs beside it."""
 
@@ -92,14 +97,20 @@ class BoxScatteredBlocksTerrainCfg(SubTerrainCfg):
         gap = float(self.min_gap)
         half_p = float(self.platform_size) / 2.0
         m = float(self.edge_margin)
+        # Placement square: the tile minus its edge margin, cut to max_radius.
+        x_lo, x_hi, y_lo, y_hi = m, sx - m, m, sy - m
+        if self.max_radius is not None:
+            r = float(self.max_radius)
+            x_lo, x_hi = max(x_lo, cx - r), min(x_hi, cx + r)
+            y_lo, y_hi = max(y_lo, cy - r), min(y_hi, cy + r)
         geoms = [TerrainGeometry(geom=_slab(body, sx, sy), color=_GROUND)]
         placed: list[tuple[float, float, float, float]] = []  # (x, y, hx, hy)
         tries = 0
         while len(placed) < n_target and tries < int(self.max_tries):
             tries += 1
             hx, hy = (float(v) / 2.0 for v in rng.uniform(*self.size_range, size=2))
-            x = float(rng.uniform(m + hx, sx - m - hx))
-            y = float(rng.uniform(m + hy, sy - m - hy))
+            x = float(rng.uniform(x_lo + hx, x_hi - hx))
+            y = float(rng.uniform(y_lo + hy, y_hi - hy))
             # keep the spawn platform (plus gap) clear
             if abs(x - cx) < half_p + hx + gap and abs(y - cy) < half_p + hy + gap:
                 continue

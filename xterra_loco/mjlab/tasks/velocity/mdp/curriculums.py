@@ -331,9 +331,9 @@ def column_speed_and_terrain_levels(
               min_expected_m and r >= promote_ratio
         down: a real fall, or |E| >= min_expected_m and r < demote_ratio
 
-    ``promote_ratio_by_column`` overrides ``promote_ratio`` per column name
-    (stairs: covering 90 % of the commanded run while stepping is out of
-    reach). Passing the top row sends the env to a random row (mjlab). Envs on
+    ``promote_ratio_by_column`` overrides ``promote_ratio`` per column name,
+    for columns where every obstacle costs a stall and a step, so 90 % of the
+    commanded run is out of reach (e.g. box blocks). Passing the top row sends the env to a random row (mjlab). Envs on
     ``fixed_columns`` (flat: every row is the same) never move.
 
     State lives on ``env._xt_speed_col_*`` (plain lists) so the runner
