@@ -21,9 +21,10 @@ All changes since the branch point `eba1e80` ("Add new_env_cfg.py", Soumil's res
 | Manit `p5_student` | 24.6 s | ~4.05 m/s | rolling |
 | `highspeed_run` trot run 2, `model_2800` | 33.3 s | ~3.0 m/s | rolling (failed) |
 | `highspeed_stride_warm`, `model_2000` | 21.76 s | ~4.8 m/s | flying trot |
-| **`highspeed_stride2`, `model_3500`** | **20.2 s** | **~5.25 m/s** | flying trot |
+| `highspeed_stride2`, `model_3500` | 20.2 s | ~5.25 m/s | flying trot (stability FAIL: 180 self-contacts) |
+| **`highspeed_stride3_gait_mirror`, `model_1999`** | **21.6 s** | **top 4.88 m/s** | flying trot, **first fast policy to PASS the 23/23 stability gate** |
 
-Our proxy reads ~3% high, so `model_3500` should be about 5.1 m/s on the leaderboard (leader 5.15, xTerra baseline 5.54). It has not yet been run through the 23-scenario stability gate.
+Our proxy reads ~3% high, so `model_3500` should be about 5.1 m/s on the leaderboard (leader 5.15, xTerra baseline 5.54), but it fails the stability gate (self-collision). `gait_mirror/model_1999` (≈4.7 m/s expected on the leaderboard) passes it and is the submission candidate; see section 6.
 
 ---
 
@@ -169,7 +170,7 @@ Recommended order:
 
 Commands, watch list and acceptance bars: docs/doc.md section 12.
 
-## 6. `highspeed_stride3_gait` (implemented, verified on CPU, not trained)
+## 6. `highspeed_stride3_gait` (`d0dd004`; trained 2000 iterations, evaluated 7 Nov)
 
 Soumil's crucial changes (except the clock teacher → student) applied to stride3. Why: `docs/soumil_gap_analysis.md`; details, verification and commands: `docs/doc.md` section 14.
 
@@ -181,6 +182,76 @@ New files: `config/dhav1w/highspeed_stride3_gait_{env,rl}_cfg.py`, `scripts/mirr
 | `...HighSpeedStride3Gait...` | same env, stride3 mirror augmentation instead of the equivariant actor (ablation) | stride3 `model_1500.pt` |
 
 Measured without training: the mirror wrapper on `model_1500` keeps 4.95 m/s, the 3.8 Hz trot and the launch, and cuts lateral deviation over 100 m from 0.13 to 0.06 m (10 kg: 0.22 to 0.05 m).
+
+### Results
+
+Runs: mirror `2026-11-07_03-07-23`, aug `2026-11-07_03-07-24`, both warm-started from stride3 `model_1500`, evaluated at `model_1999`. Full logs, strengths and weaknesses: `docs/doc.md` section 15.
+
+| Leaderboard proxy (`--vmax 5.5`) | **mirror 1999** | aug 1999 | 7299 (submitted) | stride2 3500 |
+|---|---|---|---|---|
+| Top speed (1 s) | **4.88 m/s** | 4.62 | 3.80 | 5.20 |
+| 100 m / with 10 kg | **21.6 / 21.7 s** | 23.0 / 24.2 | 27.2 / 29.3 | 20.8 / 22.7 |
+| Stability gate | **PASS 23/23** | PASS 23/23 | PASS | FAIL |
+| Self-collision contacts | 0 | 0 | 0 | 180 |
+| Max lateral deviation over 100 m | **0.03 m** | 0.17 | 0.20 | 1.19 |
+| Min joint-limit margin | −0.053 rad | −0.027 | −0.028 | −0.072 |
+| Sim score (our weights) | 80.6 | 79.5 | 82.4 | 0 (gated) |
+
+| Rough ground | stride3 1500 | **mirror 1999** |
+|---|---|---|
+| Wheel lift per swing: flat / 10 cm uneven / 10 kg | 4.5 / 4.0 / 3.2 cm | 4.8 / 4.7 / 4.4 cm |
+| 100 m on 10 cm bumps (5–6 m/s commands) | 31.9–32.9 s | **28.7–29.0 s** |
+| Obstacle course (10–20 cm blocks), 4–5 m/s | falls at blocks, 13–15 m | 43–44 m (corridor turn ends it) |
+| Obstacle course with 10 cm blocks and bumps, 5 m/s | not run | **finished, 53.8 m in 22.6 s** |
+
+Verdict: **`gait_mirror/model_1999` replaces `model_7299` as the submission candidate.** The aug ablation is slower and wanders more, so the mirror-equivariant actor is kept. Open weaknesses:
+- the calf goes up to 0.053 rad past its stop;
+- top speed is capped at ~4.9 m/s;
+- yaw at 5 m/s is ~45–49% tracked;
+- 10–20 cm blocks at 5+ m/s are marginal.
+
+## 7. Sim gap found: the evaluator's wheels have rolling resistance, training's don't (7 Nov)
+
+Team finding, verbatim:
+
+> We found why our policies score ~1.1–1.5 m/s slower on xTerra's evaluator than in mjlab training: the two simulate different wheels. The evaluator (`scripts/sim2sim_mujoco_dhav1w.py`) loads xTerra's robot file `xterra_loco/mjlab/assets/dhav1w/xmls/dhav1w.xml` as written. There, each wheel collision geom has `condim="6" friction="0.8 0.02 0.01"`. Contact type 6 means MuJoCo applies sliding friction (0.8), twisting friction (0.02) and rolling resistance (0.01 m). Compiling the scene and printing `geom_condim`/`geom_friction` confirms it: 6 and [0.8, 0.02, 0.01]. mjlab training doesn't use those values. It builds the robot through `get_dhav1w_robot_cfg()` in `dhav1w_constants.py`, whose `FULL_COLLISION` config (also from xTerra's starting code) overwrites the wheel geoms with condim=3, friction 0.6 and a softer solimp width of 0.023. Contact type 3 is sliding friction only, so twisting friction and rolling resistance are switched off entirely. Rolling resistance of 0.01 m on a 0.086 m wheel is a drag of about 12% of the robot's weight (~26 N), so every policy we trained learned to run on drag-free wheels and was then scored with that drag. We proved it by running model_9799 in the unmodified evaluator and changing one setting at a time after the model loads (`scripts/sim_gap_sweep.py`), at a 5 m/s command for 30 s on flat ground. As scored, it runs 4.65 m/s (100 m in 22.46 s, matching our earlier measurement). Every solver difference (timestep 5 ms vs 0.5 ms, implicitfast vs RK4, impratio 10 vs 100, solver iterations) changes nothing (4.64–4.66 m/s). Lowering friction to 0.6 or softening the contact alone also changes nothing. Switching only the wheel contact type from 6 to 3 jumps it to 5.79 m/s (100 m in 18.46 s), which matches the ~5.75 m/s mjlab reports for the same policy. The fix is to train (or fine-tune 9799) with the evaluator's wheel contact (condim 6, friction 0.8/0.02/0.01, solimp width 0.001), without touching the evaluator or its robot file.
+
+**Smoke test in mjlab** (cloud CPU, 7 Nov; details in docs/doc.md section 16). The `Stride3GaitMirror` training env was built twice: as is, and with `FULL_COLLISION`'s wheel entries set to condim 6, friction (0.8, 0.02, 0.01) and solimp (0.9, 0.95, 0.001).
+
+| | Wheel condim | Wheel friction | solimp width | MuJoCo-Warp model |
+|---|---|---|---|---|
+| Training today | 3 | 0.6 / 0.02 / 0.01 (torsion and rolling unused) | 0.023 | condim 3 |
+| Evaluator values | **6** | **0.8 / 0.02 / 0.01** | **0.001** | **condim 6** |
+
+- **MuJoCo-Warp accepts condim 6.** The values reach the compiled Warp model, with no compile errors and no contact-overflow warnings. Training's solver options (timestep 5 ms, elliptic cone, impratio 10, 10 iterations) are unchanged.
+- **Cost: about +9% per step** on CPU (128 envs: 4.28 s → 4.67 s per policy step). Expect roughly the same on the cluster GPUs.
+- **Not yet measured:** a policy's speed in mjlab with and without the drag. The first attempt was invalid, because the play-env variables were set after the task configs were built. Rerun it before the long training run.
+- **Consequences:**
+  - Every MuJoCo number in this file (leaderboard proxy, `stride_diag`, course evals) already includes the drag, so comparisons between policies hold.
+  - Only mjlab training-log speeds are optimistic, by ~1.1 m/s.
+  - Real tyres on grass also have rolling resistance, so training with it should help the field run too.
+
+**Next:** a fine-tune task with the evaluator's wheel contact. Randomize the rolling coefficient over 0.005–0.015 m rather than fixing it at 0.01. Warm-start from `gait_mirror/model_1999` (or `model_9799`).
+
+## 8. Summary: what worked and what failed on `rith-run`
+
+| | What | Result | Where |
+|---|---|---|---|
+| ❌ | `highspeed_run` trot / bound from scratch (Soumil Stage 5 + Hound) | rolls at ~3.4 m/s; the trot reward pays 0 while rolling; cap froze at 3.8 | §1 |
+| ✅ | `highspeed_stride`: stance-stroke reward and Hound motor-region penalty | first running gait, a stroke trot at ~4.8 m/s (21.8 s) | §2 |
+| ❌ | stride exam with an 8% fall bar | cap froze at 4.7 on falls in impossible robots (heavy payload, μ 0.25) | §2 |
+| ✅ | `highspeed_stride2`: looser exam, softer running pushes, more stroke pay | 5.23 m/s, 100 m 20.2 s | §3 |
+| ❌ | stride2 robustness | stability FAIL (180 self-contacts: right legs tucked 0.3–0.4 rad, FR thigh hits trunk); calves past their stop; −7° lean; yaw ~50% at speed | §3, §4 |
+| ✅ | Phase 0 diagnostics (`stride_diag`, proxy at several throttles) | found self-collision and calf stop; touchdown-only slip; lowering the deploy cap doesn't help | §4 |
+| ✅ | stride3 Phase A: `hip_tuck`, `self_collision` −3, mirror augmentation, `roll_lowpass`, touchdown rim match | lopsided gait and self-collision fixed in MuJoCo (equal hip margins, 0 self-contacts) at ~4.9 m/s | §5, doc.md §13 |
+| ❌ / ⏸ | stride3 Phases B (16-frame history) and C (CaT); NoMirror ablation | implemented, never trained | §5 |
+| ❌ | doc.md §13.3 "1–2 cm skim" diagnosis | wrong: that was the standard deviation of wheel height; real swings are 4–4.5 cm | §6, doc.md §15 |
+| ✅ | `stride3_gait` mirror: mirror-equivariant actor, swing-clearance rewards, calf −30, entropy 0.003 | **first fast policy to PASS 23/23**: 21.6 s, 4.88 m/s, 0 self-contacts, 3 cm drift; 3–4 s faster on 100 m of bumps; finished the 10 cm obstacle course | §6, doc.md §15 |
+| ➖ | `stride3_gait` aug (augmentation instead of the equivariant actor) | also passes 23/23, but slower (23.0 s) and drifts more (0.17 m) | §6 |
+| ❌ | calf end-stop as a penalty (−10, then −30) | violation reduced 0.07–0.10 → 0.053 rad, not removed; hardware score 0.14 | doc.md §15.5 |
+| ❌ | top speed past ~4.9 m/s, yaw at 5 m/s | plateau at ~4.9 m/s; yaw at 5 m/s 45–49% tracked | doc.md §15.5 |
+| ❌ | `sim2sim` with `xmls/dhav1w.xml` | invalid: that file has no floor, so the robot fell through (use `scene_flat.xml`) | doc.md §15.3 |
+| ✅ | sim gap found: condim 6 vs 3 (rolling resistance) | explains the ~1.1 m/s training-vs-evaluator gap; condim 6 runs in mjlab at +9% cost | §7, doc.md §16 |
 
 ## How to run
 

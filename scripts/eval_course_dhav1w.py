@@ -334,6 +334,18 @@ def rollout_course(model, data, rt: PolicyRuntime, idx: ModelIndex, course, path
 # --------------------------------------------------------------------------- #
 # Reduction.
 # --------------------------------------------------------------------------- #
+def _peak_1s(t: np.ndarray, v: np.ndarray, window_s: float = 1.0) -> float:
+    """Highest ``window_s`` moving average of ``v`` (sampled at times ``t``)."""
+    if len(t) < 2:
+        return float("nan")
+    dt = float(np.median(np.diff(t)))
+    n = max(1, int(round(window_s / max(dt, 1e-6))))
+    if len(v) < n:
+        return float(np.mean(v))
+    c = np.cumsum(np.insert(np.asarray(v, dtype=float), 0, 0.0))
+    return float(np.max((c[n:] - c[:-n]) / n))
+
+
 def summarize_course(log: dict, course, speed: float, mass: float, push_dur: float):
     t, s = log["t"], log["s"]
     names = [n for n, _, _ in course.sections]
@@ -350,6 +362,10 @@ def summarize_course(log: dict, course, speed: float, mass: float, push_dur: flo
         "cot": float(np.mean(log["power"]) / (mass * 9.81 * max(np.mean(np.abs(log["vx"])), 1e-3)))
         if len(t) else float("nan"),
     }
+    # Top speed: highest 1 s moving average of the body forward speed (the
+    # leaderboard's definition), and the instantaneous maximum.
+    run["vx_peak_1s"] = _peak_1s(t, log["vx"])
+    run["vx_max"] = float(np.max(log["vx"])) if len(t) else float("nan")
     segs = []
     for k, (name, a, b) in enumerate(course.sections):
         m = log["section"] == k
@@ -361,6 +377,8 @@ def summarize_course(log: dict, course, speed: float, mass: float, push_dur: flo
                 "t_in": float(tt[0]), "t_out": float(tt[-1]), "time_s": float(tt[-1] - tt[0]),
                 "progress_speed": float((s[m][-1] - s[m][0]) / max(tt[-1] - tt[0], 1e-6)),
                 "vx_mean": float(np.mean(log["vx"][m])),
+                "vx_peak_1s": _peak_1s(tt, log["vx"][m]),
+                "vx_max": float(np.max(log["vx"][m])),
                 "vx_err_rms": float(np.sqrt(np.mean((log["vx"][m] - log["cmd_vx"][m]) ** 2))),
                 "roll_max_deg": float(np.degrees(np.max(np.abs(log["roll"][m])))),
                 "pitch_max_deg": float(np.degrees(np.max(np.abs(log["pitch"][m])))),
