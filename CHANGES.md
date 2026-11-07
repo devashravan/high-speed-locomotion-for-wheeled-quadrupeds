@@ -803,6 +803,70 @@ The landing runs long by ≈ 0.8 cm per substep of lag (dx +0.7…+1.8 cm at lag
 lag 4). The tightest gated corner is trot/bound 2.5 / 0.65 / 0.06 at 5.5 m/s, lag 2: dx +1.81 cm,
 dvx +0.160 m/s. The residual policy has to absorb the 3–4-substep tail (spec §12).
 
+### Decoder v2.2 (after Task 6 review)
+
+Controller rulings that changed the design, one line each:
+
+- Library v2.1: the pre-flight gate drops the 3.0-3.5 Hz cells; trot, bound and gallop at 2.5 Hz only, gallop only up to 5.0 m/s.
+- Lead: full 3-D inverse dynamics on hip, thigh and calf with a half-step advance (replaces the diagonal lead).
+- Delay gating: the nominal must pass at command lags 0-2 substeps; lags 3-4 are recorded, not gated.
+- Decoder v2.2: the five changes below.
+- Stability gate replaces the zero-residual lock gate: lock is judged in training (spec section 7), not open loop.
+
+Five decoder changes (`xterra_loco/mjlab/tg/decoder.py`, commit 0966d72):
+
+1. No retargeting: targets are generated in the body-fixed hip frame (`p_b = p_n + dp`); gravity-aligned retargeting was a positive feedback with wheel-torque pitch-up.
+2. Achieved-speed reference: `v_ref = clamp(vx_cmd, vx_body - 1, vx_body + 1)` drives v_hub, v_ret, the sweep and the wheel nominal (`vx_body` is the privileged true base velocity).
+3. Kink: lead derivatives come from the unclamped IK path `q_free`; the clamped `q` is kept for the target. Max |lead| over a 6 m/s cycle drops from 12.78 to 1.70 rad.
+4. Stance lead: planned-stance legs get only `Kd * qd_nom / Kp`; planned-swing legs get the full ID lead.
+5. Switch-on ramp: sweep, lift and lead ramp in over 0.2 s (`time_on`), so the first on-step equals the driving row.
+
+Zero-residual rollout (play mode, flat, 16 envs, 8 s, 5 m/s, training actuator delay, metrics over the last 6 s):
+
+| Decoder | Row | lock | duty (plan) | mean v m/s | gx | terminations |
+|---|---|---|---|---|---|---|
+| v2.2 | bound s 0.65 | 0.516 | 0.582 (0.35) | 2.31 | -0.368 | 0 |
+| v2.2 | trot s 0.65 | 0.526 | 0.601 (0.35) | 2.28 | -0.368 | 0 |
+| v2.2 | trot s 0.70 | 0.507 | 0.601 (0.30) | 2.34 | -0.361 | 0 |
+| v2.2 | driving row 3.0 m/s (clock off) | - | 0.600 | 2.18 | -0.371 | 0 |
+| v2.1 | driving row 3.0 m/s (clock off) | - | 0.423 | 0.68 | -0.329 | 208 |
+
+The body settles about 22 degrees nose-up open loop on every row (the stock env under a constant wheel action does the same), so lock stays near 0.5 and the policy has to stabilise pitch.
+
+### Teacher task and smoke
+
+Task `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-TG-Teacher` (commit b44efcb): `TeacherMLPModel` (385 in, 20 out, mirror average), `Dhav1wTGTeacherRunner` (layout checks, entropy switch 0.01 to 0.003 at lock ratio 0.75), curriculum terms `sprint_lane` (switch-on at exam cap 3.0 m/s, widens sprint_hi by 0.25 up to 6.0) and `sprint_weight` (sprint_speed 0.5 to 1.0 over 1000 iterations).
+
+Laptop smoke (RTX 4050, 64 envs, 10 iterations): exit 0, checkpoints and `deploy.yaml` written. 1.94-2.62 s/it (2.24 s at iteration 9; collection 2.09 s, learning 0.15 s). The float64 decoder costs about 10-11 ms per step at any fleet size:
+
+| envs | teacher env.step | decoder alone | share |
+|---|---|---|---|
+| 64 | 71.8 ms | 10.5 ms | 15 % |
+| 1024 | 100.4 ms | 10.2 ms | 10 % |
+| 2048 | 132.9 ms | 10.2 ms | 8 % |
+| 4096 | 177.9 ms | 11.4 ms | 6 % |
+
+Stability gate (`scripts/tg_zero_residual_rollout.py`; PASS = at least 90 % of envs survive 8 s at 5 m/s on every row): PASS, 100 % survival on all three rows.
+
+| row | f | s | h_s | lock | duty | 1 - s | vx m/s | gx |
+|---|---|---|---|---|---|---|---|---|
+| trot | 2.50 | 0.675 | 0.050 | 0.52 | 0.61 | 0.325 | 1.99 | -0.34 |
+| bound | 2.50 | 0.650 | 0.050 | 0.50 | 0.60 | 0.350 | 1.98 | -0.34 |
+| gallop | 2.50 | 0.725 | 0.050 | 0.50 | 0.59 | 0.275 | 1.87 | -0.34 |
+
+Exact TensorBoard tags: `Episode_Reward/{swing_force,swing_clear,stance_load,stance_slip,sprint_speed}`, `Metrics/gait_clock/{phase_lock,tg_clamp_frac}_{sum,cnt}`, `Curriculum/sprint_lane/{sprint_on_iter,sprint_hi,sprint_win_mean_v}`, `Curriculum/sprint_weight/sprint_speed_weight`, `Train/phase_lock_ratio`, `Loss/entropy_coef`. Real runs log under `logs/him_rsl_rl/mjlab/dhav1w/highspeed/` (train.py buckets the task by its last token).
+
+### Running it
+
+The branch is `tg-teacher-wip` until Soumil merges it. On the laptop: `git push origin tg-teacher-wip`. On the cluster:
+
+```
+cd ~/hsl && git pull origin tg-teacher-wip && sbatch scripts/train_tg_teacher.sh && squeue -u $USER
+tail -f ~/hsl/slurm_*.out
+```
+
+Defaults: 4096 envs, 5000 iterations, run name `p3_s5d_tg_teacher` (override with `NUM_ENVS`, `MAX_ITER`, `RUN_NAME`). The watch list and the four go/no-go rules (relative to `Curriculum/sprint_lane/sprint_on_iter`) are in the header of `scripts/train_tg_teacher.sh` and in spec section 7.
+
 ## Stage 6 — sideways (stepping gait)
 
 - New `rewards.lateral_trot_sync`, weight +0.5, active when |vy_cmd| > 0.15:

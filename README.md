@@ -370,6 +370,11 @@ the real run is 60%. A great top speed with one fall scores zero on that run.
 | change the network architecture | `xterra_loco/mjlab/rl/` and `rl_cfg.py` |
 | change robot masses / actuators | `assets/dhav1w/dhav1w_constants.py`, `assets/dhav1w/xmls/dhav1w.xml` |
 | understand the obs/action contract | `scripts/sim2sim_mujoco_dhav1w.py` (module docstring) |
+| change the TG decoder (TG, IK, lead, wheel feed-forward) | `xterra_loco/mjlab/tg/decoder.py` |
+| change the gait library (cells the clock draws) | `tasks/velocity/mdp/commands.py` → `GAIT_TABLE` |
+| change the TG teacher rewards | `tasks/velocity/config/dhav1w/phase3_env_cfg.py` → `dhav1w_phase3_tg_teacher_env_cfg` |
+| re-run the TG pre-flight gate | `scripts/tg_preflight.py` |
+| train the TG teacher on the cluster | `scripts/train_tg_teacher.sh` |
 
 ## 10. Read the papers — recent ones
 
