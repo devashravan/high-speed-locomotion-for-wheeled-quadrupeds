@@ -45,7 +45,7 @@ Rewards (the core set, fixed for the ladder; see ``_base_4389_rewards``)
   - phase1's tracking, stability, smoothness and standing terms and weights,
     with ``base_height`` above terrain, terrain-relative orientation and the
     speed kernels' ``std_max`` tied to ``target``.
-  - ``heading_hold`` -0.5: heading drift on straight commands (the yaw
+  - ``heading_hold`` -2.0: heading drift on straight commands (the yaw
     kernels only see the rate).
   - Safety: ``termination`` (real terminations), ``self_collision``,
     ``leg_contact``.
@@ -198,7 +198,7 @@ def _base_4389_rewards(target: float) -> dict[str, RewardTermCfg]:
         # Heading drift on (near-)straight commands. The yaw kernels only see
         # the rate, so a small steady yaw-rate bias costs little there but
         # integrates into a large heading error. Gated to |wz_cmd| <= 0.35.
-        "heading_hold": R(func=xr.heading_hold, weight=-0.5, params={"command_name": "twist"}),
+        "heading_hold": R(func=xr.heading_hold, weight=-2.0, params={"command_name": "twist"}),
         # ---- body stability ----
         "lin_vel_z": R(func=gpr.lin_vel_z_l2, weight=-2.0, params={}),
         "ang_vel_xy": R(func=gpr.ang_vel_xy_l2, weight=-0.05, params={}),

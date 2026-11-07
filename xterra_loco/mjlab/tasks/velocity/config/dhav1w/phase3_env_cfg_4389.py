@@ -22,7 +22,7 @@ Terrain
     every block is a box geom.
   - Proportions flat 0.3, uneven 0.25, obstacles 0.25, blocks 0.2.
 Commands (blocks column, training)
-  - Forward ceiling 1.0 m/s (the column curriculum), ||cmd_xy|| <= 1.0 m/s.
+  - Forward ceiling 2.0 m/s (the column curriculum), ||cmd_xy|| <= 2.0 m/s.
 Curriculum
   - Blocks rows promote at 70 % of the commanded displacement (90 %
     elsewhere): each block costs a stall and a step.
@@ -33,7 +33,7 @@ Rewards (on top of Phase 1's), keyed on a per-wheel riser flag
   - ``pair_double_lift`` -1: both wheels of a pair airborne while flagged (hop).
   - ``terrain_rise`` +3: ground climbed under the base while flagged (a hop
     changes clearance, not ground, so it pays nothing).
-  - ``heading_hold`` (the base's, -0.5) also stops "turn away from the block
+  - ``heading_hold`` (the base's, -2.0) also stops "turn away from the block
     and drive on".
   - While a wheel is flagged: ``wheel_air_dwell`` ramp 0.30 s and x0.2,
     ``joint_pos_penalty`` x0.4.
@@ -57,7 +57,7 @@ _BLOCK_SIZE = (0.4, 1.2)  # m block side, x and y drawn independently
 _BLOCK_GAP = 1.0  # m flat ground between blocks (no impassable clusters)
 _BLOCKS_MAX_RADIUS = 12.0  # m half-side of the placement square
 _BLOCKS_MAX_TRIES = 5000
-_BLOCKS_SPEED_CAP = 1.0  # m/s forward ceiling and max ||cmd_xy|| on blocks
+_BLOCKS_SPEED_CAP = 2.0  # m/s forward ceiling and max ||cmd_xy|| on blocks
 _BLOCKS_PROMOTE_RATIO = 0.7
 
 
@@ -128,7 +128,7 @@ def dhav1w_phase3_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     params = cfg.curriculum["speed_terrain_levels"].params
     params["column_fracs"] = {
         **params["column_fracs"],
-        # Ceiling = target x frac; fixed at 1.0 m/s whatever the target.
+        # Ceiling = target x frac; fixed at _BLOCKS_SPEED_CAP whatever the target.
         "blocks": _BLOCKS_SPEED_CAP / float(params["target"]),
     }
     params["promote_ratio_by_column"] = {"blocks": _BLOCKS_PROMOTE_RATIO}
