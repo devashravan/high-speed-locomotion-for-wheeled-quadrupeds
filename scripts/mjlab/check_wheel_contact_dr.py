@@ -29,13 +29,17 @@ WHEEL = re.compile(r"[FR][LR]_wheel_collision$")
 
 
 def _to_np(x):
+    """mjlab model fields are torch tensors or thin wrappers around one (CUDA)."""
     if torch.is_tensor(x):
         return x.detach().cpu().numpy()
-    try:
-        import warp as wp
-        return wp.to_torch(x).detach().cpu().numpy()
-    except Exception:  # noqa: BLE001
-        return np.asarray(x)
+    for attr in ("_tensor", "tensor", "data"):
+        t = getattr(x, attr, None)
+        if torch.is_tensor(t):
+            return t.detach().cpu().numpy()
+    if hasattr(x, "cpu"):
+        y = x.cpu()
+        return y.numpy() if hasattr(y, "numpy") else np.asarray(y)
+    return torch.as_tensor(x).detach().cpu().numpy()
 
 
 def main():
