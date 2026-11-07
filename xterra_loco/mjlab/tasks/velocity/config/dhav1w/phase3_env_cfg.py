@@ -93,6 +93,7 @@ read when the task is registered (i.e. at import):
 8. Hardware polish (runner cfg): entropy 0.001, std cap 0.4; energy bonus +0.75.
 """
 
+import copy
 import dataclasses
 import os
 
@@ -102,6 +103,7 @@ from mjlab.managers.reward_manager import RewardTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 from mjlab.sensor import ContactMatch, ContactSensorCfg
 
+from xterra_loco.mjlab.rl.teacher import TEACHER_TERMS
 from xterra_loco.mjlab.tasks.velocity.mdp import domain_randomization as xdr
 from xterra_loco.mjlab.tasks.velocity.mdp import go2_parity_rewards as gpr
 from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
@@ -488,4 +490,214 @@ def dhav1w_phase3_env_cfg(play: bool = False, stage: int | None = None) -> Manag
         }
 
     # Stage 7 lives in the actor (rl_cfg); stage 8 in the PPO cfg and energy weight.
+    return cfg
+
+
+# ================= stage 5d: TG teacher (spec 2026-11-07-tg-teacher-design.md, 3D and 5) =========
+# The policy acts through ``GaitTGAction`` (20-d residual on a trajectory generator driven by the
+# ``gait_clock`` command). The actor / critic LAYOUTS are the stage-5 ones (360 / 414); only their
+# ``actions`` term is re-pointed at the TG term's decoded 16-d action. The privileged ``teacher``
+# and ``teacher_critic`` groups are built by ``build_teacher_groups`` from the cfg's own terms, so
+# the student env (stock 8 action terms) builds an identical ``teacher`` group from its stock
+# ``actions`` term. Widths are pinned by ``xterra_loco.mjlab.rl.teacher.TEACHER_TERMS``.
+_TG_ACTION = "tg"
+_TG_CLOCK = "gait_clock"
+_TG_TERRAINS = {"flat": 0.5, "random_rough": 0.5}
+_TG_EPISODE_S = 20.0
+_OBS_CLIP = (-100.0, 100.0)
+
+
+def _tg_clock_obs_terms() -> dict:
+    """Fresh ``gait_clock`` (10) and ``tg_state`` (8) one-frame observation terms."""
+    from mjlab.managers.observation_manager import ObservationTermCfg
+    from mjlab.tasks.velocity import mdp as vmdp
+
+    from xterra_loco.mjlab.tasks.velocity.mdp import observations as xo
+
+    return {
+        "gait_clock": ObservationTermCfg(
+            func=vmdp.generated_commands, params={"command_name": _TG_CLOCK},
+            history_length=0, clip=_OBS_CLIP,
+        ),
+        "tg_state": ObservationTermCfg(
+            func=xo.tg_state, params={"clock_name": _TG_CLOCK, "twist_name": "twist"},
+            history_length=0, clip=_OBS_CLIP,
+        ),
+    }
+
+
+def build_teacher_groups(cfg: ManagerBasedRlEnvCfg) -> None:
+    """Add the ``teacher`` (385) and ``teacher_critic`` (critic + 18) observation groups.
+
+    Every term is COPIED from the cfg's own ``actor`` / ``critic`` groups (``dataclasses.replace``:
+    the observation manager writes ``history_length`` into the term cfgs it builds, so the groups
+    must not share term objects). In the teacher env the ``actions`` term is already re-pointed at
+    the TG term; in the student env it is the stock ``mdp.last_action`` -- both read a 16-d decoded
+    action, so the two groups are identical. The cfg needs a ``gait_clock`` command.
+
+    ``teacher``: the seven actor terms x 6 frames (same noise as ``actor``: ``enable_corruption``
+    copied), then raw ``base_lin_vel`` (3), ``foot_contact`` (4), ``gait_clock`` (10),
+    ``tg_state`` (8), one frame each. ``teacher_critic``: the critic terms (a group-level history
+    copied per term), then ``gait_clock`` and ``tg_state``.
+    """
+    from mjlab.managers.observation_manager import ObservationGroupCfg
+
+    from xterra_loco.mjlab.rl.teacher import ACTOR_HISTORY
+
+    assert _TG_CLOCK in cfg.commands, "build_teacher_groups needs the gait_clock command"
+    actor = cfg.observations["actor"]
+    critic = cfg.observations["critic"]
+    terms = {
+        name: dataclasses.replace(t, history_length=ACTOR_HISTORY, clip=_OBS_CLIP)
+        for name, t in actor.terms.items()
+    }
+    terms["base_lin_vel"] = dataclasses.replace(
+        critic.terms["base_lin_vel"], history_length=0, clip=_OBS_CLIP, scale=None,
+    )
+    terms["foot_contact"] = dataclasses.replace(
+        critic.terms["foot_contact"], history_length=0, clip=_OBS_CLIP,
+    )
+    terms.update(_tg_clock_obs_terms())
+    assert tuple(terms) == tuple(n for n, _, _ in TEACHER_TERMS), (list(terms), TEACHER_TERMS)
+    cfg.observations["teacher"] = ObservationGroupCfg(
+        terms=terms,
+        concatenate_terms=True,
+        enable_corruption=actor.enable_corruption,
+        history_length=None,
+    )
+    hist = critic.history_length
+    critic_terms = {
+        name: dataclasses.replace(t) if hist is None else dataclasses.replace(t, history_length=hist)
+        for name, t in critic.terms.items()
+    }
+    cfg.observations["teacher_critic"] = dataclasses.replace(
+        critic, terms={**critic_terms, **_tg_clock_obs_terms()}, history_length=None,
+    )
+
+
+def _clock_off_gate(R: dict, name: str) -> None:
+    """Wrap ``R[name]`` in :func:`xr.clock_off_gated` (acts on the driving row only)."""
+    t = R[name]
+    assert "_inner" not in t.params, f"{name} is already wrapped"
+    t.params = {"_inner": f"{t.func.__module__}.{t.func.__qualname__}", "_clock": _TG_CLOCK, **t.params}
+    t.func = xr.clock_off_gated
+
+
+def _speed_unrelax(R: dict, name: str) -> None:
+    """Undo :func:`_speed_relax` on ``R[name]``."""
+    t = R[name]
+    assert t.func is xr.speed_relaxed, f"{name} is not speed-relaxed"
+    p = dict(t.params)
+    t.func = xr._resolve_inner(p.pop("_inner"))
+    for k in ("_cmd", "_v0", "_v1", "_relax"):
+        p.pop(k, None)
+    t.params = p
+
+
+def _tg_teacher_rewards(R: dict) -> None:
+    """Spec 5 on top of the stage-5 reward dict (terms not named here are kept verbatim)."""
+    from xterra_loco.mjlab.tg.decoder import LEG_COLS, WHEEL_COLS
+
+    R["ground_reaction_force_moving"].params = {
+        **R["ground_reaction_force_moving"].params, "reference_force": 250.0,
+    }
+    # Driving row only: a step at v_on instead of the stage-5 speed relaxation.
+    for name in ("wheel_air_dwell", "wheel_contact_cycles", "joint_pos_penalty"):
+        R[name].params = {k: v for k, v in R[name].params.items()
+                          if k not in ("speed_relax", "speed_v0", "speed_v1")}
+    _speed_unrelax(R, "base_height")
+    for name in ("wheel_air_dwell", "wheel_contact_cycles", "joint_pos_penalty", "base_height"):
+        _clock_off_gate(R, name)
+    # lin_vel_z 0.9, ang_vel_xy 0.8, flat_orientation 0.5, energy_eff 1.0 keep their stage-5 relax.
+    R["soft_landing"].params = {**R["soft_landing"].params, "max_force": 300.0}
+    _speed_relax(R, "soft_landing", 0.5)
+    # Action-rate family on the DECODED 16-d action (the stock terms read the 20-d residual).
+    for name, func, cols, weight, relax in (
+        ("action_rate", xr.decoded_action_rate_l2, LEG_COLS, R["action_rate"].weight, 0.5),
+        ("smoothness", xr.decoded_smoothness, LEG_COLS, R["smoothness"].weight, 0.5),
+        ("wheel_action_rate", xr.decoded_action_rate_l2, WHEEL_COLS, -0.01, None),
+        ("wheel_action_smoothness", xr.decoded_smoothness, WHEEL_COLS, -0.005, None),
+    ):
+        R[name] = RewardTermCfg(func=func, weight=weight,
+                                params={"action_name": _TG_ACTION, "cols": tuple(cols)})
+        if relax is not None:
+            _speed_relax(R, name, relax)
+    # The TG imposes the stride.
+    for name in ("bound_gait", "wheel_air_time", "stance_retraction"):
+        R.pop(name)
+    # Clock-indexed guards (0 while the clock is off).
+    slip = R["wheel_slip"].params
+    R["stance_slip"] = RewardTermCfg(
+        func=xr.clock_on_gated, weight=-0.5,
+        params={
+            "_inner": f"{xr.wheel_slip.__module__}.{xr.wheel_slip.__qualname__}",
+            "_clock": _TG_CLOCK,
+            "sensor_name": slip["sensor_name"],
+            "site_cfg": copy.deepcopy(slip["site_cfg"]),
+            "wheel_cfg": copy.deepcopy(slip["wheel_cfg"]),
+            "lateral_only": False,
+            "max_slip": 1.0,
+        },
+    )
+    R["swing_force"] = RewardTermCfg(
+        func=xr.tg_swing_force, weight=-4.0,
+        params={"sensor_name": "wheels_ground_contact", "clock_name": _TG_CLOCK},
+    )
+    R["swing_clear"] = RewardTermCfg(
+        func=xr.tg_swing_clear, weight=-1.5,
+        params={"height_sensor_name": "foot_terrain_patch", "clock_name": _TG_CLOCK},
+    )
+    R["stance_load"] = RewardTermCfg(
+        func=xr.tg_stance_load, weight=0.5,
+        params={"sensor_name": "wheels_ground_contact", "clock_name": _TG_CLOCK},
+    )
+    # Residual L1 per raw dim, split by type.
+    for block, weight in (("phi", -0.05), ("p", -0.01), ("v", -0.01)):
+        R[f"tg_residual_{block}"] = RewardTermCfg(
+            func=xr.tg_residual_l1, weight=weight,
+            params={"action_name": _TG_ACTION, "block": block},
+        )
+
+
+def dhav1w_phase3_tg_teacher_env_cfg(
+    play: bool = False,
+    clock_mode: str = "sample",
+    fixed: tuple[str, float, float, float] = ("bound", 2.5, 0.65, 0.05),
+) -> ManagerBasedRlEnvCfg:
+    """Stage-5 env driven through the TG (spec 3D): ``GaitTGAction`` + ``gait_clock`` (``clock_mode``
+    "sample" for the teacher, "fixed" pins ``fixed = (row, f, s, h_s)``), the re-pointed ``actions``
+    observation, the ``teacher`` / ``teacher_critic`` groups, the spec-5 rewards, flat + rough
+    terrain only and 20 s episodes. Pushes, payload, noise and delays are stage 5's."""
+    from xterra_loco.mjlab.tasks.velocity.mdp.commands import GaitClockCommandCfg
+    from xterra_loco.mjlab.tg.action import GaitTGActionCfg
+
+    cfg = dhav1w_phase3_env_cfg(play=play, stage=5)
+
+    # 1. action term and clock. The clock reads the twist's vx at reset and every step, so it is
+    #    registered after it (the command manager runs terms in insertion order).
+    cfg.actions = {_TG_ACTION: GaitTGActionCfg(entity_name="robot", clock_name=_TG_CLOCK, twist_name="twist")}
+    assert "twist" in cfg.commands and _TG_CLOCK not in cfg.commands
+    cfg.commands[_TG_CLOCK] = GaitClockCommandCfg(mode=clock_mode, fixed=tuple(fixed), twist_name="twist")
+
+    # 2. the actor / critic `actions` term reads the decoded 16-d action (layouts unchanged).
+    for group in ("actor", "critic"):
+        terms = cfg.observations[group].terms
+        terms["actions"] = dataclasses.replace(terms["actions"], params={"action_name": _TG_ACTION})
+
+    # 3. privileged groups, from the re-pointed terms.
+    build_teacher_groups(cfg)
+
+    # 4. rewards, terrain, episodes.
+    _tg_teacher_rewards(cfg.rewards)
+    gen = cfg.scene.terrain.terrain_generator
+    gen.sub_terrains = {name: gen.sub_terrains[name] for name in _TG_TERRAINS}
+    for name, proportion in _TG_TERRAINS.items():
+        gen.sub_terrains[name].proportion = proportion
+    twist = cfg.commands["twist"]
+    for attr in ("terrain_speed_caps", "terrain_yaw_caps"):
+        caps = getattr(twist, attr, None)
+        if caps:
+            setattr(twist, attr, {k: v for k, v in caps.items() if k in _TG_TERRAINS})
+    if not play:
+        cfg.episode_length_s = _TG_EPISODE_S
     return cfg

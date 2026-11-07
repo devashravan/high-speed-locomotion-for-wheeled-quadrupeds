@@ -266,3 +266,31 @@ def payload_system_privileged(
     inertia = model.body_inertia[:, row, :] / inertia_norm
 
     return torch.cat((payload, system_mass, com, inertia), dim=1)
+
+
+def tg_state(
+    env: ManagerBasedRlEnv,
+    clock_name: str = "gait_clock",
+    twist_name: str = "twist",
+) -> torch.Tensor:
+    """``[B, 8]`` TG teacher state (spec 3D): ``[w_n / 45 x 4, s, f / 4, h_s / 0.1, v_ret / 3]``.
+
+    A function of the ``gait_clock`` command term and the twist command only (never of the action
+    term), through the decoder's shared ``tg_speeds`` / ``wheel_nominal``, so it evaluates the same
+    in the student env. ``w_n`` (FL, FR, RL, RR) is the nominal wheel speed the decoder commands
+    before the residual (also on the driving row); ``s``, ``f``, ``h_s`` and ``v_ret`` are zero
+    while the clock is off, as the clock's own command vector is.
+    """
+    from xterra_loco.mjlab.assets.dhav1w.dhav1w_constants import DHAV1W_WHEEL_VEL_LIMIT
+    from xterra_loco.mjlab.tg.decoder import tg_speeds, wheel_nominal
+
+    clock = env.command_manager.get_term(clock_name)
+    twist = env.command_manager.get_command(twist_name)
+    on = torch.as_tensor(clock.on).bool()
+    v_hub, v_ret, _ = tg_speeds(twist[:, 0], on, clock.swing, clock.freq)
+    w_n = wheel_nominal(v_hub, twist[:, 1], twist[:, 2])
+    onf = on.to(twist.dtype)
+    scalars = torch.stack(
+        [clock.swing * onf, clock.freq / 4.0 * onf, clock.h_s / 0.1 * onf, v_ret / 3.0], dim=-1
+    )
+    return torch.cat([w_n / DHAV1W_WHEEL_VEL_LIMIT, scalars.to(w_n.dtype)], dim=-1)

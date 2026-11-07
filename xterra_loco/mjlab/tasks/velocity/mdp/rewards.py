@@ -2747,3 +2747,203 @@ def sprint_speed(
     cmd = env.command_manager.get_command(command_name)[:, 0]
     v = asset.data.root_link_lin_vel_b[:, 0]
     return (cmd >= cmd_min).float() * torch.clamp(v - v_floor, min=0.0, max=v_ceiling - v_floor)
+
+
+# ================= TG teacher (spec 2026-11-07-tg-teacher-design.md, section 5) =================
+# The clock-indexed terms read the ``gait_clock`` command TERM (``phase``, ``offsets``, ``swing``,
+# ``h_s``, ``on``) at reward time, i.e. the phase phi_k the action of this step was decoded from
+# (the clock advances after the rewards). All of them are exactly 0 while the clock is off.
+
+_RESIDUAL_BLOCKS = {"phi": (0, 4), "p": (4, 16), "v": (16, 20)}
+_CONTACT_KAPPA = 0.07          # Walk These Ways desired-contact edge width [cycle]
+_COLS_CACHE: dict[tuple, torch.Tensor] = {}
+
+
+def _resolve_inner(dotted: str):
+    fn = _SPEED_RELAXED_INNER.get(dotted)
+    if fn is None:
+        mod, name = dotted.rsplit(".", 1)
+        fn = getattr(importlib.import_module(mod), name)
+        _SPEED_RELAXED_INNER[dotted] = fn
+    return fn
+
+
+def _cols(cols, device) -> torch.Tensor:
+    key = (tuple(int(c) for c in cols), str(device))
+    t = _COLS_CACHE.get(key)
+    if t is None:
+        with torch.inference_mode(False):  # a normal tensor even if first built in a rollout
+            t = torch.tensor(key[0], dtype=torch.long, device=device)
+        _COLS_CACHE[key] = t
+    return t
+
+
+def _clock_on(clock) -> torch.Tensor:
+    return torch.as_tensor(clock.on).bool()
+
+
+def _clock_phase(clock) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """(per-leg phase [B, 4], swing fraction [B, 1] (kept inside (0, 1)), planned stance [B, 4]
+    bool, swing progress psi [B, 4] in [0, 1]) from the clock term's attributes."""
+    phi = (clock.phase[:, None] + clock.offsets).remainder(1.0)
+    s = clock.swing[:, None].clamp(1e-3, 1.0 - 1e-3)
+    stance = phi < 1.0 - s
+    psi = ((phi - (1.0 - s)) / s).clamp(0.0, 1.0)
+    return phi, s, stance, psi
+
+
+def _leg_mean(score: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    """Mean of ``score`` over the legs where ``mask`` holds; 0 where no leg does."""
+    m = mask.to(score.dtype)
+    return (score * m).sum(dim=1) / m.sum(dim=1).clamp(min=1.0)
+
+
+def _contact_force(env: "ManagerBasedRlEnv", sensor_name: str) -> torch.Tensor:
+    sensor: ContactSensor = env.scene[sensor_name]
+    force = sensor.data.force
+    assert force is not None
+    return force.norm(dim=-1)  # [B, 4]
+
+
+def desired_contact_prob(clock) -> torch.Tensor:
+    """``[B, 4]`` desired contact probability C_i (Walk These Ways form, spec 5).
+
+    t_i = phi_i / (2 (1 - s)) in planned stance, 0.5 + psi_i / 2 in planned swing;
+    C_i = Phi(t_i)(1 - Phi(t_i - 0.5)) + Phi(t_i - 1)(1 - Phi(t_i - 1.5)), Phi = Normal(0, 0.07).cdf:
+    ~1 mid-stance, ~0 mid-swing, 0.5 at both stance/swing boundaries.
+    """
+    phi, s, stance, psi = _clock_phase(clock)
+    t = torch.where(stance, phi / (2.0 * (1.0 - s)), 0.5 + 0.5 * psi)
+
+    def cdf(x: torch.Tensor) -> torch.Tensor:
+        return torch.special.ndtr(x / _CONTACT_KAPPA)
+
+    return cdf(t) * (1.0 - cdf(t - 0.5)) + cdf(t - 1.0) * (1.0 - cdf(t - 1.5))
+
+
+def tg_swing_force(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str = "wheels_ground_contact",
+    clock_name: str = "gait_clock",
+    f_ref: float = 100.0,
+) -> torch.Tensor:
+    """Guard: ``mean_i (1 - C_i) min(F_i / f_ref, 1)`` over the four legs, F_i the wheel contact
+    force [N]; linear in the load up to ``f_ref`` (every newton off a swing wheel pays the same).
+    In [0, 1]; 0 while the clock is off."""
+    clock = env.command_manager.get_term(clock_name)
+    load = torch.clamp(_contact_force(env, sensor_name) / f_ref, max=1.0)
+    val = ((1.0 - desired_contact_prob(clock)) * load).mean(dim=1)
+    return torch.where(_clock_on(clock), val, torch.zeros_like(val))
+
+
+def tg_swing_clear(
+    env: "ManagerBasedRlEnv",
+    height_sensor_name: str = "foot_terrain_patch",
+    clock_name: str = "gait_clock",
+) -> torch.Tensor:
+    """Guard: mean over planned-swing legs of ``min(|c_i - h_s H(psi_i)| / h_s, 1)``.
+
+    ``c_i`` = wheel-bottom clearance = the per-axle height sensor's centre ray (index P // 2 of an
+    unreduced [B, 4, P] patch) minus the wheel radius, clamped to [0, 0.5]; ``H`` is the TG's own
+    Hermite lift, so the target is the nominal swing height. Linear over the whole lift (a grounded
+    wheel at mid-swing scores 1 and every cm of lift helps: no dead zone). In [0, 1]; 0 while the
+    clock is off or no leg is in planned swing."""
+    from xterra_loco.mjlab.assets.dhav1w.dhav1w_constants import DHAV1W_WHEEL_RADIUS
+    from xterra_loco.mjlab.tg.profiles import hermite_lift
+
+    clock = env.command_manager.get_term(clock_name)
+    h = env.scene[height_sensor_name].data.heights
+    if h.dim() == 3:
+        h = h[..., h.shape[-1] // 2]
+    clear = torch.clamp(h - DHAV1W_WHEEL_RADIUS, min=0.0, max=0.5)
+    _, _, stance, psi = _clock_phase(clock)
+    h_s = clock.h_s[:, None].clamp_min(1e-3)
+    err = torch.clamp((clear - h_s * hermite_lift(psi)).abs() / h_s, max=1.0)
+    val = _leg_mean(err, ~stance)
+    return torch.where(_clock_on(clock), val, torch.zeros_like(val))
+
+
+def tg_stance_load(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str = "wheels_ground_contact",
+    clock_name: str = "gait_clock",
+    sigma: float = 25.0,
+) -> torch.Tensor:
+    """Guard (positive weight): mean over planned-stance legs of ``1 - exp(-F_i^2 / sigma^2)``;
+    stops the "hop all four" escape. In [0, 1]; 0 while the clock is off."""
+    clock = env.command_manager.get_term(clock_name)
+    loaded = 1.0 - torch.exp(-torch.square(_contact_force(env, sensor_name)) / sigma ** 2)
+    _, _, stance, _ = _clock_phase(clock)
+    val = _leg_mean(loaded, stance)
+    return torch.where(_clock_on(clock), val, torch.zeros_like(val))
+
+
+def tg_residual_l1(env: "ManagerBasedRlEnv", action_name: str = "tg", block: str = "phi") -> torch.Tensor:
+    """``sum |a|`` over one block of the TG term's raw 20-d residual: ``"phi"`` (4, 1 unit = 0.02
+    cycle), ``"p"`` (12, 1 unit = 5 cm) or ``"v"`` (4, 1 unit = 2 rad/s)."""
+    a, b = _RESIDUAL_BLOCKS[block]
+    res = env.action_manager.get_term(action_name).residual_action
+    return res[:, a:b].abs().sum(dim=1)
+
+
+def decoded_action_rate_l2(env: "ManagerBasedRlEnv", action_name: str = "tg", cols=()) -> torch.Tensor:
+    """``sum((r_t - r_{t-1})^2)`` over ``cols`` of the TG term's DECODED 16-d action (deploy order
+    and units), i.e. the stock ``action_rate_l2_term`` with the meaning it has in the student env.
+    ``cols``: ``decoder.LEG_COLS`` or ``decoder.WHEEL_COLS``."""
+    term = env.action_manager.get_term(action_name)
+    c = _cols(cols, term.r16.device)
+    return torch.sum(torch.square(term.r16[:, c] - term.r16_prev[:, c]), dim=1)
+
+
+def decoded_smoothness(env: "ManagerBasedRlEnv", action_name: str = "tg", cols=()) -> torch.Tensor:
+    """``sum((r_t - 2 r_{t-1} + r_{t-2})^2)`` over ``cols`` of the decoded 16-d action (the stock
+    ``smoothness_term`` on the decoded buffers)."""
+    term = env.action_manager.get_term(action_name)
+    c = _cols(cols, term.r16.device)
+    jerk = term.r16[:, c] - 2.0 * term.r16_prev[:, c] + term.r16_prev_prev[:, c]
+    return torch.sum(torch.square(jerk), dim=1)
+
+
+def clock_off_gated(env: "ManagerBasedRlEnv", _inner: str, _clock: str = "gait_clock", **inner_params) -> torch.Tensor:
+    """``inner(env, **inner_params) * (1 - on)``: a term that acts on the driving row only (a step at
+    v_on). ``_inner`` is the dotted ``module.function``; the other params pass through (top level,
+    so the manager resolves SceneEntityCfg values)."""
+    on = _clock_on(env.command_manager.get_term(_clock))
+    val = _resolve_inner(_inner)(env, **inner_params)
+    return torch.where(on, torch.zeros_like(val), val)
+
+
+def clock_on_gated(env: "ManagerBasedRlEnv", _inner: str, _clock: str = "gait_clock", **inner_params) -> torch.Tensor:
+    """``inner(env, **inner_params) * on``: a term that acts only while the clock runs."""
+    on = _clock_on(env.command_manager.get_term(_clock))
+    val = _resolve_inner(_inner)(env, **inner_params)
+    return torch.where(on, val, torch.zeros_like(val))
+
+
+def gait_gated(
+    env: "ManagerBasedRlEnv",
+    task_terms: tuple[tuple[str, float, dict], ...],
+    sensor_name: str = "wheels_ground_contact",
+    height_sensor_name: str = "foot_terrain_patch",
+    clock_name: str = "gait_clock",
+    site_cfg: SceneEntityCfg | None = None,
+    wheel_cfg: SceneEntityCfg | None = None,
+    sigma: float = 0.25,
+) -> torch.Tensor:
+    """Fallback multiplicative gate (spec 5, last paragraph; not in the default cfg):
+    ``sum_k w_k task_k * exp(-sum aux / sigma)`` with aux the RAW guard values (``tg_swing_force``,
+    ``tg_swing_clear`` and, when ``site_cfg`` / ``wheel_cfg`` are given, the clock-on full contact
+    slip ``wheel_slip(lateral_only=False, max_slip=1.0) / 1.0``). ``task_terms`` = ``(dotted
+    function, weight, params)``; those params are passed as given (the manager does not resolve
+    SceneEntityCfg values nested there). Equals the task sum while the clock is off."""
+    task = None
+    for dotted, weight, params in task_terms:
+        v = float(weight) * _resolve_inner(dotted)(env, **dict(params))
+        task = v if task is None else task + v
+    assert task is not None, "gait_gated needs at least one task term"
+    aux = tg_swing_force(env, sensor_name, clock_name) + tg_swing_clear(env, height_sensor_name, clock_name)
+    if site_cfg is not None and wheel_cfg is not None:
+        slip = wheel_slip(env, sensor_name, site_cfg, wheel_cfg, lateral_only=False, max_slip=1.0)
+        on = _clock_on(env.command_manager.get_term(clock_name))
+        aux = aux + torch.where(on, slip, torch.zeros_like(slip)) / 1.0
+    return task * torch.exp(-aux / sigma)
