@@ -356,7 +356,15 @@ class GaitClockCommand(CommandTerm):
         flat = self._flat_column()
         if flat is None:
             return
-        m = (is_sprint & flat).float()
+        mask = is_sprint & flat
+        # Skip the acceleration after each command change (twist resample or
+        # reset): a tracker that holds every command still lags while it speeds
+        # up, and pooling those steps read a perfect steady-state tracker as
+        # 0.3 m/s behind at 5.5-6 m/s (final-review re-review).
+        since = getattr(twist, "time_since_resample", None)
+        if since is not None:
+            mask = mask & (since >= self.cfg.sprint_settle_s)
+        m = mask.float()
         cmd_vx = self._env.command_manager.get_command(self.cfg.twist_name)[:, 0]
         v_b = twist.robot.data.root_link_lin_vel_b[:, 0]
         self.metrics["sprint_flat_cmd_sum"] += cmd_vx * m
@@ -390,6 +398,9 @@ class GaitClockCommandCfg(CommandTermCfg):
     """Contact force [N] above which a wheel counts as in stance for ``phase_lock``."""
     flat_terrain: str = "flat"
     """Sub-terrain whose sprint envs feed ``sprint_flat_{cmd,v}_sum`` / ``sprint_flat_cnt``."""
+    sprint_settle_s: float = 1.5
+    """Seconds after a twist resample (or reset) before a flat sprint step counts
+    towards the tracking accumulators (excludes the acceleration transient)."""
     resampling_time_range: tuple[float, float] = (1e9, 1e9)
 
     def build(self, env: ManagerBasedRlEnv) -> GaitClockCommand:

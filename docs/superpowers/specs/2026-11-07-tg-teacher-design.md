@@ -359,7 +359,8 @@ Go/no-go, relative to the sprint lane switch-on (review S11):
 - at sprint_on_iter + 2000: `Curriculum/sprint_lane/sprint_hi` ≥ 5.5 and flat deficit
   (`Metrics/gait_clock/sprint_flat_cmd_sum` − `sprint_flat_v_sum`) ÷ `sprint_flat_cnt` ≤ 0.3 m/s, else no-go
   (v2.4, final review; replaces "sprint speed < 4.3 m/s", which a perfect tracker on the 4.5-capped rough
-  column could barely meet).
+  column could barely meet). The flat accumulators skip the first 1.5 s after each twist resample
+  or reset, so the acceleration transient does not count as a tracking deficit (v2.4).
 
 ## 8. Probe, gate, student
 

@@ -173,12 +173,13 @@ def test_phase_lock_not_counted_while_clock_off(stub_env):
     assert float(term.metrics["phase_lock_cnt"][0]) == 0.0 and float(term.metrics["phase_lock_sum"][0]) == 0.0
 
 
-def _sprint_stub(stub_env, terrain_types, is_sprint, vx_body, cmd_vx=5.2, curriculum=True):
+def _sprint_stub(stub_env, terrain_types, is_sprint, vx_body, cmd_vx=5.2, curriculum=True, since=None):
     n = len(terrain_types)
     env = stub_env(n, twist_vx=cmd_vx, contact_force=torch.zeros(n, 4, 3))
     v_b = torch.zeros(n, 3)
     v_b[:, 0] = torch.tensor(vx_body)
-    twist = SimpleNamespace(is_sprint_env=torch.tensor(is_sprint),
+    since = torch.full((n,), 10.0) if since is None else torch.tensor(since, dtype=torch.float32)
+    twist = SimpleNamespace(is_sprint_env=torch.tensor(is_sprint), time_since_resample=since,
                             robot=SimpleNamespace(data=SimpleNamespace(root_link_lin_vel_b=v_b)))
     env.command_manager._terms["twist"] = twist
     env.scene.terrain = SimpleNamespace(terrain_types=torch.tensor(terrain_types))
@@ -207,6 +208,16 @@ def test_sprint_flat_tracking_metrics(stub_env):
     term = _fixed(env)
     term._update_metrics()
     assert term.metrics["sprint_flat_cnt"].tolist() == [0.0, 0.0]
+
+
+def test_sprint_flat_skips_settle_window(stub_env):
+    # Acceleration after each command change must not count as a tracking deficit:
+    # flat sprint steps within sprint_settle_s (1.5 s) of the twist resample are excluded.
+    env = _sprint_stub(stub_env, [0, 0, 0], [True, True, True], [3.0, 5.0, 5.0], since=[0.4, 1.49, 1.5])
+    term = _fixed(env)
+    term._update_metrics()
+    assert term.metrics["sprint_flat_cnt"].tolist() == [0.0, 0.0, 1.0]
+    assert term.cfg.sprint_settle_s == 1.5
 
 
 def test_clamp_count_accumulates(stub_env):

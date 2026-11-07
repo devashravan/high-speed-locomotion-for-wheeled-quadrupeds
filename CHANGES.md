@@ -968,6 +968,10 @@ python scripts/export_policy_jit.py --submission logs/him_rsl_rl/mjlab/highspeed
   capped a perfect tracker at 4.38 m/s, because random_rough is capped at 4.5, and stalled hi at 5.5. Go/no-go 4
   is now: at sprint_on_iter + 2000, `Curriculum/sprint_lane/sprint_hi` >= 5.5 and flat deficit
   (`sprint_flat_cmd_sum` - `sprint_flat_v_sum`) / `sprint_flat_cnt` <= 0.3 m/s, else no-go.
+- Flat-tracking accumulators skip the first 1.5 s after each twist resample or reset
+  (`GaitClockCommandCfg.sprint_settle_s`). Pooling the acceleration transient read a perfect
+  steady-state tracker accelerating at <= 3 m/s^2 as 0.30-0.34 m/s behind at hi 5.5-6.0, enough to
+  stall widening and fail go/no-go 4 (raised by the fix-wave re-review).
 - Action-rate family on the 20-d residual. `action_rate` / `smoothness` (dphi + dp, stage-5 weights, relax 0.5)
   and `wheel_action_rate` / `wheel_action_smoothness` (dv, -0.01 / -0.005) read the policy output. The decoded
   rate charged the TG's own stride, -0.34 per step at 5.0 m/s and -1.04 at 5.5 for a zero residual.

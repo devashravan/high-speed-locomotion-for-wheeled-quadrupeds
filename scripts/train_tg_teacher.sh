@@ -43,7 +43,8 @@
 #   3. lock < 0.75 at sprint_on_iter + 1500 -> no-go.
 #   4. at sprint_on_iter + 2000: Curriculum/sprint_lane/sprint_hi >= 5.5 and
 #      flat deficit (Metrics/gait_clock/sprint_flat_cmd_sum - sprint_flat_v_sum)
-#      / sprint_flat_cnt <= 0.3 m/s, else no-go.
+#      / sprint_flat_cnt <= 0.3 m/s, else no-go. (The flat sums skip the first
+#      1.5 s after each command change, so acceleration is not a deficit.)
 #SBATCH --job-name=p3_s5d_t
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
