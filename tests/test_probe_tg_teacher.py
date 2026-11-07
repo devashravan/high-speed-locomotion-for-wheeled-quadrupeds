@@ -1,0 +1,99 @@
+import sys
+from pathlib import Path
+
+import pytest
+import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from probe_tg_teacher import analyse  # noqa: E402
+
+
+def test_analyse_counts_strides_duty_and_cot():
+    T, B = 500, 1
+    dt = 0.02
+    vx = torch.full((T, B), 5.0)
+    power = torch.full((T, B), 1000.0)
+    found = torch.zeros(T, B, 4, dtype=torch.bool)
+    found[::25, :, :2] = True  # a front touchdown every 0.5 s
+    r = analyse(vx, found, power, dt, mass=22.9)
+    assert r["mean_v"] == pytest.approx(5.0) and r["strides_per_s"] == pytest.approx(2.0, abs=0.2)
+    assert r["cot"] == pytest.approx(1000 / (22.9 * 9.81 * 5.0), rel=1e-3) and r["flight_frac"] > 0.9
+    assert r["leg_strides_per_s"] == pytest.approx(1.0, abs=0.1)  # hind legs never touch down
+    assert r["duty_meas"] < 0.05
+
+
+def test_analyse_per_leg_stride_and_duty():
+    T, B = 1000, 1
+    found = torch.zeros(T, B, 4, dtype=torch.bool)
+    t = torch.arange(T)
+    for leg in range(4):  # 2.5 Hz at dt 0.02 -> period 20 steps, stance 13 of 20 (0.65)
+        found[:, 0, leg] = ((t + 3 * leg) % 20) < 13
+    r = analyse(torch.full((T, B), 5.0), found, torch.zeros(T, B), 0.02, mass=22.9)
+    assert r["leg_strides_per_s"] == pytest.approx(2.5, abs=0.1)
+    assert r["duty_meas"] == pytest.approx(0.65, abs=0.02)
+
+
+def test_analyse_warmup_and_falls():
+    T, B = 500, 2
+    vx = torch.zeros(T, B)
+    vx[250:] = 4.0  # only the second half counts (warmup 5 s at dt 0.02)
+    found = torch.ones(T, B, 4, dtype=torch.bool)  # rolling: no flight, no strides
+    r = analyse(vx, found, torch.zeros(T, B), 0.02, mass=22.9, n_falls=3)
+    assert r["mean_v"] == pytest.approx(4.0) and r["flight_frac"] == 0.0 and r["strides_per_s"] == 0.0
+    assert r["falls"] == 3 and r["cot"] == 0.0
+
+
+def _row(**kw):
+    base = {"mean_v": 5.8, "lock": 0.9, "falls": 0, "f": 2.5, "s": 0.65,
+            "leg_strides_per_s": 2.5, "duty_meas": 0.35, "clamp": 0.0}
+    base.update(kw)
+    return base
+
+
+def test_gate_requires_lock_stride_duty_clamp():
+    from probe_tg_teacher import gate
+
+    failing = [
+        _row(mean_v=5.4),             # too slow
+        _row(lock=0.6),               # not locked to the clock
+        _row(leg_strides_per_s=1.9),  # stride frequency off the clock by > 0.3 Hz
+        _row(duty_meas=0.55),         # stance fraction off 1 - s by > 0.10
+        _row(clamp=0.05),             # stance clamp fraction >= 1 %
+        _row(falls=1),
+    ]
+    ok, best = gate(failing)
+    assert not ok and best is not None
+    ok, row = gate([*failing, _row(mean_v=5.7)])
+    assert ok and row["mean_v"] == 5.7
+    assert gate([])[0] is False
+
+
+def test_expected_fail_marking():
+    from probe_tg_teacher import default_settings, feasible_at
+
+    # gallop is only drawn at |vx| <= 5.0: never run, and infeasible, at 5.5 / 6.0
+    for v in (5.5, 6.0):
+        assert not any(c[1] == "gallop" for c in default_settings([v]))
+        assert not feasible_at("gallop", 2.5, 0.70, v)
+    # 6.0: nothing is modelled feasible
+    for _, row, f, s, _ in default_settings([6.0]):
+        assert not feasible_at(row, f, s, 6.0)
+    # 5.5: the spec 3A subset
+    assert feasible_at("trot", 2.5, 0.65, 5.5) and feasible_at("trot", 2.5, 0.70, 5.5)
+    assert feasible_at("bound", 2.5, 0.65, 5.5)
+    assert all(feasible_at(r, f, s, 5.0) for _, r, f, s, _ in default_settings([5.0]))
+
+
+def test_defaults_cover_library():
+    from probe_tg_teacher import build_parser, default_settings
+
+    a = build_parser().parse_args(["--ckpt", "x.pt"])
+    assert a.cmds == [5.0, 5.5, 6.0] and a.payloads == [0.0, 10.0]
+    assert a.num_envs == 32 and a.duration == 10.0 and a.warmup == 5.0
+    cells = default_settings(a.cmds)
+    at5 = {(r, f, s, h) for c, r, f, s, h in cells if c == 5.0}
+    want = {(r, 2.5, s, h) for r, ss in (("trot", (0.65, 0.70)), ("bound", (0.65,)), ("gallop", (0.70, 0.75)))
+            for s in ss for h in (0.04, 0.06)}
+    assert at5 == want
+    assert {(r, s) for c, r, _, s, _ in cells if c == 5.5} == {("trot", 0.65), ("trot", 0.70), ("bound", 0.65)}
+    assert len(cells) == 10 + 6 + 6
