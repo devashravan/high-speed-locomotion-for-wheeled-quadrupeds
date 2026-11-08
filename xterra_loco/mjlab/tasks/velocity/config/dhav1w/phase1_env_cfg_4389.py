@@ -6,8 +6,7 @@ commands, rewards and curriculum settings, so the base's network contract
 from this one.
 
 Terrain
-  - flat and uneven only (0.5 / 0.5): the base's ``obstacles`` column is
-    dropped here and comes back in Phase 3 with the blocks.
+  - The base's flat and uneven columns (0.5 / 0.5); obstacles come in Phase 3.
 Commands
   - Forward: speed target 4.0 m/s, so the column ceilings are flat 4.0 and
     uneven 3.2 m/s (the base's fractions). soumil's rolling policies reached
@@ -48,7 +47,6 @@ from .base_env_cfg_4389 import dhav1w_base_4389_env_cfg, with_speed_target
 from .env_cfgs import AXLE_SITES, LEG_JOINT_NAMES, POS_ACTION_TERMS, WHEEL_JOINT_NAMES
 
 _TARGET = 4.0  # m/s flat ceiling; other columns follow the base's fractions
-_PROPORTIONS = {"flat": 0.5, "uneven": 0.5}  # obstacles return in Phase 3
 _PROBE_ENVS = 0.10
 _WHEEL_OVERSPEED_LIMIT = 44.0  # rad/s; WHEEL_NO_LOAD_SPEED is 45
 _X_REVERSE = 1.0  # m/s, the base's reverse limit
@@ -200,21 +198,6 @@ def _phase1_4389_rewards() -> dict[str, RewardTermCfg]:
 
 def dhav1w_phase1_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     cfg = dhav1w_base_4389_env_cfg(play=play)
-
-    # ================= scene: terrain =================
-    assert cfg.scene.terrain is not None
-    gen = cfg.scene.terrain.terrain_generator
-    assert gen is not None
-    subs = {name: gen.sub_terrains[name] for name in _PROPORTIONS}
-    for name, frac in _PROPORTIONS.items():
-        subs[name].proportion = frac
-    gen.sub_terrains = subs
-    gen.num_cols = len(subs)
-    if not play:
-        params = cfg.curriculum["speed_terrain_levels"].params
-        params["column_fracs"] = {
-            k: v for k, v in params["column_fracs"].items() if k in _PROPORTIONS
-        }
 
     # ================= rewards =================
     cfg.rewards.update(_phase1_4389_rewards())

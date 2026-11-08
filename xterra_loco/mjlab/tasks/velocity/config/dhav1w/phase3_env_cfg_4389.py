@@ -6,7 +6,7 @@ warm-starts from a Phase 2 checkpoint; the critic already sees ``height_scan``.
 The stepping terms are soumil's Phase3 Stage 3 set (``new_env_cfg.py``), which
 climbed 20 steps of 8 and 10 cm with and without 10 kg.
 
-Why boxes: the base's ``obstacles`` column is a heightfield, and MuJoCo joins
+Why boxes: the ``obstacles`` column is a heightfield, and MuJoCo joins
 heightfield samples with straight lines, so with 0.2 m cells every block edge
 is a ramp one cell wide (37 deg for 15 cm). The wheel rolls or is pushed up it,
 and the riser flag (horizontal force > 1.5 x vertical) never fires. The PS's
@@ -20,8 +20,11 @@ Terrain
     top row: 7-12 cm, must be stepped), 40 -> 90 blocks in the central
     24 x 24 m of the 100 m tile (a 10 s episode at 1 m/s reaches ~10 m), since
     every block is a box geom.
-  - The base's heightfield ``obstacles`` column (dropped in Phases 1-2)
-    comes back, before ``blocks``.
+  - An ``obstacles`` column before ``blocks``: sharp-edged heightfield blocks
+    and pits, 0 -> 15 cm by row, 0.3-1.0 m wide, 150 per 24 m (the density of
+    new_env_cfg's), 3 m clear spawn platform; ceiling 0.6 x target. A
+    heightfield, not boxes: that density in boxes would be ~2600 geoms per
+    tile in every env's broadphase.
   - Proportions flat 0.3, uneven 0.25, obstacles 0.25, blocks 0.2.
 Commands (blocks column, training)
   - Forward ceiling 1.0 m/s (the column curriculum), ||cmd_xy|| <= 1.0 m/s.
@@ -41,21 +44,25 @@ Rewards (on top of Phase 1's), keyed on a per-wheel riser flag
     ``joint_pos_penalty`` x0.4.
 """
 
-import dataclasses
-
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.managers.reward_manager import RewardTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 
 from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
 from xterra_loco.mjlab.tasks.velocity.mdp.commands import XTerraVelocityCommandCfg
+from mjlab.terrains import HfDiscreteObstaclesTerrainCfg
+
 from xterra_loco.mjlab.terrains import BoxScatteredBlocksTerrainCfg
 
-from .base_env_cfg_4389 import BASE_4389_TERRAIN_CFG, _COLUMN_FRACS
+from .base_env_cfg_4389 import _HF_SCALE, _TILE_M
 from .env_cfgs import AXLE_SITES
 from .phase2_env_cfg_4389 import dhav1w_phase2_4389_env_cfg
 
 _PROPORTIONS = {"flat": 0.3, "uneven": 0.25, "obstacles": 0.25, "blocks": 0.2}
+_OBSTACLE_HEIGHT = (0.0, 0.15)  # m block height / pit depth, row 0 -> top row
+_NUM_OBSTACLES = round(150 * (_TILE_M / 24.0) ** 2)  # 150 per 24 m tile
+_OBSTACLE_PLATFORM_M = 3.0  # clear spawn platform
+_OBSTACLES_FRAC = 0.6  # ceiling = target x this
 _BLOCK_HEIGHT = (0.05, 0.12)  # m, row 0 -> top row; each block U[0.6, 1] x this
 _BLOCK_COUNT = (40, 90)  # blocks inside the placement square, row 0 -> top row (~90 fit with a 1 m gap)
 _BLOCK_SIZE = (0.4, 1.2)  # m block side, x and y drawn independently
@@ -93,7 +100,15 @@ def dhav1w_phase3_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     gen = cfg.scene.terrain.terrain_generator
     assert gen is not None
     subs = dict(gen.sub_terrains)
-    subs["obstacles"] = dataclasses.replace(BASE_4389_TERRAIN_CFG.sub_terrains["obstacles"])
+    subs["obstacles"] = HfDiscreteObstaclesTerrainCfg(
+        proportion=_PROPORTIONS["obstacles"],
+        obstacle_height_mode="choice",  # blocks and pits, h and h/2
+        obstacle_width_range=(0.3, 1.0),
+        obstacle_height_range=_OBSTACLE_HEIGHT,
+        num_obstacles=_NUM_OBSTACLES,
+        platform_width=_OBSTACLE_PLATFORM_M,
+        horizontal_scale=_HF_SCALE,
+    )
     subs["blocks"] = BoxScatteredBlocksTerrainCfg(
         proportion=_PROPORTIONS["blocks"],
         height_range=_BLOCK_HEIGHT,
@@ -134,7 +149,7 @@ def dhav1w_phase3_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     params = cfg.curriculum["speed_terrain_levels"].params
     params["column_fracs"] = {
         **params["column_fracs"],
-        "obstacles": _COLUMN_FRACS["obstacles"],
+        "obstacles": _OBSTACLES_FRAC,
         # Ceiling = target x frac; fixed at _BLOCKS_SPEED_CAP whatever the target.
         "blocks": _BLOCKS_SPEED_CAP / float(params["target"]),
     }

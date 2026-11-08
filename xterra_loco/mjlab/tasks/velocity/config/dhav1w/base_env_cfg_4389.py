@@ -19,12 +19,9 @@ Scene
   - Sensors: phase1's (``wheels_ground_contact``, ``terrain_scan``,
     ``foot_terrain_patch``, ``trunk_ground_touch``) plus ``base_clearance``
     (height above terrain), ``leg_terrain_contact`` and ``self_contact``.
-  - Terrain: 100 x 100 m tiles, 20 rows, three columns in this order:
-    ``flat``; ``uneven`` (smooth Perlin bumps and dips, 0 -> 15 cm
-    peak-to-trough); ``obstacles`` (sharp-edged heightfield blocks and pits,
-    0 -> 15 cm). Obstacles are heightfield cells, not box geoms: the same
-    density in boxes would be ~2600 geoms per tile, and every env's collision
-    broadphase would have to check all of them.
+  - Terrain: 100 x 100 m tiles, 20 rows, two columns in this order:
+    ``flat`` and ``uneven`` (smooth Perlin bumps and dips, 0 -> 15 cm
+    peak-to-trough), 0.5 / 0.5. Obstacle columns are added by later phases.
 Commands
   - twist: forward cap owned by the curriculum, one per terrain column
     (starts at 0.5 m/s); lateral and yaw 0; new command every 4-5 s; the
@@ -59,9 +56,9 @@ Curriculum
     its rows: +0.1 m/s at < 10 % error (or < 0.15 m/s), never at >= 0.35 m/s,
     and <= 3 % real falls; -0.1 m/s at > 20 % and > 0.3 m/s error, > 0.5 m/s
     error or > 10 % falls. Ceiling =
-    ``target`` x column fraction (flat 1.0, uneven 0.8, obstacles 0.6); a
-    phase raises ``target`` to raise every column.
-    Rows (uneven, obstacles): up once the column's cap is at its ceiling and
+    ``target`` x column fraction (flat 1.0, uneven 0.8; phases add their
+    columns' fractions); a phase raises ``target`` to raise every column.
+    Rows (every column but flat): up once the column's cap is at its ceiling and
     the env's episode had no real fall and covered >= 90 % of the commanded
     distance; down on a real fall or < 40 %. Flat envs stay on row 0.
 """
@@ -85,7 +82,6 @@ from mjlab.sensor import (
 )
 from mjlab.terrains import (
     BoxFlatTerrainCfg,
-    HfDiscreteObstaclesTerrainCfg,
     HfPerlinNoiseTerrainCfg,
     TerrainGeneratorCfg,
 )
@@ -115,17 +111,13 @@ _TILE_M = 100.0
 _NUM_ROWS = 20
 _HF_SCALE = 0.2  # m per heightfield cell; >= 0.2 keeps contacts in budget
 _UNEVEN_HEIGHT = (0.0, 0.15)  # m peak-to-trough, row 0 -> top row
-_OBSTACLE_HEIGHT = (0.0, 0.15)  # m block height / pit depth, row 0 -> top row
-# Same density as new_env_cfg's obstacle column (150 on a 24 m tile).
-_NUM_OBSTACLES = round(150 * (_TILE_M / 24.0) ** 2)
-_SPAWN_PLATFORM_M = 3.0
 
 _TWIST_RESAMPLE_S = (4.0, 5.0)
 _SETTLE_S = 1.0
 _X_MIN = 0.5
 _TARGET = 3.0  # flat ceiling; pure rolling tops out ~3.1 m/s. Phases set it.
 _X_REVERSE = 1.0
-_COLUMN_FRACS = {"flat": 1.0, "uneven": 0.8, "obstacles": 0.6}
+_COLUMN_FRACS = {"flat": 1.0, "uneven": 0.8}
 
 _FALL_ANGLE_DEG = 70.0
 _OBS_CLIP = (-100.0, 100.0)  # repo-wide obs bound, see env_cfgs.py
@@ -293,13 +285,13 @@ BASE_4389_TERRAIN_CFG = TerrainGeneratorCfg(
     size=(_TILE_M, _TILE_M),
     border_width=20.0,
     num_rows=_NUM_ROWS,
-    num_cols=3,
+    num_cols=2,
     curriculum=True,
     difficulty_range=(0.0, 1.0),
     sub_terrains={
-        "flat": BoxFlatTerrainCfg(proportion=0.4),
+        "flat": BoxFlatTerrainCfg(proportion=0.5),
         "uneven": HfPerlinNoiseTerrainCfg(
-            proportion=0.3,
+            proportion=0.5,
             height_range=_UNEVEN_HEIGHT,
             octaves=4,
             persistence=0.5,
@@ -308,15 +300,6 @@ BASE_4389_TERRAIN_CFG = TerrainGeneratorCfg(
             # grid spacing; the generator's default 0.05 m would be 4M cells
             # per 100 m tile
             resolution=_HF_SCALE,
-            horizontal_scale=_HF_SCALE,
-        ),
-        "obstacles": HfDiscreteObstaclesTerrainCfg(
-            proportion=0.3,
-            obstacle_height_mode="choice",  # blocks and pits, h and h/2
-            obstacle_width_range=(0.3, 1.0),
-            obstacle_height_range=_OBSTACLE_HEIGHT,
-            num_obstacles=_NUM_OBSTACLES,
-            platform_width=_SPAWN_PLATFORM_M,
             horizontal_scale=_HF_SCALE,
         ),
     },
