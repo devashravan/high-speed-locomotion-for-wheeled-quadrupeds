@@ -385,7 +385,7 @@ Remaining weaknesses (fixed in §11):
 - leg torque saturation 0.39;
 - 3.4 s launch.
 
-## 11. `highspeed_stride3_gait_sprint2` (implemented, not trained)
+## 11. `highspeed_stride3_gait_sprint2` (trained 1500 it; ✅ `model_1400`: 5.66 m/s, 19.0 s, 23/23, no stall)
 
 Warm start from gait_sprint `model_700`. Task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint2-Dhav1w-Phase3`, experiment `mjlab/dhav1w_highspeed_stride3_gait_sprint2`, 1500 iterations, lr 1e-4. Plan: project doc `claude/sprint2-plan.md`; docstrings in `config/dhav1w/highspeed_stride3_gait_sprint2_{env,rl}_cfg.py`.
 
@@ -402,3 +402,35 @@ Warm start from gait_sprint `model_700`. Task `xTerra-Mjlab-Velocity-HighSpeedSt
 | C3 | dashes (and step starts) on the `obstacles` column (2–10 cm blocks), range U(3.5, 5.5) m/s | 38–53° roll on 10 cm blocks |
 
 The speed exam already lowers the cap only above rel err 0.40, so no hysteresis change was needed. Unchanged: evaluator contact, Sprint reweighting, mirror actor, all other rewards and events.
+
+### Result (checkpoints 100–1400; full tables in `docs/doc.md` §20)
+
+| | S700 (donor) | sprint2 1400 |
+|---|---|---|
+| Proxy top / 100 m / 10 kg 100 m | 5.79 / 18.7 / 20.1 s | 5.66 / 19.0 / **19.6 s** |
+| Stall guard (all checkpoints) | PASS (later sprint checkpoints FAIL) | **PASS at every checkpoint 100–1400** |
+| Yaw at speed | 0.71 | **0.87** |
+| Sweep 3.5 / 4 / 5 m/s | 4.03 / 4.59 / 5.39 | 3.58 / 4.37 / 5.35 |
+| Flat 100 m steady / 10 cm bumps | 5.64 m/s / 26.6 s | 5.54 m/s / **25.8 s** |
+| 10 cm blocks (seed 0) | finished, 53° roll, 37 % driven around | finished at 5.5 (40° / 41°, 0 % around); **fell at 4.0 m/s (pitch 56°)** |
+| Leg saturation / joint margin | 0.39 / −0.007 | 0.32 / −0.062 |
+
+**Worked:**
+- B1, no CaT: the stall band is gone at every checkpoint.
+- B2, step lane: launches from standstill hold.
+- A4, lower std and entropy, with A3 lateral slip: yaw at speed up to 0.87.
+- A1 + A2, progress cap and overspeed penalty: mid-range overshoot down.
+- C1, motor-strength randomization: payload 100 m 19.6 s.
+- C3, block dashes: the policy crosses blocks instead of driving around them.
+
+**Failed or still weak:**
+- 10 cm blocks are unreliable: 6 of 14 checkpoints fell at 5.5 m/s, and 1400 fell nose-down at 4.0 m/s.
+- Peak speed −0.13 m/s.
+- Overshoot remains at 5 m/s (+7–9 %).
+- Calf margin back to −0.06 rad without CaT.
+- Leg saturation back up to 0.32–0.38.
+
+**Candidate:** `gait_sprint2/model_1400` (alternatives: `model_800` for blocks, S700 for speed).
+
+Tool: `scripts/watch_eval_checkpoints.sh <remote run dir> <tag> [every] [start]`. It pulls every Nth checkpoint over SSH and runs the proxy, the stall guard and the three 100 m courses; `WATCH=1` keeps polling. Summary in `analysis/progress_<tag>.txt`.
+

@@ -1223,3 +1223,105 @@ That is the same pattern as §18. Only the runs with CaT stalled, and the stall 
 - lower std and entropy;
 - motor and ground randomization;
 - block dashes.
+
+---
+
+## 20. `highspeed_stride3_gait_sprint2`: results, what worked, what failed (9 Nov)
+
+Task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint2-Dhav1w-Phase3` (CHANGES.md §11), warm-started from gait_sprint `model_700`, 1500 iterations. Checkpoints 100–1400 were evaluated by `scripts/watch_eval_checkpoints.sh`:
+- leaderboard proxy + `stall_guard.py`;
+- 100 m flat, 10 cm uneven and 10 cm blocks at a 5.5 m/s command (seed 0).
+
+Raw results:
+- `analysis/progress_gait_sprint2.txt`
+- `analysis/leaderboard/gait_sprint2__model_<N>_jit/`
+- `analysis/course100/gait_sprint2_<N>_{flat,uneven,blocks}/`
+
+### 20.1 Proxy (S700 = gait_sprint `model_700`, the donor)
+
+| ckpt | Top | 100 m | 10 kg 100 m | Stall guard | Yaw at speed | Sweep 3.5 / 4 / 5 | Leg sat. | Joint margin |
+|---|---|---|---|---|---|---|---|---|
+| S700 | **5.79** | **18.7** | 20.1 | PASS | 0.71 | 4.03 / 4.59 / 5.39 | 0.39 | −0.007 |
+| 100 | 5.45 | 19.6 | 20.2 | PASS | 0.76 | 3.78 / 4.47 / 5.23 | 0.29 | −0.011 |
+| 200 | 5.24 | 20.4 | 21.4 | PASS | 0.80 | 3.63 / 4.20 / 4.93 | 0.18 | −0.036 |
+| 500 | 5.38 | 19.9 | 20.3 | PASS | 0.81 | 3.77 / 4.35 / 5.03 | 0.20 | −0.051 |
+| 700 | 5.54 | 19.5 | 20.2 | PASS | 0.86 | 3.69 / 4.32 / 5.12 | **0.18** | −0.034 |
+| 800 | 5.44 | 19.7 | 20.5 | PASS | 0.82 | 3.65 / 4.26 / 5.03 | 0.24 | −0.029 |
+| 1000 | 5.55 | 19.4 | 20.0 | PASS | 0.86 | 3.79 / 4.40 / 5.21 | 0.28 | −0.030 |
+| 1200 | 5.67 | 19.0 | 19.9 | PASS | 0.86 | 3.73 / 4.40 / 5.34 | 0.33 | −0.060 |
+| 1300 | 5.67 | 18.9 | **19.6** | PASS | 0.86 | 3.79 / 4.49 / 5.44 | 0.38 | −0.041 |
+| **1400** | 5.66 | 19.0 | **19.6** | PASS | **0.87** | 3.58 / 4.37 / 5.35 | 0.32 | −0.062 |
+
+Every checkpoint passes 23/23 and 8/8 Monte-Carlo worlds.
+
+### 20.2 100 m courses (5.5 m/s command, seed 0)
+
+| ckpt | Flat: time / steady / top | Uneven: time / avg / roll / drift max | Blocks: result / time / roll / pitch / off-line / % driven around |
+|---|---|---|---|
+| S700 | **19.3 / 5.64 / 5.79** | 26.6 / 4.13 / 21° / 0.96 m | finished 34.0 / 53° / 32° / 6.9 m / 37 % |
+| 100 | 20.2 / 5.36 / 5.45 | 27.0 / 4.06 / 16° / 1.73 | fell after 3 s |
+| 300 | 20.9 / 5.17 / 5.26 | 27.0 / 4.07 / 20° / 0.88 | fell |
+| 400 | 20.7 / 5.22 / 5.32 | 26.9 / 4.08 / 26° / 0.84 | finished, 20 m off line, 52 % around |
+| 500 | 20.5 / 5.27 / 5.37 | 27.3 / 4.01 / 19° / 0.89 | finished 35.1 / 27° / 42° / 4.9 m / 12 % |
+| 600 | 20.7 / 5.21 / 5.26 | 25.3 / 4.35 / 18° / 0.90 | stuck |
+| 700 | 20.1 / 5.37 / 5.54 | 25.3 / 4.36 / 22° / 1.11 | finished 42.3 / 35° / 41° / 9.3 m / 28 % |
+| 800 | 20.3 / 5.34 / 5.45 | 25.9 / 4.26 / 26° / 0.97 | **finished 38.2 / 37° / 25° / 1.5 m / 0 %** |
+| 900 | 20.3 / 5.33 / 5.40 | 26.3 / 4.16 / 18° / 0.85 | finished 37.5 / 46° / 44° / 5.1 m / 23 % |
+| 1000 | 20.0 / 5.40 / 5.55 | 25.3 / 4.35 / 18° / 0.87 | fell |
+| 1100 | 20.2 / 5.35 / 5.49 | 27.8 / 3.94 / 20° / 1.78 | fell |
+| 1200 | 19.5 / 5.55 / 5.67 | **25.1 / 4.39 / 18° / 0.44** | fell |
+| 1300 | **19.4 / 5.58** / 5.66 | 26.5 / 4.13 / 26° / 1.02 | fell |
+| **1400** | 19.6 / 5.54 / 5.65 | 25.8 / 4.25 / 18° / 1.28 | finished 38.1 / 40° / 41° / 2.3 m / 0 % |
+
+### 20.3 `model_1400` in the viewer, 5.5 vs 4.0 m/s (seed 0)
+
+Output: `analysis/course100/s2_1400_view_{flat,uneven,blocks}/` (the 4.0 m/s run overwrote the 5.5 one).
+
+| Course | 5.5 m/s command | 4.0 m/s command |
+|---|---|---|
+| Flat 104 m | 19.6 s; steady 5.54, top 5.65; roll 2°, pitch 6° | 24.5 s; steady 4.36, top 4.39; roll 2°, pitch 3° |
+| 10 cm uneven 108 m | 25.8 s; avg 4.25, top 4.66; roll 18°, pitch 14° | 28.1 s; avg 3.90, top 4.22; roll 18°, pitch 14° |
+| 10 cm blocks 108 m | finished 38.1 s; avg 2.81; roll 40°, pitch 41° | **fell 15 m into the blocks (6 s), pitch 56°, nose-down** |
+
+### 20.4 What worked
+
+1. **Removing CaT ended the stall band.** All 14 checkpoints pass the stall guard, against 4–10 failures at gait_sprint 1200–2400. Together with §18 and §19 this confirms CaT (even calf / hip / tilt at p_max 0.02) as the cause.
+2. **A 25 % step-start lane** (60 % at 2–3.5 m/s, 40 % at 3.5–6 m/s) keeps launches from standstill working across the whole run.
+3. **Yaw at speed went from 0.71 to 0.86–0.87,** the best of any policy so far. Likely causes: lower exploration noise (std cap 0.35, entropy 0.001) and the lateral-slip penalty.
+4. **Overshoot is smaller in the middle range:** 3.5 → 3.58–3.79 and 4.0 → 4.26–4.49 (S700: 4.03 / 4.59), from the 1.0× progress cap and the `overspeed` penalty.
+5. **Payload is better:** 100 m with 10 kg in 19.6 s at 1300 and 1400 (S700: 20.1 s). The motor-strength randomization probably helped.
+6. **Uneven ground is better:** 25.1–25.8 s on 10 cm bumps (S700: 26.6 s). Checkpoint 1200 drifts only 0.44 m.
+7. **Flat ground is stable at both speeds:** 2° roll and 3–6° pitch at 4.0 and 5.5 m/s.
+8. **Block crossing changed from dodging to crossing:** 0–28 % driven around (S700: 37 %), the effect of the block dashes.
+
+### 20.5 What failed or is still weak
+
+1. **10 cm blocks are not reliable.** 6 of 14 checkpoints fell at 5.5 m/s, and `model_1400` fell at 4.0 m/s while finishing at 5.5. The falls are nose-down (pitch 41–59°): a front wheel hits a 10 cm face (higher than the 8.6 cm wheel radius) without lifting. Slower is not safer: at 4 m/s the gait has more ground contact and less flight.
+2. **Peak speed dropped by 0.1–0.15 m/s.** Top 5.66–5.67 (S700: 5.79), flat steady 5.54–5.58 (5.64). This is the expected cost of the overshoot fix and the randomization; it is still above 5.5.
+3. **Overshoot remains at 5 m/s** (5.3–5.4, +7–9 %) and is +9 % at 4.0 on the flat course.
+4. **The calf margin is back at −0.03 to −0.06 rad** without CaT. The −30 penalty alone does not hold it.
+5. **Leg saturation rose again,** from 0.18 at 700 to 0.32–0.38 at 1200–1400.
+6. **The single-seed block course is noisy:** neighbouring checkpoints flip between finishing and falling. Judge blocks over several seeds and speeds.
+
+### 20.6 Decision and next
+
+**`gait_sprint2/model_1400` is the all-round candidate:**
+- 5.66 m/s, 19.0 s, 23/23, stall guard PASS;
+- best yaw (0.87) and payload (19.6 s);
+- stable on flat ground and bumps.
+
+**Alternatives:**
+- `model_800` for the safest single block run;
+- S700 for pure speed.
+
+Set `deploy.yaml` `lin_vel_x` to `[-1.0, 5.5]` before submitting.
+
+**Next:**
+1. Run the block course at seeds 0–2 and 2.0 / 3.0 / 4.0 / 5.5 m/s for 1400, 800 and S700; pick by falls.
+2. If all of them fall, fine-tune from 1400 for blocks only:
+   - wider block-dash range (2.5–5.5 m/s) and a larger share;
+   - front-leg swing clearance on the obstacle column;
+   - a penalty on fast nose-down pitch.
+
+   Keep everything else unchanged.
+
