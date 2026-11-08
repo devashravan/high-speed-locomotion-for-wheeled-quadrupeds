@@ -20,6 +20,8 @@ Terrain
     top row: 7-12 cm, must be stepped), 40 -> 90 blocks in the central
     24 x 24 m of the 100 m tile (a 10 s episode at 1 m/s reaches ~10 m), since
     every block is a box geom.
+  - The base's heightfield ``obstacles`` column (dropped in Phases 1-2)
+    comes back, before ``blocks``.
   - Proportions flat 0.3, uneven 0.25, obstacles 0.25, blocks 0.2.
 Commands (blocks column, training)
   - Forward ceiling 1.0 m/s (the column curriculum), ||cmd_xy|| <= 1.0 m/s.
@@ -33,11 +35,13 @@ Rewards (on top of Phase 1's), keyed on a per-wheel riser flag
   - ``pair_double_lift`` -1: both wheels of a pair airborne while flagged (hop).
   - ``terrain_rise`` +3: ground climbed under the base while flagged (a hop
     changes clearance, not ground, so it pays nothing).
-  - ``heading_hold`` (the base's, -2.0) also stops "turn away from the block
+  - ``heading_hold`` (the base's, -0.5) also stops "turn away from the block
     and drive on".
   - While a wheel is flagged: ``wheel_air_dwell`` ramp 0.30 s and x0.2,
     ``joint_pos_penalty`` x0.4.
 """
+
+import dataclasses
 
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.managers.reward_manager import RewardTermCfg
@@ -47,6 +51,7 @@ from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
 from xterra_loco.mjlab.tasks.velocity.mdp.commands import XTerraVelocityCommandCfg
 from xterra_loco.mjlab.terrains import BoxScatteredBlocksTerrainCfg
 
+from .base_env_cfg_4389 import BASE_4389_TERRAIN_CFG, _COLUMN_FRACS
 from .env_cfgs import AXLE_SITES
 from .phase2_env_cfg_4389 import dhav1w_phase2_4389_env_cfg
 
@@ -88,6 +93,7 @@ def dhav1w_phase3_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     gen = cfg.scene.terrain.terrain_generator
     assert gen is not None
     subs = dict(gen.sub_terrains)
+    subs["obstacles"] = dataclasses.replace(BASE_4389_TERRAIN_CFG.sub_terrains["obstacles"])
     subs["blocks"] = BoxScatteredBlocksTerrainCfg(
         proportion=_PROPORTIONS["blocks"],
         height_range=_BLOCK_HEIGHT,
@@ -128,6 +134,7 @@ def dhav1w_phase3_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     params = cfg.curriculum["speed_terrain_levels"].params
     params["column_fracs"] = {
         **params["column_fracs"],
+        "obstacles": _COLUMN_FRACS["obstacles"],
         # Ceiling = target x frac; fixed at _BLOCKS_SPEED_CAP whatever the target.
         "blocks": _BLOCKS_SPEED_CAP / float(params["target"]),
     }

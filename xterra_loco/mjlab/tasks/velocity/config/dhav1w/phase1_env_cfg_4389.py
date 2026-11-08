@@ -1,14 +1,21 @@
-"""dhav1w team 4389 ladder, Phase 1: every terrain up to rolling speed.
+"""dhav1w team 4389 ladder, Phase 1: flat and uneven ground up to rolling speed.
 
 Builds on :func:`.base_env_cfg_4389.dhav1w_base_4389_env_cfg` and changes only
 commands, rewards and curriculum settings, so the base's network contract
 (actor, critic, label groups) is untouched and the next phase can warm-start
 from this one.
 
+Terrain
+  - flat and uneven only (0.5 / 0.5): the base's ``obstacles`` column is
+    dropped here and comes back in Phase 3 with the blocks.
 Commands
-  - Forward: speed target 3.3 m/s (pure rolling tops out ~3.1 m/s), so the
-    column ceilings are flat 3.3, uneven 2.64, obstacles 1.98 m/s (the base's
-    fractions). Reverse stays at 1 m/s.
+  - Forward: speed target 4.0 m/s, so the column ceilings are flat 4.0 and
+    uneven 3.2 m/s (the base's fractions). soumil's rolling policies reached
+    3.55-3.77 m/s with the legs helping; past ~3.9 m/s the wheel motor only
+    brakes. The tracking gate stops the cap where the robot actually is.
+    Reverse stays at 1 m/s.
+  - Probe lane, 10 %: one axis commanded above the env's cap (up to
+    min(1.2 x cap, cap + 0.5)), never scored, so the next +0.1 m/s is not new.
   - Lateral +-1 m/s, yaw +-2 rad/s, both coupled to the forward command:
     ``|vy|`` fades linearly to 20 % of its cap at 3.3 m/s (fixed-axis wheels
     can't roll sideways, so lateral motion is stepped), and
@@ -23,7 +30,7 @@ Rewards (on top of the base's core set)
     and wz are 0.
   - Lateral stepping: diagonal-trot guidance while |vy_cmd| > 0.15 m/s.
   - Hardware: soft landing, wheel overload, sideways wheel scrub, joint limits,
-    torque rate.
+    torque rate, wheel overspeed (> 44 rad/s, where the motor only brakes).
 Events
   - The base's resets only. Robustness (friction, encoder bias, payload,
     pushes) is a later phase.
@@ -38,9 +45,12 @@ from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
 from xterra_loco.mjlab.tasks.velocity.mdp.commands import XTerraVelocityCommandCfg
 
 from .base_env_cfg_4389 import dhav1w_base_4389_env_cfg, with_speed_target
-from .env_cfgs import AXLE_SITES, LEG_JOINT_NAMES, POS_ACTION_TERMS
+from .env_cfgs import AXLE_SITES, LEG_JOINT_NAMES, POS_ACTION_TERMS, WHEEL_JOINT_NAMES
 
-_TARGET = 3.3  # m/s flat ceiling; other columns follow the base's fractions
+_TARGET = 4.0  # m/s flat ceiling; other columns follow the base's fractions
+_PROPORTIONS = {"flat": 0.5, "uneven": 0.5}  # obstacles return in Phase 3
+_PROBE_ENVS = 0.10
+_WHEEL_OVERSPEED_LIMIT = 44.0  # rad/s; WHEEL_NO_LOAD_SPEED is 45
 _X_REVERSE = 1.0  # m/s, the base's reverse limit
 _Y_MAX = 1.0  # m/s
 _WZ_MAX = 2.0  # rad/s
@@ -175,11 +185,36 @@ def _phase1_4389_rewards() -> dict[str, RewardTermCfg]:
             params={"asset_cfg": SceneEntityCfg("robot", joint_names=LEG_JOINT_NAMES)},
         ),
         "joint_torque_rate": R(func=gpr.joint_torque_rate_l2, weight=-5.0e-8, params={}),
+        # Past 45 rad/s mjlab's motor curve forces a grounded wheel to brake,
+        # and the target clip (45) can't undo it (soumil Stage 5).
+        "wheel_overspeed": R(
+            func=xr.wheel_overspeed,
+            weight=-0.005,
+            params={
+                "asset_cfg": SceneEntityCfg("robot", joint_names=WHEEL_JOINT_NAMES),
+                "limit": _WHEEL_OVERSPEED_LIMIT,
+            },
+        ),
     }
 
 
 def dhav1w_phase1_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     cfg = dhav1w_base_4389_env_cfg(play=play)
+
+    # ================= scene: terrain =================
+    assert cfg.scene.terrain is not None
+    gen = cfg.scene.terrain.terrain_generator
+    assert gen is not None
+    subs = {name: gen.sub_terrains[name] for name in _PROPORTIONS}
+    for name, frac in _PROPORTIONS.items():
+        subs[name].proportion = frac
+    gen.sub_terrains = subs
+    gen.num_cols = len(subs)
+    if not play:
+        params = cfg.curriculum["speed_terrain_levels"].params
+        params["column_fracs"] = {
+            k: v for k, v in params["column_fracs"].items() if k in _PROPORTIONS
+        }
 
     # ================= rewards =================
     cfg.rewards.update(_phase1_4389_rewards())
@@ -201,6 +236,7 @@ def dhav1w_phase1_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
         twist.ranges.lin_vel_x = (-_X_REVERSE, _TARGET)
         return cfg
 
+    twist.rel_probe_envs = _PROBE_ENVS
     twist.rel_axis_only_envs = _AXIS_ONLY_ENVS
     twist.axis_only_min_frac = _AXIS_ONLY_MIN_FRAC
 

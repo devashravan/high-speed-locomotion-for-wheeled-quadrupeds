@@ -65,6 +65,10 @@ register_mjlab_task(
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )
 
+# VPIES PPO from Phase 2 on (warm starts): lower entropy and std cap, and lr
+# 1e-4 for the fresh Adam (vpies_rl_cfg.py). Phase 1 uses the builder defaults.
+_VPIES_WARM_PPO = dict(entropy_coef=0.003, std_cap=0.5, init_std=0.5, learning_rate=1.0e-4)
+
 # Phase 2: Phase 1 + DR and pushes; warm-start each from its Phase 1 run.
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed4389-Dhav1w-Phase2",
@@ -77,7 +81,7 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed4389Vpies-Dhav1w-Phase2",
     env_cfg=with_actor_history(dhav1w_phase2_4389_env_cfg(), _VPIES_HISTORY),
     play_env_cfg=with_actor_history(dhav1w_phase2_4389_env_cfg(play=True), _VPIES_HISTORY),
-    rl_cfg=dhav1w_vpies_ppo_runner_cfg(),
+    rl_cfg=dhav1w_vpies_ppo_runner_cfg(**_VPIES_WARM_PPO),
     runner_cls=Dhav1wVpiesRunner,
 )
 register_mjlab_task(
@@ -100,7 +104,7 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed4389Vpies-Dhav1w-Phase3",
     env_cfg=with_actor_history(dhav1w_phase3_4389_env_cfg(), _VPIES_HISTORY),
     play_env_cfg=with_actor_history(dhav1w_phase3_4389_env_cfg(play=True), _VPIES_HISTORY),
-    rl_cfg=dhav1w_vpies_ppo_runner_cfg(),
+    rl_cfg=dhav1w_vpies_ppo_runner_cfg(**_VPIES_WARM_PPO),
     runner_cls=Dhav1wVpiesRunner,
 )
 register_mjlab_task(

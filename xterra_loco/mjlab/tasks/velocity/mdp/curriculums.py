@@ -289,6 +289,8 @@ def column_speed_and_terrain_levels(
     min_expected_m: float = 2.0,
     fixed_columns: tuple[str, ...] = ("flat",),
     promote_ratio_by_column: dict[str, float] | None = None,
+    max_abs_err_up: float | None = None,
+    max_abs_err_down: float | None = None,
 ) -> dict[str, torch.Tensor]:
     """One forward speed cap per terrain column; rows promote once it is reached.
 
@@ -311,6 +313,9 @@ def column_speed_and_terrain_levels(
     and fall_frac <= max_fall_frac_up; lower by ``step`` if (rel_err >
     demote_err and abs_err > demote_abs_err) or fall_frac >
     min_fall_frac_down; at most one change per ``cooldown_steps`` per column.
+    Optional absolute bars: no raise unless abs_err < ``max_abs_err_up``, and
+    lower whenever abs_err > ``max_abs_err_down`` (None = off). The relative
+    test loosens with speed (10 % of 4 m/s is 0.4 m/s); these do not.
     ``cooldown_steps`` None means one episode (``env.max_episode_length``):
     an episode's numbers reach the window only when it ends, so a shorter
     cooldown judges a new cap on episodes run mostly under the old one.
@@ -430,6 +435,10 @@ def column_speed_and_terrain_levels(
         cap = env._xt_speed_col_cap[i]
         err_ok = rel_err < promote_err or abs_err < promote_abs_err
         err_bad = rel_err > demote_err and abs_err > demote_abs_err
+        if max_abs_err_up is not None:
+            err_ok = err_ok and abs_err < max_abs_err_up
+        if max_abs_err_down is not None:
+            err_bad = err_bad or abs_err > max_abs_err_down
         if err_ok and fall_frac <= max_fall_frac_up:
             cap += step
         elif err_bad or fall_frac > min_fall_frac_down:

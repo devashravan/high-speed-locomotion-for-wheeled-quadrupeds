@@ -46,7 +46,8 @@ Rewards (the core set, fixed for the ladder; see ``_base_4389_rewards``)
   - phase1's tracking, stability, smoothness and standing terms and weights,
     with ``base_height`` above terrain, terrain-relative orientation and the
     speed kernels' ``std_max`` tied to ``target``.
-  - ``heading_hold`` -2.0: heading drift on straight commands (the yaw
+  - Linear lateral and yaw terms at weight 1.0.
+  - ``heading_hold`` -0.5: heading drift on straight commands (the yaw
     kernels only see the rate).
   - Safety: ``termination`` (real terminations), ``self_collision``,
     ``leg_contact``.
@@ -55,8 +56,9 @@ Rewards (the core set, fixed for the ladder; see ``_base_4389_rewards``)
 Curriculum
   - ``speed_terrain_levels``: ``column_speed_and_terrain_levels``.
     Speed: one forward cap per column, judged on that column's envs over all
-    its rows: +0.1 m/s at < 10 % error (or < 0.15 m/s) and <= 3 % real falls,
-    -0.1 m/s at > 20 % and > 0.3 m/s error or > 10 % falls. Ceiling =
+    its rows: +0.1 m/s at < 10 % error (or < 0.15 m/s), never at >= 0.35 m/s,
+    and <= 3 % real falls; -0.1 m/s at > 20 % and > 0.3 m/s error, > 0.5 m/s
+    error or > 10 % falls. Ceiling =
     ``target`` x column fraction (flat 1.0, uneven 0.8, obstacles 0.6); a
     phase raises ``target`` to raise every column.
     Rows (uneven, obstacles): up once the column's cap is at its ceiling and
@@ -179,7 +181,7 @@ def _base_4389_rewards(target: float) -> dict[str, RewardTermCfg]:
         ),
         "track_lin_vel_y_lin": R(
             func=xr.track_lin_vel_y_lin,
-            weight=0.3,
+            weight=1.0,
             params={"command_name": "twist", "scale": 2.5},
         ),
         "track_avg_lin_vel_xy": R(
@@ -190,17 +192,21 @@ def _base_4389_rewards(target: float) -> dict[str, RewardTermCfg]:
         "track_ang_vel_z": R(
             func=xr.track_ang_vel_z_percmd_exp, weight=1.0, params=percmd(_TRACK_K * _WZ_MAX),
         ),
-        # Linear yaw term (new_env_cfg): gradient at errors the exp kernel
-        # has flattened.
+        # Linear lateral / yaw terms at soumil's weight 1.0: gradient at errors
+        # the exp kernels have flattened (with only the kernels, yaw was never
+        # learned in his Phase2).
         "track_ang_vel_z_lin": R(
             func=xr.track_ang_vel_z_lin,
-            weight=0.3,
+            weight=1.0,
             params={"command_name": "twist", "scale": _WZ_MAX},
         ),
         # Heading drift on (near-)straight commands. The yaw kernels only see
         # the rate, so a small steady yaw-rate bias costs little there but
         # integrates into a large heading error. Gated to |wz_cmd| <= 0.35.
-        "heading_hold": R(func=xr.heading_hold, weight=-2.0, params={"command_name": "twist"}),
+        # soumil's -0.5: stronger, it fights yaw-tracking lag at speed (his
+        # -1.0 on all commands sent flat falls 0.05 -> 0.34), and the mirror
+        # actor already rules out a built-in turn.
+        "heading_hold": R(func=xr.heading_hold, weight=-0.5, params={"command_name": "twist"}),
         # ---- body stability ----
         "lin_vel_z": R(func=gpr.lin_vel_z_l2, weight=-2.0, params={}),
         "ang_vel_xy": R(func=gpr.ang_vel_xy_l2, weight=-0.05, params={}),
@@ -465,6 +471,10 @@ def dhav1w_base_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
                     "demote_err": 0.20,
                     "promote_abs_err": 0.15,
                     "demote_abs_err": 0.30,
+                    # Absolute bars (soumil Stage 1): at 4 m/s a 10-15 %
+                    # relative error passes while 0.4-0.6 m/s short.
+                    "max_abs_err_up": 0.35,
+                    "max_abs_err_down": 0.50,
                     "max_fall_frac_up": 0.03,
                     "min_fall_frac_down": 0.10,
                     "min_count": 5000,
