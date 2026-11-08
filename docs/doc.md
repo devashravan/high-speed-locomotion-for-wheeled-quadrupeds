@@ -1077,28 +1077,149 @@ It ran on cluster GPU 1 (`~/rith-hsl`, run `2026-11-07_18-48-54`) and was stoppe
 
 ---
 
-## 19. `highspeed_stride3_gait_sprint`: current result (8 Nov, `model_700`)
+## 19. `highspeed_stride3_gait_sprint` `model_700`: results, analysis and why it works (8–9 Nov)
 
-Task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint-Dhav1w-Phase3` (CHANGES.md §10): gait mirror `model_1999` + the evaluator's wheel contact + Soumil's Sprint reweighting (gate 3.0 → 3.5, capped touchdown penalties, `sprint_speed` capped at the command, `wheel_brake`) + a step-start lane + CaT on calf, hip and tilt only (p_max 0.02). Run `2026-11-08_02-44-08` on the cluster (`~/rith-hsl`), still training. Full numbers: CHANGES.md §10.
+Task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint-Dhav1w-Phase3` (CHANGES.md §10).
+- Warm-started from gait mirror `model_1999` with lr 1e-4.
+- Run `2026-11-08_02-44-08` on the cluster (`~/rith-hsl`, GPU 3), stopped after ~2400 iterations.
+- Local copies: `logs/cluster_trot/gait_sprint/`.
+- **`model_700` is the submission candidate** and `model_1000` the backup. Before submitting, set `deploy.yaml` `lin_vel_x` to `[-1.0, 5.5]`: the run wrote `[-1.0, 4.6]`, its starting cap.
+
+### 19.1 Leaderboard proxy
+
+Run: `scripts/leaderboard_eval_dhav1w.py --vmax 5.5 --mc 8`. Results in `analysis/leaderboard/gait_sprint__model_700_jit/`. The proxy uses xTerra's MuJoCo model unmodified (condim-6 wheels).
+
+| | gait mirror 1999 (previous best) | **gait_sprint 700** | 10 kg at +14 cm (700) |
+|---|---|---|---|
+| Top speed, 1 s average | 4.88 m/s | **5.79 m/s** | 5.37 m/s |
+| 100 m from standing | 21.6 s | **18.7 s** | 20.1 s |
+| Average over 100 m | 4.63 m/s | **5.34 m/s** | 4.99 m/s |
+| Time to 90 % of top speed | 2.34 s | 3.42 s | 3.02 s |
+| Max lateral deviation | 0.03 m | 0.23 m | 0.13 m |
+| CoT (dash) | 0.68 | 0.70 | 0.52 |
+| Stability gate | 23/23 | **23/23** | – |
+| Monte-Carlo worlds without a fall | 8/8 | **8/8** | – |
+| Stall guard (`scripts/stall_guard.py`) | PASS | **PASS** | – |
+| Self-contacts / min self clearance | 0 / 0.026 m | 0 / 0.026 m | – |
+| Min joint-limit margin | −0.053 rad | **−0.007 rad** | – |
+| Max leg torque saturation | 0.19 | 0.39 | 0.28 |
+| Push 250 N at 4.4 m/s: tilt / recovery | 8–10° / 0.34–0.42 s | 13° / 0.36–0.42 s | – |
+| Friction 0.4 / 0.6 / 1.2 | – | 4.85 / 4.95 / 4.99 m/s, no falls | – |
+| Score components: speed / CoT / tracking / yaw at speed / disturbance / hardware | 1.00 / 0.40 / 0.88 / 0.80 / 1.00 / 0.14 | 1.00 / 0.38 / 0.95 / 0.71 / 1.00 / 0.17 | – |
+| Sim score (our weights) | 80.6 | 80.3 | – |
+
+Forward sweep, constant command from standstill (achieved m/s):
+
+| Command | 0.5 | 1.0 | 1.5 | 2.0 | 2.5 | 3.0 | 3.25 | 3.5 | 3.75 | 4.0 | 4.5 | 5.0 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 700 | 0.51 | 1.10 | 1.72 | 2.33 | 2.83 | 3.25 | 3.67 | 4.03 | 4.32 | 4.59 | 5.08 | 5.39 |
+
+Low-speed tracking:
+- lateral 0.5 m/s → 0.39;
+- yaw 0.5 / 1.0 rad/s in place → 0.34 / 0.80;
+- 1 m/s with 0.5 rad/s → 1.07 / 0.44.
+
+Yaw at 2.9–3.0 m/s: 0.55 / 0.62 tracked, symmetric left and right, no drift.
+
+### 19.2 100 m courses (`scripts/eval_course_dhav1w.sh`, 5.5 m/s command, `scripts/course_summary.py`)
+
+Videos: `analysis/course100/sprint700_{flat,uneven,blocks}/videos/course_5.5.mp4`.
+
+| Course (seed 0) | Time | Average | Top (1 s) | Roll / pitch max | Lateral | Notes |
+|---|---|---|---|---|---|---|
+| Flat, 104 m | **19.3 s** | 5.38 m/s (**5.64** over the 100 m section) | 5.79 m/s | 4° / 4° | 5 cm max, 2 cm RMS | 1999: 22.1 s, 4.69 average |
+| 10 cm uneven, 108 m | **26.6 s** | 4.05 m/s (4.13 on the bumps) | 4.69 m/s | 21° / 13° | 0.96 m max, 0.36 m RMS | 1999: 28.7–29.0 s, 0.12–0.16 m RMS |
+| 10 cm random blocks, 108 m (density 0.35) | 34.0 s | 3.17 m/s | 5.58 m/s | **53° / 32°** | **6.9 m max**, 37 % of the section outside the block strip | "bypassed" |
+
+### 19.3 Training numbers vs evaluator numbers
+
+| Source | Speed |
+|---|---|
+| Training, fleet at the cap (iteration ~720): cap 6.0, abs err 1.0, rel err 0.18 | ~4.5 m/s average in the high band |
+| Proxy dash (nominal robot, flat, straight) | 5.79 m/s top, 5.34 m/s average over 100 m |
+| Expected on the real leaderboard (the proxy reads ~3 % high) | ~5.6 m/s |
+
+The physics is now the same in both: training uses `EVAL_COLLISION`, and Soumil measured 4.66 m/s for `model_9799` in mjlab against 4.65 in the evaluator. The ~1.1 m/s gap comes from the training conditions:
+- payload up to 10 kg;
+- friction ≥ 0.5;
+- 150–250 N pushes;
+- rough-ground and turning dashes.
+
+The evaluator dash is a clean, straight, flat run.
+
+### 19.4 Analysis: why 5.79 m/s at a 5.5 m/s command
+
+We checked this for a bug and found none:
+- The proxy and the course tests load xTerra's `dhav1w.xml` through `_scene_builder` without changes.
+- Top speed is the base's world-frame speed over a 1 s window.
+- The flat course confirms it by distance: 103.6 m in 19.3 s.
+
+The overshoot comes from the rewards:
+- **`directional_progress`** pays progress up to `cmd_cap_factor` 1.05 × the command, i.e. 5.78 m/s at a 5.5 command.
+- **The exp tracking kernel is wide at speed** (std 0.4·|cmd| = 2.2 m/s), so +0.29 m/s costs only ~1.7 % of it.
+- **`track_lin_vel_x_lin`** (scale 5) costs ~6 % of its small weight.
+
+The net effect pays about +5 %. Between 3.5 and 4.5 m/s the overshoot reaches 10–17 %, for two reasons:
+- the stride rewards (fully on from a 3.5 m/s command) push towards the running gait's natural speed;
+- the policy learned its effort level on randomized robots, so the same effort runs faster on a nominal one.
+
+The physics allows the speed. The wheel rim is ≤ 3.87 m/s, and a leg stroke of 1.8–2.2 m/s gives 5.6–6.0 m/s. The flat course's mean wheel slip of 2.5 m/s (body speed − ωR) is that stroke.
+
+### 19.5 What made `model_700` good
+
+| Change (gait_sprint, CHANGES.md §10) | Effect | Evidence |
+|---|---|---|
+| **Evaluator wheel contact** (`EVAL_COLLISION`: condim 6, rolling 0.01 m) | Training finally sees the braking of loaded wheels, so the policy learns a stronger leg stroke instead of relying on drag-free wheels | gait_eval (§18) got faster on evaluator physics (4.68 → 4.79); Soumil 9799: 5.76 drag-free vs 4.66 real |
+| **Speed gate 3.0 → 3.5** (was 3.2 → 4.2) on every gated term | The stride rewards and relaxed penalties apply over the whole sprint range; a 3.5 m/s command was 70 % priced like rolling | Soumil's audit; the cap climbed 4.6 → 6.0 in 450 iterations |
+| **Touchdown penalties capped** (`soft_landing` 300 N with fade 0.8; GRF reference 250 N) | A running stride stops costing more than it earns (−0.78 against +0.27 in Soumil's audit) | Soumil 9799 → 11000: 4.65 → 5.12 |
+| **`sprint_speed` +2.0** (linear per m/s above 3.0, capped at the command) | A constant gradient for speed where the wide exp kernel is flat | `sprint_speed` 0 → 1.2 per step in training |
+| **`wheel_brake` −1e-3** | Charges a grounded wheel for skidding slower than its axle (light, short contacts) | Stayed small (~−0.02); the gait does not brake its wheels |
+| **Step-start lane** (15 %, U(1.5, 4.5) from rest, no ramp) | Removed the §18 stall band, but only for ~1000 iterations | 700 and 1000 pass the stall guard |
+| **CaT on calf / hip / tilt only, p_max 0.02** | Calf margin −0.053 → −0.007 rad | 1200 and later stall again (below) |
+| **Warm start from gait mirror 1999, lr 1e-4** | Kept the mirror-symmetric trot (no yaw drift, symmetric turns) | Drift 0.00 rad/s; yaw left = right |
+
+### 19.6 The other checkpoints
+
+| | 700 | 1000 | 1200 | 1400 | 2200 | 2300 | 2400 |
+|---|---|---|---|---|---|---|---|
+| Top speed / 100 m | **5.79 / 18.7 s** | 5.58 / 19.3 | 5.66 / 19.2 | 5.82 / 18.8 | 5.77 / 18.9 | 5.53 / 19.7 | 5.54 / 19.6 |
+| Stall-guard failures | **0** | **0** | 4 | 1 | 10 | 10 | 9 |
+| Joint margin | −0.007 | −0.009 | +0.042 | −0.006 | −0.033 | +0.006 | +0.010 |
+| Yaw at speed | 0.71 | 0.76 | 0.32 | 0.73 | – | – | – |
+| Blocks: time / roll / off-line | 34.0 s / 53° / 6.9 m | 41.3 / 50° / 4.4 | 37.8 / 38° / 9.3 | 34.1 / 44° / 5.5 | 35.0 / 50° | stuck at 24 m | 35.4 / 25° |
+
+**Speed peaked early.** It was highest at 700 and 1400; the cap sat at its 6.0 ceiling from iteration 450.
+
+**The stall band grew back from 1200 on.** By 2200, from standstill:
+- every 2.0–3.5 m/s command fails, some rolling backwards;
+- so do the yaw tests and the slalom;
+- even curbs at 1 m/s.
+
+That is the same pattern as §18. Only the runs with CaT stalled, and the stall grew as training went on.
+
+### 19.7 Strengths and weaknesses of `model_700`
 
 **Strengths:**
-- **Fastest policy so far.** Proxy: 5.79 m/s top and 100 m in 18.7 s. On the flat course it holds 5.64 m/s steady with 4° roll and pitch and 5 cm drift. The leader is at 5.15 and xTerra's baseline at 5.54; the proxy reads ~3 % high, so expect ~5.6 on the leaderboard.
-- **Stability gate 23/23, 8/8 Monte-Carlo worlds and no falls on any course.** The stall guard passes: the step-start lane removed the §18 stall band.
-- **Payload costs little:** 100 m in 20.1 s with 10 kg (1999: 21.7 s).
-- **Faster on 10 cm bumps:** 26.6 s for 108 m against 28.7–29.0 s for 1999.
-- **The calf margin improved** from −0.053 to −0.007 rad.
+- **Fastest and stable:** 5.79 m/s top, 18.7 s over 100 m, 5.64 m/s held on flat ground with 4° tilt.
+- **23/23 and 8/8 MC worlds; stall guard PASS.**
+- **Payload:** 20.1 s with 10 kg.
+- **Faster than 1999 on 10 cm bumps.**
+- **Low-speed tracking 0.95.**
+- **Symmetric, drift-free turning.**
 
 **Weaknesses:**
-- **10 cm blocks at 5.5 m/s are unsafe:** 53° roll (the hardware cut-off is 70°), 32° pitch, thrown 6.9 m off the line, 37 % of the section driven around the blocks.
-- **Drifts sideways on bumps:** 0.96 m max, 0.36 m RMS, 21° roll.
-- **Overshoots every command by 10–17 %.** The likely cause, not verified, is the velocity estimator, which was trained on the old wheel contact.
-- **Higher hardware load:** leg torque saturation 0.39 (was 0.19), hardware score 0.17, CoT 0.76 on flat and up to 0.98 on rough ground.
-- **Yaw at speed 0.71** (1999: 0.80). In-place lateral and yaw remain weak (0.39 of 0.5 m/s; 0.80 of 1.0 rad/s).
-- **Slow launch:** 3.4 s to 90 % of top speed.
-- **Training is noisy:** `fell_over` 0.3–0.5 and std at its 0.5 cap.
+- **Unsafe on 10 cm blocks at 5.5 m/s:** 53° roll, 6.9 m off the line.
+- **Drifts up to 0.96 m on bumps.**
+- **Overshoots by 5–18 %.**
+- **Leg torque saturation 0.39:** no motor-strength randomization in training, so this is a real-motor risk.
+- **Launch 3.4 s to 90 %.**
+- **Yaw at speed 0.71.**
 
-**Next:**
-- Keep training and check every 250 iterations with the proxy, `stall_guard.py` and the three 100 m courses.
-- Prefer a checkpoint that keeps ~5.6 on flat with less overshoot, less drift and safer blocks.
-- If blocks stay bad, the next run adds 10 cm blocks to the dash lanes; fix the overshoot separately.
-
+**Next:** `highspeed_stride3_gait_sprint2` (CHANGES.md §11), warm-started from `model_700`, targets these weaknesses:
+- no CaT;
+- 25 % step-start lane;
+- progress cap 1.0 plus an overspeed penalty;
+- lateral-slip penalty;
+- lower std and entropy;
+- motor and ground randomization;
+- block dashes.

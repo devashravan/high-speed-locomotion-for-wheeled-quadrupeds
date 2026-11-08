@@ -368,6 +368,23 @@ Videos: `analysis/course100/sprint700_{flat,uneven,blocks}/videos/course_5.5.mp4
 
 The stall band (2.0–3.5 m/s from standstill, some checkpoints rolling backwards) came back from ~1200 on and grew, as in §9: CaT, even at p_max 0.02 with only calf / hip / tilt, outweighs a 15 % step-start lane over time. **`model_700` is the candidate** (`model_1000` backup).
 
+### Why `model_700` is good (what each change did)
+
+Full results and analysis: `docs/doc.md` §19.
+
+1. **`EVAL_COLLISION` (E1).** Training sees the evaluator's rolling resistance. A loaded stance wheel at ~38 rad/s brakes on condim-6 contact, so speed must come from the leg stroke, which the policy now learns. mjlab and evaluator speeds now agree (Soumil: 4.66 vs 4.65 m/s).
+2. **Sprint gate 3.0 → 3.5 (P1), touchdown prices capped (P2), `sprint_speed` (P3), `wheel_brake` (P4).** Speed pays more than a running stride costs. The cap went 4.6 → 6.0 by iteration 450 and the proxy top speed 4.88 → 5.79 m/s.
+3. **Step-start lane (G1).** It kept the robot launching from standstill at 2–3.5 m/s: stall guard PASS at 700 and 1000. It only delayed the stall band, which grew back from ~1200 under CaT.
+4. **Calf / hip / tilt CaT at p_max 0.02 (G2).** Calf margin −0.053 → −0.007 rad. It is also the prime suspect for the late stall band, so §11 drops it.
+5. **Warm start from gait mirror 1999 at lr 1e-4.** Kept the mirror-symmetric trot: no yaw drift, symmetric turns.
+
+Remaining weaknesses (fixed in §11):
+- 10 cm blocks at 5.5 m/s (53° roll, 6.9 m off the line);
+- 0.96 m drift on bumps;
+- 5–18 % overshoot (progress paid to 1.05× the command, wide exp kernel);
+- leg torque saturation 0.39;
+- 3.4 s launch.
+
 ## 11. `highspeed_stride3_gait_sprint2` (implemented, not trained)
 
 Warm start from gait_sprint `model_700`. Task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint2-Dhav1w-Phase3`, experiment `mjlab/dhav1w_highspeed_stride3_gait_sprint2`, 1500 iterations, lr 1e-4. Plan: project doc `claude/sprint2-plan.md`; docstrings in `config/dhav1w/highspeed_stride3_gait_sprint2_{env,rl}_cfg.py`.
