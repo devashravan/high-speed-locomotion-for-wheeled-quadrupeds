@@ -218,6 +218,11 @@ def dhav1w_phase1_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
 
     # ================= rewards =================
     cfg.rewards.update(_phase1_4389_rewards())
+    # Linear term below the 0.4405 m stance: the pure square at -5 let the
+    # trunk crouch ~12 cm at 3.5-4 m/s for ~0.08/s. Added after the run behind
+    # model_2400 (2026-11-09_01-14-39), which trained without it. Phase 2/3
+    # inherit it.
+    cfg.rewards["base_height"].params["under_height_gain"] = 0.05
 
     # ================= commands: twist =================
     twist = cfg.commands["twist"]

@@ -1,9 +1,23 @@
 """dhav1w team 4389 ladder, Phase 2: Phase 1 plus domain randomisation and pushes.
 
 Builds on :func:`.phase1_env_cfg_4389.dhav1w_phase1_4389_env_cfg` and adds
-training events only, so the network contract (actor, critic, label groups)
-and the rewards are Phase 1's and this phase warm-starts from a Phase 1
-checkpoint. Ranges follow the problem statement (xTerra PDF):
+training events, one reward and a looser fall gate. The network contract
+(actor, critic, label groups) is Phase 1's, so this phase warm-starts from a
+Phase 1 checkpoint.
+
+Rewards: Phase 1's plus ``energy_eff`` (+0.5), the bounded tracking-gated
+CoT bonus ``K_track * exp(-CoT / 0.4)`` (CoT is scored, README section 7).
+Going slower lowers ``K_track`` and the whole bonus, so unlike a linear
+energy penalty it does not trade speed for energy (soumil: 3.55 -> 3.08 m/s
+with the penalty; model_7299 kept 3.77 m/s with this bonus).
+
+Curriculum: the speed gate's fall bars go 0.03 / 0.10 -> 0.06 / 0.15 (raise
+below, lower above). Under pushes and payload, at-cap falls in a stochastic
+rollout run above 3 % even when the deterministic policy holds (soumil Stage
+2: 11-14 % at a cap the mean policy drove without falling), so Phase 1's bar
+would stop the cap well short.
+
+Events. Ranges follow the problem statement (xTerra PDF):
 
   - Wheel friction 0.25-1.5, one draw per episode ("friction cannot be
     assumed").
@@ -27,9 +41,11 @@ restart at 0.5 m/s and every env at row 0, then climb back under DR.
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs.mdp import dr
 from mjlab.managers import EventTermCfg
+from mjlab.managers.reward_manager import RewardTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 
 from xterra_loco.mjlab.tasks.velocity.mdp import domain_randomization as xdr
+from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
 
 from .env_cfgs import LEG_ORDER, PAYLOAD_ALPHA_RANGE, PAYLOAD_ZERO_FRAC
 from .phase1_env_cfg_4389 import dhav1w_phase1_4389_env_cfg
@@ -54,6 +70,11 @@ _PUSH_COOLDOWN_S = (5.0, 10.0)
 _ENCODER_BIAS = (-0.015, 0.015)
 _YAW_MOMENT_NM = (-1.5, 1.5)
 _YAW_MOMENT_ZERO_FRAC = 0.3
+
+_ENERGY_WEIGHT = 0.5  # soumil Stage 2; the polish phase raises it to 0.75
+_ROBOT_MASS_KG = 22.9  # nominal, as in the PS's CoT
+_MAX_FALL_FRAC_UP = 0.06  # Phase 1: 0.03
+_MIN_FALL_FRAC_DOWN = 0.15  # Phase 1: 0.10
 
 
 def _phase2_4389_events() -> dict[str, EventTermCfg]:
@@ -122,5 +143,26 @@ def dhav1w_phase2_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
 
     # ================= events: DR and pushes =================
     cfg.events.update(_phase2_4389_events())
+
+    # ================= rewards: energy =================
+    # The tracking gate's std follows the forward kernel's (k * target), so
+    # it stays tied to Phase 1's speed target.
+    std_max = cfg.rewards["track_lin_vel_x"].params["std_max"]
+    cfg.rewards["energy_eff"] = RewardTermCfg(
+        func=xr.cot_efficiency,
+        weight=_ENERGY_WEIGHT,
+        params={
+            "command_name": "twist",
+            "mass_kg": _ROBOT_MASS_KG,
+            "min_speed": 0.5,
+            "cot_scale": 0.4,
+            "std_max": std_max,
+        },
+    )
+
+    # ================= curriculum: fall gate under DR =================
+    params = cfg.curriculum["speed_terrain_levels"].params
+    params["max_fall_frac_up"] = _MAX_FALL_FRAC_UP
+    params["min_fall_frac_down"] = _MIN_FALL_FRAC_DOWN
 
     return cfg

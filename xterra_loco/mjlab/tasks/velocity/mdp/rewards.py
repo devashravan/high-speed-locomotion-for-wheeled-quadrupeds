@@ -1048,6 +1048,7 @@ def base_height_command(
     stand_threshold: float = 0.1,
     max_error: float | None = None,
     over_height_gain: float = 0.0,
+    under_height_gain: float = 0.0,
 ) -> torch.Tensor:
     """Penalize height error against the COMMANDED base height, upright-gated.
 
@@ -1076,6 +1077,10 @@ def base_height_command(
     excursions this term was deliberately loosened for. Crouching and climbing
     dips keep their price exactly; only standing tall gets more expensive.
     Default 0.0 reproduces the previous shape bit-for-bit.
+
+    ``under_height_gain`` is the mirror: ``gain * max(0, -err)``, so sagging
+    BELOW the target has a non-vanishing gradient at zero. Without it the
+    trunk crouched ~12 cm at 3.5-4 m/s for ~0.08/s. Default 0.0 is a no-op.
     """
     asset: Entity = env.scene[asset_cfg.name]
     # The base-pose command is a DEVIATION from the nominal height: target =
@@ -1096,6 +1101,8 @@ def base_height_command(
     if over_height_gain > 0.0:
         # err is already clamped, so this is bounded by gain * max_error.
         reward = reward + over_height_gain * err.clamp(min=0.0)
+    if under_height_gain > 0.0:
+        reward = reward + under_height_gain * (-err).clamp(min=0.0)
     reward = reward * (
         torch.clamp(-asset.data.projected_gravity_b[:, 2], 0.0, 0.7) / 0.7
     )
