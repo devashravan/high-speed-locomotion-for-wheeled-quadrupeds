@@ -31,17 +31,6 @@ def test_cap_xy_norm_scales_xy_keeps_sign_and_yaw():
     assert torch.equal(cmd[0], torch.tensor([5.0, 0.0, 0.3]))            # input not modified
 
 
-def test_target_command_caps_per_terrain_column():
-    term = object.__new__(xc.XTerraVelocityCommand)
-    term.vel_command_b = torch.tensor([[5.0, 0.0, 0.0], [5.0, 0.0, 0.0], [5.0, 0.0, 0.0]])
-    term._env = SimpleNamespace(scene=SimpleNamespace(terrain=SimpleNamespace(
-        terrain_types=torch.tensor([0, 1, 2]))))
-    term._target_cap_table = lambda: torch.tensor([float("inf"), 1.0, 1.5])
-    assert torch.allclose(term.target_command[:, 0], torch.tensor([5.0, 1.0, 1.5]))
-    term._target_cap_table = lambda: None                                # play / no caps
-    assert torch.equal(term.target_command, term.vel_command_b)
-
-
 def test_twist_target_proxy_returns_source_target_and_forwards_attributes():
     src = SimpleNamespace(target_command=torch.ones(2, 3) * 0.5, time_since_resample=torch.zeros(2),
                           is_sprint_env=torch.tensor([True, False]))
@@ -117,6 +106,22 @@ def test_cap_curriculum_runs_before_the_terrain_levels():
     assert keys.index("terrain_target_caps") < keys.index("terrain_levels")
     p = c.curriculum["terrain_target_caps"].params
     assert p["min_progress_by_terrain"] == {"stairs": 0.6} and p["cooldown_steps"] == 1500
+    assert p["episode_steps"] == 1500
+
+
+def test_cap_exam_rows_sit_at_the_evaluator_heights():
+    """Course stairs are 10 cm and blocks 10-20 cm (analysis/course_diag): the exam rows must
+    start at or just below those heights and leave several rows of data."""
+    c = p3.dhav1w_phase3_course_env_cfg(stage=5)
+    p = c.curriculum["terrain_target_caps"].params
+    gen = c.scene.terrain.terrain_generator
+    top = gen.num_rows - 1
+    lo, hi = gen.sub_terrains["stairs"].step_height_range
+    riser = lo + (hi - lo) * p["exam_min_row"]["stairs"] / top
+    assert 0.085 <= riser <= 0.10 and top - p["exam_min_row"]["stairs"] >= 3
+    lo, hi = gen.sub_terrains["obstacles"].obstacle_height_range
+    block = lo + (hi - lo) * p["exam_min_row"]["obstacles"] / top
+    assert 0.10 <= block <= 0.12
 
 
 def test_stairs_and_obstacle_ceilings_keep_the_penalties_at_full_weight():

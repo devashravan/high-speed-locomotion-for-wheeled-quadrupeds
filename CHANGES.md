@@ -1218,3 +1218,87 @@ Run (Mars, from the best Sprint2 checkpoint):
     python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Course \
         --num_envs 4096 --device cuda:0 --max_iterations 1500 --experiment_name mjlab/dhav1w/highspeed \
         --run_name p3_s5h_course --logger tensorboard --headless --resume_from logs/him_rsl_rl/mjlab/highspeed/highspeed/2026-11-08_02-56-12_p3_s5g_sprint2/model_11800.pt
+
+### Run 1 result (run `2026-11-08_06-01-53_p3_s5h_course`, 11800 → 13299) — the caps never moved
+
+TensorBoard, last 200 iterations vs Sprint2's last 200:
+
+| | Sprint2 | Run 1 |
+|---|---|---|
+| fall fraction, flat / stairs / obstacles / rough (spawn column) | 0.18 / 0.07 / 0.18 / 0.16 | 0.16 / **0.37** / **0.34** / 0.15 |
+| sprint-lane mean vx | 3.84 | 3.16 |
+| speed exam cap | 3.82 | 3.93 |
+
+All three caps stayed at their floors (stairs 1.0, obstacles 1.5, rough 4.5) for the whole run.
+Four defects, all fixed for Run 2:
+
+1. **Progress was NaN.** `Curriculum/terrain_target_caps/progress/*` was finite at one evaluation
+   (iteration 11809: stairs −14.8, obstacles +7.1, rough −0.05, all impossible) and NaN in the
+   other 960 of 1000 logged points. The column mean summed `tested * ratio` over every ending
+   episode, so one env with a non-finite or flung state (`bad_root_state`, ~3 % of
+   terminations) poisoned the column; NaN never passes the bar, so no cap could rise.
+2. **The cap followed the spawn tile.** `target_command` read `terrain_types` (the spawn column).
+   Tiles are 24 m; a 5 m/s sprinter covers ~150 m in a 30 s episode. A flat-spawned robot was
+   paid for 5 m/s across stair and block tiles, a stairs-spawned one stayed capped on flat
+   ground, and falls were charged to the spawn column (which also inflated the flat reference).
+3. **The speed exam and the sprint metric counted capped steps.** The observed command is no
+   longer capped on stairs, so a robot correctly slowing to 1 m/s under a 3–4 m/s command
+   entered the speed exam's band as a 2–3 m/s error, and the sprint-lane metric mixed capped
+   tiles in (the 3.16 above).
+4. **The fall rule could not pass and one column blocked all.** Falls were compared per spawn
+   episode with flat (stairs 0.37 vs flat 0.16: above the 0.31 demote line), and the evaluation
+   waited until every column had 200 episodes.
+
+## Phase3-Course (Run 2) — the cap of the tile under the robot
+
+Same task id (`xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Course`); changes:
+
+- `XTerraVelocityCommand.current_tiles()`: (row, column) of the tile under each robot's base from
+  its world xy (mjlab centres the grid on the origin; column = sub-terrain); −1 on the flat
+  border or for a non-finite position. `target_command` caps by THAT tile's column
+  (`terrain_target_caps`); `target_capped` is the mask of robots whose target is below the
+  observed command right now.
+- Steps with a capped target are excluded from the speed exam's band accumulators and from
+  `sprint_v_sum` / `sprint_cnt`; the gait clock's flat sprint accumulators (sprint lane top) use
+  the flat tile under the robot, not the spawn column.
+- `TileExam` (on the twist term, device-side, no per-step host sync): per tile, exposure
+  (robot-steps), capped steps, along-target speed clipped to ±cap, cap sum, falls. Off-grid and
+  non-finite robots go to a discard slot.
+- `terrain_target_caps_from_falls` (rewritten): falls are terminations charged to the tile the
+  robot ends on. Per column, over its exam rows only (`exam_min_row`: stairs ≥ 13 = 9.8–12 cm
+  risers, the course's are 10 cm; obstacles ≥ 9 = 10.5–20 cm, the course's blocks are 10–20 cm;
+  rough ≥ 10), hazard = falls per 1500 steps of exposure, progress = mean clipped along-target
+  speed / cap while capped. Raise 0.25 m/s when hazard ≤ flat's + `promote_margin` and progress ≥
+  0.8 (stairs 0.6); lower when hazard > flat's + `demote_margin`. A column is judged only with
+  `min_exposure_episodes` of exposure and `min_capped_episodes` of capped steps; a column short
+  of data keeps its window and does not hold back the others. Logged:
+  `Curriculum/terrain_target_caps/{cap,hazard,progress,exposure}/<column>`, `hazard_ref`.
+
+Calibration (`analysis/run2_calib/calib.py`: model_11800 in this env, 1024 envs × 3000 steps, fleet
+rows sampled from the checkpoint, the cap exam recording but never judging). Hazard = falls per
+30 s on the tiles; progress = clipped along-target speed / cap while capped.
+
+| exam rows | 11800 observing the capped command | 11800 observing the raw command (Run 2's start) |
+|---|---|---|
+| flat (reference, all rows) | 0.045 | 0.039 |
+| stairs ≥ 13, cap 1.0 | 0.113, progress 0.83 | **2.00**, progress 0.81 |
+| obstacles ≥ 9, cap 1.5 | 0.067, progress 0.97 | 0.41, progress 0.98 |
+| rough ≥ 10, cap 4.5 | 0.284, progress 0.80 | 0.28, progress 0.79 |
+
+So a policy that slows on stairs / blocks passes `promote_margin` 0.10 (it is reachable), and the
+raw policy is far above `demote_margin` 0.25. Rough at 4.5 m/s fails the bar even when obeying:
+its cap will rise only if rough gets as safe as flat. `min_exposure_episodes` 100 /
+`min_capped_episodes` 25: at 4096 envs one window holds ~460 / ~240 episodes on the stairs exam
+rows (hazard 0.1 measured to about ±0.015). Slopes (uncapped, 25°) sit at 0.27–0.38 in both
+modes; not addressed here.
+
+Run (Mars, again from the best Sprint2 checkpoint; Run 1's checkpoints trained against the
+spawn-tile target and are not used):
+
+    python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Course \
+        --num_envs 4096 --device cuda:0 --max_iterations 3000 --experiment_name mjlab/dhav1w/highspeed \
+        --run_name p3_s5i_course2 --logger tensorboard --headless --resume_from logs/him_rsl_rl/mjlab/highspeed/highspeed/2026-11-08_02-56-12_p3_s5g_sprint2/model_11800.pt
+
+Watch `Curriculum/terrain_target_caps/hazard/stairs` fall from ~2 towards flat's `hazard_ref`;
+the stairs and obstacles caps can start rising only once it is within 0.10. hazard / progress
+read NaN until a column's first evaluation (~62 iterations).

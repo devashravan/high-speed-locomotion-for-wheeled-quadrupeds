@@ -917,11 +917,27 @@ trained at; obstacles 1.5: 10600 crossed the course blocks at 1.53 m/s at cmd 2 
 at cmd 5 (analysis/course_diag); random_rough 4.5: the old command cap, now a target cap."""
 _COURSE_CAP_RANGES = {"stairs": (1.0, 3.0), "obstacles": (1.5, 3.0), "random_rough": (4.5, 6.0)}
 """(start, ceiling) of each column's target cap [m/s]: the cap starts at _COURSE_TARGET_CAPS and
-rises 0.25 m/s at a time while the column falls no more than flat running (+5 points) and covers
->= 80 % of the target displacement (``terrain_target_caps_from_falls``). Ceilings are design
-choices: stairs and obstacles stop at 3.0, the speed where `speed_relaxed` (3.0 -> 3.5) would start
-cutting the smoothness / posture penalties again, so they stay at full weight there; rough 6.0 =
-sprint top (relaxed as in Sprint2)."""
+rises 0.25 m/s at a time while the robots on that column's exam tiles fall no more often than on
+flat tiles and keep up with the capped target (``terrain_target_caps_from_falls``). Ceilings are
+design choices: stairs and obstacles stop at 3.0, the speed where `speed_relaxed` (3.0 -> 3.5)
+would start cutting the smoothness / posture penalties again, so they stay at full weight there;
+rough 6.0 = sprint top (relaxed as in Sprint2)."""
+_COURSE_EXAM_MIN_ROW = {"stairs": 13, "obstacles": 9, "random_rough": 10}
+"""First terrain row (of 20) whose tiles count towards a column's cap exam: the rows at or near
+the evaluator course. Stage-5 stairs riser 0.05 + 0.07 * row / 19 m: row 13 = 9.8 cm, row 14 =
+10.2 cm (the course's stairs are 10 cm). Obstacles 0.02 + 0.18 * row / 19 m: row 9 = 10.5 cm (the course's blocks are
+10-20 cm). Rough noise 0.005 + 0.095 * row / 19 m: row 10 = 5.5 cm. Easier rows still train; they
+just cannot earn speed."""
+_COURSE_CAP_EXAM = {"promote_margin": 0.10, "demote_margin": 0.25,
+                    "min_exposure_episodes": 100.0, "min_capped_episodes": 25.0}
+"""Hazard margins (falls per 30 s on the tiles, over flat's) and the data a column needs before
+it is judged, from model_11800 run in this env (analysis/run2_calib, 1024 envs x 3000 steps,
+fleet rows sampled from the checkpoint). Observing the CAPPED command (a stand-in for a policy
+that has learned to slow): flat 0.045, stairs exam rows 0.113 (progress 0.83), obstacles 0.067
+(0.97), rough 0.284 (0.80) -- stairs and obstacles pass flat + 0.10, so the bar is reachable; rough
+at 4.5 m/s does not yet. Observing the raw command (Run 2's start): stairs 2.00, obstacles 0.41.
+At 4096 envs one 1500-step window holds ~460 episodes of stairs exam exposure and ~240 capped,
+so 100 / 25 is met every window and a hazard of 0.1 is measured to about +-0.015."""
 _COURSE_SPRINT_TERRAINS = ("flat", "random_rough", "obstacles", "stairs")
 _COURSE_OBSTACLE_HEIGHT = (0.02, 0.20)   # course blocks are 10-20 cm; Sprint trained 2-10 cm
 
@@ -932,7 +948,8 @@ def dhav1w_phase3_course_env_cfg(play: bool = False, stage: int | None = None) -
     The observed twist command is no longer capped on stairs / rough tiles and the sprint lane
     (3.5-6 m/s, straight) also runs on obstacles and stairs, so the policy sees course-like
     commands there. Every reward reads ``twist_target`` instead: ``command`` with ||xy||
-    capped per column by ``_COURSE_TARGET_CAPS``. So on stairs a 5 m/s command pays for
+    capped by the column of the tile UNDER the robot (Run 2; Run 1 used the spawn tile, wrong
+    for a sprinter that crosses ~6 tiles of 24 m per episode). So on stairs a 5 m/s command pays for
     1.0 m/s, ``sprint_speed`` / the speed gate see 1.0 (no sprint pay, no wheel-brake or
     flight terms) and the speed-relaxed smoothness / posture penalties stay at full weight.
     The terrain exam's expected displacement follows the target too, so slowing on stairs
@@ -964,9 +981,10 @@ def dhav1w_phase3_course_env_cfg(play: bool = False, stage: int | None = None) -
         caps_term = CurriculumTermCfg(
             func=terrain_target_caps_from_falls,
             params={"command_name": "twist", "caps": dict(_COURSE_CAP_RANGES), "step": 0.25,
-                    "ref_terrain": "flat", "promote_margin": 0.05, "demote_margin": 0.15,
+                    "ref_terrain": "flat", "exam_min_row": dict(_COURSE_EXAM_MIN_ROW),
+                    **_COURSE_CAP_EXAM,
                     "min_progress": 0.8, "min_progress_by_terrain": {"stairs": 0.6},
-                    "min_expected_m": 2.0, "min_episodes": 200, "cooldown_steps": episode_steps},
+                    "episode_steps": episode_steps, "cooldown_steps": episode_steps},
         )
         cfg.curriculum = {"terrain_target_caps": caps_term, **cfg.curriculum}
     return cfg

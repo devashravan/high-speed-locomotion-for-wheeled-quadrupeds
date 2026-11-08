@@ -356,6 +356,13 @@ class GaitClockCommand(CommandTerm):
         flat = self._flat_column()
         if flat is None:
             return
+        # Course (target caps): the FLAT TILE UNDER the robot, not the spawn column -- a
+        # flat-spawned sprinter crosses stair / block tiles, where it is asked to slow down.
+        caps_now = getattr(twist, "_target_caps_now", None)
+        tiles = twist.current_tiles() if caps_now is not None and caps_now() is not None else None
+        if tiles is not None:
+            cols = list(self._env.cfg.scene.terrain.terrain_generator.sub_terrains.keys())
+            flat = tiles[1] == cols.index(self.cfg.flat_terrain)
         mask = is_sprint & flat
         # Skip the acceleration after each command change (twist resample or
         # reset): a tracker that holds every command still lags while it speeds
@@ -415,6 +422,57 @@ def cap_xy_norm(cmd: torch.Tensor, cap: torch.Tensor) -> torch.Tensor:
     out = cmd.clone()
     out[:, :2] = cmd[:, :2] * scale.unsqueeze(1)
     return out
+
+
+class TileExam:
+    """Per-tile running sums for the Phase3-Course speed exam, kept on the device (no host sync
+    per step). Slot ``row * num_cols + col`` per tile, plus one discard slot at the end for a
+    robot off the grid (the flat border) or with a non-finite state: a diverged env never
+    reaches a column's sums (Run 1's progress ratio was NaN in 960 of 1000 logged points).
+
+    Columns of :attr:`sums`: ``STEPS`` exposure (robot-steps on the tile), ``CAPPED`` steps
+    whose target was capped (``||cmd_xy|| > cap``), ``VPAR`` sum of the along-target speed
+    clipped to ``[-cap, cap]`` over those steps, ``CAP`` sum of the cap over them, ``FALLS``.
+    """
+
+    STEPS, CAPPED, VPAR, CAP, FALLS = range(5)
+
+    def __init__(self, num_rows: int, num_cols: int, device) -> None:
+        self.num_rows, self.num_cols = int(num_rows), int(num_cols)
+        self.sums = torch.zeros(self.num_rows * self.num_cols + 1, 5, dtype=torch.float64,
+                                device=device)
+
+    def _slot(self, row: torch.Tensor, col: torch.Tensor) -> torch.Tensor:
+        ok = (row >= 0) & (col >= 0)
+        return torch.where(ok, row * self.num_cols + col,
+                           torch.full_like(row, self.num_rows * self.num_cols))
+
+    def add_steps(self, row: torch.Tensor, col: torch.Tensor, capped: torch.Tensor,
+                  v_par: torch.Tensor, cap: torch.Tensor) -> None:
+        """One step of every robot: ``row`` / ``col`` its tile (-1 = discard), ``capped`` whether
+        its target is capped now, ``v_par`` its speed along the target, ``cap`` its tile's cap."""
+        track = capped & torch.isfinite(v_par) & torch.isfinite(cap)
+        c = torch.where(track, cap, torch.zeros_like(cap))
+        v = torch.where(track, torch.maximum(torch.minimum(v_par, c), -c), torch.zeros_like(c))
+        vals = torch.stack((torch.ones_like(c), track.to(c.dtype), v, c, torch.zeros_like(c)), dim=1)
+        self.sums.index_add_(0, self._slot(row.long(), col.long()), vals.to(self.sums.dtype))
+
+    def add_falls(self, row: torch.Tensor, col: torch.Tensor, fell: torch.Tensor) -> None:
+        vals = torch.zeros(row.shape[0], 5, dtype=self.sums.dtype, device=self.sums.device)
+        vals[:, self.FALLS] = fell.to(self.sums.dtype)
+        self.sums.index_add_(0, self._slot(row.long(), col.long()), vals)
+
+    def column_sums(self, min_rows) -> torch.Tensor:
+        """``[num_cols, 5]``: each column's sums over its rows ``>= min_rows[col]``."""
+        t = self.sums[:-1].view(self.num_rows, self.num_cols, 5)
+        rows = torch.arange(self.num_rows, device=t.device).unsqueeze(1)
+        keep = rows >= torch.as_tensor(list(min_rows), device=t.device).unsqueeze(0)
+        return (t * keep.unsqueeze(-1).to(t.dtype)).sum(dim=0)
+
+    def reset_columns(self, cols) -> None:
+        if len(cols):
+            t = self.sums[:-1].view(self.num_rows, self.num_cols, 5)
+            t[:, list(cols)] = 0.0
 
 
 class TwistTargetCommand(CommandTerm):
@@ -522,6 +580,8 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self.is_sprint_env = torch.zeros(
             self.num_envs, dtype=torch.bool, device=self.device
         )
+        # Course speed exam (terrain_target_caps): per-tile sums, built on the first step.
+        self.tile_exam: TileExam | None = None
         self.probe_axis = torch.zeros(
             self.num_envs, dtype=torch.long, device=self.device
         )
@@ -614,15 +674,85 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self._tgt_table = table
         return table
 
+    def _tile_grid(self) -> tuple[int, int, float, float] | None:
+        """``(num_rows, num_cols, size_x, size_y)`` of the curriculum terrain grid, or None."""
+        grid = getattr(self, "_tile_grid_cache", None)
+        if grid is not None:
+            return grid
+        terrain = getattr(self._env.scene, "terrain", None)
+        gen = getattr(getattr(self._env.cfg.scene, "terrain", None), "terrain_generator", None)
+        origins = getattr(terrain, "terrain_origins", None)
+        if terrain is None or gen is None or not gen.curriculum or origins is None:
+            return None
+        grid = (int(origins.shape[0]), int(origins.shape[1]), float(gen.size[0]), float(gen.size[1]))
+        self._tile_grid_cache = grid
+        return grid
+
+    def current_tiles(self) -> tuple[torch.Tensor, torch.Tensor] | None:
+        """``(row, col)`` [N] long of the tile under each robot's base, -1 off the grid (the flat
+        border) or for a non-finite position; None outside curriculum mode. mjlab centres the grid
+        on the world origin: tile ``(r, c)`` spans ``x in -R*sx/2 + [r, r+1)*sx`` and
+        ``y in -C*sy/2 + [c, c+1)*sy``; column ``c`` is sub-terrain ``c``."""
+        grid = self._tile_grid()
+        if grid is None:
+            return None
+        n_rows, n_cols, sx, sy = grid
+        xy = self.robot.data.root_link_pos_w[:, :2]
+        fr = torch.floor(xy[:, 0] / sx + 0.5 * n_rows)
+        fc = torch.floor(xy[:, 1] / sy + 0.5 * n_cols)
+        ok = (torch.isfinite(fr) & torch.isfinite(fc) & (fr >= 0) & (fr < n_rows)
+              & (fc >= 0) & (fc < n_cols))
+        off = torch.full_like(fr, -1.0)
+        return torch.where(ok, fr, off).long(), torch.where(ok, fc, off).long()
+
+    def _target_caps_now(self) -> torch.Tensor | None:
+        """[N] ``||target_xy||`` cap of the tile under each robot (inf off the grid and on
+        uncapped tiles), or None without ``terrain_target_caps``."""
+        table = self._target_cap_table()
+        if table is None:
+            return None
+        tiles = self.current_tiles()
+        if tiles is None:
+            return None
+        col = tiles[1]
+        cap = table[col.clamp_min(0)]
+        return torch.where(col >= 0, cap, torch.full_like(cap, float("inf")))
+
     @property
     def target_command(self) -> torch.Tensor:
         """The command the rewards and the terrain curriculum score against: ``command``
-        with ||xy|| capped by the env's terrain column (``terrain_target_caps``). Equal
-        to ``command`` without caps (and in play/eval)."""
-        table = self._target_cap_table()
-        if table is None:
+        with ||xy|| capped by the tile UNDER the robot (``terrain_target_caps``), not the
+        tile it spawned on (Run 1: a 5 m/s sprinter crosses ~6 tiles of 24 m per episode).
+        Equal to ``command`` without caps (and in play/eval)."""
+        cap = self._target_caps_now()
+        if cap is None:
             return self.vel_command_b
-        return cap_xy_norm(self.vel_command_b, table[self._env.scene.terrain.terrain_types.long()])
+        return cap_xy_norm(self.vel_command_b, cap)
+
+    @property
+    def target_capped(self) -> torch.Tensor:
+        """[N] bool: the target is below the command right now (``||cmd_xy||`` over the cap of
+        the tile under the robot). All False without caps."""
+        cap = self._target_caps_now()
+        if cap is None:
+            return torch.zeros(self.vel_command_b.shape[0], dtype=torch.bool,
+                               device=self.vel_command_b.device)
+        return torch.linalg.norm(self.vel_command_b[:, :2], dim=1) > cap
+
+    def _update_tile_exam(self, cap: torch.Tensor, tgt: torch.Tensor, v_xy: torch.Tensor,
+                          capped: torch.Tensor) -> None:
+        """Per-step exposure and capped tracking per tile, for ``terrain_target_caps_from_falls``."""
+        tiles = self.current_tiles()
+        grid = self._tile_grid()
+        if tiles is None or grid is None:
+            return
+        if self.tile_exam is None:
+            self.tile_exam = TileExam(grid[0], grid[1], device=self.device)
+        settle = float(getattr(self.cfg, "band_settle_s", 0.0))
+        t_xy = tgt[:, :2]
+        v_par = (v_xy * t_xy).sum(dim=1) / torch.linalg.norm(t_xy, dim=1).clamp_min(1e-6)
+        self.tile_exam.add_steps(tiles[0], tiles[1], capped & (self.time_since_resample >= settle),
+                                 v_par, cap)
 
     def _apply_terrain_speed_caps(self, env_ids: torch.Tensor) -> None:
         """Scale ``cmd_xy`` down to the env's terrain-column cap (yaw untouched).
@@ -827,7 +957,8 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         super()._update_metrics()
         yaw = self.robot.data.heading_w
         c, s = torch.cos(yaw), torch.sin(yaw)
-        tgt = self.target_command  # == vel_command_b without terrain_target_caps
+        cap = self._target_caps_now()  # None without terrain_target_caps
+        tgt = self.vel_command_b if cap is None else cap_xy_norm(self.vel_command_b, cap)
         vx, vy = tgt[:, 0], tgt[:, 1]
         dt = self._env.step_dt
         self.metrics["expected_net_dx"] += (c * vx - s * vy) * dt
@@ -840,8 +971,13 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         zero = torch.zeros_like(err)
         self.metrics["moving_err_sum"] += torch.where(moving, err, zero)
         self.metrics["moving_cnt"] += moving.float()
-        self.metrics["sprint_v_sum"] += torch.where(self.is_sprint_env, v_xy[:, 0], zero)
-        self.metrics["sprint_cnt"] += self.is_sprint_env.float()
+        # Steps on a tile whose target is capped (Course) score neither the sprint metric nor
+        # the speed exam: there the robot is asked to go slower than its observed command.
+        capped = (torch.zeros_like(moving) if cap is None
+                  else torch.linalg.norm(cmd_xy, dim=1) > cap)
+        sprint_now = self.is_sprint_env & ~capped
+        self.metrics["sprint_v_sum"] += torch.where(sprint_now, v_xy[:, 0], zero)
+        self.metrics["sprint_cnt"] += sprint_now.float()
         # Per-axis band accumulation. The 0.5 floor keeps the band away from
         # near-zero commands, where a relative error is meaningless. Probe envs
         # are excluded everywhere: they are commanded beyond their cap, so
@@ -849,7 +985,10 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         cap_x, cap_y, cap_yaw = self._axis_caps()
         self.time_since_resample += dt
         settle = float(getattr(self.cfg, "band_settle_s", 0.0))
-        certifies = ~self.is_probe_env & ~self.is_sprint_env & (self.time_since_resample >= settle)
+        certifies = (~self.is_probe_env & ~self.is_sprint_env & ~capped
+                     & (self.time_since_resample >= settle))
+        if cap is not None:
+            self._update_tile_exam(cap, tgt, v_xy, capped)
         for name, cmd_a, v_a, cap_a, ok in (
             ("x", self.vel_command_b[:, 0], v_xy[:, 0], cap_x, certifies),
             ("y", self.vel_command_b[:, 1], v_xy[:, 1], cap_y, certifies),
