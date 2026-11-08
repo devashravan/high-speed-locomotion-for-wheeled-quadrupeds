@@ -407,6 +407,59 @@ class GaitClockCommandCfg(CommandTermCfg):
         return GaitClockCommand(self, env)
 
 
+def cap_xy_norm(cmd: torch.Tensor, cap: torch.Tensor) -> torch.Tensor:
+    """``cmd`` [N, 3] with its xy part scaled down so ``||xy|| <= cap`` [N] (inf = no cap);
+    direction and yaw kept. Returns a new tensor."""
+    mag = torch.linalg.norm(cmd[:, :2], dim=1)
+    scale = torch.where(mag > cap, cap / mag.clamp_min(1e-6), torch.ones_like(mag))
+    out = cmd.clone()
+    out[:, :2] = cmd[:, :2] * scale.unsqueeze(1)
+    return out
+
+
+class TwistTargetCommand(CommandTerm):
+    """Read-only view of a twist term's ``target_command`` (the command with ||xy|| capped
+    per terrain column by ``terrain_target_caps``), for rewards: point a reward's
+    ``command_name`` / ``_cmd`` here and it scores against the target while the policy
+    still observes the source command. Never resamples; every other attribute
+    (``time_since_resample``, ``is_sprint_env``, ...) is the source term's."""
+
+    cfg: "TwistTargetCommandCfg"
+
+    def __init__(self, cfg: "TwistTargetCommandCfg", env: ManagerBasedRlEnv) -> None:
+        super().__init__(cfg, env)
+
+    def _source(self):
+        return self._env.command_manager.get_term(self.cfg.source)
+
+    @property
+    def command(self) -> torch.Tensor:
+        return self._source().target_command
+
+    def __getattr__(self, name: str):
+        if name.startswith("__") or name in ("cfg", "_env", "metrics"):
+            raise AttributeError(name)
+        return getattr(self._source(), name)
+
+    def _resample_command(self, env_ids: torch.Tensor) -> None:
+        pass
+
+    def _update_command(self) -> None:
+        pass
+
+    def _update_metrics(self) -> None:
+        pass
+
+
+@dataclass(kw_only=True)
+class TwistTargetCommandCfg(CommandTermCfg):
+    source: str = "twist"
+    resampling_time_range: tuple[float, float] = (1e9, 1e9)
+
+    def build(self, env: ManagerBasedRlEnv) -> TwistTargetCommand:
+        return TwistTargetCommand(self, env)
+
+
 class XTerraVelocityCommand(UniformVelocityCommand):
     """mjlab's velocity command + commanded-net-displacement metrics.
 
@@ -538,6 +591,38 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             table[names.index(name), 1] = float(cap)
         self._cap_table = table
         return table
+
+    def _target_cap_table(self) -> torch.Tensor | None:
+        """Per-column ``||target_xy||`` cap [n_cols] (inf = none) from
+        ``cfg.terrain_target_caps``, or None (no caps / not curriculum mode)."""
+        caps = getattr(self.cfg, "terrain_target_caps", None) or {}
+        if not caps:
+            return None
+        if getattr(self, "_tgt_table", None) is not None:
+            return self._tgt_table
+        terrain = getattr(self._env.scene, "terrain", None)
+        gen = getattr(getattr(self._env.cfg.scene, "terrain", None), "terrain_generator", None)
+        if terrain is None or gen is None or not gen.curriculum:
+            return None
+        names = list(gen.sub_terrains.keys())
+        unknown = sorted(set(caps) - set(names))
+        if unknown:
+            raise ValueError(f"terrain_target_caps names {unknown} not in sub_terrains {names}")
+        table = torch.full((len(names),), float("inf"), device=self.device)
+        for name, cap in caps.items():
+            table[names.index(name)] = float(cap)
+        self._tgt_table = table
+        return table
+
+    @property
+    def target_command(self) -> torch.Tensor:
+        """The command the rewards and the terrain curriculum score against: ``command``
+        with ||xy|| capped by the env's terrain column (``terrain_target_caps``). Equal
+        to ``command`` without caps (and in play/eval)."""
+        table = self._target_cap_table()
+        if table is None:
+            return self.vel_command_b
+        return cap_xy_norm(self.vel_command_b, table[self._env.scene.terrain.terrain_types.long()])
 
     def _apply_terrain_speed_caps(self, env_ids: torch.Tensor) -> None:
         """Scale ``cmd_xy`` down to the env's terrain-column cap (yaw untouched).
@@ -742,7 +827,8 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         super()._update_metrics()
         yaw = self.robot.data.heading_w
         c, s = torch.cos(yaw), torch.sin(yaw)
-        vx, vy = self.vel_command_b[:, 0], self.vel_command_b[:, 1]
+        tgt = self.target_command  # == vel_command_b without terrain_target_caps
+        vx, vy = tgt[:, 0], tgt[:, 1]
         dt = self._env.step_dt
         self.metrics["expected_net_dx"] += (c * vx - s * vy) * dt
         self.metrics["expected_net_dy"] += (s * vx + c * vy) * dt
@@ -870,6 +956,10 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     curriculum mode. Empty (default) caps nothing."""
     terrain_yaw_caps: dict[str, float] = field(default_factory=dict)
     """``{sub_terrain name: max |wz|}`` [rad/s], same mechanism."""
+    terrain_target_caps: dict[str, float] = field(default_factory=dict)
+    """``{sub_terrain name: max ||target_xy||}``: caps :attr:`XTerraVelocityCommand.
+    target_command` (rewards via :class:`TwistTargetCommand`, terrain exam), NOT the
+    observed command. Empty (default) = target is the command."""
 
     def build(self, env: ManagerBasedRlEnv) -> XTerraVelocityCommand:
         return XTerraVelocityCommand(self, env)

@@ -908,3 +908,65 @@ def dhav1w_phase3_sprint2_env_cfg(play: bool = False, stage: int | None = None) 
             **cfg.curriculum["speed_levels"].params, "max_abs_err_down": 0.70,
         }
     return cfg
+
+
+# ================= Phase3-Course (Run 1): slow down by itself on stairs / obstacles =================
+_COURSE_TARGET_CAPS = {"stairs": 1.0, "obstacles": 1.5, "random_rough": 4.5}
+"""Target ||v_xy|| per column [m/s]. stairs 1.0: the stair speed every stage-5 checkpoint was
+trained at; obstacles 1.5: 10600 crossed the course blocks at 1.53 m/s at cmd 2 and 7800 at 1.15
+at cmd 5 (analysis/course_diag); random_rough 4.5: the old command cap, now a target cap."""
+_COURSE_CAP_RANGES = {"stairs": (1.0, 3.0), "obstacles": (1.5, 3.0), "random_rough": (4.5, 6.0)}
+"""(start, ceiling) of each column's target cap [m/s]: the cap starts at _COURSE_TARGET_CAPS and
+rises 0.25 m/s at a time while the column falls no more than flat running (+5 points) and covers
+>= 80 % of the target displacement (``terrain_target_caps_from_falls``). Ceilings are design
+choices: stairs and obstacles stop at 3.0, the speed where `speed_relaxed` (3.0 -> 3.5) would start
+cutting the smoothness / posture penalties again, so they stay at full weight there; rough 6.0 =
+sprint top (relaxed as in Sprint2)."""
+_COURSE_SPRINT_TERRAINS = ("flat", "random_rough", "obstacles", "stairs")
+_COURSE_OBSTACLE_HEIGHT = (0.02, 0.20)   # course blocks are 10-20 cm; Sprint trained 2-10 cm
+
+
+def dhav1w_phase3_course_env_cfg(play: bool = False, stage: int | None = None) -> ManagerBasedRlEnvCfg:
+    """Sprint2 + a terrain-capped TARGET command for the rewards (analysis/course_diag).
+
+    The observed twist command is no longer capped on stairs / rough tiles and the sprint lane
+    (3.5-6 m/s, straight) also runs on obstacles and stairs, so the policy sees course-like
+    commands there. Every reward reads ``twist_target`` instead: ``command`` with ||xy||
+    capped per column by ``_COURSE_TARGET_CAPS``. So on stairs a 5 m/s command pays for
+    1.0 m/s, ``sprint_speed`` / the speed gate see 1.0 (no sprint pay, no wheel-brake or
+    flight terms) and the speed-relaxed smoothness / posture penalties stay at full weight.
+    The terrain exam's expected displacement follows the target too, so slowing on stairs
+    is not demoted. The speed exam (flat, uncapped) and all obs groups are unchanged.
+    """
+    from mjlab.managers import CurriculumTermCfg
+
+    from xterra_loco.mjlab.tasks.velocity.mdp.commands import TwistTargetCommandCfg
+    from xterra_loco.mjlab.tasks.velocity.mdp.curriculums import terrain_target_caps_from_falls
+
+    cfg = dhav1w_phase3_sprint2_env_cfg(play=play, stage=stage)
+    tw = cfg.commands["twist"]
+    tw.terrain_speed_caps = {k: v for k, v in tw.terrain_speed_caps.items()
+                             if k not in _COURSE_TARGET_CAPS}
+    tw.terrain_target_caps = dict(_COURSE_TARGET_CAPS)
+    tw.sprint_terrains = _COURSE_SPRINT_TERRAINS
+    cfg.commands["twist_target"] = TwistTargetCommandCfg(source="twist")
+    for t in cfg.rewards.values():
+        for k in ("command_name", "_cmd"):
+            if t.params.get(k) == "twist":
+                t.params = {**t.params, k: "twist_target"}
+    gen = cfg.scene.terrain.terrain_generator if cfg.scene.terrain is not None else None
+    if gen is not None and "obstacles" in gen.sub_terrains:
+        gen.sub_terrains["obstacles"].obstacle_height_range = _COURSE_OBSTACLE_HEIGHT
+    if not play:
+        # FIRST in the curriculum: terrain_levels_tracking moves the resetting envs'
+        # env_origins to their new tile, and this term measures progress from them.
+        episode_steps = int(round(cfg.episode_length_s / (cfg.sim.mujoco.timestep * cfg.decimation)))
+        caps_term = CurriculumTermCfg(
+            func=terrain_target_caps_from_falls,
+            params={"command_name": "twist", "caps": dict(_COURSE_CAP_RANGES), "step": 0.25,
+                    "ref_terrain": "flat", "promote_margin": 0.05, "demote_margin": 0.15,
+                    "min_progress": 0.8, "min_progress_by_terrain": {"stairs": 0.6},
+                    "min_expected_m": 2.0, "min_episodes": 200, "cooldown_steps": episode_steps},
+        )
+        cfg.curriculum = {"terrain_target_caps": caps_term, **cfg.curriculum}
+    return cfg

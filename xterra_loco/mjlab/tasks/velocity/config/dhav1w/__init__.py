@@ -26,6 +26,7 @@ from .phase3_env_cfg import (
     dhav1w_phase3_eval_contact_env_cfg,
     dhav1w_phase3_sprint_env_cfg,
     dhav1w_phase3_sprint2_env_cfg,
+    dhav1w_phase3_course_env_cfg,
     dhav1w_phase3_tg_student_env_cfg,
     dhav1w_phase3_tg_teacher_env_cfg,
     parse_student_gait,
@@ -105,6 +106,16 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Sprint2",
     env_cfg=dhav1w_phase3_sprint2_env_cfg(stage=_SPRINT_STAGE),
     play_env_cfg=dhav1w_phase3_sprint2_env_cfg(play=True, stage=_SPRINT_STAGE),
+    rl_cfg=dhav1w_phase3_sprint2_ppo_runner_cfg(stage=_SPRINT_STAGE),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+# Phase3-Course (Run 1): Sprint2 + a terrain-capped target command for every reward, the sprint
+# lane on obstacles/stairs too, 2-20 cm obstacles. Resume the best Sprint2 checkpoint into it.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Course",
+    env_cfg=dhav1w_phase3_course_env_cfg(stage=_SPRINT_STAGE),
+    play_env_cfg=dhav1w_phase3_course_env_cfg(play=True, stage=_SPRINT_STAGE),
     rl_cfg=dhav1w_phase3_sprint2_ppo_runner_cfg(stage=_SPRINT_STAGE),
     runner_cls=Dhav1wVelocityRunner,
 )

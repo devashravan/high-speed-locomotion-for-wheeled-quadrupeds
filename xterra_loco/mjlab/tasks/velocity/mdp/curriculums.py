@@ -385,3 +385,120 @@ def reward_weight_ramp(
         w = float(w0) + (float(w1) - float(w0)) * min(max(frac, 0.0), 1.0)
     env.reward_manager.get_term_cfg(term_name).weight = w
     return {f"{term_name}_weight": torch.tensor(w)}
+
+
+def terrain_target_caps_from_falls(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | slice,
+    command_name: str,
+    caps: dict[str, tuple[float, float]],
+    step: float = 0.25,
+    ref_terrain: str = "flat",
+    promote_margin: float = 0.05,
+    demote_margin: float = 0.15,
+    min_progress: float = 0.8,
+    min_progress_by_terrain: dict[str, float] | None = None,
+    min_expected_m: float = 2.0,
+    min_episodes: int = 200,
+    cooldown_steps: int = 1500,
+) -> dict[str, torch.Tensor]:
+    """Per-column TARGET speed caps that rise as the fleet earns them (Phase3-Course).
+
+    ``caps``: ``{sub-terrain: (lo, hi)}`` [m/s]. Each column's cap in the twist term's
+    ``cfg.terrain_target_caps`` (the ||xy|| the rewards score against, see
+    ``XTerraVelocityCommand.target_command``) starts at ``lo``. Over a window of ending
+    episodes per column, with ``f`` its fall fraction (terminated, not timed out), ``f_ref``
+    the ``ref_terrain`` column's, and ``r`` the mean progress ratio ``(d . E/|E|) / |E|``
+    against the target displacement ``E`` (episodes with ``|E| >= min_expected_m``):
+
+        raise by ``step`` (<= hi)  if f <= f_ref + promote_margin and r >= min_progress(col)
+        lower by ``step`` (>= lo)  if f >  f_ref + demote_margin
+
+    ``min_progress_by_terrain`` overrides the bar per column (stairs: climbs reach 0.45-0.85
+    of a 1 m/s command on the evaluator). Evaluated when every column (and the reference)
+    has ``min_episodes`` episodes and ``cooldown_steps`` env steps have passed since the last
+    evaluation (default one 30 s episode, so a window is mostly one cap); then all windows
+    restart. Falls are compared with flat running rather than an absolute bar because
+    training falls include exploration noise, delay and pushes everywhere.
+
+    MUST run before ``terrain_levels_tracking`` in the curriculum: that term moves the
+    resetting envs' ``env_origins`` to their new tile, and progress is measured from them.
+
+    State: ``env._xt_speed_tcap`` (caps), ``_xt_speed_tcap_win`` (windows),
+    ``_xt_speed_tcap_last``, ``_xt_speed_tcap_stats`` -- the ``_xt_speed`` prefix the
+    runner checkpoints and restores.
+    """
+    term = env.command_manager.get_term(command_name)
+    names = list(env.cfg.scene.terrain.terrain_generator.sub_terrains.keys())
+    watched = [n for n in caps if n in names]
+    cols = watched + ([ref_terrain] if ref_terrain in names and ref_terrain not in watched else [])
+    bars = {n: float((min_progress_by_terrain or {}).get(n, min_progress)) for n in watched}
+
+    if not isinstance(getattr(env, "_xt_speed_tcap", None), dict):
+        env._xt_speed_tcap = {n: float(caps[n][0]) for n in watched}
+    for n in watched:   # a restored or older state may lack a column
+        env._xt_speed_tcap.setdefault(n, float(caps[n][0]))
+    if not isinstance(getattr(env, "_xt_speed_tcap_win", None), dict):
+        env._xt_speed_tcap_win = {}
+    if not hasattr(env, "_xt_speed_tcap_last"):
+        env._xt_speed_tcap_last = 0
+    if not isinstance(getattr(env, "_xt_speed_tcap_stats", None), dict):
+        env._xt_speed_tcap_stats = {}
+    for n in cols:
+        env._xt_speed_tcap_win.setdefault(n, [0.0, 0.0, 0.0, 0.0])   # eps, falls, prog_sum, prog_n
+
+    types_all = env.scene.terrain.terrain_types
+    if isinstance(env_ids, slice):
+        env_ids = torch.arange(types_all.shape[0], device=types_all.device)[env_ids]
+    if env_ids.numel() > 0 and env.common_step_counter > 0 and cols:
+        types = types_all[env_ids].long()
+        fell = env.termination_manager.terminated[env_ids].float()
+        robot = env.scene["robot"]
+        d = robot.data.root_link_pos_w[env_ids, :2] - env.scene.env_origins[env_ids, :2]
+        e = torch.stack((term.metrics["expected_net_dx"][env_ids],
+                         term.metrics["expected_net_dy"][env_ids]), dim=1)
+        e_norm = torch.linalg.norm(e, dim=1)
+        ratio = (d * e).sum(dim=1) / e_norm.clamp_min(1e-6) ** 2
+        tested = (e_norm >= min_expected_m).float()
+        col_ids = torch.tensor([names.index(n) for n in cols], device=types.device)
+        m = (types.unsqueeze(0) == col_ids.unsqueeze(1)).float()            # [n_cols, B]
+        sums = torch.stack((m.sum(1), (m * fell).sum(1), (m * tested * ratio).sum(1),
+                            (m * tested).sum(1)), dim=1).tolist()           # one host sync
+        for n, row in zip(cols, sums):
+            w = env._xt_speed_tcap_win[n]
+            for i in range(4):
+                w[i] += row[i]
+
+    win = env._xt_speed_tcap_win
+    ready = all(win[n][0] >= min_episodes for n in cols) and (
+        env.common_step_counter - env._xt_speed_tcap_last >= cooldown_steps)
+    if ready and watched:
+        f_ref = win[ref_terrain][1] / win[ref_terrain][0] if ref_terrain in win else 0.0
+        for n in watched:
+            w = win[n]
+            f = w[1] / w[0]
+            r = w[2] / w[3] if w[3] > 0 else 0.0
+            lo, hi = (float(x) for x in caps[n])
+            cap = env._xt_speed_tcap[n]
+            if f <= f_ref + promote_margin and r >= bars[n]:
+                cap = min(cap + step, hi)
+            elif f > f_ref + demote_margin:
+                cap = max(cap - step, lo)
+            env._xt_speed_tcap[n] = cap
+            env._xt_speed_tcap_stats[f"fall/{n}"] = f
+            env._xt_speed_tcap_stats[f"progress/{n}"] = r
+        env._xt_speed_tcap_stats["fall_ref"] = f_ref
+        for n in cols:
+            win[n] = [0.0, 0.0, 0.0, 0.0]
+        env._xt_speed_tcap_last = int(env.common_step_counter)
+
+    new = {**dict(getattr(term.cfg, "terrain_target_caps", None) or {}), **env._xt_speed_tcap}
+    if new != getattr(term.cfg, "terrain_target_caps", None):
+        term.cfg.terrain_target_caps = new
+        term._tgt_table = None   # XTerraVelocityCommand rebuilds its per-column table lazily
+    out: dict[str, torch.Tensor] = {f"cap/{n}": torch.tensor(env._xt_speed_tcap[n]) for n in watched}
+    for n in watched:   # last evaluation (nan before the first), so the log keys never change
+        for k in ("fall", "progress"):
+            out[f"{k}/{n}"] = torch.tensor(float(env._xt_speed_tcap_stats.get(f"{k}/{n}", float("nan"))))
+    out["fall_ref"] = torch.tensor(float(env._xt_speed_tcap_stats.get("fall_ref", float("nan"))))
+    return out
