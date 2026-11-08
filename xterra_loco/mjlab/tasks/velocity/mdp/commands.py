@@ -885,6 +885,11 @@ class XTerraSprintVelocityCommand(XTerraStrideVelocityCommand):
         n = ids.numel()
         cmd = torch.zeros(n, 3, device=self.device)
         cmd[:, 0] = lo + torch.rand(n, device=self.device) * (hi - lo)
+        if cfg.step_range_hi is not None and float(cfg.step_hi_frac) > 0.0:
+            hlo, hhi = cfg.step_range_hi
+            hi_pick = torch.rand(n, device=self.device) < float(cfg.step_hi_frac)
+            cmd[:, 0] = torch.where(
+                hi_pick, hlo + torch.rand(n, device=self.device) * (hhi - hlo), cmd[:, 0])
         turn = torch.rand(n, device=self.device) < float(cfg.step_yaw_frac)
         lim = torch.clamp(self.yaw_envelope(cmd[:, 0]), max=float(cfg.step_wz_max))
         cmd[:, 2] = torch.where(turn, (2.0 * torch.rand(n, device=self.device) - 1.0) * lim, 0.0)
@@ -911,6 +916,10 @@ class XTerraSprintVelocityCommandCfg(XTerraStrideVelocityCommandCfg):
     """Share of episode starts (on ``dash_terrains``, non-dash) that are STEP episodes."""
     step_range: tuple[float, float] = (1.5, 4.5)
     """Forward step command [m/s], applied from rest with no ramp."""
+    step_range_hi: tuple[float, float] | None = None
+    """Optional second forward range (full launches); None = off."""
+    step_hi_frac: float = 0.0
+    """Share of step episodes drawn from ``step_range_hi`` instead of ``step_range``."""
     step_yaw_frac: float = 0.3
     """Share of step episodes that also turn (inside the yaw envelope)."""
     step_wz_max: float = 0.8

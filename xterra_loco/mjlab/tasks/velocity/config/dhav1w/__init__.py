@@ -35,6 +35,8 @@ from .highspeed_stride3_gait_rl_cfg import (
 )
 from .highspeed_stride3_gait_eval_env_cfg import dhav1w_highspeed_stride3_gait_eval_env_cfg
 from .highspeed_stride3_gait_sprint_env_cfg import dhav1w_highspeed_stride3_gait_sprint_env_cfg
+from .highspeed_stride3_gait_sprint2_env_cfg import dhav1w_highspeed_stride3_gait_sprint2_env_cfg
+from .highspeed_stride3_gait_sprint2_rl_cfg import dhav1w_highspeed_stride3_gait_sprint2_ppo_runner_cfg
 from .highspeed_stride3_gait_sprint_rl_cfg import dhav1w_highspeed_stride3_gait_sprint_ppo_runner_cfg
 from .highspeed_stride3_gait_eval_rl_cfg import dhav1w_highspeed_stride3_gait_eval_ppo_runner_cfg
 from .highspeed_stride3_hist_env_cfg import dhav1w_highspeed_stride3_hist_env_cfg
@@ -231,5 +233,18 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride3_gait_sprint_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride3_gait_sprint_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride3_gait_sprint_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# highspeed_stride3_gait_sprint2_*: gait_sprint + command precision (progress cap
+# 1.0x, overspeed and lateral-slip penalties, std cap 0.35, entropy 0.001), no
+# CaT, a 25 % step-start lane (2-3.5 and 3.5-6 m/s), motor-strength and ground
+# randomisation, dashes over the 10 cm obstacle column.
+# --warm_start from gait_sprint model_700.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint2-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint2_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint2_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint2_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

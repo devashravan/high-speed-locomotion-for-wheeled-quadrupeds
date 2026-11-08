@@ -319,7 +319,7 @@ Confirmed in the viewer: at a 2.5 m/s command from standstill the robot hardly m
 
 What worked and is worth keeping: CaT on the calf stop (margin −0.053 → +0.084 rad, hardware score 0.14 → 0.70) and the evaluator contact itself (speed on evaluator physics rose 4.68 → 4.79 between iterations 900 and 1900). `model_1999` stays the submission candidate.
 
-## 10. `highspeed_stride3_gait_sprint` (implemented, not trained)
+## 10. `highspeed_stride3_gait_sprint` (training; ✅ `model_700`: 5.79 m/s, 18.7 s, 23/23)
 
 One run aimed at 5.15+ m/s on the evaluator while keeping gait mirror `model_1999`'s stability. Task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint-Dhav1w-Phase3`, experiment `mjlab/dhav1w_highspeed_stride3_gait_sprint`, `--warm_start` gait mirror `model_1999.pt`, 2500 iterations, lr 1e-4. Docstrings: `config/dhav1w/highspeed_stride3_gait_sprint_{env,rl}_cfg.py`.
 
@@ -339,3 +339,49 @@ Evidence: Soumil's Sprint (`tg-teacher-wip` 274c757) took 9799 from 4.65 to 5.12
 Not used (from the failed §9 run): sharp tracking kernel, ×1.5 tracking boosts, yaw envelope 3.0, CaT on motor region / calf speed, ground and motor DR.
 
 Tools: `scripts/stall_guard.py analysis/leaderboard/<label> …` checks that `vx_mean` follows the command in every sweep, yaw, slalom, terrain, payload and friction scenario (exit 1 on a stall or fall). On the existing results: mirror 1999 PASS, gait_eval 1900 FAIL (9 stalls).
+
+### Result so far (run `2026-11-08_02-44-08`, cluster `~/rith-hsl`, evaluated at `model_700`)
+
+Training (iteration ~720): speed cap 4.6 → 6.0 (ceiling) by iteration 450; at the cap abs err 1.0, rel err 0.18 (fleet ~4.5 m/s in the high band, payload / friction / push / rough / turning episodes included); at-cap falls ~16 %; `sprint_speed` 0 → 1.2; `wheel_brake` ~−0.02; action std at its 0.5 cap.
+
+| | gait mirror 1999 | **gait_sprint 700** |
+|---|---|---|
+| Proxy top speed (1 s) / 100 m | 4.88 / 21.6 s | **5.79 / 18.7 s** |
+| 10 kg: top / 100 m | 4.90 / 21.7 s | **5.37 / 20.1 s** |
+| Gate / MC worlds / stall guard | 23/23, 8/8, PASS | 23/23, 8/8, **PASS** |
+| Course flat 104 m (5.5 cmd): time / avg / top | 22.1 s / 4.69 / 4.93 (6.0 cmd) | **19.3 s / 5.38 / 5.79** (5.64 steady) |
+| Course 10 cm uneven 108 m | 28.7–29.0 s, lateral RMS 0.12–0.16 m | **26.6 s**, avg 4.05, top 4.69; lateral RMS 0.36 m, max 0.96 m, roll 21° |
+| Course 10 cm blocks 108 m | – | 34.0 s, avg 3.17; **roll 53°, pitch 32°, 6.9 m off the line, 37 % of the section driven around (bypassed)** |
+| Overshoot (sweep) | ≤ 3 % | **+10–17 %** at every command (2.0 → 2.33, 4.0 → 4.59, 5.0 → 5.39) |
+| Yaw at speed / hardware score / leg torque saturation | 0.80 / 0.14 / 0.19 | 0.71 / 0.17 / 0.39 |
+| Min joint margin | −0.053 rad | −0.007 rad |
+
+Videos: `analysis/course100/sprint700_{flat,uneven,blocks}/videos/course_5.5.mp4`. Summary tool: `scripts/course_summary.py <course out dir>` (1 s top speed and average speed per run and section).
+
+### Later checkpoints of the same run (stopped after ~2400 iterations)
+
+| | 700 | 1000 | 1200 | 1400 | 2200 | 2300 | 2400 |
+|---|---|---|---|---|---|---|---|
+| Top speed / 100 m | 5.79 / 18.7 | 5.58 / 19.3 | 5.66 / 19.2 | 5.82 / 18.8 | 5.77 / 18.9 | 5.53 / 19.7 | 5.54 / 19.6 |
+| Stall-guard failures | **0** | **0** | 4 | 1 | 10 | 10 | 9 |
+| Blocks: roll / off-line max | 53° / 6.9 m | 50° / 4.4 m | 38° / 9.3 m | 44° / 5.5 m | 50° / – | stuck at 24 m | 25° / – |
+
+The stall band (2.0–3.5 m/s from standstill, some checkpoints rolling backwards) came back from ~1200 on and grew, as in §9: CaT, even at p_max 0.02 with only calf / hip / tilt, outweighs a 15 % step-start lane over time. **`model_700` is the candidate** (`model_1000` backup).
+
+## 11. `highspeed_stride3_gait_sprint2` (implemented, not trained)
+
+Warm start from gait_sprint `model_700`. Task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint2-Dhav1w-Phase3`, experiment `mjlab/dhav1w_highspeed_stride3_gait_sprint2`, 1500 iterations, lr 1e-4. Plan: project doc `claude/sprint2-plan.md`; docstrings in `config/dhav1w/highspeed_stride3_gait_sprint2_{env,rl}_cfg.py`.
+
+| | Change | Fixes (model_700) |
+|---|---|---|
+| A1 | `directional_progress` `cmd_cap_factor` 1.05 → 1.0 | overshoot 5–18 % |
+| A2 | `overspeed` (−2.0, new in `rewards.py`): clamp(v − 1.02·cmd, 0, 1)² on commands ≥ 0.5 m/s | overshoot |
+| A3 | `lateral_slip` (−0.5 × gate 3.0 → 3.5, new `lateral_velocity_error_l2`): (v_y − cmd_y)² | 0.96 m drift on bumps |
+| A4 | action std cap 0.5 → 0.35, entropy 0.003 → 0.001 | training falls, checkpoint swings |
+| B1 | **no CaT** (`cat` group dropped, stock velocity-estimator PPO); calf stop left to `calf_end_stop` −30 | stall band |
+| B2 | step-start lane 15 → 25 %: 60 % U(2.0, 3.5), 40 % U(3.5, 6.0) (`step_range_hi`, `step_hi_frac`, new in `XTerraSprintVelocityCommandCfg`), 30 % turning | stall band, 3.4 s launch |
+| C1 | motor strength ×U(0.9, 1.1) per joint per episode | sim-to-real, torque saturation |
+| C2 | rolling friction U(0.005, 0.015) m, contact time constant U(0.02, 0.03) s per episode | grass / turf |
+| C3 | dashes (and step starts) on the `obstacles` column (2–10 cm blocks), range U(3.5, 5.5) m/s | 38–53° roll on 10 cm blocks |
+
+The speed exam already lowers the cap only above rel err 0.40, so no hysteresis change was needed. Unchanged: evaluator contact, Sprint reweighting, mirror actor, all other rewards and events.

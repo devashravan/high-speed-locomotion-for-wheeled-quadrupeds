@@ -3463,3 +3463,38 @@ def sprint_speed(
     if cap_at_command:
         v = torch.minimum(v, cmd)
     return (cmd >= cmd_min).float() * torch.clamp(v - v_floor, min=0.0, max=v_ceiling - v_floor)
+
+
+# ================= Sprint2: command precision =================
+def overspeed(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    ratio: float = 1.02,
+    cmd_min: float = 0.5,
+    max_excess: float = 1.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """``clamp(v_x - ratio * cmd_x, 0, max_excess)^2`` on forward commands of at
+    least ``cmd_min`` m/s: running faster than asked. The exp tracking kernels
+    are wide at speed (std 0.4 |cmd|) and ``directional_progress`` paid up to
+    1.05x the command, so gait_sprint model_700 ran 5-18 % over every command
+    (2.0 -> 2.33, 4.0 -> 4.59, 5.5 -> 5.79). Use with a negative weight."""
+    asset: Entity = env.scene[asset_cfg.name]
+    cmd = env.command_manager.get_command(command_name)[:, 0]
+    v = asset.data.root_link_lin_vel_b[:, 0]
+    excess = torch.clamp(v - ratio * cmd, min=0.0, max=max_excess)
+    return (cmd >= cmd_min).float() * excess.square()
+
+
+def lateral_velocity_error_l2(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """``(v_y - cmd_y)^2`` in the base frame: sideways slip / drift that the
+    command did not ask for. Wrap in :func:`speed_gated` to price it only while
+    running (gait_sprint model_700 drifted up to 0.96 m over 100 m of 10 cm
+    bumps). Use with a negative weight."""
+    asset: Entity = env.scene[asset_cfg.name]
+    cmd = env.command_manager.get_command(command_name)[:, 1]
+    return (asset.data.root_link_lin_vel_b[:, 1] - cmd).square()

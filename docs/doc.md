@@ -1075,3 +1075,30 @@ It ran on cluster GPU 1 (`~/rith-hsl`, run `2026-11-07_18-48-54`) and was stoppe
 - If CaT is used again, keep it to calf stop, hip tuck and tilt with p_max ≤ 0.02.
 - `model_1999` stays the candidate.
 
+---
+
+## 19. `highspeed_stride3_gait_sprint`: current result (8 Nov, `model_700`)
+
+Task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint-Dhav1w-Phase3` (CHANGES.md §10): gait mirror `model_1999` + the evaluator's wheel contact + Soumil's Sprint reweighting (gate 3.0 → 3.5, capped touchdown penalties, `sprint_speed` capped at the command, `wheel_brake`) + a step-start lane + CaT on calf, hip and tilt only (p_max 0.02). Run `2026-11-08_02-44-08` on the cluster (`~/rith-hsl`), still training. Full numbers: CHANGES.md §10.
+
+**Strengths:**
+- **Fastest policy so far.** Proxy: 5.79 m/s top and 100 m in 18.7 s. On the flat course it holds 5.64 m/s steady with 4° roll and pitch and 5 cm drift. The leader is at 5.15 and xTerra's baseline at 5.54; the proxy reads ~3 % high, so expect ~5.6 on the leaderboard.
+- **Stability gate 23/23, 8/8 Monte-Carlo worlds and no falls on any course.** The stall guard passes: the step-start lane removed the §18 stall band.
+- **Payload costs little:** 100 m in 20.1 s with 10 kg (1999: 21.7 s).
+- **Faster on 10 cm bumps:** 26.6 s for 108 m against 28.7–29.0 s for 1999.
+- **The calf margin improved** from −0.053 to −0.007 rad.
+
+**Weaknesses:**
+- **10 cm blocks at 5.5 m/s are unsafe:** 53° roll (the hardware cut-off is 70°), 32° pitch, thrown 6.9 m off the line, 37 % of the section driven around the blocks.
+- **Drifts sideways on bumps:** 0.96 m max, 0.36 m RMS, 21° roll.
+- **Overshoots every command by 10–17 %.** The likely cause, not verified, is the velocity estimator, which was trained on the old wheel contact.
+- **Higher hardware load:** leg torque saturation 0.39 (was 0.19), hardware score 0.17, CoT 0.76 on flat and up to 0.98 on rough ground.
+- **Yaw at speed 0.71** (1999: 0.80). In-place lateral and yaw remain weak (0.39 of 0.5 m/s; 0.80 of 1.0 rad/s).
+- **Slow launch:** 3.4 s to 90 % of top speed.
+- **Training is noisy:** `fell_over` 0.3–0.5 and std at its 0.5 cap.
+
+**Next:**
+- Keep training and check every 250 iterations with the proxy, `stall_guard.py` and the three 100 m courses.
+- Prefer a checkpoint that keeps ~5.6 on flat with less overshoot, less drift and safer blocks.
+- If blocks stay bad, the next run adds 10 cm blocks to the dash lanes; fix the overshoot separately.
+
