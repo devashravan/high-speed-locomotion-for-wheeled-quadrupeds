@@ -1211,7 +1211,8 @@ Task `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Course` = Phase3-Sprint2 plu
 - Obs groups, the speed exam (flat, uncapped) and Sprint2's PPO settings are unchanged.
 
 Not in Run 1 (deferred by evidence): B1's stair heading penalty and stair width floor (11800
-already 0/12 stair falls); the corridor / turning-at-speed changes are Run 2.
+already 0/12 stair falls); the corridor / turning-at-speed changes are Run 3 (Run 2 became
+the Course redo).
 
 Run (Mars, from the best Sprint2 checkpoint):
 
@@ -1302,3 +1303,60 @@ spawn-tile target and are not used):
 Watch `Curriculum/terrain_target_caps/hazard/stairs` fall from ~2 towards flat's `hazard_ref`;
 the stairs and obstacles caps can start rising only once it is within 0.10. hazard / progress
 read NaN until a column's first evaluation (~62 iterations).
+
+### Run 2 result (`2026-11-08_11-01-27_p3_s5i_course2`, 11800 -> 14799; checkpoints in `runs/p3_s5i_full/`)
+
+Caps: stairs never left 1.0 (hazard 2.16 -> 0.46 against flat's ~0.03), obstacles 1.5 -> 2.0 ->
+1.5, rough 4.75 from 12363. All 30 checkpoints dash-screened (`analysis/s5i/dash_all.md`), the best
+four through the battery (`analysis/s5i/summary_m14799_m13500_m13600_m13900.md`):
+
+| | 11800 | 12200 | 13500 | 13900 | **14799** |
+|---|---|---|---|---|---|
+| 100 m dash | 20.13 s | 20.18 s | 19.58 s (bounds) | 19.98 s (bounds) | **19.46 s (rolls)** |
+| suite | 20/22 | 20/22 | 19/22 | 20/22 | 20/22 (drop_2m only) |
+| stair probe falls (8/10 cm x cmd 1/3/5 x 3 headings) | 8/18 | 9/18 | 5/18 | 0/18 | **0/18** |
+| course cmd 1 / 2 / 3 / 5 | fin / push / blocks / corridor | fin / corridor / corridor / blocks | fin / corridor / corridor / corridor | fin / corridor / corridor / corridor | fin / corridor / corridor / hurdles |
+
+14799 climbs the probe stairs at 0.4-0.9 m/s whatever the command (the 1.0 m/s stairs target).
+Every finalist stops at the corridor at cmd >= 2.
+
+### Phase3-Turn (Run 3): slow to turn, turns at speed, side pushes
+
+Why the corridor fails (`analysis/run3`, course logs of the finalists): the operator holds the
+test speed through the 1.4 m corridor and its 90 deg turn and caps yaw at 1 rad/s, i.e. a 2-3 m
+turn radius at 2-3 m/s.
+
+- Turn: 13900 / 12200 enter centred at ~2.7 m/s, turn at 0.73-0.80 rad/s (radius ~3.5 m) and hit
+  the outer wall at the corner. 14799 alone in the corridor (no push): finished at 1.0 and
+  1.2 m/s (0.34 s of wall contact at 1.2), stuck at 1.5, fell at 2.0.
+- Push: the course push (150 N x 0.2 s = 30 N*s, straight to the side) at 2 m/s rolls 14799 to
+  -43 deg and spins it at +2.5 rad/s against a -1 rad/s command; it then tracks the saturated
+  -1 rad/s at 0.5-0.85 and reaches the corridor mouth 2.5 m (cmd 2) / 1.3 m (cmd 3) off the line.
+  Training pushes were 15-25 N*s in a random direction.
+
+Changes (task `...-Phase3-Turn` = Phase3-Course plus):
+
+- Slow to turn: the TARGET ``||v_xy||`` (rewards, terrain exam) is capped at `1.0 / |wz_cmd|`
+  (`turn_accel_budget`, m/s^2), together with the terrain caps (the tighter wins). The observed
+  command is unchanged, so a 3 m/s, 1 rad/s operator command pays for 1 m/s; the same cap applies
+  when the operator saturates yaw to recover from a push. The dash (wz = 0) is never capped. The
+  suite's flat_turn (2.0, 0, 0.6) now targets 1.67 m/s. Turn-capped steps leave the speed exam
+  and the sprint metric like terrain-capped ones.
+- Turns in the sprint lane: 35 % of sprint envs get wz = +-U(0, 1) rad/s (report B2); about 70 %
+  of those have a target below the 3.5 m/s sprint floor, so the lane also teaches braking from
+  3.5-6 m/s into a turn.
+- `sprint_speed` x exp(-(wz - wz_cmd)^2 / 0.25^2) on turning commands, so speed bought by
+  ignoring the turn does not pay (report B2). Not applied: B2's pay cap at cmd + 0.2 and the
+  signed-shortfall exam (declined earlier).
+- Pushes: same 150-250 N, now 0.10-0.15 s (15-37.5 N*s), half of them straight at the side
+  (`lateral_frac` 0.5).
+- Not in Run 3: B3 width floor (needs its own A/B arm against this run), B5 / B6, hurdles.
+
+Gate for a Run 3 checkpoint: dash no worse than 19.76 s (14799 + 0.3 s), course past the corridor
+at cmd 2 and 3, stair probes and suite no worse than 14799.
+
+Run (Mars, from Run 2's best):
+
+    python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Turn \
+        --num_envs 4096 --device cuda:0 --max_iterations 3000 --experiment_name mjlab/dhav1w/highspeed \
+        --run_name p3_s5j_turn --logger tensorboard --headless --resume_from logs/him_rsl_rl/mjlab/highspeed/highspeed/2026-11-08_11-01-27_p3_s5i_course2/model_14799.pt

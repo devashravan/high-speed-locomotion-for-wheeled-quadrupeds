@@ -2783,15 +2783,27 @@ def sprint_speed(
     cmd_min: float = 3.5,
     v_floor: float = 3.0,
     v_ceiling: float = 6.0,
+    yaw_std: float = 0.0,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
     """Forward speed above ``v_floor`` [m/s], clamped at ``v_ceiling``, on envs
     commanded at least ``cmd_min``: every 0.1 m/s past the rolling limit pays,
-    whatever the tracking kernel thinks of the shortfall to a 6 m/s command."""
+    whatever the tracking kernel thinks of the shortfall to a 6 m/s command.
+
+    ``yaw_std`` > 0 (Run 3, turning sprint lane): on envs commanded to turn (|wz_cmd| > 0.05)
+    the pay is scaled by ``exp(-(wz - wz_cmd)^2 / yaw_std^2)``, so speed bought by ignoring the
+    turn does not pay. Straight commands (the dash) are unaffected."""
     asset: Entity = env.scene[asset_cfg.name]
-    cmd = env.command_manager.get_command(command_name)[:, 0]
+    cmd_full = env.command_manager.get_command(command_name)
+    cmd = cmd_full[:, 0]
     v = asset.data.root_link_lin_vel_b[:, 0]
-    return (cmd >= cmd_min).float() * torch.clamp(v - v_floor, min=0.0, max=v_ceiling - v_floor)
+    pay = (cmd >= cmd_min).float() * torch.clamp(v - v_floor, min=0.0, max=v_ceiling - v_floor)
+    if yaw_std > 0.0:
+        wz_cmd = cmd_full[:, 2]
+        err = asset.data.root_link_ang_vel_b[:, 2] - wz_cmd
+        k = torch.exp(-(err / yaw_std) ** 2)
+        pay = pay * torch.where(wz_cmd.abs() > 0.05, k, torch.ones_like(k))
+    return pay
 
 
 # ================= TG teacher (spec 2026-11-07-tg-teacher-design.md, section 5) =================

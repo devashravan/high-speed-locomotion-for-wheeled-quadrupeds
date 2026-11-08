@@ -706,17 +706,25 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         return torch.where(ok, fr, off).long(), torch.where(ok, fc, off).long()
 
     def _target_caps_now(self) -> torch.Tensor | None:
-        """[N] ``||target_xy||`` cap of the tile under each robot (inf off the grid and on
-        uncapped tiles), or None without ``terrain_target_caps``."""
+        """[N] ``||target_xy||`` cap now: the tighter of the cap of the tile under each robot
+        (``terrain_target_caps``; inf off the grid and on uncapped tiles) and the turn cap
+        ``turn_accel_budget / |wz_cmd|`` (inf when not turning). None when neither is set."""
+        cap = None
         table = self._target_cap_table()
-        if table is None:
-            return None
-        tiles = self.current_tiles()
-        if tiles is None:
-            return None
-        col = tiles[1]
-        cap = table[col.clamp_min(0)]
-        return torch.where(col >= 0, cap, torch.full_like(cap, float("inf")))
+        tiles = self.current_tiles() if table is not None else None
+        if tiles is not None:
+            col = tiles[1]
+            c = table[col.clamp_min(0)]
+            cap = torch.where(col >= 0, c, torch.full_like(c, float("inf")))
+        budget = float(getattr(self.cfg, "turn_accel_budget", 0.0) or 0.0)
+        if budget > 0.0:
+            # Slow to turn (Run 3): centripetal acceleration ||v_xy|| * |wz| <= budget, so a
+            # saturated 1 rad/s operator command at 3 m/s pays for the 1 m/s that fits the corridor.
+            wz = self.vel_command_b[:, 2].abs()
+            turn = torch.where(wz > 1e-6, budget / wz.clamp_min(1e-6),
+                               torch.full_like(wz, float("inf")))
+            cap = turn if cap is None else torch.minimum(cap, turn)
+        return cap
 
     @property
     def target_command(self) -> torch.Tensor:
@@ -805,6 +813,22 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         allowed = torch.tensor([cols.index(nm) for nm in names], device=self.device)
         return torch.isin(terrain.terrain_types[env_ids].long(), allowed)
 
+    def _sprint_turns(self, ids: torch.Tensor) -> None:
+        """Give ``sprint_turn_frac`` of the sprint envs ``ids`` a yaw rate ``+-U(sprint_turn_wz)``
+        (Run 3). With ``turn_accel_budget`` the target speed of the sharper ones drops below the
+        sprint floor, so the lane also teaches braking from 3.5-6 m/s into a turn, as the course
+        operator asks at the corridor. 0 (default) keeps the lane straight."""
+        frac = float(getattr(self.cfg, "sprint_turn_frac", 0.0) or 0.0)
+        if frac <= 0.0 or ids.numel() == 0:
+            return
+        m = ids.numel()
+        dev = self.vel_command_b.device
+        lo, hi = (float(v) for v in self.cfg.sprint_turn_wz)
+        turn = torch.rand(m, device=dev) < frac
+        mag = lo + torch.rand(m, device=dev) * (hi - lo)
+        sign = torch.where(torch.rand(m, device=dev) < 0.5, -1.0, 1.0)
+        self.vel_command_b[ids, 2] = torch.where(turn, sign * mag, self.vel_command_b[ids, 2])
+
     def _resample_lanes(self, env_ids: torch.Tensor) -> None:
         super()._resample_command(env_ids)
         self.time_since_resample[env_ids] = 0.0
@@ -832,6 +856,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 self.vel_command_b[ids, 0] = lo + torch.rand(ids.numel(), device=self.device) * (hi - lo)
                 self.vel_command_b[ids, 1] = 0.0
                 self.vel_command_b[ids, 2] = 0.0
+                self._sprint_turns(ids)
                 self.vel_command_w[ids] = self.vel_command_b[ids]
                 self.is_sprint_env[ids] = True
 
@@ -1099,6 +1124,13 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     """``{sub_terrain name: max ||target_xy||}``: caps :attr:`XTerraVelocityCommand.
     target_command` (rewards via :class:`TwistTargetCommand`, terrain exam), NOT the
     observed command. Empty (default) = target is the command."""
+    turn_accel_budget: float = 0.0
+    """[m/s^2] Caps the TARGET (not the observed command) at ``||v_xy|| <= budget / |wz_cmd|``,
+    together with ``terrain_target_caps`` (the tighter wins). 0 (default) disables."""
+    sprint_turn_frac: float = 0.0
+    """Fraction of sprint envs commanded a yaw rate ``+-U(sprint_turn_wz)``. 0 = straight."""
+    sprint_turn_wz: tuple[float, float] = (0.0, 1.0)
+    """|wz| range [rad/s] of the turning sprint envs."""
 
     def build(self, env: ManagerBasedRlEnv) -> XTerraVelocityCommand:
         return XTerraVelocityCommand(self, env)

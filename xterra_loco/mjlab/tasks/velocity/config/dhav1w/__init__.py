@@ -27,6 +27,7 @@ from .phase3_env_cfg import (
     dhav1w_phase3_sprint_env_cfg,
     dhav1w_phase3_sprint2_env_cfg,
     dhav1w_phase3_course_env_cfg,
+    dhav1w_phase3_turn_env_cfg,
     dhav1w_phase3_tg_student_env_cfg,
     dhav1w_phase3_tg_teacher_env_cfg,
     parse_student_gait,
@@ -116,6 +117,16 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Course",
     env_cfg=dhav1w_phase3_course_env_cfg(stage=_SPRINT_STAGE),
     play_env_cfg=dhav1w_phase3_course_env_cfg(play=True, stage=_SPRINT_STAGE),
+    rl_cfg=dhav1w_phase3_sprint2_ppo_runner_cfg(stage=_SPRINT_STAGE),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+# Phase3-Turn (Run 3): Course + a lateral-acceleration budget on the target speed (slow to turn),
+# turns in the sprint lane, yaw-respecting sprint pay, side pushes. Resume Run 2's best into it.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Turn",
+    env_cfg=dhav1w_phase3_turn_env_cfg(stage=_SPRINT_STAGE),
+    play_env_cfg=dhav1w_phase3_turn_env_cfg(play=True, stage=_SPRINT_STAGE),
     rl_cfg=dhav1w_phase3_sprint2_ppo_runner_cfg(stage=_SPRINT_STAGE),
     runner_cls=Dhav1wVelocityRunner,
 )
