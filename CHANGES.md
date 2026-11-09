@@ -1317,10 +1317,14 @@ four through the battery (`analysis/s5i/summary_m14799_m13500_m13600_m13900.md`)
 | stair probe falls (8/10 cm x cmd 1/3/5 x 3 headings) | 8/18 | 9/18 | 5/18 | 0/18 | **0/18** |
 | course cmd 1 / 2 / 3 / 5 | fin / push / blocks / corridor | fin / corridor / corridor / blocks | fin / corridor / corridor / corridor | fin / corridor / corridor / corridor | fin / corridor / corridor / hurdles |
 
+Correction (per-wheel analysis of the dash traces, Run 4 design doc): 13500 and 13900 are diagonal
+trots (FL-RR wheel-height correlation +0.62 / +0.67, front wheels airborne 52-53 % of the cruise),
+not bounds; 14799 does not purely roll either (each front wheel airborne 34 %, pitch +10 deg).
+
 14799 climbs the probe stairs at 0.4-0.9 m/s whatever the command (the 1.0 m/s stairs target).
 Every finalist stops at the corridor at cmd >= 2.
 
-### Phase3-Turn (Run 3): slow to turn, turns at speed, side pushes
+## Phase3-Turn (Run 3): slow to turn, turns at speed, side pushes
 
 Why the corridor fails (`analysis/run3`, course logs of the finalists): the operator holds the
 test speed through the 1.4 m corridor and its 90 deg turn and caps yaw at 1 rad/s, i.e. a 2-3 m
@@ -1360,3 +1364,162 @@ Run (Mars, from Run 2's best):
     python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Turn \
         --num_envs 4096 --device cuda:0 --max_iterations 3000 --experiment_name mjlab/dhav1w/highspeed \
         --run_name p3_s5j_turn --logger tensorboard --headless --resume_from logs/him_rsl_rl/mjlab/highspeed/highspeed/2026-11-08_11-01-27_p3_s5i_course2/model_14799.pt
+
+### Run 3 result (`2026-11-08_19-27-54_p3_s5j_turn`, 14799 -> 17798; checkpoints in `runs/p3_s5j_full/`, battery in `analysis/s5j`)
+
+Training: yaw tracking up (track_ang_vel_z 0.32 -> 0.41, high-band yaw error 34 % -> 20 %),
+fell_over -47 %, stairs hazard 0.51 -> 0.24 (cap still 1.0), obstacles cap 1.5 -> 2.0 at ~17200.
+Evaluator: the corridor is fixed (every finalist finishes it alone at 1.5 and 2.0 m/s; 14799 was
+stuck / fell) and the push rolls the robot 10-24 deg instead of 27-43. But only 17000 (19.44 s)
+and 15800 (19.59 s) pass the dash gate, the last checkpoints run 20.1-20.5 s, stairs probes fall
+1-4/18 (14799: 0), the suite drops to 18-19/22, and 17000 / 17200 stall on the 12 cm hurdles.
+15800 is the first checkpoint to finish the course at cmd 2. No checkpoint passes the whole gate;
+14799 stays the best single checkpoint from Runs 1-3 (the soups below beat it).
+
+Other observations: in the first ~200 iterations body-contact terminations jumped to 0.32 and the
+reward fell to 78 (the new side pushes), recovered by 15200. `model_14800`, saved two updates
+after the resume, crawls at 0.93 m/s on the dash while 14900 is back to 19.97 s (guess, not
+checked: the first updates under the new rewards knocked the policy and it recovered). Of
+15800's course failures at cmd 3 / 5, the push leaves it 0.8 m off the line and it pins
+nose-first on the end of the corridor's left wall, 1.5 m before the entrance. The fleet
+`sprint_v` metric now also counts lightly turning sprint envs, so its 3.88 -> 3.75 m/s drop is not
+like-for-like.
+
+| | 14799 | 15800 | 17000 | 17200 |
+|---|---|---|---|---|
+| 100 m dash | 19.46 s | 19.59 s | **19.44 s** | 19.89 s |
+| suite | **20/22** | 18/22 | 19/22 | 20/22 |
+| stairs probe falls | **0/18** | 4/18 | 1/18 | 3/18 |
+| course cmd 1 / 2 / 3 / 5 | fin / corr / corr / hurdles | **fin / fin** / push / push | hurdles x4 | blocks / hurdles / fin / hurdles |
+| corridor alone 1.5 / 2 / 2.5 / 3 | stuck / fell / fell / fell | fin / fin / fin / stuck | fin / fin / stuck / fin | fin / fin / stuck / stuck |
+
+Checkpoint averaging ("soups") beats every Run 2 / Run 3 checkpoint on the dash: see
+"Checkpoint soups" after Run 4.
+
+## Phase3-Robust (Run 4): long stairs, bars, the dash lane, the trot's brake
+
+Design and evidence: `docs/superpowers/specs/2026-11-09-run4-robust-design.md`. In short:
+
+- The dash is a 1-2 s start plus 100 m at the cruise speed, and the cruise is a gait: the fast
+  checkpoints (13500 5.63 m/s, 13900 5.58, 15200 5.66) trot at ~0 deg pitch with the front wheels
+  airborne half the time; the slow ones (16600 4.92, 17798 4.94) run nose-down 15-17 deg with the
+  front wheels pressed into the ground and dragging (the rim is capped at 3.44 m/s, so a grounded
+  wheel above that brakes). `bound_gait` paid the bound, not the trot, and `wheel_brake` at -1e-3
+  logged -0.008: dragging was free.
+- The suite's stairs scenes (`_scene_builder.build_stairs_scene`, xTerra's default
+  `n_steps=64`) are 64 consecutive 10 cm risers with 0.2 m treads; the suite runs 12 s at cmd 1
+  and scores only falls, not reaching the top (14799 passes while reaching riser 25-40, the
+  13500 + 14799 soup riser 19-25). Training hills had at most 4 risers. Run 3's probe falls all
+  happen 35-40 risers in (stall, slide back, roll over), i.e. a faster climber reaches the
+  long-climb failure inside the 12 s. The course itself has 3 stairs (4 in HARD).
+- The course's hurdles are 12 cm x 5 cm bars; the obstacles column's boxes are 0.3-1.0 m wide, so
+  no bar was ever trained.
+- Adjacent checkpoints differ by up to 1 s on the dash and 0-4 stairs falls, and no logged metric
+  tracked the evaluator (fleet `sprint_v` 3.75 while the cruise was 4.9-5.4).
+
+Changes (task `...-Phase3-Robust` = Phase3-Turn plus):
+
+- Stairs `max_steps` 4 -> 12 (exam rows: 9-12 risers of 9.8-12 cm).
+- New column `bars` (`terrains/bars.py`, `BoxBarsTerrainCfg`): concentric square bars 5-10 cm
+  deep (one depth per tile), 1.5-2.5 m apart, 4 cm -> 15 cm high by difficulty; spawn share 0.10; target cap (1.5, 3.0), exam row >= 10;
+  in the sprint terrains. Spawn shares: flat 0.30, rough 0.175, slopes 0.025 + 0.025, obstacles
+  0.175, stairs 0.20, bars 0.10 (no evaluator scene has a slope).
+- Dash lane (`rel_dash_envs` 0.25 of the flat-spawned envs): at every episode reset, one straight
+  command U(5, 6) m/s held for the whole episode from the standing start; sprint envs for every
+  exam. `Metrics/twist/dash_v_sum / dash_cnt` = mean speed over the first 18 s: the dash proxy to
+  pick checkpoints by (14799 would read ~5.1).
+- `sprint_turn_frac` 0.35 -> 0.20; `wheel_brake` -1e-3 -> -3e-3; `bound_gait` removed.
+- Runner: a resume whose terrain column count changed keeps every env's terrain level and
+  re-draws its column by the new proportions (`resample_terrain_types`); before, levels restarted
+  at 0.
+- Not in Run 4: B3 width floor (every checkpoint narrows to 0.30 m on stairs, fallers and
+  non-fallers alike), a trot-shaping term, a low-KL polish phase, softer landings at speed.
+
+Gate for a Run 4 submission candidate: dash <= 18.9 s, stairs probes 0/18, suite >= 20/22, course
+cmd 1 and 2 finished, corridor alone at 2.0 m/s. Soups of the best checkpoints (adjacent, and with
+13500 / 14799) go through the same battery.
+
+Status: implemented and tested, **not committed and not trained yet**. Tests:
+`tests/test_robust_task.py` (bars geometry, 12-riser layout, env cfg vs Turn, play cfg, column
+re-draw, terrain restore across a column change, task registration) and
+`tests/test_robust_env_runtime.py` (a real 112-env Robust env: dash envs = the flat envs, command
+held through the 4.5 s resample, dash metric, reset re-draw, bars / stairs columns step finite);
+with the existing turn / course / sprint / std tests 60 unit + 13 runtime tests pass. A
+2-iteration laptop train from 15800 (64 envs) loaded the policy, std unfreeze and curriculum state
+and wrote a deploy.yaml identical to Run 3's.
+
+Run (Mars, from Run 3's 15800):
+
+    python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Robust \
+        --num_envs 4096 --device cuda:0 --max_iterations 3000 --experiment_name mjlab/dhav1w/highspeed \
+        --run_name p3_s5k_robust --logger tensorboard --headless \
+        --resume_from logs/him_rsl_rl/mjlab/highspeed/highspeed/2026-11-08_19-27-54_p3_s5j_turn/model_15800.pt
+
+Expect `[WARN] terrain grid columns changed (6 -> 7); terrain levels kept, columns re-drawn` at
+start. Pick checkpoints by `Metrics/twist/dash_v_sum / dash_cnt` (above ~5.1 beats 14799).
+
+## Checkpoint soups — the current submission candidate
+
+A soup is ONE checkpoint whose actor and critic weights are the (weighted) mean of several
+checkpoints of the same lineage (`scripts/soup_checkpoints.py`; not an ensemble: same size, same
+speed, same deploy files). Soups live in `runs/soups/` with a copy of `params/` (deploy.yaml is
+identical across Runs 2 and 3). Dash sweep (5 headings, cmd 5, `analysis/soups/dash_sweep.md`):
+
+| soup | 100 m | parents |
+|---|---|---|
+| **13500 + 14799 + 17000** | **18.25 s (5.48 m/s)** | 19.58 / 19.46 / 19.44 |
+| 13500 + 14799 + 15800 | 18.46 | 19.58 / 19.46 / 19.59 |
+| 13500 + 14799 | 18.66 | 19.58 / 19.46 |
+| 13500 + 15800 | 18.73 | 19.58 / 19.59 |
+| 13500 x 0.3 + 14799 x 0.7 | 18.77 | |
+| 13500 + 13900 + 14799 | 18.78 | 19.58 / 19.98 / 19.46 |
+| 13900 + 14799 | 18.81 | 19.98 / 19.46 |
+| 14799 + 15800 | 18.82 | 19.46 / 19.59 |
+| 13500 + 13600 + 13900 + 14799 | 18.83 | |
+| 13500 x 0.7 + 14799 x 0.3 | 18.89 | |
+| 14799 + 17000 | 19.22 | 19.46 / 19.44 |
+| 15800 + 17000 | 19.27 | 19.59 / 19.44 |
+| 12200 + 13500 + 14799 | 19.64 | 20.18 / 19.58 / 19.46 |
+| 15700 + 15800 + 15900 | 19.78 | 20.02 / 19.59 / 20.30 |
+| 16900 + 17000 + 17100 | 19.98 | 20.18 / 19.44 / 20.24 |
+
+13500 has the cruise (5.63 m/s, trot), 14799 the start (5 m/s in 3.2 s); their mean has both.
+Battery (`analysis/soups/battery.sh TAG CKPT`, summaries `analysis/soups/analyse_*.log`):
+
+| | 14799 | 13500 + 14799 | 13500 + 14799 + 15800 | **13500 + 14799 + 17000** |
+|---|---|---|---|---|
+| 100 m dash | 19.46 s | 18.66 s | 18.46 s | **18.25 s** |
+| suite | 20/22 | 20/22 | 20/22 | 20/22 (drop_2m only) |
+| stairs probes | 0/18 | 2/18 (cmd 5, 10 cm) | 2/18 (8 cm, cmd 3 and 5) | 2/18 (cmd 5, 10 cm) |
+| course cmd 1 / 2 / 3 / 5 | fin / corr / corr / hurdles | fin / corr / push / corr | fin / push / corr / blocks | fin / corr / corr / corr |
+| corridor alone 1.5-3.0 | fails | fails | fails | fails |
+
+No soup keeps the corridor skill of 15800 or 17000: a soup has only what its parents share.
+
+**13500 + 14799 + 17000** (`runs/soups/s13500_14799_17000.pt`), in detail:
+- 100 m dash (video run, heading 0): 18.20 s = 5.49 m/s average, 5 m/s reached at 2.7 s, 5.95 m/s
+  over 50-100 m, top 6.07 m/s. Command 5 / 5.5 / 6: 18.25 / 18.26 / 18.33 s (drift up to 18 m over
+  170 m at cmd 6): a command above 5 adds nothing, the leg-propelled gait is at its ceiling.
+- Suite: every flat, turn, push (250 N x 0.1 s, 0 and 10 kg), uneven 6 / 10 cm, step 10 cm,
+  stairs 8 / 10 cm, drop 10 / 30 cm run passes; drop_2m fails (as every model).
+- Course (standard: blocks 10-20 cm, hurdles 12 cm), one run per command:
+
+  | cmd | result | distance / time | average | top |
+  |---|---|---|---|---|
+  | 1 | finished | 53.5 m / 56.9 s | 0.94 m/s | 1.71 |
+  | 3 | fell in the corridor | 44.7 m / 19.6 s | 2.28 | 3.37 |
+  | 5 | fell in the corridor | 45.5 m / 20.7 s | 2.20 | 4.22 |
+
+  At cmd 5 it slows itself on the obstacles (uneven 3.82 m/s, blocks 1.19, stairs 1.06, drop 2.32,
+  hurdles 2.54, push 3.14), crosses all of them and survives the push; it falls on the 90 deg turn.
+- Course with blocks and hurdles lowered to 10 cm (no code change: `eval_course_dhav1w.py`
+  `--block-height 0.10 0.10 --hurdle-height 0.10`; uneven 8 cm and stairs 10 cm unchanged):
+  cmd 1 finished (55.6 s, 0.96 m/s), cmd 2 stuck on the blocks (one run; it crosses the same blocks
+  at 1, 3 and 5), cmd 3 fell in the corridor (2.29 m/s), cmd 5 fell in the corridor after 43.8 m in
+  14.0 s (3.13 m/s average, top 5.05).
+- Videos: `analysis/videos/soup3/` (`dash_100m.mp4`, `course_1/3/5.mp4`) and
+  `analysis/videos/soup3_10cm/` (`course_1/2/3/5.mp4`). Course videos are 640 x 360: MuJoCo's
+  default offscreen buffer is 640 px wide and the course scene does not widen it.
+- For the submission it still needs `scripts/export_policy_jit.py` (TorchScript) and the 4-file
+  folder; not done yet.
+

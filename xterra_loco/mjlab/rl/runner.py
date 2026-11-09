@@ -59,6 +59,18 @@ _WARM_START_LOAD_CFG = {
 _CURRICULUM_PREFIXES = ("_xt_speed",)
 
 
+
+def resample_terrain_types(num_envs: int, proportions: list[float], seed: int = 0) -> torch.Tensor:
+    """``[num_envs]`` long: a terrain column per env drawn by ``proportions`` (one entry per
+    column, any positive scale), with a fixed seed so a resume is reproducible. Used when a
+    checkpoint's terrain grid has a different column count from the env's (Run 4 added a
+    column): the env keeps its level, only its column is re-drawn."""
+    p = torch.tensor(proportions, dtype=torch.float)
+    if p.numel() == 0 or float(p.sum()) <= 0.0:
+        raise ValueError(f"resample_terrain_types: bad proportions {proportions}")
+    g = torch.Generator().manual_seed(int(seed))
+    return torch.multinomial(p / p.sum(), num_envs, replacement=True, generator=g)
+
 class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
     """Stock actor-critic runner + deploy descriptor + curriculum persistence."""
 
@@ -304,7 +316,7 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
             "num_cols": int(terrain.terrain_origins.shape[1]),
         }
 
-    def _restore_terrain(self, state: dict) -> None:
+    def _restore_terrain(self, state: dict) -> None:   # noqa: C901
         uenv = getattr(self.env, "unwrapped", self.env)
         terrain = getattr(getattr(uenv, "scene", None), "terrain", None)
         if terrain is None or getattr(terrain, "terrain_origins", None) is None:
@@ -324,14 +336,17 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         # Old checkpoints carry no column count: infer it from the column ids.
         saved_cols = int(state.get("num_cols", int(types.max()) + 1))
         if saved_cols != num_cols:
-            # Restoring the old column ids would leave any new column empty, so
-            # keep the freshly sampled columns and restart levels at 0. The
-            # speed-curriculum state is restored separately and is kept.
+            # The old column ids would leave any new column empty (Run 4 added "bars"), so
+            # every env keeps its LEVEL (its place in the difficulty curriculum) and draws a
+            # new column by the current spawn proportions. The speed-curriculum state is
+            # restored separately and is kept.
+            gen = uenv.cfg.scene.terrain.terrain_generator
+            props = [float(s.proportion) for s in gen.sub_terrains.values()]
+            types = resample_terrain_types(levels.shape[0], props)
             print(
                 f"[WARN] terrain grid columns changed ({saved_cols} -> {num_cols}); "
-                "terrain levels restart at 0, speed cap kept."
+                "terrain levels kept, columns re-drawn by the new proportions."
             )
-            return
         if int(levels.max()) >= num_rows or int(types.max()) >= num_cols:
             print("[WARN] terrain levels not restored: terrain grid changed.")
             return

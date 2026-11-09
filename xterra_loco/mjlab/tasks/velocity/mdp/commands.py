@@ -580,6 +580,17 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self.is_sprint_env = torch.zeros(
             self.num_envs, dtype=torch.bool, device=self.device
         )
+        # DASH lane (Run 4): envs that hold ONE straight 5-6 m/s command from the standing
+        # start of a reset for the whole episode, the way the evaluator runs the 100 m dash.
+        # They are sprint envs for every exam (never certify). ``dash_v_sum / dash_cnt`` is
+        # their mean forward speed over the first ``dash_window_s`` of the episode: the
+        # training-time proxy for the dash time (14799 would read about 5.1).
+        self.is_dash_env = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        self.dash_time = torch.zeros(self.num_envs, device=self.device)
+        self._dash_cmd = torch.zeros(self.num_envs, 3, device=self.device)
+        self._resetting = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        self.metrics["dash_v_sum"] = z()
+        self.metrics["dash_cnt"] = z()
         # Course speed exam (terrain_target_caps): per-tile sums, built on the first step.
         self.tile_exam: TileExam | None = None
         self.probe_axis = torch.zeros(
@@ -603,6 +614,19 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 "XTerraVelocityCommand: rel_atcap_envs and init_velocity_prob "
                 "cannot both be enabled."
             )
+
+    def reset(self, env_ids: torch.Tensor | slice | None) -> dict[str, float]:
+        """Episode reset: marks ``env_ids`` so :meth:`_resample_lanes` can tell a reset (the
+        dash lane is drawn; the robot stands still) from the periodic resample (a dash env
+        keeps its command). Everything else is the stock reset."""
+        if isinstance(env_ids, torch.Tensor):
+            self._resetting[env_ids] = True
+            self.dash_time[env_ids] = 0.0
+        try:
+            return super().reset(env_ids)
+        finally:
+            if isinstance(env_ids, torch.Tensor):
+                self._resetting[env_ids] = False
 
     def _axis_caps(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """The current per-axis command ceiling, broadcast to ``[num_envs]``.
@@ -797,11 +821,14 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         if torch.isfinite(ycap).any():
             self.vel_command_b[:, 2] = torch.clamp(self.vel_command_b[:, 2], -ycap, ycap)
 
-    def _sprint_terrain_mask(self, env_ids: torch.Tensor) -> torch.Tensor:
-        """``[len(env_ids)]`` bool: env spawned on one of ``cfg.sprint_terrains``.
-        All-true when no names are given or outside curriculum mode (play/eval:
-        random tiles, no column meaning)."""
-        names = tuple(getattr(self.cfg, "sprint_terrains", ()) or ())
+    def _sprint_terrain_mask(self, env_ids: torch.Tensor,
+                             names: tuple[str, ...] | None = None) -> torch.Tensor:
+        """``[len(env_ids)]`` bool: env spawned on one of ``names`` (default
+        ``cfg.sprint_terrains``). All-true when no names are given or outside curriculum
+        mode (play/eval: random tiles, no column meaning)."""
+        if names is None:
+            names = tuple(getattr(self.cfg, "sprint_terrains", ()) or ())
+        names = tuple(names)
         terrain = getattr(self._env.scene, "terrain", None)
         gen = getattr(getattr(self._env.cfg.scene, "terrain", None), "terrain_generator", None)
         if not names or terrain is None or gen is None or not gen.curriculum:
@@ -828,6 +855,37 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         mag = lo + torch.rand(m, device=dev) * (hi - lo)
         sign = torch.where(torch.rand(m, device=dev) < 0.5, -1.0, 1.0)
         self.vel_command_b[ids, 2] = torch.where(turn, sign * mag, self.vel_command_b[ids, 2])
+
+    def _dash_lane(self, env_ids: torch.Tensor) -> None:
+        """Run 4: at an episode reset, ``rel_dash_envs`` of the envs spawned on
+        ``dash_terrains`` draw ``(U(dash_range), 0, 0)`` and hold it until the episode ends;
+        on a periodic resample a dash env gets its command back. Dash envs are sprint envs
+        (excluded from every exam, counted by the sprint metric) and never standing, heading
+        or world-frame envs, so nothing rewrites their command. 0 (default) disables."""
+        frac = float(getattr(self.cfg, "rel_dash_envs", 0.0) or 0.0)
+        if frac <= 0.0 or env_ids.numel() == 0:
+            return
+        resetting = self._resetting[env_ids]
+        hold = self.is_dash_env[env_ids] & ~resetting
+        names = tuple(getattr(self.cfg, "dash_terrains", ("flat",)) or ())
+        draw = (resetting & (torch.rand(env_ids.numel(), device=self.device) <= frac)
+                & self._sprint_terrain_mask(env_ids, names))
+        self.is_dash_env[env_ids] = hold | draw
+        new = env_ids[draw]
+        if new.numel() > 0:
+            lo, hi = (float(v) for v in self.cfg.dash_range)
+            self._dash_cmd[new] = 0.0
+            self._dash_cmd[new, 0] = lo + torch.rand(new.numel(), device=self.device) * (hi - lo)
+            self.dash_time[new] = 0.0
+        ids = env_ids[hold | draw]
+        if ids.numel() == 0:
+            return
+        self.vel_command_b[ids] = self._dash_cmd[ids]
+        self.vel_command_w[ids] = self._dash_cmd[ids]
+        self.is_sprint_env[ids] = True
+        self.is_standing_env[ids] = False
+        self.is_heading_env[ids] = False
+        self.is_world_env[ids] = False
 
     def _resample_lanes(self, env_ids: torch.Tensor) -> None:
         super()._resample_command(env_ids)
@@ -859,6 +917,9 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 self._sprint_turns(ids)
                 self.vel_command_w[ids] = self.vel_command_b[ids]
                 self.is_sprint_env[ids] = True
+
+        # ---- dash lane (Run 4): after the sprint lane, before the lanes that exclude sprint envs
+        self._dash_lane(env_ids)
 
         # ---- at-cap lane ----
         # Uniform sampling on (-x_reverse_abs, +cap_x) barely reaches the forward
@@ -1003,6 +1064,13 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         sprint_now = self.is_sprint_env & ~capped
         self.metrics["sprint_v_sum"] += torch.where(sprint_now, v_xy[:, 0], zero)
         self.metrics["sprint_cnt"] += sprint_now.float()
+        # DASH lane: mean forward speed over the first ``dash_window_s`` of the episode, from
+        # the standing start (the evaluator's 100 m dash; 18 s at 5.1 m/s is ~92 m).
+        self.dash_time += dt
+        win = float(getattr(self.cfg, "dash_window_s", 18.0))
+        in_win = self.is_dash_env & (self.dash_time <= win)
+        self.metrics["dash_v_sum"] += torch.where(in_win, v_xy[:, 0], zero)
+        self.metrics["dash_cnt"] += in_win.float()
         # Per-axis band accumulation. The 0.5 floor keeps the band away from
         # near-zero commands, where a relative error is meaningless. Probe envs
         # are excluded everywhere: they are commanded beyond their cap, so
@@ -1131,6 +1199,15 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     """Fraction of sprint envs commanded a yaw rate ``+-U(sprint_turn_wz)``. 0 = straight."""
     sprint_turn_wz: tuple[float, float] = (0.0, 1.0)
     """|wz| range [rad/s] of the turning sprint envs."""
+    rel_dash_envs: float = 0.0
+    """Fraction of the envs spawned on ``dash_terrains`` that, at each episode reset, hold ONE
+    straight command ``(U(dash_range), 0, 0)`` for the whole episode (Run 4). 0 = off."""
+    dash_range: tuple[float, float] = (5.0, 6.0)
+    """Forward command range [m/s] of the dash lane."""
+    dash_terrains: tuple[str, ...] = ("flat",)
+    """Sub-terrain names whose envs may be dash envs (curriculum mode)."""
+    dash_window_s: float = 18.0
+    """Seconds after the reset over which ``dash_v_sum`` / ``dash_cnt`` accumulate."""
 
     def build(self, env: ManagerBasedRlEnv) -> XTerraVelocityCommand:
         return XTerraVelocityCommand(self, env)

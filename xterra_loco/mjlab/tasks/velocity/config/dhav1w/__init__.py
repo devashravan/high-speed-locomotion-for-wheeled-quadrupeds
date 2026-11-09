@@ -27,6 +27,7 @@ from .phase3_env_cfg import (
     dhav1w_phase3_sprint_env_cfg,
     dhav1w_phase3_sprint2_env_cfg,
     dhav1w_phase3_course_env_cfg,
+    dhav1w_phase3_robust_env_cfg,
     dhav1w_phase3_turn_env_cfg,
     dhav1w_phase3_tg_student_env_cfg,
     dhav1w_phase3_tg_teacher_env_cfg,
@@ -127,6 +128,16 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Turn",
     env_cfg=dhav1w_phase3_turn_env_cfg(stage=_SPRINT_STAGE),
     play_env_cfg=dhav1w_phase3_turn_env_cfg(play=True, stage=_SPRINT_STAGE),
+    rl_cfg=dhav1w_phase3_sprint2_ppo_runner_cfg(stage=_SPRINT_STAGE),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+# Phase3-Robust (Run 4): Turn + 12-riser staircases, a bars column (the course's hurdles), the
+# dash lane and its metric, a 3x brake penalty, no bound reward. Resume Run 3's 15800 into it.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Robust",
+    env_cfg=dhav1w_phase3_robust_env_cfg(stage=_SPRINT_STAGE),
+    play_env_cfg=dhav1w_phase3_robust_env_cfg(play=True, stage=_SPRINT_STAGE),
     rl_cfg=dhav1w_phase3_sprint2_ppo_runner_cfg(stage=_SPRINT_STAGE),
     runner_cls=Dhav1wVelocityRunner,
 )
