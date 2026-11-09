@@ -22,9 +22,9 @@ Events. Ranges follow the problem statement (xTerra PDF):
   - Wheel friction 0.25-1.5, one draw per episode ("friction cannot be
     assumed").
   - Payload on the trunk, one draw per episode: -1.1 to +11.05 kg (PDF: at
-    least 10 kg), 20 % of envs unloaded. The COM shift is applied to the trunk
-    but sized for the WHOLE robot (PDF: "the robot's COM could easily vary
-    with at least +-7 cm in x & y and +14 cm in z"), see below.
+    least 10 kg), 20 % of envs unloaded. COM shift on the trunk +-7 cm x/y,
+    -3..+14 cm z (soumil's), about half the PDF's whole-robot envelope
+    (+-7 / +14 cm); the full envelope made the policy brace, see below.
   - Pushes: 150-250 N in a random horizontal direction for 0.1 s on the base,
     every 5-10 s (PDF: lateral push of 250 N for 0.1 s).
   - Encoder bias +-0.015 rad per joint, one draw per episode.
@@ -57,12 +57,18 @@ _FRICTION = (0.25, 1.5)
 # trunk, i.e. -1.1 to +11.05 kg (robot 22.91 kg nominal).
 # The pseudo-inertia t shift moves the TRUNK COM by t metres; the whole robot
 # moves by t x m_trunk / m_robot, which is 0.35 unloaded and 0.56 at +11 kg.
-# Sized so the fully loaded robot reaches the PDF envelope:
-#   x/y  0.07 / 0.563 = 0.124 m  ->  +-7.0 cm loaded, +-4.4 cm unloaded
-#   z    0.14 / 0.563 = 0.249 m  ->  +14 cm loaded,   +8.8 cm unloaded
-# (the -3 cm floor stays: a payload on top never lowers the COM by much).
-_PAYLOAD_T_XY = (-0.124, 0.124)
-_PAYLOAD_T_Z = (-0.03, 0.249)
+# soumil's trunk shifts (+-7 cm x/y, -3..+14 cm z on the TRUNK), i.e. about
+# half the PDF envelope for the whole robot:
+#   x/y  0.07 m  ->  +-3.9 cm loaded, +-2.5 cm unloaded
+#   z    0.14 m  ->  +7.9 cm loaded,  +4.9 cm unloaded
+# The full envelope (0.124 / 0.249 m on the trunk) taught a braced stance at
+# speed: front legs reaching forward to their limits on every episode,
+# joint_pos_limits -0.005 (Phase 1) -> -0.16..-0.18 (runs 05-00-24, 15-01-04,
+# 16-38-01), unchanged by front_leg_pose. The blind policy cannot tell a high,
+# forward COM from the nominal one, so it braced for the worst case
+# everywhere. Widen toward the PDF in a later phase once the stance holds.
+_PAYLOAD_T_XY = (-0.07, 0.07)
+_PAYLOAD_T_Z = (-0.03, 0.14)
 
 _PUSH_FORCE_N = (150.0, 250.0)
 _PUSH_DURATION_S = (0.1, 0.1)
