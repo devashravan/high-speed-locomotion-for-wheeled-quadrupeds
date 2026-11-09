@@ -2681,15 +2681,22 @@ def sprint_speed(
     cmd_min: float = 3.5,
     v_floor: float = 3.0,
     v_ceiling: float = 6.0,
+    cap_at_command: bool = False,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
     """Forward speed above ``v_floor`` [m/s], clamped at ``v_ceiling``, on envs
     commanded at least ``cmd_min``: every 0.1 m/s past the rolling limit pays,
     whatever the tracking kernel thinks of the shortfall to a 6 m/s command.
-    In [0, v_ceiling - v_floor]."""
+    In [0, v_ceiling - v_floor].
+
+    ``cap_at_command``: pay ``min(v, cmd_x)`` instead of ``v``, so speed beyond
+    the command earns nothing. Without it the term pays overshoot: the sprint5
+    run (model_8100) ran 4.3-4.8 m/s for every command from 3.5 to 5.0."""
     asset: Entity = env.scene[asset_cfg.name]
     cmd = env.command_manager.get_command(command_name)[:, 0]
     v = asset.data.root_link_lin_vel_b[:, 0]
+    if cap_at_command:
+        v = torch.minimum(v, cmd)
     return (cmd >= cmd_min).float() * torch.clamp(v - v_floor, min=0.0, max=v_ceiling - v_floor)
 
 

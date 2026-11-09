@@ -88,6 +88,16 @@ def test_sprint5_changes_only_the_sprint_range():
     assert _norm(load_rl_cfg(task5)) == _norm(load_rl_cfg(TASK))
 
 
+def test_sprint5cap_changes_only_the_sprint_speed_cap():
+    task5 = "xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6Sprint5Xml-Dhav1w-Phase1"
+    cap = "xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6Sprint5CapXml-Dhav1w-Phase1"
+    for play in (False, True):
+        env, ref = load_env_cfg(cap, play=play), load_env_cfg(task5, play=play)
+        assert env.rewards["sprint_speed"].params.pop("cap_at_command") is True
+        assert _norm(env) == _norm(ref)
+    assert _norm(load_rl_cfg(cap)) == _norm(load_rl_cfg(task5))
+
+
 # ------------------------------------------------------------------ reward kernels
 def _kernel_env(cmd_x, v_base_x, v_axle_x, contact_n, air):
     """Identity orientation, 4 wheels; just what the sprint kernels read."""
@@ -120,6 +130,13 @@ def test_sprint_speed_pays_speed_above_the_floor_on_fast_commands_only():
     env = _kernel_env([5.0, 5.0, 5.0, 3.0], [2.5, 4.2, 9.0, 4.2], [[0.0] * 4] * 4, ALL_DOWN * 4, [[0.0] * 4] * 4)
     r = xr.sprint_speed(env, "twist", cmd_min=3.5, v_floor=3.0, v_ceiling=6.0)
     assert torch.allclose(r, torch.tensor([0.0, 1.2, 3.0, 0.0]))
+
+
+def test_sprint_speed_capped_at_command_does_not_pay_overshoot():
+    # cmd 4.0: below, at and above the command; cmd 3.0: below cmd_min.
+    env = _kernel_env([4.0, 4.0, 4.0, 3.0], [3.5, 4.0, 4.8, 4.2], [[0.0] * 4] * 4, ALL_DOWN * 4, [[0.0] * 4] * 4)
+    r = xr.sprint_speed(env, "twist", cmd_min=3.5, v_floor=3.0, v_ceiling=6.0, cap_at_command=True)
+    assert torch.allclose(r, torch.tensor([0.5, 1.0, 1.0, 0.0]))
 
 
 def test_stance_retraction_is_zero_when_rolling_and_pays_outrunning_axles():

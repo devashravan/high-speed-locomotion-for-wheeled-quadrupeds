@@ -35,6 +35,7 @@ from .moe_stable_lr_rl_cfg import dhav1w_moe_stable_lr_ppo_runner_cfg
 from .moe_sprint_rl_cfg import dhav1w_moe_sprint_ppo_runner_cfg
 from .sprint_env_cfg import dhav1w_sprint_env_cfg
 from .sprint5_env_cfg import dhav1w_sprint5_env_cfg
+from .sprint5_capped_env_cfg import dhav1w_sprint5_capped_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
 from .vpies_env_cfg import dhav1w_vpies_env_cfg
 from .vpies_rl_cfg import Dhav1wVpiesRunner, dhav1w_vpies_ppo_runner_cfg
@@ -181,6 +182,17 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6Sprint5Xml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint5_env_cfg(),
     play_env_cfg=dhav1w_sprint5_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_sprint_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeRunner,
+)
+
+# Sprint5Xml with sprint_speed capped at the command (sprint5_capped_env_cfg.py):
+# overshoot past the command no longer pays. Env-only change: a sprint /
+# sprint5 checkpoint resumes onto it.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6Sprint5CapXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint5_capped_env_cfg(),
+    play_env_cfg=dhav1w_sprint5_capped_env_cfg(play=True),
     rl_cfg=dhav1w_moe_sprint_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeRunner,
 )
