@@ -1325,3 +1325,49 @@ Set `deploy.yaml` `lin_vel_x` to `[-1.0, 5.5]` before submitting.
 
    Keep everything else unchanged.
 
+
+## 21. Model soups of gait_sprint and gait_sprint2 checkpoints: ❌ no gain (9 Nov)
+
+**Method:** `scripts/model_soup.py` takes a uniform average of `_jit.pt` weights. There is no retraining. Three soups were built:
+
+- **A:** `gait_sprint` 600 + 700 + 800;
+- **B:** `gait_sprint2` 1200 + 1300 + 1400;
+- **C:** S700 + S2-1400.
+
+Each soup ran through the leaderboard proxy (`--vmax 5.5 --mc 8`), the stall guard, and the flat and 10 cm blocks 100 m courses (seed 0).
+
+| | S700 | S2-1400 | Soup A | Soup B | Soup C |
+|---|---|---|---|---|---|
+| Proxy top / 100 m | 5.79 / 18.7 s | 5.66 / 19.0 s | 5.82 / 18.82 s | 5.65 / 18.98 s | 5.72 / 18.8 s |
+| Flat steady / top | 5.64 / 5.79 | 5.54 / 5.65 | 5.62 / 5.83 | 5.54 / 5.64 | 5.61 / 5.71 |
+| Sim score | 80.3 | 81.4 | 82.3 | 83.7 | 81.5 |
+| Joint margin | −0.007 | −0.062 | +0.019 | −0.057 | −0.021 |
+| Leg sat | 0.39 | 0.32 | 0.32 | 0.35 | 0.44 |
+| Yaw | 0.71 | 0.87 | 0.72 | 0.87 | 0.78 |
+| Sweep 3.5 / 4 / 5 | 4.03 / 4.59 / 5.39 | 3.58 / 4.37 / 5.35 | 3.94 / 4.56 / 5.29 | 3.70 / 4.41 / 5.40 | 3.91 / 4.57 / 5.54 |
+| t90 | 3.42 s | 2.90 s | 3.86 s | 2.66 s | 2.90 s |
+| 10 kg 100 m | 20.1 s | 19.6 s | 20.3 s | 19.7 s | 19.7 s |
+| Blocks | finished, 37% around | finished | fell at 7.8 m, pitch 53° | finished 27.8 s, roll 29°, 52% around, lateral 6.9 m | stuck at 49.8 m, roll 34°, pitch 50° |
+
+All soups pass the gate (23/23) and the stall guard.
+
+**What worked:**
+
+- Soup A smooths the calf overshoot: it is the first positive joint margin, and its hardware score is 0.32 vs 0.17.
+- Soup A also has the best flat top speed (5.83).
+- Soup B keeps 1400's control (t90 2.66 s, lateral 0.05 m, yaw 0.87) and has the highest sim score.
+
+**What failed:**
+
+- No soup improves the 100 m time over S700.
+- On blocks, A fell, C got stuck, and B mostly avoided the blocks.
+- Soup A launches more slowly (t90 3.86 s) and drifts more (0.73 m).
+
+**Why:** the checkpoints are not in one basin. They are 100 iterations apart at lr 1e-4, or across a warm start (C), and the max per-weight deviation from the soup is 0.23–1.31. Weight averaging works when the checkpoints come from one long, slow late phase, as in Soumil's soup (6.07 top / 5.48 avg).
+
+**Decision:**
+
+- S700 remains the submission candidate.
+- Soups are only worth retrying from a dedicated low-lr polish run: warm start from S700 at lr ≈ 3e-5, about 500 iterations, saves every 50, combined greedily (keep a checkpoint only if the proxy and blocks improve).
+- Speed gains beyond 5.8 m/s should come from the launch (t90 3.4 s → about 2.7 s, worth about 0.5 s on 100 m), not from soups.
+- Blocks results here are single seed; confirm on seeds 1–3 before any final choice.

@@ -434,3 +434,49 @@ The speed exam already lowers the cap only above rel err 0.40, so no hysteresis 
 
 Tool: `scripts/watch_eval_checkpoints.sh <remote run dir> <tag> [every] [start]`. It pulls every Nth checkpoint over SSH and runs the proxy, the stall guard and the three 100 m courses; `WATCH=1` keeps polling. Summary in `analysis/progress_<tag>.txt`.
 
+
+## 12. Model soups (9 Nov: ❌ no gain, do not repeat as is)
+
+**What:** `scripts/model_soup.py` (new) builds a uniform weight average of TorchScript `_jit.pt` state_dicts:
+
+```
+python scripts/model_soup.py out_jit.pt a_jit.pt b_jit.pt ...
+```
+
+Use `--weights` for a non-uniform average. Params and `deploy.yaml` are copied from the parent run.
+
+**No training and no config change.** Evaluated with the proxy (`--vmax 5.5 --mc 8`), `stall_guard.py`, and the flat and blocks 100 m courses (seed 0).
+
+| | S700 | S2-1400 | Soup A (Sprint 600/700/800) | Soup B (Sprint2 1200/1300/1400) | Soup C (S700 + S2-1400) |
+|---|---|---|---|---|---|
+| Proxy top / 100 m | 5.79 / 18.7 s | 5.66 / 19.0 s | 5.82 / 18.82 s | 5.65 / 18.98 s | 5.72 / 18.8 s |
+| Flat steady / top | 5.64 / 5.79 | 5.54 / 5.65 | 5.62 / 5.83 | 5.54 / 5.64 | 5.61 / 5.71 |
+| Gate / stall guard | 23/23 PASS | 23/23 PASS | 23/23 PASS | 23/23 PASS | 23/23 PASS |
+| Sim score | 80.3 | 81.4 | 82.3 | 83.7 | 81.5 |
+| Joint margin | −0.007 | −0.062 | **+0.019** | −0.057 | −0.021 |
+| Hardware / leg sat | 0.17 / 0.39 | 0.20 / 0.32 | 0.32 / 0.32 | 0.20 / 0.35 | 0.15 / 0.44 |
+| Yaw | 0.71 | 0.87 | 0.72 | 0.87 | 0.78 |
+| t90 / dash lat dev | 3.42 s / 0.23 | 2.90 / 0.17 | 3.86 / 0.73 | 2.66 / 0.05 | 2.90 / 0.05 |
+| 10 kg 100 m | 20.1 | 19.6 | 20.3 | 19.7 | 19.7 |
+| Blocks (seed 0) | finished, 37% around | finished, 0% around | **FELL at 7.8 m (pitch 53°)** | finished 27.8 s, 52% around | **stuck at 49.8 m (pitch 50°)** |
+
+**Result:**
+
+- No soup beats S700 on the 100 m.
+- A gains +0.03 m/s top and is the first model with a positive calf margin, but it fell on blocks.
+- B is roughly a copy of 1400.
+- C (averaging a parent with its fine-tuned child) is the worst.
+
+**Why it failed:** the checkpoints are far apart in weight space. Max |w − soup| was 0.23–0.38 for A and B and 1.31 for C, so the average blends different gaits instead of smoothing one. Soumil's soup (6.07 / 5.48) averages late checkpoints from one long, slow run, which do lie in the same basin.
+
+**Do not repeat:**
+
+- soups across runs or across a warm-start boundary (soup C);
+- soups of checkpoints 100 iterations apart from a run at lr 1e-4.
+
+**If retried:**
+
+1. Warm start from S700 with an unchanged reward and lr ≈ 3e-5 for about 500 iterations, saving every 50.
+2. Build a greedy soup: add each checkpoint only if the proxy and blocks improve.
+
+**Decision:** S700 stays the submission candidate. Set `deploy.yaml` `lin_vel_x: [-1.0, 5.5]`.
