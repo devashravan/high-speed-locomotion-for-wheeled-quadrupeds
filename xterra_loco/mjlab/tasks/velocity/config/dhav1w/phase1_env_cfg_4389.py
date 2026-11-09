@@ -26,7 +26,7 @@ Rewards (on top of the base's core set)
     off-direction motion penalised.
   - Rolling: wheel air dwell (relaxed under lateral / yaw commands, which need
     stepping), touchdown rate, leg pose (all legs, plus the front thighs and
-    calves on their own), and hip actions penalised while vy and wz are 0.
+    calves and the rear hips on their own), and hip actions penalised while vy and wz are 0.
   - Lateral stepping: diagonal-trot guidance while |vy_cmd| > 0.15 m/s.
   - Hardware: soft landing, wheel overload, sideways wheel scrub, joint limits,
     torque rate, wheel overspeed (> 44 rad/s, where the motor only brakes).
@@ -59,6 +59,7 @@ _AXIS_ONLY_ENVS = 0.15
 _AXIS_ONLY_MIN_FRAC = 0.1
 _LEGS = ("FL", "FR", "RL", "RR")
 _FRONT_LEG_JOINTS = ("FL_thigh_joint", "FR_thigh_joint", "FL_calf_joint", "FR_calf_joint")
+_REAR_HIP_JOINTS = ("RL_hip_joint", "RR_hip_joint")
 
 
 def _phase1_4389_rewards() -> dict[str, RewardTermCfg]:
@@ -133,6 +134,21 @@ def _phase1_4389_rewards() -> dict[str, RewardTermCfg]:
             params={
                 "command_name": "twist",
                 "asset_cfg": SceneEntityCfg("robot", joint_names=_FRONT_LEG_JOINTS),
+                "stand_still_scale": 1.0,
+                "velocity_threshold": 0.1,
+                "command_threshold": 0.1,
+            },
+        ),
+        # Rear hips on their own, like the front legs above: the rear wheels
+        # drew in toward the centre line (seen under Phase 2's yaw moment and
+        # y COM shift) and the shared norm barely charged it;
+        # hip_action_straight is off whenever vy or wz is commanded.
+        "rear_hip_pose": R(
+            func=xr.joint_pos_penalty,
+            weight=-0.50,
+            params={
+                "command_name": "twist",
+                "asset_cfg": SceneEntityCfg("robot", joint_names=_REAR_HIP_JOINTS),
                 "stand_still_scale": 1.0,
                 "velocity_threshold": 0.1,
                 "command_threshold": 0.1,

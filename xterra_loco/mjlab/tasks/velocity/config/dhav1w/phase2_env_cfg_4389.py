@@ -17,6 +17,12 @@ rollout run above 3 % even when the deterministic policy holds (soumil Stage
 2: 11-14 % at a cap the mean policy drove without falling), so Phase 1's bar
 would stop the cap well short.
 
+Side motion: ``off_direction`` -0.5 -> -1.0, lateral_scale 0.5 -> 1.0, dead
+zone 0.1 -> 0.05 m/s. Under DR (yaw moment, COM shift in y, pushes) the
+Phase 2 run weaved left-right on uneven ground: ``off_direction`` went
+-0.02 -> -0.12/s while the lateral kernel fell 0.73 -> 0.65. Phase 1's
+setting charged a 0.3 m/s weave only 0.05/s against ~1.2/s of progress.
+
 Events. Ranges follow the problem statement (xTerra PDF):
 
   - Wheel friction 0.25-1.5, one draw per episode ("friction cannot be
@@ -81,6 +87,9 @@ _ENERGY_WEIGHT = 0.5  # soumil Stage 2; the polish phase raises it to 0.75
 _ROBOT_MASS_KG = 22.9  # nominal, as in the PS's CoT
 _MAX_FALL_FRAC_UP = 0.06  # Phase 1: 0.03
 _MIN_FALL_FRAC_DOWN = 0.15  # Phase 1: 0.10
+_OFF_DIRECTION_WEIGHT = -1.0  # Phase 1: -0.5
+_OFF_DIRECTION_LATERAL_SCALE = 1.0  # Phase 1: 0.5
+_OFF_DIRECTION_DEAD_ZONE = 0.05  # m/s; Phase 1: 0.1
 
 
 def _phase2_4389_events() -> dict[str, EventTermCfg]:
@@ -165,6 +174,15 @@ def dhav1w_phase2_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
             "std_max": std_max,
         },
     )
+
+    # ================= rewards: side motion =================
+    off = cfg.rewards["off_direction"]
+    off.weight = _OFF_DIRECTION_WEIGHT
+    off.params = {
+        **off.params,
+        "lateral_scale": _OFF_DIRECTION_LATERAL_SCALE,
+        "dead_zone": _OFF_DIRECTION_DEAD_ZONE,
+    }
 
     # ================= curriculum: fall gate under DR =================
     params = cfg.curriculum["speed_terrain_levels"].params
