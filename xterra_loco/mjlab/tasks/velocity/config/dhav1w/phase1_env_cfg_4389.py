@@ -205,7 +205,11 @@ def dhav1w_phase1_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     # trunk crouch ~12 cm at 3.5-4 m/s for ~0.08/s. Added after the run behind
     # model_2400 (2026-11-09_01-14-39), which trained without it. Phase 2/3
     # inherit it.
-    cfg.rewards["base_height"].params["under_height_gain"] = 0.05
+    # Raised 0.05 -> 0.5 after Phase 2 run 2026-11-09_05-00-24: under payload
+    # the sag grew 2.1 -> 3.9 cm and 0.05 cost only -0.002/s there (tracking
+    # ~0.77). 0.5 makes 4 cm cost -0.11/s; max_error bounds the square on dips.
+    cfg.rewards["base_height"].params["under_height_gain"] = 0.5
+    cfg.rewards["base_height"].params["max_error"] = 0.3
 
     # ================= commands: twist =================
     twist = cfg.commands["twist"]
