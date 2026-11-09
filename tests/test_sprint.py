@@ -78,6 +78,16 @@ def test_rl_cfg_changes_only_std_cap_and_entropy():
     assert _norm(cfg) == _norm(ref)
 
 
+def test_sprint5_changes_only_the_sprint_range():
+    task5 = "xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6Sprint5Xml-Dhav1w-Phase1"
+    env, ref = load_env_cfg(task5), load_env_cfg(TASK)
+    assert env.commands["twist"].sprint_range == (3.5, 5.0)
+    env.commands["twist"].sprint_range = ref.commands["twist"].sprint_range
+    assert _norm(env) == _norm(ref)
+    assert _norm(load_env_cfg(task5, play=True)) == _norm(load_env_cfg(TASK, play=True))
+    assert _norm(load_rl_cfg(task5)) == _norm(load_rl_cfg(TASK))
+
+
 # ------------------------------------------------------------------ reward kernels
 def _kernel_env(cmd_x, v_base_x, v_axle_x, contact_n, air):
     """Identity orientation, 4 wheels; just what the sprint kernels read."""
