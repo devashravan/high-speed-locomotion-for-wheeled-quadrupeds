@@ -484,6 +484,43 @@ def _make_recorder(model, base_id, width, height, writer):
 # --------------------------------------------------------------------------- #
 # Main.
 # --------------------------------------------------------------------------- #
+def _apply_ground_overrides(model: mujoco.MjModel, rt, args) -> None:
+    """``--ground-*`` / ``--motor-scale``: a grass-like (or any other) world.
+
+    The wheel geoms carry ``priority="1"``, so their friction (all three axes)
+    and solref are the contact's; sliding friction is also written on the
+    world-body geoms (MuJoCo takes the max at equal priority, e.g. the robot's
+    body hitting the ground). Motor scaling follows the proxy's MC worlds
+    (``leaderboard_eval_dhav1w.py``): effort and saturation scaled, corner
+    speed recomputed."""
+    wheels = set(drv.FOOT_GEOM_NAMES)
+    notes = []
+    for g in range(model.ngeom):
+        nm = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, g) or ""
+        is_wheel = nm in wheels
+        if args.ground_friction is not None and (is_wheel or model.geom_bodyid[g] == 0):
+            model.geom_friction[g, 0] = float(args.ground_friction)
+        if is_wheel and args.ground_rolling is not None:
+            model.geom_friction[g, 2] = float(args.ground_rolling)
+        if is_wheel and args.ground_timeconst is not None:
+            model.geom_solref[g, 0] = float(args.ground_timeconst)
+    if args.ground_friction is not None:
+        notes.append(f"friction {args.ground_friction:g}")
+    if args.ground_rolling is not None:
+        notes.append(f"rolling {args.ground_rolling:g} m")
+    if args.ground_timeconst is not None:
+        notes.append(f"solref timeconst {args.ground_timeconst:g} s")
+    if args.motor_scale is not None:
+        act = rt.actuator
+        act.effort = act.effort * float(args.motor_scale)
+        act.sat = act.sat * float(args.motor_scale)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            act.v_corner = np.where(act.active, act.v_nl * (1.0 + act.effort / act.sat), np.inf)
+        notes.append(f"motor x{args.motor_scale:g}")
+    if notes:
+        print("[course] ground / motor overrides: " + ", ".join(notes))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--policy", "-p", required=True, help="One .pt checkpoint.")
@@ -527,6 +564,15 @@ def main():
     ap.add_argument("--out", type=str, default=None,
                     help="Output dir (default analysis/dhav1w_course/<run-dir-name>/<checkpoint>).")
     add_actuator_args(ap)
+    # Ground / motor overrides (e.g. a grass-like world). None = the scene's own values.
+    ap.add_argument("--ground-friction", type=float, default=None,
+                    help="Sliding friction mu on the ground and wheel geoms (MJCF 0.8).")
+    ap.add_argument("--ground-rolling", type=float, default=None,
+                    help="Wheel rolling friction [m] (MJCF 0.01; training DR 0.005-0.015).")
+    ap.add_argument("--ground-timeconst", type=float, default=None,
+                    help="Wheel contact solref time constant [s] (MJCF 0.02 = stiff; larger = softer).")
+    ap.add_argument("--motor-scale", type=float, default=None,
+                    help="Scale every actuator's torque limits (e.g. 0.9 = weak motors / battery sag).")
     args = ap.parse_args()
 
     label = args.label or Path(args.policy).stem
@@ -560,6 +606,7 @@ def main():
     if args.actuator_report:
         return
     model = load_model(str(scene), args.payload_kg, args.payload_com_z)
+    _apply_ground_overrides(model, rt, args)
     data = mujoco.MjData(model)
     idx = index_model(model)
     probe = ContactProbe(model, drv.FOOT_GEOM_NAMES, None)
