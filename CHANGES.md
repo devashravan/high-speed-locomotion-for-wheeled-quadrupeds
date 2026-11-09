@@ -480,3 +480,29 @@ Use `--weights` for a non-uniform average. Params and `deploy.yaml` are copied f
 2. Build a greedy soup: add each checkpoint only if the proxy and blocks improve.
 
 **Decision:** S700 stays the submission candidate. Set `deploy.yaml` `lin_vel_x: [-1.0, 5.5]`.
+
+
+## 13. `highspeed_stride3_gait_sprint3` (Run 1 of the 9 Nov plan; implemented, verified on CPU, not trained)
+
+Warm start from gait_sprint2 `model_1400`. Task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint3-Dhav1w-Phase3`, experiment `mjlab/dhav1w_highspeed_stride3_gait_sprint3`, 2000 iterations, lr 1e-4, std cap 0.35, entropy 0.001. Plan: project doc `claude/sprint3-plan.md` (Run 1 = G0–G2; hardware and grass, G3–G4, are Run 2). Docstrings: `config/dhav1w/highspeed_stride3_gait_sprint3_{env,rl}_cfg.py`.
+
+| | Change | Why |
+|---|---|---|
+| G0a | **Std unfreeze on load** (`xterra_loco/mjlab/rl/std_unfreeze.py`, ported from Soumil `1edbb43`; hook in `XTerraOnPolicyRunner.load`, every task) | rsl_rl builds the Normal from `std_param.clamp(std_range)`: an entry above the cap has zero gradient. Smoke test: **all 16 dims of S700 were above 0.35**, so gait_sprint2 trained with every std pinned at 0.35. Entries above the cap → 0.9 × cap, Adam moments zeroed |
+| G0b | **Eval-dash lane** (`XTerraSprint3VelocityCommand`): 15 % of at-rest episode starts on flat hold one straight U(5.5, 6.5) m/s command all episode | the evaluator's 100 m dash; metric `Metrics/twist/evaldash_v_sum / Metrics/twist/evaldash_cnt` = mean forward speed over the first 18 s, the checkpoint-selection signal |
+| G0c | `deploy.yaml` `lin_vel_x` = trained envelope (`mjlab_writer.twist_envelope`, every task) | was the starting box ([-1, 4.6] for sprint2); now [-1, 6.5] here |
+| G1a | `wheel_brake` −1e-3 → −3e-3 | front-wheel drag was nearly free (Soumil Run 4); costs speed and energy |
+| G1b | speed exam `x_max` 6.0 → 6.5; full-launch step starts U(3.5, 6.0) → U(3.5, 6.5) | 6 m/s no longer the edge of training |
+| G2a | `energy_eff_run` weight 0.25 → 1.5, `cot_scale` 0.8 → 0.5 | dash CoT 0.65; the bonus had ~0.14 gradient per unit CoT vs 2.0 per m/s of `sprint_speed`. Bounded and tracking-gated, divides by the commanded speed, so it is not earned by slowing down |
+
+Verified (cloud CPU, mjlab 1.5.3): `tests/test_sprint3.py` 4 passed (std freeze shown and fixed on the mirror actor; twist envelope; cfg values: only `wheel_brake` and `energy_eff_run` differ from sprint2 among the rewards); `tests/test_stride3*.py` still pass; 3-iteration train from S700 (64 envs) runs, prints `[INFO] std unfreeze: 16 action dims`, writes `lin_vel_x: [-1.0, 6.5]`; a 32-env probe holds the eval-dash command straight through the 4.5 s resample and accumulates the metric only on eval-dash envs.
+
+Run (cluster, `dhav`):
+
+```bash
+CUDA_VISIBLE_DEVICES=<n> python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint3-Dhav1w-Phase3 \
+  --experiment_name mjlab/dhav1w_highspeed_stride3_gait_sprint3 --logger tensorboard --device cuda:0 --headless \
+  --warm_start <gait_sprint2 run>/model_1400.pt 2>&1 | tee logs/console/gait_sprint3.log
+```
+
+Watch: `Metrics/twist/evaldash_v_sum / evaldash_cnt` (S2-1400 should start near ~5.4), `Episode_Reward/energy_eff_run`, `Episode_Reward/wheel_brake`, `Curriculum/speed_levels/speed_cap_x`. Stop if the dash metric is below 5.2 at iteration 300 or the stall guard fails on two checkpoints in a row. Accept: proxy top ≥ 5.8, flat steady ≥ 5.6, 100 m ≤ 18.7 s, dash CoT ≤ 0.57, 23/23, stall guard PASS, yaw at speed ≥ 0.8.

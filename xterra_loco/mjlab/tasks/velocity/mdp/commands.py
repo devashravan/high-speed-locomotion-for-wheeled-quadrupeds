@@ -928,6 +928,118 @@ class XTerraSprintVelocityCommandCfg(XTerraStrideVelocityCommandCfg):
         return XTerraSprintVelocityCommand(self, env)
 
 
+class XTerraSprint3VelocityCommand(XTerraSprintVelocityCommand):
+    """:class:`XTerraSprintVelocityCommand` plus an **eval-dash lane** and its metric.
+
+    ``rel_evaldash_envs`` of the at-rest episode starts on the
+    ``evaldash_terrains`` columns (not continued from a recorded state) become
+    EVAL DASHES: one straight command ``(U(evaldash_range), 0, 0)`` held for the
+    whole episode, every 4.5 s resample included. That is the evaluator's 100 m
+    dash (standing start, one straight command). They start like any dash (the
+    0.5 s start ramp and the launch window) and never certify (probe flags).
+
+    Metric: ``evaldash_v_sum`` / ``evaldash_cnt`` accumulate the body-frame
+    forward speed over the first ``evaldash_window_s`` of those episodes (18 s
+    covers a 100 m dash at 5.5+ m/s). Both are logged per episode as
+    ``Metrics/twist/evaldash_*`` means over the reset envs, so
+
+        mean dash speed = Metrics/twist/evaldash_v_sum / Metrics/twist/evaldash_cnt
+
+    the training-time signal to pick checkpoints by (after Soumil's Run 4 dash
+    lane, ``tg-teacher-wip`` ``3c7e442``).
+    """
+
+    def __init__(self, cfg: "XTerraSprint3VelocityCommandCfg", env: ManagerBasedRlEnv):
+        super().__init__(cfg, env)
+        self.is_evaldash_episode = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        self.evaldash_vx = torch.zeros(self.num_envs, device=self.device)
+        self.metrics["evaldash_v_sum"] = torch.zeros(self.num_envs, device=self.device)
+        self.metrics["evaldash_cnt"] = torch.zeros(self.num_envs, device=self.device)
+
+    def _column_mask(self, env_ids: torch.Tensor, names: tuple[str, ...]) -> torch.Tensor:
+        """True for envs on one of the ``names`` columns (all envs when ``names`` is
+        empty or the terrain is not in curriculum mode, e.g. play)."""
+        every = torch.ones(env_ids.numel(), dtype=torch.bool, device=self.device)
+        terrain = getattr(self._env.scene, "terrain", None)
+        gen = getattr(getattr(self._env.cfg.scene, "terrain", None), "terrain_generator", None)
+        if not names or terrain is None or gen is None or not gen.curriculum:
+            return every
+        sub = list(gen.sub_terrains.keys())
+        unknown = sorted(set(names) - set(sub))
+        if unknown:
+            raise ValueError(f"evaldash_terrains {unknown} not in sub_terrains {sub}")
+        types = terrain.terrain_types[env_ids]
+        mask = torch.zeros_like(every)
+        for n in names:
+            mask |= types == sub.index(n)
+        return mask
+
+    def _apply_dash_lane(self, env_ids: torch.Tensor, start: torch.Tensor) -> None:
+        super()._apply_dash_lane(env_ids, start)
+        cfg = self.cfg
+        start_ids = env_ids[start]
+        if start_ids.numel() > 0:
+            self.is_evaldash_episode[start_ids] = False
+            frac = float(cfg.rel_evaldash_envs)
+            if frac > 0.0:
+                pick = torch.rand(start_ids.numel(), device=self.device) < frac
+                pick &= self._column_mask(start_ids, tuple(cfg.evaldash_terrains))
+                flags = getattr(self._env, "_xt_continued", None)
+                if flags is not None:  # continued episodes start at speed, not at rest
+                    pick &= ~flags[start_ids]
+                ids = start_ids[pick]
+                if ids.numel() > 0:
+                    lo, hi = cfg.evaldash_range
+                    self.evaldash_vx[ids] = lo + torch.rand(ids.numel(), device=self.device) * (hi - lo)
+                    self.is_evaldash_episode[ids] = True
+                    # A dash episode (start ramp + launch window), never a step start
+                    # or a heading dash.
+                    self.is_dash_episode[ids] = True
+                    self.is_step_episode[ids] = False
+                    self.is_heading_dash[ids] = False
+        ids = env_ids[self.is_evaldash_episode[env_ids]]
+        if ids.numel() == 0:
+            return
+        cmd = torch.zeros(ids.numel(), 3, device=self.device)
+        cmd[:, 0] = self.evaldash_vx[ids]
+        self.vel_command_b[ids] = cmd
+        self.vel_command_w[ids] = cmd
+        self.is_standing_env[ids] = False
+        self.is_heading_env[ids] = False
+        self.is_world_env[ids] = False
+        self.is_atcap_env[ids] = False
+        self.is_lowspeed_env[ids] = False
+        self.is_axis_only_env[ids] = False
+        self.is_probe_env[ids] = True
+        self.probe_axis[ids] = 0
+        self.is_dash_env[ids] = True
+
+    def _update_metrics(self) -> None:
+        super()._update_metrics()
+        t = self._env.episode_length_buf.float() * self._env.step_dt
+        sel = self.is_evaldash_episode & (t <= float(self.cfg.evaldash_window_s))
+        vx = self.robot.data.root_link_lin_vel_b[:, 0]
+        self.metrics["evaldash_v_sum"] += torch.where(sel, vx, torch.zeros_like(vx))
+        self.metrics["evaldash_cnt"] += sel.float()
+
+
+@dataclass(kw_only=True)
+class XTerraSprint3VelocityCommandCfg(XTerraSprintVelocityCommandCfg):
+    """``XTerraSprintVelocityCommandCfg`` + the eval-dash lane."""
+
+    rel_evaldash_envs: float = 0.0
+    """Share of at-rest episode starts on ``evaldash_terrains`` that are EVAL DASHES."""
+    evaldash_range: tuple[float, float] = (5.5, 6.5)
+    """Forward command [m/s] held for the whole eval-dash episode."""
+    evaldash_terrains: tuple[str, ...] = ("flat",)
+    """Sub-terrain columns that get eval dashes; empty = every column."""
+    evaldash_window_s: float = 18.0
+    """Seconds from the episode start over which the dash metric averages."""
+
+    def build(self, env: ManagerBasedRlEnv) -> XTerraSprint3VelocityCommand:
+        return XTerraSprint3VelocityCommand(self, env)
+
+
 def upgrade_twist_command_cfg(env_cfg) -> None:
     """Swap an inherited ``UniformVelocityCommandCfg`` twist term for the XTerra
     subclass IN PLACE, preserving every configured field. The subclass's own

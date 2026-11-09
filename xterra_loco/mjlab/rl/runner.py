@@ -140,6 +140,25 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
             "iteration counter and curriculum start fresh"
         )
 
+    def _unfreeze_std(self) -> None:
+        """A checkpointed std above THIS run's cap would get zero gradient for the
+        whole run (rsl_rl builds the Normal from ``std_param.clamp(*std_range)``);
+        pull it inside the range (see ``std_unfreeze``). No-op when every entry is
+        already inside, so a resume under the same cap loads unchanged."""
+        from xterra_loco.mjlab.rl.std_unfreeze import unfreeze_clamped_std
+
+        alg = getattr(self, "alg", None)
+        actor = getattr(alg, "_raw_actor", None)
+        if actor is None:
+            actor = getattr(alg, "actor", None)
+        dist = getattr(actor, "distribution", None)
+        if dist is None or not hasattr(dist, "std_range"):
+            return
+        moved = unfreeze_clamped_std(dist, optimizer=getattr(alg, "optimizer", None))
+        if moved:
+            print(f"[INFO] std unfreeze: {len(moved)} action dims {moved} were above the "
+                  f"std cap {float(dist.std_range[1]):g} (zero gradient); set to 0.9 x cap")
+
     # ------------------------------------------------------------------ obs
     def _num_one_step_obs(self) -> int:
         """Width of ONE frame of the actor group (360 / 6 = 60 for dhav1w).
@@ -228,6 +247,7 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         map_location: str | None = None,
     ) -> dict:
         infos = super().load(path, load_cfg, strict, map_location)
+        self._unfreeze_std()
         # Only a true resume restores the curriculum; a policy-only warm start
         # (``iteration`` off) must start the ramp from the cfg floor.
         if load_cfg is not None and not load_cfg.get("iteration", True):

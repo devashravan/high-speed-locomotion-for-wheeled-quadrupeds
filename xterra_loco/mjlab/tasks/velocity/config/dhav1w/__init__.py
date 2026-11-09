@@ -37,6 +37,8 @@ from .highspeed_stride3_gait_eval_env_cfg import dhav1w_highspeed_stride3_gait_e
 from .highspeed_stride3_gait_sprint_env_cfg import dhav1w_highspeed_stride3_gait_sprint_env_cfg
 from .highspeed_stride3_gait_sprint2_env_cfg import dhav1w_highspeed_stride3_gait_sprint2_env_cfg
 from .highspeed_stride3_gait_sprint2_rl_cfg import dhav1w_highspeed_stride3_gait_sprint2_ppo_runner_cfg
+from .highspeed_stride3_gait_sprint3_env_cfg import dhav1w_highspeed_stride3_gait_sprint3_env_cfg
+from .highspeed_stride3_gait_sprint3_rl_cfg import dhav1w_highspeed_stride3_gait_sprint3_ppo_runner_cfg
 from .highspeed_stride3_gait_sprint_rl_cfg import dhav1w_highspeed_stride3_gait_sprint_ppo_runner_cfg
 from .highspeed_stride3_gait_eval_rl_cfg import dhav1w_highspeed_stride3_gait_eval_ppo_runner_cfg
 from .highspeed_stride3_hist_env_cfg import dhav1w_highspeed_stride3_hist_env_cfg
@@ -246,5 +248,17 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride3_gait_sprint2_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride3_gait_sprint2_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride3_gait_sprint2_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# highspeed_stride3_gait_sprint3_*: gait_sprint2 + std unfreeze on load, an eval-dash
+# lane with its training metric (Metrics/twist/evaldash_v_sum / evaldash_cnt),
+# wheel_brake x3, speed ceiling 6.0 -> 6.5, energy_eff_run 0.25 -> 1.5 (scale
+# 0.8 -> 0.5). --warm_start from gait_sprint2 model_1400.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint3-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint3_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint3_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint3_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

@@ -120,6 +120,56 @@ def _per_joint_actuator_params(entity_cfg, joint_names: list[str]) -> dict[str, 
     return out
 
 
+def twist_envelope(commands_cfg, curriculum_cfg) -> dict | None:
+    """The TRAINED (lin_vel_x, lin_vel_y, ang_vel_z) envelope of the first twist command.
+
+    The descriptor is written at training start, when ``ranges`` still hold the
+    curriculum's starting box (e.g. [-1, 4.6] for gait_sprint2, whose speed exam
+    ends at 6.0). Things that widen lin_vel_x afterwards, all visible in the cfg:
+
+    * a speed curriculum term on this command (``params["command_name"]``) with
+      ``x_max`` / ``x_reverse``: the exam cap ramps up to them;
+    * lanes commanded independently of the cap, when enabled: dash
+      (``rel_dash_envs`` -> ``dash_range``), step starts (``rel_step_envs`` ->
+      ``step_range`` / ``step_range_hi``), eval dashes (``rel_evaldash_envs`` ->
+      ``evaldash_range``).
+
+    y and yaw are not ramped by these terms and keep ``ranges``. Ported from
+    Soumil's ``tg-teacher-wip`` (``1edbb43``), extended to our lanes.
+    """
+    items = commands_cfg.items() if hasattr(commands_cfg, "items") else ()
+    for name, ccfg in items:
+        ranges = getattr(ccfg, "ranges", None)
+        if ranges is None or not all(
+                hasattr(ranges, a) for a in ("lin_vel_x", "lin_vel_y", "ang_vel_z")):
+            continue
+        lo, hi = float(ranges.lin_vel_x[0]), float(ranges.lin_vel_x[1])
+        cur_items = curriculum_cfg.items() if hasattr(curriculum_cfg, "items") else ()
+        for _cname, term in cur_items:
+            p = getattr(term, "params", None) or {}
+            if p.get("command_name") == name and "x_max" in p:
+                hi = max(hi, float(p["x_max"]))
+                lo = min(lo, -float(p.get("x_reverse", -lo)))
+        lanes = (
+            ("rel_dash_envs", ("dash_range",)),
+            ("rel_step_envs", ("step_range", "step_range_hi")),
+            ("rel_evaldash_envs", ("evaldash_range",)),
+        )
+        for frac_name, range_names in lanes:
+            if float(getattr(ccfg, frac_name, 0.0) or 0.0) <= 0.0:
+                continue
+            for rn in range_names:
+                r = getattr(ccfg, rn, None)
+                if r is not None:
+                    hi = max(hi, float(r[1]))
+        return {
+            "lin_vel_x": [lo, hi],
+            "lin_vel_y": [float(ranges.lin_vel_y[0]), float(ranges.lin_vel_y[1])],
+            "ang_vel_z": [float(ranges.ang_vel_z[0]), float(ranges.ang_vel_z[1])],
+        }
+    return None
+
+
 def _serialize_obs_terms(actor_group_cfg) -> list[dict]:
     """Ordered policy obs terms with canonical names, scale, clip, noise."""
     out = []
@@ -246,7 +296,6 @@ def dump_deploy_descriptor(
     #                  (the trained velocity envelope; the controller refuses
     #                  a configured deploy envelope beyond it)
     pose_command = None
-    twist_command = None
     commands_cfg = getattr(cfg, "commands", None) or {}
     for _cname, ccfg in (commands_cfg.items() if hasattr(commands_cfg, "items") else ()):
         ranges = getattr(ccfg, "ranges", None)
@@ -273,16 +322,7 @@ def dump_deploy_descriptor(
                 "pitch_range": [float(ranges.pitch[0]), float(ranges.pitch[1])],
                 "roll_range": [float(ranges.roll[0]), float(ranges.roll[1])],
             }
-        if (
-            twist_command is None
-            and all(hasattr(ranges, a)
-                    for a in ("lin_vel_x", "lin_vel_y", "ang_vel_z"))
-        ):
-            twist_command = {
-                "lin_vel_x": [float(ranges.lin_vel_x[0]), float(ranges.lin_vel_x[1])],
-                "lin_vel_y": [float(ranges.lin_vel_y[0]), float(ranges.lin_vel_y[1])],
-                "ang_vel_z": [float(ranges.ang_vel_z[0]), float(ranges.ang_vel_z[1])],
-            }
+    twist_command = twist_envelope(commands_cfg, getattr(cfg, "curriculum", None) or {})
 
     deploy = {
         "schema_version": 2,
