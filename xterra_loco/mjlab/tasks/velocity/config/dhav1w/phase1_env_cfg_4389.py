@@ -25,8 +25,8 @@ Rewards (on top of the base's core set)
   - Progress along the commanded direction, paid at most 1.05 x |cmd_xy|;
     off-direction motion penalised.
   - Rolling: wheel air dwell (relaxed under lateral / yaw commands, which need
-    stepping), touchdown rate, leg pose, and hip actions penalised while vy
-    and wz are 0.
+    stepping), touchdown rate, leg pose (all legs, plus the front thighs and
+    calves on their own), and hip actions penalised while vy and wz are 0.
   - Lateral stepping: diagonal-trot guidance while |vy_cmd| > 0.15 m/s.
   - Hardware: soft landing, wheel overload, sideways wheel scrub, joint limits,
     torque rate, wheel overspeed (> 44 rad/s, where the motor only brakes).
@@ -58,6 +58,7 @@ _LATERAL_FADE_MIN_FRAC = 0.2
 _AXIS_ONLY_ENVS = 0.15
 _AXIS_ONLY_MIN_FRAC = 0.1
 _LEGS = ("FL", "FR", "RL", "RR")
+_FRONT_LEG_JOINTS = ("FL_thigh_joint", "FR_thigh_joint", "FL_calf_joint", "FR_calf_joint")
 
 
 def _phase1_4389_rewards() -> dict[str, RewardTermCfg]:
@@ -123,6 +124,20 @@ def _phase1_4389_rewards() -> dict[str, RewardTermCfg]:
         # standing); free under lateral / yaw commands, which step and turn
         # with them. Replaces phase1's always-on joint_deviation_hip.
         # Raw action 1 = 0.125 rad of hip target.
+        # Front legs only: the shared 12-joint norm above let the front
+        # thighs reach forward at speed (longer wheelbase, lower trunk) for
+        # little extra cost. Own term so these four joints pay on their own.
+        "front_leg_pose": R(
+            func=xr.joint_pos_penalty,
+            weight=-0.50,
+            params={
+                "command_name": "twist",
+                "asset_cfg": SceneEntityCfg("robot", joint_names=_FRONT_LEG_JOINTS),
+                "stand_still_scale": 1.0,
+                "velocity_threshold": 0.1,
+                "command_threshold": 0.1,
+            },
+        ),
         "hip_action_straight": R(
             func=xr.hip_action_when_straight,
             weight=-0.25,

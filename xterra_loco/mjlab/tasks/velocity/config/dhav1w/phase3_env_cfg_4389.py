@@ -41,7 +41,7 @@ Rewards (on top of Phase 1's), keyed on a per-wheel riser flag
   - ``heading_hold`` (the base's, -0.5) also stops "turn away from the block
     and drive on".
   - While a wheel is flagged: ``wheel_air_dwell`` ramp 0.30 s and x0.2,
-    ``joint_pos_penalty`` x0.4.
+    ``joint_pos_penalty`` and ``front_leg_pose`` x0.4.
 """
 
 from mjlab.envs import ManagerBasedRlEnvCfg
@@ -134,6 +134,10 @@ def dhav1w_phase3_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     }
     cfg.rewards["joint_pos_penalty"].params = {
         **cfg.rewards["joint_pos_penalty"].params,
+        "riser_relax": 0.6,
+    }
+    cfg.rewards["front_leg_pose"].params = {
+        **cfg.rewards["front_leg_pose"].params,
         "riser_relax": 0.6,
     }
 
