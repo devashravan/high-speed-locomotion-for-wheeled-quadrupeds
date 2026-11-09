@@ -130,6 +130,43 @@ def test_wheel_air_time_is_gated_and_bounded():
     assert torch.allclose(r, torch.tensor([0.05, 0.25, 0.125]))
 
 
+# ------------------------------------------------------------------ speed exam
+def _exam(n_fell: int, fell_sprinting: bool, sprint_lane: bool = True) -> object:
+    """One judged window at a 3.3 m/s cap: every episode tracked well in the
+    band (0.25 m/s), ``n_fell`` of 300 fell, during a sprint segment or not."""
+    from test_speed6 import _fake_env
+
+    from xterra_loco.mjlab.tasks.velocity.mdp import curriculums
+
+    n, cap = 300, 3.3
+    env, twist = _fake_env(cap, n)
+    twist.metrics["band_x_cnt"][:] = 200.0
+    twist.metrics["band_x_err"][:] = 200.0 * 0.25
+    twist.metrics["band_x_mag"][:] = 200.0 * cap
+    env.termination_manager.terminated[:n_fell] = True
+    if sprint_lane:
+        twist.is_sprint_env = torch.zeros(n, dtype=torch.bool)
+        twist.is_sprint_env[:n_fell] = fell_sprinting
+    params = {**load_env_cfg(TASK).curriculum["speed_levels"].params, "exam_terrains": None}
+    out = curriculums.speed_from_tracking(env, torch.arange(n), **params)
+    return env, out
+
+
+def test_sprint_falls_do_not_hold_the_speed_cap_down():
+    # 45/300 = 15 % falls: above the 8 % promote bar if charged to the exam.
+    env, out = _exam(45, fell_sprinting=True)
+    assert env._xt_speed_cap_x == pytest.approx(3.4)  # promoted: the falls were sprints
+    assert float(out["atcap_fall_frac"]) == 0.0
+    assert float(out["atcap_sprint_fall_frac"]) == pytest.approx(0.15)
+    env, out = _exam(45, fell_sprinting=False)  # the same falls AT the cap still block
+    assert env._xt_speed_cap_x == pytest.approx(3.3)
+    assert float(out["atcap_fall_frac"]) == pytest.approx(0.15)
+    assert float(out["atcap_sprint_fall_frac"]) == 0.0
+    env, out = _exam(45, fell_sprinting=False, sprint_lane=False)  # tasks without the lane: unchanged
+    assert env._xt_speed_cap_x == pytest.approx(3.3)
+    assert float(out["atcap_fall_frac"]) == pytest.approx(0.15)
+
+
 # ------------------------------------------------------------------ real env
 N = 16
 

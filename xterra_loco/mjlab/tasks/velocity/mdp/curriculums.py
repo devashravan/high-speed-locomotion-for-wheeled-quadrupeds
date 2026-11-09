@@ -163,6 +163,8 @@ def speed_from_tracking(
         rel_err   = sum|cmd_x - v_x| / sum|cmd_x|     (relative, so the bar does
                                                        not tighten as cap grows)
         fall_frac = falls / episodes that spent time in the band
+                    (falls during a sprint-lane segment excluded, logged
+                    separately as atcap_sprint_fall_frac)
 
     Raise the cap by ``step`` if rel_err < promote_err and fall_frac <
     max_fall_frac_up; lower it if rel_err > demote_err or fall_frac >
@@ -220,6 +222,15 @@ def speed_from_tracking(
         cnt = term.metrics["band_x_cnt"][env_ids]
         in_band = cnt > 0
         fell = env.termination_manager.terminated[env_ids] & in_band
+        # A fall during a SPRINT segment (twist's sprint lane: a 3.5-6 m/s
+        # command above the cap that never certifies) is not a fall at the cap:
+        # the episode only had at-cap steps in an earlier segment. Charging it
+        # to the exam held the cap down for exploring leg propulsion, so it is
+        # left out of the gate and only logged (``atcap_sprint_fall_frac``).
+        # This runs before the command reset, so the flag is the falling segment's.
+        sprint = getattr(term, "is_sprint_env", None)
+        sprint_fell = fell & sprint[env_ids] if sprint is not None else torch.zeros_like(fell)
+        fell = fell & ~sprint_fell
         # One host sync per curriculum call, not per term.
         sums = torch.stack((
             term.metrics["band_x_err"][env_ids].sum(),
@@ -227,12 +238,15 @@ def speed_from_tracking(
             cnt.sum(),
             in_band.float().sum(),
             fell.float().sum(),
+            sprint_fell.float().sum(),
         )).tolist()
         env._xt_speed_win_err += sums[0]
         env._xt_speed_win_mag += sums[1]
         env._xt_speed_win_cnt += sums[2]
         env._xt_speed_win_eps += sums[3]
         env._xt_speed_win_falls += sums[4]
+        # getattr: speed state restored from a checkpoint saved before this key.
+        env._xt_speed_win_sprint_falls = getattr(env, "_xt_speed_win_sprint_falls", 0.0) + sums[5]
 
     if env._xt_speed_win_cnt >= min_count and env._xt_speed_win_eps >= min_episodes:
         rel_err = env._xt_speed_win_err / max(env._xt_speed_win_mag, 1e-6)
@@ -241,8 +255,12 @@ def speed_from_tracking(
         env._xt_speed_rel_err = rel_err
         env._xt_speed_abs_err = abs_err
         env._xt_speed_fall_frac = fall_frac
+        env._xt_speed_sprint_fall_frac = (
+            getattr(env, "_xt_speed_win_sprint_falls", 0.0) / max(env._xt_speed_win_eps, 1.0)
+        )
         env._xt_speed_win_err = env._xt_speed_win_mag = env._xt_speed_win_cnt = 0.0
         env._xt_speed_win_eps = env._xt_speed_win_falls = 0.0
+        env._xt_speed_win_sprint_falls = 0.0
         if env.common_step_counter - env._xt_speed_last_change >= cooldown_steps:
             cap = env._xt_speed_cap_x
             err_ok = rel_err < promote_err or abs_err < promote_abs_err
@@ -275,6 +293,7 @@ def speed_from_tracking(
         "atcap_rel_err": torch.tensor(env._xt_speed_rel_err),
         "atcap_abs_err": torch.tensor(getattr(env, "_xt_speed_abs_err", float("nan"))),
         "atcap_fall_frac": torch.tensor(env._xt_speed_fall_frac),
+        "atcap_sprint_fall_frac": torch.tensor(getattr(env, "_xt_speed_sprint_fall_frac", float("nan"))),
     }
 
 
