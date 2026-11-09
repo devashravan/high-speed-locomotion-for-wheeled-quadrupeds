@@ -1,0 +1,179 @@
+"""Sprint task (M3bEstV2ContS6SprintXml): config diff, reward kernels, sprint lane on the real env.
+
+    pytest tests/test_sprint.py -q        (~1-2 min: one CPU env build)
+"""
+
+from __future__ import annotations
+
+import re
+from types import SimpleNamespace
+
+import pytest
+import torch
+
+import xterra_loco.mjlab.tasks.velocity.config.dhav1w  # noqa: F401  (registers the tasks)
+from mjlab.envs import ManagerBasedRlEnv
+from mjlab.tasks.registry import load_env_cfg, load_rl_cfg
+
+from xterra_loco.mjlab.tasks.velocity.config.dhav1w.sprint_env_cfg import SPEED_RELAXED
+from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
+
+TASK = "xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintXml-Dhav1w-Phase1"
+PARENT = "xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6-Dhav1w-Phase1"
+NEW_REWARDS = ["sprint_speed", "stance_retraction", "wheel_air_time", "bound_gait", "wheel_overspeed"]
+SPRINT_FIELDS = ("rel_sprint_envs", "sprint_range", "sprint_terrains", "terrain_speed_caps")
+
+
+def _norm(cfg) -> str:
+    return re.sub(r" at 0x[0-9A-Fa-f]+", "", repr(cfg))
+
+
+# ------------------------------------------------------------------ config
+def test_env_changes_only_rewards_sprint_lane_and_wheel_contact():
+    env, ref = load_env_cfg(TASK), load_env_cfg(PARENT)
+    # Deploy contract and network inputs: identical.
+    for k in ref.observations:
+        assert _norm(env.observations[k]) == _norm(ref.observations[k]), k
+    assert _norm(env.actions) == _norm(ref.actions)
+    for part in ("curriculum", "terminations", "events"):
+        assert _norm(getattr(env, part)) == _norm(getattr(ref, part)), part
+    assert (env.sim, env.decimation, env.episode_length_s) == (ref.sim, ref.decimation, ref.episode_length_s)
+    assert _norm(env.scene.terrain) == _norm(ref.scene.terrain)
+    assert _norm(env.scene) != _norm(ref.scene)  # the XML wheel contact
+    # Commands: only the sprint lane on twist.
+    tw, rtw = env.commands["twist"], ref.commands["twist"]
+    assert (tw.rel_sprint_envs, tw.sprint_range, tw.sprint_terrains) == (0.7, (3.5, 6.0), ("flat", "random_rough"))
+    assert tw.terrain_speed_caps == {**rtw.terrain_speed_caps, "random_rough": 4.5}
+    for f in SPRINT_FIELDS:
+        setattr(tw, f, getattr(rtw, f))
+    assert _norm(env.commands) == _norm(ref.commands)
+    # Rewards: five new terms, the stride penalties relaxed, the rest untouched.
+    assert list(env.rewards) == list(ref.rewards) + NEW_REWARDS
+    for name, relax in SPEED_RELAXED.items():
+        t, r = env.rewards[name], ref.rewards[name]
+        assert t.func is xr.speed_relaxed and t.weight == r.weight
+        assert t.params["_relax"] == relax and (t.params["_v0"], t.params["_v1"]) == (3.2, 4.2)
+        assert t.params["_inner"] == f"{r.func.__module__}.{r.func.__qualname__}"
+        assert {k: v for k, v in t.params.items() if not k.startswith("_")} == r.params
+    assert env.rewards["joint_pos_penalty"].params["speed_relax"] == 0.9
+    for name in ("wheel_air_dwell", "wheel_contact_cycles"):
+        p = env.rewards[name].params
+        assert (p["speed_relax"], p["command_name"]) == (1.0, "twist")
+    changed = set(SPEED_RELAXED) | {"joint_pos_penalty", "wheel_air_dwell", "wheel_contact_cycles"} | set(NEW_REWARDS)
+    for name in ref.rewards:
+        if name not in changed:
+            assert _norm(env.rewards[name]) == _norm(ref.rewards[name]), name
+    play = load_env_cfg(TASK, play=True)
+    assert play.commands["twist"].rel_sprint_envs == 0.0
+    assert play.commands["twist"].ranges.lin_vel_x[1] == 6.0
+
+
+def test_rl_cfg_changes_only_std_cap_and_entropy():
+    cfg, ref = load_rl_cfg(TASK), load_rl_cfg(PARENT)
+    assert cfg.actor.distribution_cfg["std_range"] == (1e-6, 0.5)
+    assert cfg.algorithm.entropy_coef == 0.003
+    assert cfg.experiment_name == ref.experiment_name  # resumable from the parent's runs
+    cfg.actor.distribution_cfg = ref.actor.distribution_cfg
+    cfg.algorithm.entropy_coef = ref.algorithm.entropy_coef
+    assert _norm(cfg) == _norm(ref)
+
+
+# ------------------------------------------------------------------ reward kernels
+def _kernel_env(cmd_x, v_base_x, v_axle_x, contact_n, air):
+    """Identity orientation, 4 wheels; just what the sprint kernels read."""
+    B, W = len(cmd_x), 4
+    cmd = torch.zeros(B, 3)
+    cmd[:, 0] = torch.tensor(cmd_x)
+    v_base = torch.zeros(B, 3)
+    v_base[:, 0] = torch.tensor(v_base_x)
+    v_axle = torch.zeros(B, W, 3)
+    v_axle[..., 0] = torch.tensor(v_axle_x)
+    fh = torch.zeros(B, W, 4, 3)
+    fh[..., 2] = torch.tensor(contact_n).unsqueeze(-1)
+    robot = SimpleNamespace(data=SimpleNamespace(
+        root_link_lin_vel_b=v_base,
+        root_link_quat_w=torch.tensor([1.0, 0.0, 0.0, 0.0]).expand(B, 4),
+        site_lin_vel_w=v_axle,
+    ))
+    sensor = SimpleNamespace(data=SimpleNamespace(force_history=fh, current_air_time=torch.tensor(air)))
+    return SimpleNamespace(
+        scene={"robot": robot, "wheels_ground_contact": sensor},
+        command_manager=SimpleNamespace(get_command=lambda name: cmd),
+    )
+
+
+SITES = SimpleNamespace(name="robot", site_ids=slice(None))
+ALL_DOWN = [[60.0] * 4]
+
+
+def test_sprint_speed_pays_speed_above_the_floor_on_fast_commands_only():
+    env = _kernel_env([5.0, 5.0, 5.0, 3.0], [2.5, 4.2, 9.0, 4.2], [[0.0] * 4] * 4, ALL_DOWN * 4, [[0.0] * 4] * 4)
+    r = xr.sprint_speed(env, "twist", cmd_min=3.5, v_floor=3.0, v_ceiling=6.0)
+    assert torch.allclose(r, torch.tensor([0.0, 1.2, 3.0, 0.0]))
+
+
+def test_stance_retraction_is_zero_when_rolling_and_pays_outrunning_axles():
+    # cmd 5 m/s (gate 1). Row 0: pure rolling (axles move with the body).
+    # Row 1: all stance axles 1 m/s slower than the body. Row 2: same, but only
+    # FL is on the ground (the airborne wheels do not count). Row 3: gate 0.
+    v_axle = [[4.0] * 4, [3.0] * 4, [3.0, 4.0, 4.0, 4.0], [2.0] * 4]
+    contact = ALL_DOWN * 2 + [[60.0, 0.0, 0.0, 0.0]] + ALL_DOWN
+    env = _kernel_env([5.0, 5.0, 5.0, 3.0], [4.0, 4.0, 4.0, 3.0], v_axle, contact, [[0.0] * 4] * 4)
+    r = xr.stance_retraction(env, "wheels_ground_contact", SITES, "twist")
+    assert torch.allclose(r, torch.tensor([0.0, 1.0, 1.0, 0.0]))
+
+
+def test_wheel_air_time_is_gated_and_bounded():
+    air = [[0.1, 0.1, 0.0, 0.0], [1.0] * 4, [1.0] * 4]
+    env = _kernel_env([5.0, 5.0, 3.7], [0.0] * 3, [[0.0] * 4] * 3, ALL_DOWN * 3, air)
+    r = xr.wheel_air_time(env, "wheels_ground_contact", "twist", max_air=0.25)
+    assert torch.allclose(r, torch.tensor([0.05, 0.25, 0.125]))
+
+
+# ------------------------------------------------------------------ real env
+N = 16
+
+
+@pytest.fixture(scope="module")
+def env():
+    cfg = load_env_cfg(TASK)
+    cfg.scene.num_envs = N
+    tw = cfg.commands["twist"]
+    tw.rel_sprint_envs = 1.0          # every eligible env sprints ...
+    tw.rel_standing_envs = 0.0
+    tw.rel_heading_envs = 0.0         # ... and every env is eligible on its column
+    tw.sprint_terrains = ("flat",)
+    for name in [k for k, e in cfg.events.items() if e.mode == "interval"]:
+        cfg.events.pop(name)
+    e = ManagerBasedRlEnv(cfg=cfg, device="cpu")
+    e.reset()
+    yield e
+    e.close()
+
+
+def test_sprint_lane_commands_flat_envs_straight_ahead_and_never_certifies(env):
+    tw = env.command_manager.get_term("twist")
+    names = list(env.cfg.scene.terrain.terrain_generator.sub_terrains)
+    on_flat = env.scene.terrain.terrain_types.long() == names.index("flat")
+    assert on_flat.any() and not on_flat.all()
+    assert torch.equal(tw.is_sprint_env, on_flat)
+    assert not (tw.is_atcap_env & tw.is_sprint_env).any() and not (tw.is_probe_env & tw.is_sprint_env).any()
+    # 1.2 s: past the continuation term's 1 s start ramp (fresh episodes start
+    # from rest) and past band_settle_s, so certifying envs start counting.
+    for _ in range(60):
+        env.step(torch.zeros(N, env.action_manager.total_action_dim))
+    assert torch.equal(tw.is_sprint_env, on_flat)  # no resample (4.5 s) yet
+    cmd = tw.vel_command_b[on_flat]
+    assert ((cmd[:, 0] >= 3.5) & (cmd[:, 0] <= 6.0)).all()
+    assert (cmd[:, 1:] == 0).all()
+    assert (tw.metrics["band_x_cnt"][tw.is_sprint_env] == 0).all()
+    assert (tw.metrics["sprint_cnt"][tw.is_sprint_env] > 0).all()
+    assert (tw.metrics["sprint_cnt"][~tw.is_sprint_env] == 0).all()
+
+
+def test_every_reward_term_is_finite_on_the_real_env(env):
+    rm = env.reward_manager
+    for name in NEW_REWARDS + list(SPEED_RELAXED):
+        assert name in rm.active_terms
+    env.step(torch.zeros(N, env.action_manager.total_action_dim))
+    assert torch.isfinite(rm._step_reward).all()
