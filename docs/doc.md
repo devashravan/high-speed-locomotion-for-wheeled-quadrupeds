@@ -1371,3 +1371,46 @@ All soups pass the gate (23/23) and the stall guard.
 - Soups are only worth retrying from a dedicated low-lr polish run: warm start from S700 at lr ≈ 3e-5, about 500 iterations, saves every 50, combined greedily (keep a checkpoint only if the proxy and blocks improve).
 - Speed gains beyond 5.8 m/s should come from the launch (t90 3.4 s → about 2.7 s, worth about 0.5 s on 100 m), not from soups.
 - Blocks results here are single seed; confirm on seeds 1–3 before any final choice.
+
+---
+
+## 22. TODO after reading Soumil's `tg-teacher-wip` (9 Nov, up to `3c7e442`)
+
+Source: his `CHANGES.md` (Sprint2, Course Runs 1–2, Turn Run 3, Robust Run 4, checkpoint soups) and `docs/superpowers/specs/2026-11-09-run4-robust-design.md`.
+
+### 22.1 What his branch shows that we have not tested
+
+- **The xTerra course and suite are harder than our three 100 m courses:**
+  - a 1.4 m corridor with a 90° turn, where the operator holds the test speed and caps yaw at 1 rad/s;
+  - the suite's stairs are **64 risers** of 10 cm (training hills had ≤ 4);
+  - the course hurdles are **12 cm × 5 cm bars** (taller than the 8.6 cm wheel radius).
+- **His best checkpoint, soup 13500 + 14799 + 17000:** 100 m in 18.25 s (5.48 m/s average), top 6.07 m/s, suite 20/22. It falls at the corridor turn at commands 3 and 5. This was measured on his harness (5-heading dash), not our proxy.
+- **Std freeze bug in rsl_rl:** the distribution is built from `std.clamp(std_range)`, so any std entry above the cap gets zero gradient. Our Sprint2 lowered the cap 0.5 → 0.35 while warm-starting from S700 (std at 0.5), so those dims were pinned at 0.35 for the whole run. His fix: `xterra_loco/mjlab/rl/std_unfreeze.py`.
+- **Gait vs cruise speed:** fast checkpoints trot at ~0° pitch with the front wheels airborne ~50 % of the time; slow ones run 15–17° nose-down and drag the front wheels.
+- **Soups work for him:** his parents are from one `--resume` lineage, 1000+ iterations apart, with different strengths (13500 cruise, 14799 start). Ours failed (§21).
+
+### 22.2 TODO
+
+**Port from his branch:**
+
+- [ ] Port `std_unfreeze.py` (and its hook in `XTerraOnPolicyRunner.load`) into `rith-run` before the next warm start. Recheck the Sprint2 std per dimension in TensorBoard.
+- [ ] Port his dash-lane metric (`Metrics/twist/dash_v_sum / dash_cnt`: mean forward speed over the first 18 s from standing, command U(5, 6)) to pick checkpoints during training.
+- [ ] Port his `deploy.yaml` writer change (A2: `lin_vel_x` = trained envelope) so it stops needing a manual fix before submitting.
+
+**Evaluate on a common harness:**
+
+- [ ] Run S700, S2-1400 and his soup (`runs/soups/s13500_14799_17000.pt`, ask Soumil if it is not committed) through **our proxy** (`--vmax 5.5 --mc 8`, stall guard) **and his battery** (`analysis/soups/battery.sh`: 5-heading dash, course at commands 1/2/3/5, corridor alone 1.5–3.0, 18 stairs probes, suite).
+- [ ] Run the **full default course** (corridor, 64-riser stairs, 12 cm bars) on S700 and S2-1400. So far only the flat, uneven and blocks sections were run.
+- [ ] Run his gait diagnostic on S700 and 1400: pitch, front-wheel airborne fraction and FL–RR correlation over the 50–100 m cruise.
+- [ ] Pick the team submission from the combined results; keep the loser as fallback.
+
+**For our next run (one change group at a time, lesson from §18):**
+
+- [ ] Target speed capping (his Course / Turn idea): the observed command is unchanged but rewards pay against a capped target on stairs / obstacles and at `1.0 / |wz_cmd|` in turns. Candidate fix for our block falls and overshoot.
+- [ ] Add 12-riser stairs and a bars column if the full course shows we fail them.
+- [ ] Check `wheel_brake` weight against `sprint_speed` with a reward audit (his: −1e-3 made front-wheel dragging nearly free; Run 4 uses −3e-3).
+
+**Suggest to Soumil:**
+
+- [ ] His Run 4 has no hardware terms: add our motor strength ×U(0.9, 1.1), ground rolling 0.005–0.015 m / contact softness, and check the calf joint margin and leg torque saturation before his checkpoint becomes the submission.
+- [ ] Flag the risk in Run 4: ~6 changes at once and 47.5 % of envs on hard terrain (Run 3 already lost dash speed in 29 of 31 checkpoints).
