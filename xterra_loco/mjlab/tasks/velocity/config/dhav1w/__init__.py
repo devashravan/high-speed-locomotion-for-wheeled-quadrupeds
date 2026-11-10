@@ -29,6 +29,8 @@ from .highspeed_stride_stability_env_cfg import dhav1w_highspeed_stride_stabilit
 from .highspeed_stride_stability_rl_cfg import dhav1w_highspeed_stride_stability_ppo_runner_cfg
 from .highspeed_stride_stability2_env_cfg import dhav1w_highspeed_stride_stability2_env_cfg
 from .highspeed_stride_stability2_rl_cfg import dhav1w_highspeed_stride_stability2_ppo_runner_cfg
+from .highspeed_stride_stability3_env_cfg import dhav1w_highspeed_stride_stability3_env_cfg
+from .highspeed_stride_stability3_rl_cfg import dhav1w_highspeed_stride_stability3_ppo_runner_cfg
 from .highspeed_stride_env_cfg import (
     dhav1w_highspeed_stride_env_cfg,
     dhav1w_highspeed_stride_warm_env_cfg,
@@ -154,5 +156,19 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride_stability2_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride_stability2_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride_stability2_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# High-speed stride stability 3 (highspeed_stride_stability3_env_cfg.py,
+# highspeed_stride_stability3_rl_cfg.py): ``highspeed_stride_stability2`` with the
+# curb-ring / block command cap raised 3.0 -> 4.5 m/s in 0.25 steps while those
+# columns hold terrain level 7, and the face-contact wheel lift gated on losing
+# speed (deficit 0.4 |cmd|, not accelerating) instead of a 1.5 m/s ceiling.
+# ``--warm_start`` from a ``highspeed_stride_stability2`` checkpoint.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStrideStability3-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride_stability3_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride_stability3_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride_stability3_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

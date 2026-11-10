@@ -193,6 +193,59 @@ Task: `xTerra-Mjlab-Velocity-HighSpeedStrideStability2-Dhav1w-Phase3`, experimen
 - The terrain levels on curb_rings and blocks (same row = taller now).
 - The 100 m dash at ~21–22 s.
 
+**Results.** Run `2026-11-06_20-25-56_from_stab3000`, 4000 iterations. Course eval, one seed per speed:
+- `model_2500` finishes the course (uneven, 10–20 cm blocks, stairs, drop, corridor at 1.0 m/s) at all four speeds, 2.5 / 3.0 / 3.5 / 4.0.
+- `model_2500` runs 100 m in 21.46 / 21.32 s at 6.0 / 6.5 m/s.
+- `model_3500` and `model_3999` lose the course at 3.5–4.0. `model_1500` gets stuck on the blocks at 2.5.
+
+For comparison, gait_sprint4 `model_300` (`rith-run`):
+- 100 m in 17.84 s (6.5 m/s); 19.84 s at 6.0 with 10 kg.
+- Course, seeds 0–2: 3/3 at 2.5, 1/3 at 3.0 and 3.5, **0/3 at 4.0** (falls on the blocks).
+- 100 m of 10 cm blocks: 3/3 at 4.0, 1/3 at 5.5.
+
+## 6. `highspeed_stride_stability3` (branch `umang-x-rith`)
+
+New files:
+- `mdp/obstacle_speed.py`;
+- `config/dhav1w/highspeed_stride_stability3_{env,rl}_cfg.py`;
+- `tests/test_obstacle_speed.py`;
+- `scripts/tb_key_scalars.py`.
+
+Builds on `highspeed_stride_stability2`.
+
+**Why.** stab2 `model_2500` is the obstacle expert of the planned two-expert policy; gait_sprint4 is the speed expert. The gate hands over at 3–5 m/s, so the two experts must overlap there. But stab2's curb-ring and block columns never command more than 3.0 m/s.
+
+| | Change |
+|---|---|
+| T1 | `obstacle_speed_cap_from_levels`: the curb-ring / block command cap starts at 3.0 m/s. It rises by 0.25 m/s at most every 100 iterations while those columns' mean terrain level is ≥ 7 (~8.3 cm, the wheel radius), up to 4.5. It drops by 0.25 (not below 3.0) when the level falls below 5. A fixed 4.5 would put 20 cm blocks at 4.5 m/s from the first iteration; a fall-rate gate would fight the terrain curriculum. Stairs stay at 2.0 |
+| T2 | `lift_limb_on_face` → `lift_limb_on_face_impact`. "Losing speed at a face" = face contact AND `\|cmd\| − v > 0.4 \|cmd\|` AND filtered forward acceleration < 0.5 m/s² (not speeding up). There is no 1.5 m/s ceiling: the acceleration test now does the ceiling's job, so the run-up after a fresh fast command is ignored. Weight 1.0 |
+| T3 | Log-only `Episode_Metrics/face_contact` and `face_speed_deficit`. Their ratio is the mean speed deficit at a face, which calibrates T2's 0.4 |
+
+Task: `xTerra-Mjlab-Velocity-HighSpeedStrideStability3-Dhav1w-Phase3`, experiment `mjlab/dhav1w_highspeed_stride_stability3`, `--warm_start` from stab2 `model_2500.pt`, 4000 iterations.
+
+**Verified (CPU, mjlab 1.5.3):**
+- `pytest tests`: 27 pass.
+- All 22 existing tasks are identical to `f6770c4`. The new task differs from stab2 only in T1–T3.
+- A 3-iteration warm start from `model_2500` runs; deploy.yaml is identical.
+- In a live env, block / curb-ring commands peak at 3.0 m/s at the start and at 4.5 after the cap has been raised. Stairs stay at 2.0.
+
+**What to watch** (`scripts/tb_key_scalars.py` mirrors these into a second TensorBoard):
+- `Curriculum/obstacle_speed/{cap, level_mean, level/blocks, level/curb_rings}`. If the level never reaches 7 at a 3.0 cap, the cap won't move; lower `level_up`.
+- `Episode_Metrics/face_speed_deficit / face_contact`.
+- `lift_limb_on_face` against `fall_frac/{blocks,curb_rings}`.
+- `speed_cap_x` and `atcap_rel_err`: flat speed must hold.
+
+**Next: the two-expert policy.** BeeTLe (IROS 2025, a blind multi-expert policy) uses the same 3-stage curriculum we planned:
+1. train the experts;
+2. train the attention RNN **supervised on terrain labels with the experts frozen** (94% accuracy);
+3. drop the cross-entropy loss and refine everything with RL.
+
+Two details worth copying:
+- each expert has its **own critic**, and the critics are blended with the same weights as the actions;
+- the gradient reaching each expert is scaled by its blend weight.
+
+One caution from its results: on flat ground the blended policy covered **less distance than plain PPO/SAC** (339 vs 347/425 m). Expect the dash to cost something.
+
 ## Next (planned, not implemented): `highspeed_stride3`
 
 See the project doc `claude/beyond-4p8-plan.md`.
