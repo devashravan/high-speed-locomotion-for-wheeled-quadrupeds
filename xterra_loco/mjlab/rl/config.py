@@ -33,6 +33,27 @@ class VpiesActorCfg(RslRlModelCfg):
 
 
 @dataclass
+class WheelFFVpiesActorCfg(VpiesActorCfg):
+    """VPIES actor + skid-steer wheel feed-forward (``rl/wheel_ff_vpies.py``).
+
+    Defaults are the DHAV-1W values (``dhav1w_constants``); the runner cfg
+    function fills them from there.
+    """
+
+    class_name: str = "xterra_loco.mjlab.rl.wheel_ff_vpies:WheelFFVpiesActor"
+    wheel_ff_gain: float = 1.0
+    """Fixed blend of the feed-forward (not ramped: the model trains from scratch)."""
+    wheel_half_track: float = 0.1976
+    """Lateral trunk-centre-to-wheel distance d (m)."""
+    wheel_radius: float = 0.086
+    """Wheel radius R (m)."""
+    wheel_action_scale: float = 5.0
+    """Wheel action scale (rad/s per action unit) of the env's wheel action term."""
+    wheel_ff_max_speed: float = 40.0
+    """Clamp on the nominal wheel speed (rad/s): the speed the wheel can reach."""
+
+
+@dataclass
 class VpiesPpoCfg(RslRlPpoAlgorithmCfg):
     class_name: str = "xterra_loco.mjlab.rl.vpies_ppo:VpiesPPO"
     est_learning_rate: float = 1.0e-3

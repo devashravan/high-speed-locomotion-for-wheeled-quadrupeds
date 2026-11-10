@@ -208,6 +208,11 @@ DHAV1W_WHEEL_VEL_LIMIT = WHEEL_NO_LOAD_SPEED
 
 DHAV1W_WHEEL_RADIUS = 0.086
 
+# Lateral distance from the trunk centre to each wheel centre in the INIT_STATE
+# stance (FK on xmls/dhav1w.xml: wheels at y = +-0.19762 m). Used as the
+# skid-steer half track of the wheel feed-forward (rl/wheel_ff_vpies.py).
+DHAV1W_WHEEL_HALF_TRACK = 0.1976
+
 
 if __name__ == "__main__":
     import mujoco.viewer as viewer
