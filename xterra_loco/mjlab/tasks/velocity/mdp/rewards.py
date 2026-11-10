@@ -2785,6 +2785,126 @@ def flight_penalty(
     return torch.clamp(n_air - float(max_air_wheels), min=0.0)
 
 
+def _wheels_up(env: "ManagerBasedRlEnv", sensor_name: str) -> tuple[torch.Tensor, torch.Tensor]:
+    """``(up [B, 4] bool, diagonal [B] bool)``: wheels off the ground (order FL,
+    FR, RL, RR) and whether exactly one diagonal pair (FL-RR or FR-RL) is up."""
+    contact: ContactSensor = env.scene[sensor_name]
+    air = contact.data.current_air_time
+    assert air is not None
+    up = air > 0.0
+    fl, fr, rl, rr = up.unbind(dim=1)
+    diagonal = (fl & rr & ~fr & ~rl) | (fr & rl & ~fl & ~rr)
+    return up, diagonal
+
+
+def diagonal_swing(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+) -> torch.Tensor:
+    """1 while exactly one diagonal pair (FL-RR or FR-RL) is in the air, paid in
+    proportion to :func:`speed_gate`: the swing phase of a trot, scored per step.
+
+    The per-step counterpart of :func:`trot_gait`, whose air/contact-time kernel
+    pays only for an almost exact trot (``std`` 0.05): model_12900 and
+    model_15800 earned 0.07-0.18 /s from it at speed while bounding with three or
+    four wheels up 66-72 % of the time, so it gave no gradient out of the bound.
+    Here every step with a diagonal pair swinging pays. A bound (front or rear
+    pair up), a pace, flight (all up) and rolling (all down) score 0. In [0, 1].
+    """
+    _, diagonal = _wheels_up(env, sensor_name)
+    return speed_gate(env, command_name, v0, v1) * diagonal.float()
+
+
+def non_diagonal_lift(env: "ManagerBasedRlEnv", sensor_name: str) -> torch.Tensor:
+    """1 while exactly two wheels are up and they are NOT a diagonal pair: the
+    front or rear pair (bound, gallop), or one side (pace). Flight phases (three
+    or four up) are :func:`flight_penalty`'s. Not speed-gated: the robot never
+    needs these patterns, and in the sim2sim evals they carry the gallop-like
+    strides that pitch and yaw the base. In {0, 1}."""
+    up, diagonal = _wheels_up(env, sensor_name)
+    return ((up.sum(dim=1) == 2) & ~diagonal).float()
+
+
+def stance_width(
+    env: "ManagerBasedRlEnv",
+    site_cfg: SceneEntityCfg,
+    min_half_width: float = 0.15,
+    scale: float = 0.05,
+) -> torch.Tensor:
+    """``sum over wheels of max(0, min_half_width - |y_b|) / scale``: each axle's
+    distance from the body's centre line (base frame y), charged only when it
+    is closer than ``min_half_width`` [m].
+
+    The default stance puts the axles 0.1975 m out (39.5 cm track). In sim2sim
+    model_12900 and model_15800 ran 3-5.5 m/s on a 17-21 cm track, every hip
+    turned 9-22 deg inward, which halves the roll support; ``joint_deviation_hip``
+    (-0.1 /rad) charged that ~0.1 /s against ~3 /s of progress reward, and
+    ``joint_pos_penalty`` fades 90 % at speed. Only narrowing pays here: a wider
+    stance, a turn or a side step is free. Not speed-gated."""
+    from mjlab.utils.lab_api.math import quat_apply_inverse
+
+    asset: Entity = env.scene[site_cfg.name]
+    p = asset.data.site_pos_w[:, site_cfg.site_ids, :] - asset.data.root_link_pos_w.unsqueeze(1)
+    B, W, _ = p.shape
+    quat = asset.data.root_link_quat_w.unsqueeze(1).expand(B, W, 4)
+    y = quat_apply_inverse(quat.reshape(-1, 4), p.reshape(-1, 3)).view(B, W, 3)[..., 1]
+    return (torch.clamp(min_half_width - y.abs(), min=0.0) / scale).sum(dim=1)
+
+
+def stance_wheel_headroom(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    site_cfg: SceneEntityCfg,
+    wheel_cfg: SceneEntityCfg,
+    body_cfg: SceneEntityCfg,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    wheel_radius: float = 0.086,
+    slip_scale: float = 0.5,
+    contact_force: float = 10.0,
+) -> torch.Tensor:
+    """Driving-torque headroom of the wheels on the ground, paid in proportion to
+    :func:`speed_gate`: ``mean over contact wheels of (1 - |w| / w_nl) * grip``.
+
+    All forward thrust reaches the ground through the wheel motors (force =
+    wheel torque / r), and a DcMotor's driving torque falls as
+    ``sat * (1 - |w| / w_nl)`` with the joint speed ``w`` (wheel relative to its
+    calf, ``w_nl`` = 45 rad/s). A wheel rolling near its no-load speed has no
+    torque left, so a leg sweeping it backward adds nothing; past the rolling
+    limit a stance wheel has to turn SLOWER relative to its calf while the leg
+    carries it back, so the motor keeps torque to push. In sim2sim model_12900
+    and model_15800 held their stance wheels at 33-35 rad/s at every speed from
+    4 to 5.5 m/s: 3.1-3.5 of 14 N m available, ~90 % of it used, 35-44 N of
+    thrust in total.
+
+    ``grip = exp(-(slip / slip_scale)^2)`` with ``slip`` the horizontal speed of
+    the contact patch (axle velocity + wheel angular velocity x (0, 0, -r) in
+    the world frame): a locked wheel skidding along scores ~0, so headroom pays
+    only with the wheel holding the ground. :func:`stance_retraction` pays the
+    leg's backward sweep; this pays keeping the torque to make it count.
+    In [0, 1]."""
+    asset: Entity = env.scene[site_cfg.name]
+    sensor: ContactSensor = env.scene[sensor_name]
+    fh = sensor.data.force_history
+    assert fh is not None
+    in_contact = (torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > contact_force).float()  # [B, W]
+    w = asset.data.joint_vel[:, wheel_cfg.joint_ids]
+    vnl, _ = _reserve_bounds(env, asset, wheel_cfg.joint_ids)
+    head = torch.clamp(1.0 - w.abs() / vnl, min=0.0, max=1.0)
+    v_axle = asset.data.site_lin_vel_w[:, site_cfg.site_ids, :]  # [B, W, 3]
+    w_wheel = asset.data.body_link_ang_vel_w[:, body_cfg.body_ids, :]  # [B, W, 3]
+    down = torch.zeros_like(w_wheel)
+    down[..., 2] = -wheel_radius
+    v_patch = v_axle + torch.cross(w_wheel, down, dim=-1)
+    grip = torch.exp(-torch.square(torch.norm(v_patch[..., :2], dim=-1) / slip_scale))
+    n = in_contact.sum(dim=1).clamp(min=1.0)
+    return speed_gate(env, command_name, v0, v1) * (head * grip * in_contact).sum(dim=1) / n
+
+
 def wheel_air_time(
     env: "ManagerBasedRlEnv",
     sensor_name: str,

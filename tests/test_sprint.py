@@ -390,3 +390,129 @@ def test_every_reward_term_is_finite_on_the_trot_env():
             assert torch.isfinite(rm._step_reward).all()
     finally:
         e.close()
+
+
+# ------------------------------------------------------------ sprint-trot-wide
+WIDE = "xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotWideXml-Dhav1w-Phase1"
+WIDE_NEW = ("diagonal_swing", "non_diagonal_lift", "stance_width", "stance_symmetry", "stance_wheel_headroom")
+
+
+def test_sprint_trot_wide_env_changes_only_gait_stance_thrust_and_roll_rate():
+    env, ref = load_env_cfg(WIDE), load_env_cfg(TROT)
+    R, Rr = env.rewards, ref.rewards
+    assert "trot_gait" not in R
+    assert {n: R[n].func for n in WIDE_NEW} == {
+        "diagonal_swing": xr.diagonal_swing, "non_diagonal_lift": xr.non_diagonal_lift,
+        "stance_width": xr.stance_width, "stance_symmetry": xr.stance_symmetry,
+        "stance_wheel_headroom": xr.stance_wheel_headroom}
+    assert {n: R[n].weight for n in WIDE_NEW} == {
+        "diagonal_swing": 1.0, "non_diagonal_lift": -1.0, "stance_width": -0.2,
+        "stance_symmetry": -0.2, "stance_wheel_headroom": 1.0}
+    assert R["stance_width"].params["min_half_width"] == 0.15
+    for name, w in {"flight_penalty": -2.0, "stance_retraction": 1.0, "ang_vel_xy": -0.2}.items():
+        assert R[name].weight == w
+        R[name].weight = Rr[name].weight
+    for name in WIDE_NEW:
+        R.pop(name)
+    Rr.pop("trot_gait")
+    assert _norm(env) == _norm(ref)
+
+
+def test_sprint_trot_wide_rl_cfg_adds_only_the_wheel_std_cap():
+    cfg, ref = load_rl_cfg(WIDE), load_rl_cfg(TROT)
+    assert cfg.algorithm.wheel_std_max == 0.25 and cfg.algorithm.wheel_action_ids == (3, 7, 11, 15)
+    cfg.algorithm.wheel_std_max = ref.algorithm.wheel_std_max
+    assert _norm(cfg) == _norm(ref)
+
+
+# Wheels up (air time > 0), order FL, FR, RL, RR.
+UP = {"none": [0.0] * 4, "diag_a": [0.2, 0.0, 0.0, 0.2], "diag_b": [0.0, 0.2, 0.2, 0.0],
+      "front": [0.2, 0.2, 0.0, 0.0], "rear": [0.0, 0.0, 0.2, 0.2], "left": [0.2, 0.0, 0.2, 0.0],
+      "one": [0.2, 0.0, 0.0, 0.0], "three": [0.2, 0.2, 0.2, 0.0], "all": [0.2] * 4}
+
+
+def test_diagonal_swing_pays_only_a_diagonal_pair_up_and_only_at_speed():
+    keys = list(UP)
+    air = [UP[k] for k in keys] + [UP["diag_a"]]
+    env = _gait_env([5.0] * len(keys) + [3.0], air, [[0.0] * 4] * len(air))
+    r = xr.diagonal_swing(env, "wheels_ground_contact", "twist")
+    assert r.tolist() == [1.0 if k in ("diag_a", "diag_b") else 0.0 for k in keys] + [0.0]
+
+
+def test_non_diagonal_lift_charges_bound_gallop_and_pace_pairs_only():
+    keys = list(UP)
+    env = _gait_env([1.0] * len(keys), [UP[k] for k in keys], [[0.0] * 4] * len(keys))
+    r = xr.non_diagonal_lift(env, "wheels_ground_contact")
+    assert r.tolist() == [1.0 if k in ("front", "rear", "left") else 0.0 for k in keys]
+
+
+def _site_env(y, joint_vel=None, ang_vel=None, axle_vel=None, force=None, cmd_x=5.0):
+    """Robot at the origin, unrotated; axle i at (0, y_i, 0)."""
+    B = len(y)
+    pos = torch.zeros(B, 4, 3)
+    pos[..., 1] = torch.tensor(y)
+    data = SimpleNamespace(
+        site_pos_w=pos, root_link_pos_w=torch.zeros(B, 3),
+        root_link_quat_w=torch.tensor([[1.0, 0.0, 0.0, 0.0]] * B),
+        site_lin_vel_w=torch.zeros(B, 4, 3) if axle_vel is None else torch.tensor(axle_vel),
+        body_link_ang_vel_w=torch.zeros(B, 4, 3) if ang_vel is None else torch.tensor(ang_vel),
+        joint_vel=torch.zeros(B, 4) if joint_vel is None else torch.tensor(joint_vel),
+        qfrc_actuator=torch.zeros(B, 4))
+    robot = SimpleNamespace(data=data, actuators=[SimpleNamespace(
+        target_ids=[0, 1, 2, 3], cfg=SimpleNamespace(velocity_limit=45.0, effort_limit=14.0))])
+    fh = torch.zeros(B, 4, 1, 3)
+    fh[..., 2] = 60.0 if force is None else torch.tensor(force).unsqueeze(-1)
+    cmd = torch.zeros(B, 3)
+    cmd[:, 0] = cmd_x
+    sensor = SimpleNamespace(data=SimpleNamespace(force_history=fh))
+    return SimpleNamespace(scene={"robot": robot, "wheels_ground_contact": sensor}, device="cpu",
+                           num_envs=B, command_manager=SimpleNamespace(get_command=lambda name: cmd))
+
+
+AXLES = SimpleNamespace(name="robot", site_ids=slice(None))
+WHEEL_J = SimpleNamespace(name="robot", joint_ids=[0, 1, 2, 3])
+WHEEL_B = SimpleNamespace(name="robot", body_ids=slice(None))
+WIDE_Y = [[0.2, -0.2, 0.2, -0.2]]
+
+
+def test_stance_width_charges_only_wheels_inside_the_minimum():
+    env = _site_env([[0.1975, -0.1975, 0.1975, -0.1975],  # default stance
+                     [0.25, -0.25, 0.25, -0.25],          # wider: free
+                     [0.10, -0.10, 0.15, -0.15]])         # front axles 5 cm inside
+    assert torch.allclose(xr.stance_width(env, AXLES), torch.tensor([0.0, 0.0, 2.0]))
+
+
+def _headroom(env):
+    return xr.stance_wheel_headroom(env, "wheels_ground_contact", "twist", AXLES, WHEEL_J, WHEEL_B).item()
+
+
+def test_stance_wheel_headroom_pays_slow_gripping_stance_wheels_at_speed():
+    v, R = 4.0, 0.086
+    # Pure rolling at 4 m/s: the wheel is past its no-load speed, no torque left.
+    rolling = _site_env(WIDE_Y, joint_vel=[[v / R] * 4], ang_vel=[[[0.0, v / R, 0.0]] * 4],
+                        axle_vel=[[[v, 0.0, 0.0]] * 4])
+    assert _headroom(rolling) == 0.0
+    # Leg-driven stance: contact patch at rest, wheel joint at 9 rad/s -> 1 - 9/45.
+    assert abs(_headroom(_site_env(WIDE_Y, joint_vel=[[9.0] * 4])) - 0.8) < 1e-5
+    # Same joint speed, but the patch skids at 2 m/s: no grip, no pay.
+    assert _headroom(_site_env(WIDE_Y, joint_vel=[[9.0] * 4], axle_vel=[[[2.0, 0.0, 0.0]] * 4])) < 1e-3
+    # Wheels in the air do not count; the gate is closed below 3.2 m/s.
+    assert _headroom(_site_env(WIDE_Y, joint_vel=[[9.0] * 4], force=[[0.0] * 4])) == 0.0
+    assert _headroom(_site_env(WIDE_Y, joint_vel=[[9.0] * 4], cmd_x=3.0)) == 0.0
+
+
+def test_every_reward_term_is_finite_on_the_wide_trot_env():
+    cfg = load_env_cfg(WIDE)
+    cfg.scene.num_envs = 8
+    e = ManagerBasedRlEnv(cfg=cfg, device="cpu")
+    try:
+        e.reset()
+        rm = e.reward_manager
+        assert set(WIDE_NEW) <= set(rm.active_terms) and "trot_gait" not in rm.active_terms
+        idx = [rm.active_terms.index(n) for n in ("stance_width", "stance_symmetry", "non_diagonal_lift")]
+        for _ in range(30):
+            e.step(torch.zeros(8, e.action_manager.total_action_dim))
+            assert torch.isfinite(rm._step_reward).all()
+            assert (rm._step_reward[:, idx] <= 0).all()
+    finally:
+        e.close()

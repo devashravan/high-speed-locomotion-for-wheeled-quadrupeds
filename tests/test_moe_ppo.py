@@ -385,3 +385,31 @@ def test_projected_std_stays_in_range_and_keeps_learning():
     assert (p <= 0.5).all() and (p > 0).all()
     legs = [i for i in range(p.numel()) if i not in WHEELS]
     assert not torch.allclose(p[legs], torch.tensor(0.3))  # in-range dims still learn
+
+
+def test_wheel_std_cap_projects_only_the_wheel_dims_and_they_keep_learning():
+    torch.manual_seed(0)
+    cfg = copy.deepcopy(_cfg())
+    cfg["actor"]["distribution_cfg"]["std_range"] = (1e-6, 0.5)
+    cfg["algorithm"]["project_std"] = True
+    cfg["algorithm"]["wheel_std_max"] = 0.25
+    alg = MoePPO.construct_algorithm(_obs(), _FakeEnv(), cfg, "cpu")
+    p = alg._raw_actor.distribution.std_param
+    with torch.no_grad():
+        p.fill_(0.45)
+    after = []
+    for seed in (1, 2, 3):
+        _rollout(alg, seed)
+        alg.update()
+        after.append(p.detach().clone())
+    wheels, legs = list(WHEELS), [i for i in range(p.numel()) if i not in WHEELS]
+    assert (after[-1][wheels] <= 0.25).all() and (after[-1][legs] <= 0.5).all()
+    assert not torch.allclose(after[-1][legs], torch.tensor(0.45))  # legs keep their own cap
+    assert not torch.equal(after[0][wheels], after[-1][wheels])      # wheel dims below the cap still move
+
+
+def test_wheel_std_cap_needs_projection():
+    cfg = copy.deepcopy(_cfg())
+    cfg["algorithm"]["wheel_std_max"] = 0.25
+    with pytest.raises(ValueError, match="wheel_std_max"):
+        MoePPO.construct_algorithm(_obs(), _FakeEnv(), cfg, "cpu")

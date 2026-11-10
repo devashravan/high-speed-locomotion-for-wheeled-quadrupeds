@@ -37,7 +37,10 @@ its forward pass, and a clamp passes no gradient for a parameter outside its
 range: a std parameter above the cap (the wheel dims at 1.02-1.04 since the
 sprint stage set a 0.5 cap) is frozen there, and the policy can never lower
 that noise. Projected onto the range, it sits at most at the cap, where the
-gradient flows (``clamp`` is inclusive).
+gradient flows (``clamp`` is inclusive). ``wheel_std_max`` projects the
+wheel dims (``wheel_action_ids``) onto a lower cap of their own, below the
+distribution's ``std_range`` max, so the forward clamp never binds there and
+they keep their gradient.
 
 Unsupported here (raises): recurrent actor/critic, RND, symmetry.
 """
@@ -72,6 +75,7 @@ class MoePPO(PPO):
         estimator_learning_rate: float = 1.0e-3,
         kl_on_kept_routes: bool = False,
         project_std: bool = False,
+        wheel_std_max: float | None = None,
         **kwargs,
     ) -> None:
         super().__init__(actor, critic, storage, **kwargs)
@@ -93,6 +97,9 @@ class MoePPO(PPO):
             dist = self._raw_actor.distribution
             if getattr(dist, "std_type", None) != "scalar":
                 raise ValueError("project_std needs a scalar-std Gaussian distribution")
+        self.wheel_std_max = None if wheel_std_max is None else float(wheel_std_max)
+        if self.wheel_std_max is not None and not (self.project_std and self.wheel_action_ids):
+            raise ValueError("wheel_std_max needs project_std and wheel_action_ids")
         self._terrain_columns: Callable[[], torch.Tensor] | None = None
         self._terrain_names: list[str] = []
         est = self._raw_actor.estimator
@@ -229,9 +236,13 @@ class MoePPO(PPO):
 
     @torch.no_grad()
     def _project_std(self) -> None:
-        """Clamp the std parameter into ``std_range`` (see the module docstring)."""
+        """Clamp the std parameter into ``std_range``, the wheel dims into
+        ``wheel_std_max`` (see the module docstring)."""
         dist = self._raw_actor.distribution
         dist.std_param.clamp_(dist.std_range[0], dist.std_range[1])
+        if self.wheel_std_max is not None:
+            ids = list(self.wheel_action_ids)
+            dist.std_param[ids] = dist.std_param[ids].clamp(max=self.wheel_std_max)
 
     def _update_estimator(self) -> float | None:
         """Supervised velocity-estimator pass over the rollout (its own Adam)."""
