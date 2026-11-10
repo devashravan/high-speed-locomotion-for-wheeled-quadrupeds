@@ -64,7 +64,7 @@ Two families coexist. (a) Explicit-gait methods (clock or phase input, CPG, gait
 
 ### Inferences
 - Applicability of Yang 2601.10723 under our contract: the residual policy needs the 18-dim gait/phase block and a nominal IK gait generator in the loop, so the deployed form is NOT usable (we cannot add inputs, and a TorchScript actor cannot hold the clock). Transferable ideas: (i) the qualitative finding that energy-optimal behaviour is drive-forward and trot-for-yaw/lateral matches our sideways goal; (ii) the nominal wheel-speed formula v = −(v_x − d·ω)/R as a feed-forward or reward reference (our repo already has "wheel feed-forward" per commit 74b304e); (iii) a power-prediction head can be trained as an auxiliary or critic-side output without changing the actor input. Their speeds (≤1 m/s) are far below our 3.44 m/s target.
-- AllGaits, Humphreys NMI and Ding 2510.10455 all put a phase, contact reference or CPG state in the observation, so they are usable only as teachers or reward designs, not as deployable actors under the contract. Their symmetry and contact-reference rewards can be reused as clock-free rewards if the phase reference is replaced by a self-referential one (e.g. diagonal-pair contact equality), which is an inference, not tested in these papers.
+- AllGaits, Humphreys NMI and Ding 2510.10455 all put a phase, contact reference or CPG state in the observation, so they are usable only as reward designs, not as deployable actors under the contract. Their symmetry and contact-reference rewards can be reused as clock-free rewards if the phase reference is replaced by a self-referential one (e.g. diagonal-pair contact equality), which is an inference, not tested in these papers.
 - MUJICA's skill indicator is an extra input, so it is not directly applicable. Its joint multi-skill training with motor-constraint modelling on a Go2-W (a 16-DoF wheeled quadruped very similar to ours) is relevant background.
 
 ### Gaps
@@ -77,7 +77,7 @@ Two families coexist. (a) Explicit-gait methods (clock or phase input, CPG, gait
 ## Q2. Which methods produce periodic stepping WITHOUT a clock/phase observation at deploy time?
 
 ### Takeaway
-Several verified 2024–2026 works get gaits and gait transitions with no clock in the observation. They rely on (a) energy/CoT-normalized rewards (Liang ICRA 2025; Patrizi 2026), (b) terrain plus history encoders (ETH Sci. Robot. 2024, background; ATRos 2025; FLORES RA-L 2026), (c) temporal filters of proprioception (Matsuzawa Go2-W 2026, EMA features), and (d) minimal contact-quality rewards (mjlab demo, informal). I found NO verified paper that distils a clock-conditioned quadruped teacher into a clock-free student. The closest are humanoid works that ablate or distil gait latents.
+Several verified 2024–2026 works get gaits and gait transitions with no clock in the observation. They rely on (a) energy/CoT-normalized rewards (Liang ICRA 2025; Patrizi 2026), (b) terrain plus history encoders (ETH Sci. Robot. 2024, background; ATRos 2025; FLORES RA-L 2026), (c) temporal filters of proprioception (Matsuzawa Go2-W 2026, EMA features), and (d) minimal contact-quality rewards (mjlab demo, informal).
 
 ### Cited Findings
 
@@ -111,23 +111,18 @@ Several verified 2024–2026 works get gaits and gait transitions with no clock 
 **UB tech report 2025-17 (not peer reviewed)**
 - Gait-independent rewards with no predefined gait. It claims the first gait-independent foot-clearance reward, uses an air-time reward for natural appearance and a power reward for symmetry and efficiency, and uses contact states in place of phase. — [UB CSE tech report](https://cse.buffalo.edu/tech-reports/2025-17.pdf)
 
-**Distillation and latent-gait leads (humanoid, not quadruped)**
-- STRIDER (arXiv 2609.23483): Latent Distillation PPO merges walking and stepping experts into one multi-gait student. The student must infer the teacher latent from observations alone (DAgger plus RL plus latent alignment). Humanoid. — [arXiv](https://arxiv.org/pdf/2609.23483)
-- Gait-Adaptive Perceptive Humanoid Locomotion (arXiv 2512.07464): a successive teacher-student scheme with an "STS w/o Gait: without the gait clock" ablation. — [arXiv](https://arxiv.org/pdf/2512.07464)
 - Fault-Tolerant Locomotion with Adaptive Gait Timing (arXiv 2608.07328): a free-gait policy with joint targets only gave aperiodic, spurious contacts, versus their learnable gait-frequency action. History H = 1→2 helps a lot, and more history gives marginal gains. Uses explicit frequency, so it is a contrast case. — [arXiv](https://arxiv.org/pdf/2608.07328)
 
 **Background (pre-2025, labelled as such)**
-- Lee, Bjelonic, Reske, Wellhausen, Miki, Hutter, "Learning robust autonomous navigation and locomotion for wheeled-legged robots", Science Robotics 2024, arXiv 2405.01792. The CPG was removed from the action space, and "gait switching is learned without handcrafted heuristics like CPG or predefined gait sequences". The student uses a GRU. Actions are 12 joint positions plus 4 wheel velocities. — [arXiv HTML](https://arxiv.org/html/2405.01792); [arXiv](https://arxiv.org/abs/2405.01792)
+- Lee, Bjelonic, Reske, Wellhausen, Miki, Hutter, "Learning robust autonomous navigation and locomotion for wheeled-legged robots", Science Robotics 2024, arXiv 2405.01792. The CPG was removed from the action space, and "gait switching is learned without handcrafted heuristics like CPG or predefined gait sequences". The policy uses a GRU. Actions are 12 joint positions plus 4 wheel velocities. — [arXiv HTML](https://arxiv.org/html/2405.01792); [arXiv](https://arxiv.org/abs/2405.01792)
 - Fu et al., "Minimizing Energy Consumption Leads to the Emergence of Gaits in Legged Robots", CoRL 2021, arXiv 2111.01674. — [arXiv](https://arxiv.org/pdf/2111.01674)
 
 ### Inferences
 - Under our contract (stateless actor, 6 frames ≈ 0.12 s of history at 50 Hz), the only clock-free mechanisms that need no new inputs are reward and terrain shaping (Liang, Patrizi CoT, Lee, mjlab) and the "body as oscillator" effect: joint positions and velocities in the 6-frame window already show where each leg is in its swing. A 6-frame window is far shorter than a 0.8–1.2 Hz gait period, so the policy cannot count time. Periodicity must come from a limit cycle through the dynamics, which the fault-tolerant-gait paper (H = 2 sufficient) and the Liang/Matsuzawa results suggest is feasible. This is my inference.
 - Matsuzawa's EMA trick cannot be added (fixed input layout). Its rewards (leg_effort_std, action_curvature) are applicable as-is. The leg-load-balancing term is directly relevant to motor heating and payload.
 - Liang's distance-normalized energy reward is directly applicable to our CoT goal and is the best-documented clock-free gait-transition mechanism. Use σ values scaled to our robot mass and speed (their σ_x = 1000 was set for Go1/ANYmal at ≤2 m/s).
-- Clock-conditioned teacher → clock-free student distillation is plausible under our contract: the student sees only our 360-dim input, and DAgger/BC on teacher actions is standard in rsl_rl-style pipelines. But no quadruped paper validating it was found. The risk is that a 6-frame student cannot recover phase when the teacher's actions depend on a clock that is not observable from state (inference).
 
 ### Gaps
-- No verified 2025+ quadruped paper that explicitly distils a clock- or phase-conditioned teacher into a clock-free student.
 - No verified paper with an internal or latent oscillator inside a stateless MLP. All "internal CPG" methods found keep oscillator state outside the network or in the observation.
 - Cooke & Fisher observation contents (clock or not) and author list are unverified (paywall).
 - The exact mjlab reward code was not inspected in this research. It is in the mjlab repo per the X post and could be checked locally.

@@ -2721,15 +2721,60 @@ def wheel_air_time(
     v0: float = 3.2,
     v1: float = 4.2,
     max_air: float = 0.25,
+    min_air: float = 0.0,
 ) -> torch.Tensor:
     """Mean wheel air time, clamped at ``max_air`` s, paid in proportion to
     :func:`speed_gate`: the swing half of a stride (the counterpart of
     :func:`stance_retraction`). Bounded so holding wheels up earns nothing
-    extra past ``max_air``. In [0, max_air]."""
+    extra past ``max_air``. ``min_air``: the first ``min_air`` s of each flight
+    pay nothing (a floor, so contact chatter / micro-hops do not count; the
+    stage-5 fine-tune logged a mean wheel air time of ~0.04 s earning ~0).
+    In [0, max_air - min_air]."""
     sensor: ContactSensor = env.scene[sensor_name]
     air = sensor.data.current_air_time
     assert air is not None
-    return speed_gate(env, command_name, v0, v1) * torch.clamp(air, max=max_air).mean(dim=1)
+    paid = torch.clamp(air - min_air, min=0.0, max=max_air - min_air)
+    return speed_gate(env, command_name, v0, v1) * paid.mean(dim=1)
+
+
+def wheel_brake(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    wheel_cfg: SceneEntityCfg,
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    wheel_radius: float = 0.086,
+    max_slip: float = 2.0,
+) -> torch.Tensor:
+    """Braking by skidding wheels, in proportion to :func:`speed_gate`:
+
+        sum over wheels of |F_i| * clamp(v_axle_x - omega_i * R, 0, max_slip)
+
+    ``|F_i|`` the wheel's net ground-contact force [N], ``v_axle_x`` the axle
+    speed along base x, ``omega_i`` the wheel joint speed. A wheel whose rim is
+    slower than its axle is dragged over the ground: kinetic friction on it
+    points backward, so the product is the friction power lost to braking
+    (N m/s), up to the friction cone. The rim cannot exceed 45 rad/s x 0.086 m
+    = 3.87 m/s (the motor model brakes above the no-load speed), so above the
+    rolling limit every grounded wheel skids: the only ways to pay less are a
+    lighter contact or a wheel in the air. Clean rolling and over-spinning
+    (rim faster than axle) cost 0; a stance leg sweeping the axle backward
+    without skid costs 0 (that is :func:`stance_retraction`'s mechanism).
+    Zero below the gate. Weight it at ~-1e-3 (|F| ~ 100 N, slip ~ 1 m/s).
+    """
+    from mjlab.utils.lab_api.math import quat_apply_inverse
+
+    asset: Entity = env.scene[site_cfg.name]
+    force = _wheel_contact_force_mag(env, sensor_name)  # [B, W]
+    v_w = asset.data.site_lin_vel_w[:, site_cfg.site_ids, :]  # [B, W, 3]
+    B, W, _ = v_w.shape
+    quat = asset.data.root_link_quat_w.unsqueeze(1).expand(B, W, 4)
+    v_b = quat_apply_inverse(quat.reshape(-1, 4), v_w.reshape(-1, 3)).view(B, W, 3)
+    omega = asset.data.joint_vel[:, wheel_cfg.joint_ids]  # [B, W]
+    skid = torch.clamp(v_b[..., 0] - omega * wheel_radius, min=0.0, max=max_slip)
+    return speed_gate(env, command_name, v0, v1) * (force * skid).sum(dim=1)
 
 
 def sprint_speed(
@@ -2738,12 +2783,24 @@ def sprint_speed(
     cmd_min: float = 3.5,
     v_floor: float = 3.0,
     v_ceiling: float = 6.0,
+    yaw_std: float = 0.0,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
     """Forward speed above ``v_floor`` [m/s], clamped at ``v_ceiling``, on envs
     commanded at least ``cmd_min``: every 0.1 m/s past the rolling limit pays,
-    whatever the tracking kernel thinks of the shortfall to a 6 m/s command."""
+    whatever the tracking kernel thinks of the shortfall to a 6 m/s command.
+
+    ``yaw_std`` > 0 (Run 3, turning sprint lane): on envs commanded to turn (|wz_cmd| > 0.05)
+    the pay is scaled by ``exp(-(wz - wz_cmd)^2 / yaw_std^2)``, so speed bought by ignoring the
+    turn does not pay. Straight commands (the dash) are unaffected."""
     asset: Entity = env.scene[asset_cfg.name]
-    cmd = env.command_manager.get_command(command_name)[:, 0]
+    cmd_full = env.command_manager.get_command(command_name)
+    cmd = cmd_full[:, 0]
     v = asset.data.root_link_lin_vel_b[:, 0]
-    return (cmd >= cmd_min).float() * torch.clamp(v - v_floor, min=0.0, max=v_ceiling - v_floor)
+    pay = (cmd >= cmd_min).float() * torch.clamp(v - v_floor, min=0.0, max=v_ceiling - v_floor)
+    if yaw_std > 0.0:
+        wz_cmd = cmd_full[:, 2]
+        err = asset.data.root_link_ang_vel_b[:, 2] - wz_cmd
+        k = torch.exp(-(err / yaw_std) ** 2)
+        pay = pay * torch.where(wz_cmd.abs() > 0.05, k, torch.ones_like(k))
+    return pay

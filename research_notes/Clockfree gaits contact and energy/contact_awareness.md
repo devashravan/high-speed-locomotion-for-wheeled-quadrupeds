@@ -71,9 +71,6 @@ Only a handful of 2025-26 papers do blind step climbing on wheeled-legged robots
 - Applicable: MoE inside a single actor is still one TorchScript network. It may help one policy combine high-speed rolling with step climbing.
 - Follow-up, arXiv:2602.00678 (Go2): 30 cm obstacles and 15.5 cm tile stairs at μ = 0.38. — [arXiv HTML](https://arxiv.org/html/2602.00678v4)
 
-**TAR: Teacher-Aligned Representations via Contrastive Learning for Quadrupedal Locomotion.** Amr Mousa, Neil Karavis, Michele Caprio, Wei Pan, Richard Allmendinger. IROS 2025, pp. 11669-11676, arXiv:2503.20839. — [arXiv](https://arxiv.org/abs/2503.20839)
-- A proprioceptive student is aligned to the privileged teacher by contrastive learning. Reported: about 40% average improvement over baselines on OOD, peak performance about 2× faster, and the student surpasses the teacher. History length and encoder were not stated on the abstract page. — [arXiv](https://arxiv.org/abs/2503.20839)
-
 **Rough terrain navigation for a quadruped robot using deep reinforcement learning-based blind locomotion control and a stuck-escape strategy.** K. Irie, T. Yoshida, T. Matsuzawa, T. Suzuki, Y. Hara, M. Tomono. Advanced Robotics 39(18), 2025, DOI 10.1080/01691864.2025.2561643 (ICRA 2024 QRC). — [T&F](https://www.tandfonline.com/doi/full/10.1080/01691864.2025.2561643), [author manuscript PDF](https://www.furo.org/irie/papers/ar_qrc2024.pdf)
 - Blind Go2. Obs is 45-dim (gravity, ang vel, joint pos/vel, previous actions, command), and the foot contact sensors are deliberately not used. MLP 128-256-128, asymmetric critic: 187 terrain heights, lin vel, friction, mass, payload and delay. — [manuscript](https://www.furo.org/irie/papers/ar_qrc2024.pdf)
 - Temporal information comes from 3 EMAs of the observation with different α, concatenated into 180 dims. This "improved performance on handling steps" compared with a single-frame obs. — [manuscript](https://www.furo.org/irie/papers/ar_qrc2024.pdf)
@@ -100,10 +97,9 @@ Only a handful of 2025-26 papers do blind step climbing on wheeled-legged robots
 - A low-cost wheeled quadruped tested in simulation only. Its blind locomotion did worst on discrete terrain, which the authors attribute to having no exteroception.
 
 #### [BACKGROUND] pre-2025 foundations, brief
-- CTS: Concurrent Teacher-Student RL (RA-L 2024, arXiv:2405.10830). Teacher and student are trained concurrently, and the proprioceptive encoder regresses onto the privileged encoder. After stumbling on a step, the robot "quickly lifts its right front leg". — [arXiv](https://arxiv.org/pdf/2405.10830)
 - SLR (arXiv:2406.04835): no privileged info; a 10-step history gives a 20-d latent; indoor and outdoor stairs. — [arXiv HTML](https://arxiv.org/html/2406.04835v2)
 - Ji et al., Concurrent Training of a Control Policy and a State Estimator (RA-L 2022, arXiv:2202.05481): an estimator outputs lin vel, foot height and per-foot contact probability, and explicit foot-clearance estimation raised real foot clearance. — [arXiv](https://arxiv.org/pdf/2202.05481)
-- RMA (arXiv:2107.04034), DreamWaQ (ICRA 2023), HIM/HIMLoco, Lee et al. Science Robotics 2020 (TCN teacher-student): cited as the base lineage in [SLR](https://arxiv.org/html/2406.04835v2) and the [Buffalo TR 2025-17](https://cse.buffalo.edu/tech-reports/2025-17.pdf).
+- RMA (arXiv:2107.04034), DreamWaQ (ICRA 2023), HIM/HIMLoco, Lee et al. Science Robotics 2020 (TCN): cited as the base lineage in [SLR](https://arxiv.org/html/2406.04835v2) and the [Buffalo TR 2025-17](https://cse.buffalo.edu/tech-reports/2025-17.pdf).
 
 ### Inferences
 - For our contract, the most transferable recipe for 10 cm curbs is: Chamorro/Go2-W style asymmetric critic with a height scan and contact forces, plus a step and stair curriculum, plus CTBC-style contact-gated lift rewards and an annealed hip/knee feedforward. All of it is train-time, so the actor I/O is unchanged.

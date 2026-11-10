@@ -15,7 +15,7 @@ Evidence labels used throughout: **[paper]** peer-reviewed or arXiv paper, **[co
 5. **For a wheeled robot the hop is additionally a curriculum artefact.** With r = 8.6 cm, legged_gym's default stair curriculum (`step_height = 0.05 + 0.18*difficulty`) spends its first levels on risers the wheels can roll over, so the policy reaches high command speeds before it ever needs to step; when stepping first becomes necessary the quickest thing that satisfies a velocity-tracking reward is a hop [inference, supported by Lee et al. 2024: the robot drives when height deviations are comparable to the wheel radius and only steps when it must]. Start the stair column at a riser that cannot be rolled (>= 8-10 cm), keep single-step "curb" rows before flights (as 2402.06143 does), and lower or soften the speed command on stair terrain.
 6. **Symmetry must be broken somewhere.** Both front wheels pressed against a riser is a symmetric state; CTBC resolves it with an explicit rule (lift the foot with the larger horizontal contact force) [paper]; 2402.06143 spawns with heading jitter of +/-0.1 rad [paper]. With a symmetric spawn, symmetric morphology and symmetric reward, a symmetric hop is the fixed point [inference].
 7. **Jerkiness has its own known cause**: without actuation-delay randomization, policies in 2402.06143 showed high-frequency joint oscillation (joint velocity peaks 15 rad/s vs. <1.5 rad/s with a 20 ms delay simulated 50% of the time) [paper]. A second-order action penalty (`action_curvature`, -0.1 to -0.5 in the Go2-W work) is the other practitioner lever [paper].
-8. **Motion priors are a heavier but compatible option**: AMP needs mocap/reference clips but *no clock* in the policy input [paper, arXiv 2203.15103]; a clock-conditioned teacher distilled into a clock-free student has precedent (humanoid, arXiv 2601.06286) and would respect the fixed 360-d input. DTC needs a planner at run time and is not blind-compatible.
+8. **Motion priors are a heavier but compatible option**: AMP needs mocap/reference clips but *no clock* in the policy input [paper, arXiv 2203.15103]. DTC needs a planner at run time and is not blind-compatible.
 
 ---
 
@@ -39,7 +39,7 @@ Evidence labels used throughout: **[paper]** peer-reviewed or arXiv paper, **[co
 
 - **Biped evidence that memory matters for stairs:** feedforward policies trained on stairs "performed poorly", LSTM (2x128) policies succeeded; failure rate rose on slatted (open-riser) stairs because the strategy relies on "a solid stair face" [paper, Siekmann et al., arXiv 2105.08328].
 - **Quadruped/wheeled evidence that it does not need to be long:** 2402.06143 actor observation is 27-d with *no* history beyond the last action (angular velocity, projected gravity, goal direction, heading error, height command, terrain boolean, joint pos/vel, last action); the critic gets a 5-step (~0.1 s) filtered contact-force window and a 187-point height grid [paper]. Go2-W rough-terrain policy: 57-d base obs including 16 previous actions, plus one past step (114 inputs); flat policy: two EMA filters (tau = 0.029 s, 0.144 s) instead of raw history [paper, arXiv 2606.21387]. CTBC: no history stated; contact is declared "stable" only if horizontal foot force > tau (e.g. 30 N) in the three latest frames [paper].
-- **Longer windows in the literature are for terrain/dynamics estimation, not swing sequencing:** 24-step LSTM student history and a 50-step RMA CNN window [paper, MDPI Symmetry 2025, skeleton-driven RL]; RMA uses 50 steps.
+- **Longer windows in the literature are for terrain/dynamics estimation, not swing sequencing:** 24-step LSTM history and a 50-step RMA CNN window [paper, MDPI Symmetry 2025, skeleton-driven RL]; RMA uses 50 steps.
 - [inference] With 6 frames at 50 Hz the policy can see a wheel decelerating against a riser (CTBC needs 3 consecutive frames), and it can see which leg has already stepped from the *current* joint configuration. What it cannot do is hold a clock across a 0.3-0.6 s swing; that is why a clock-free alternation reward (which depends on realised contact timing, not on the policy remembering a phase) is the right lever here.
 
 ### 3. Terrain / curriculum
@@ -106,7 +106,7 @@ Single-step "curb" rows (6 of 12) before five-step flights; spawn 0.3-1 m before
 
 ### F7. Gait-schedule rewards that need a clock (not directly usable, listed for completeness)
 
-Walk These Ways: per-foot phase references from offsets (trot [0.5,0,0], pronk [0,0,0], bound [0,0.5,0], pace [0,0,0.5]), contact-schedule tracking rewards, gait parameters in the observation; stair traversal shown [paper, arXiv 2212.03238]. SayTap contact-pattern penalty [paper, 2306.07580]. MPC-Injection scheduled diagonal gait [paper, 2606.26392, unverified]. RMLL reward machines over contact states, gaits trot/bound/pace/walk/three_one/half_bound [paper, 2107.10969; the RM state is appended to the observation, so it also adds an input]. AllGaits CPG phase matrices [paper, 2411.04787]. Use only via a clock-conditioned *teacher* (see Motion-prior options).
+Walk These Ways: per-foot phase references from offsets (trot [0.5,0,0], pronk [0,0,0], bound [0,0.5,0], pace [0,0,0.5]), contact-schedule tracking rewards, gait parameters in the observation; stair traversal shown [paper, arXiv 2212.03238]. SayTap contact-pattern penalty [paper, 2306.07580]. MPC-Injection scheduled diagonal gait [paper, 2606.26392, unverified]. RMLL reward machines over contact states, gaits trot/bound/pace/walk/three_one/half_bound [paper, 2107.10969; the RM state is appended to the observation, so it also adds an input]. AllGaits CPG phase matrices [paper, 2411.04787]. All of these put a phase or gait reference in the observation, so none is a deployable actor under the contract.
 
 ### Checklist for DHAV (ordered)
 
@@ -117,7 +117,6 @@ Walk These Ways: per-foot phase references from offsets (trot [0.5,0,0], pronk [
 5. Lower / saturate the speed command on stair terrain (F4 logic).
 6. Add F3-style trigger: air-time credit only for the single front foot whose partner wheel carries riser force.
 7. Add delay randomisation and `action_curvature`; check joint-velocity peaks.
-8. Only if the above fails: clock-conditioned teacher -> clock-free student (below).
 
 ---
 
@@ -125,7 +124,7 @@ Walk These Ways: per-foot phase references from offsets (trot [0.5,0,0], pronk [
 
 - Needed for *detection* on a feedforward biped: yes (Siekmann, RSS 2021, FF fails vs. LSTM succeeds) [paper].
 - Needed for blind quadruped / wheeled stair climbing: not in practice. 27-d observation with last action only, plus a privileged critic (base velocity, height, 187-point height grid, 5-step contact-force filter, friction) [paper, 2402.06143]; one past step on Go2-W [paper, 2606.21387]; AMP policies use joint angles/velocities, orientation and previous actions only [paper, 2203.15103].
-- Longer windows (24-step LSTM, 50-step CNN) are used when the student must *estimate* terrain or dynamics latents [paper, MDPI Symmetry 2025], not for gait sequencing.
+- Longer windows (24-step LSTM, 50-step CNN) are used when the policy must *estimate* terrain or dynamics latents [paper, MDPI Symmetry 2025], not for gait sequencing.
 - [inference] 6 frames at 50 Hz (0.12 s) exceeds the 3-frame contact buffer CTBC uses to declare a stable riser contact and matches the 0.1 s contact-force window 2402.06143 gives its critic. The information "leg A already stepped, leg B next" is in the current joint configuration (asymmetric leg heights), so no memory is required; the information "riser ahead" is in the wheel-speed and hip-torque transient, which 0.12 s captures. The missing piece is a reward that pays for alternation, not more frames. Note that with no contact sensor in the input, the *critic* should get the contact forces (privileged) so the value function can resolve the per-leg event the actor can only infer.
 
 ---
@@ -134,7 +133,7 @@ Walk These Ways: per-foot phase references from offsets (trot [0.5,0,0], pronk [
 
 | System | Stair strategy | What produced it | Source |
 |---|---|---|---|
-| ANYmal on wheels (Lee et al. 2024) | "trots like a point-foot quadruped" on stairs; drives on bumps within a wheel radius; asymmetric creep+drive on large discrete obstacles | CoT- and torque-minimising rewards, no CPG or predefined gait; GRU student with noisy IMU, joints, circular height scan around wheels; 16-d action (12 joints + 4 wheel velocities) at 50 Hz; stepping on slopes appeared only above 0.5 m/s at friction 0.7 | [paper] arXiv 2405.01792 (verified), Sci. Robot. 9, eadi9641 |
+| ANYmal on wheels (Lee et al. 2024) | "trots like a point-foot quadruped" on stairs; drives on bumps within a wheel radius; asymmetric creep+drive on large discrete obstacles | CoT- and torque-minimising rewards, no CPG or predefined gait; GRU policy with noisy IMU, joints, circular height scan around wheels; 16-d action (12 joints + 4 wheel velocities) at 50 Hz; stepping on slopes appeared only above 0.5 m/s at friction 0.7 | [paper] arXiv 2405.01792 (verified), Sci. Robot. 9, eadi9641 |
 | Ascento / ANYmal-on-wheels / Go1 / Cassie (Vijayan et al.? authorship not checked, ICRA 2024) | one leg at a time on a 15 cm step (Ascento hardware); quadruped and biped modes in sim | position-based goal task, terrain-mode boolean, feet-air-time reward, joint-acceleration penalty, curb rows then flights, asymmetric critic | [paper] arXiv 2402.06143 (verified) |
 | Go2-W (Tsukuba Challenge 2025) | rough policy "primarily uses the wheels"; single 24 cm step and 13 cm staircase climbed; flat policy combines "periodic foot-lifting" with rolling and cannot climb the 13 cm staircase | foot-lifting encouraged "indirectly" via terrain and rewards; `leg_effort_std` to spread load; no explicit gait term; 1 past step | [paper] arXiv 2606.21387 (verified) |
 | Tron1 / Cowarobot R0 (wheeled bipeds, CTBC) | contact-triggered one-leg lift then contralateral leg; 20 cm continuous stairs | horizontal-contact-force trigger, stability-first leg selection, annealed cosine feedforward lift, per-leg air-time/contact/clearance rewards gated on contact; wheel-zero-velocity reward | [paper] arXiv 2509.02986 (verified) |
@@ -154,9 +153,8 @@ Common thread: every successful wheeled stair climber steps alternately, and in 
 | DTC (Jenelten et al., Sci. Robot. 2024) | model-based planner (TAMOLS) producing footholds at run time, policy tracks them | planner outputs in the observation | no (needs perception and a planner) | [paper] arXiv 2309.15462 (verified) |
 | Instruction learning (Shi et al.?) / CTBC feedforward | hand-designed feedforward joint trajectory added to actions, annealed to zero | none | yes | [paper] arXiv 2309.09167 (id seen in CTBC references, unverified content) |
 | MPC-Injection | MPC rollouts injected into off-policy RL plus a scheduled diagonal gait reward | clock for the gait reward | no as-is | [paper] arXiv 2606.26392 (unverified) |
-| Clock-conditioned teacher -> clock-free student | phase-dependent reward/inputs for the teacher only, DAgger distillation, then RL fine-tuning with deployable observations | student: proprioception only | yes; demonstrated on a humanoid ("Walk the PLANC", arXiv 2601.06286, unverified id); a quadruped variant with clock/contact-phase/gait-phase inputs that differ between teacher and student reports stair gains of 13.65% and 6.6% over plain teacher-student (arXiv 2504.10390, unverified) | [paper] |
 
-Practical reading for DHAV: AMP is the only motion-prior route that is both clock-free and documented on quadruped hardware, but it needs stepping reference data for a wheeled-leg morphology that does not exist; a clock-conditioned teacher distilled into the 360-d student is the cheaper heavy option and reuses the existing network. Both are second-tier after F1-F6.
+Practical reading for DHAV: AMP is the only motion-prior route that is both clock-free and documented on quadruped hardware, but it needs stepping reference data for a wheeled-leg morphology that does not exist. It is second-tier after F1-F6.
 
 ---
 
@@ -187,7 +185,7 @@ Papers (arXiv ids verified by fetch unless marked):
 - Walk the PLANC: Physics-Guided RL for Agile Humanoid Locomotion on Constrained Footholds. arXiv 2601.06286 (unverified).
 - Enhancing Robot Locomotion over Challenging Terrain. arXiv 2504.10390 (unverified).
 - Skeleton Information-Driven RL Framework for Robust and Natural Motion of Quadruped Robots. MDPI Symmetry 17(11):1787, 2025.
-- Terrain-Height-Blind Quadrupedal Locomotion Through Privileged Teacher-Student Learning and a Shared Gait-Structured CPG. MDPI Biomimetics 11(9):677.
+- Terrain-height-blind quadrupedal locomotion with a shared gait-structured CPG. MDPI Biomimetics 11(9):677.
 - RL for Quadrupedal Locomotion survey. arXiv 2410.10438 (unverified).
 
 Code (verified by fetch):

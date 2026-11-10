@@ -244,7 +244,11 @@ class horizontal_push_impulse(_apply_body_impulse):
         duration_s: tuple[float, float],
         cooldown_s: tuple[float, float],
         asset_cfg: SceneEntityCfg,
+        lateral_frac: float = 0.0,
     ) -> None:
+        """``lateral_frac`` (Run 3): share of pushes aimed straight at the robot's side (+-90 deg
+        from its heading, either side), as the course's push section does; the rest keep a
+        uniformly random heading."""
         del env, env_ids, asset_cfg, cooldown_s  # cooldown is captured at init
         dt = self._step_dt
         self._time_remaining[self._active] -= dt
@@ -266,6 +270,11 @@ class horizontal_push_impulse(_apply_body_impulse):
         lo, hi = force_magnitude
         mag = lo + torch.rand(n, device=self._device) * (hi - lo)
         heading = torch.rand(n, device=self._device) * (2.0 * torch.pi)
+        if lateral_frac > 0.0:
+            side = torch.where(torch.rand(n, device=self._device) < 0.5, 0.5, -0.5) * torch.pi
+            yaw = self._asset.data.heading_w[ids].to(heading.dtype)
+            lat = torch.rand(n, device=self._device) < lateral_frac
+            heading = torch.where(lat, yaw + side, heading)
         forces = torch.zeros((n, self._num_bodies, 3), device=self._device)
         forces[:, :, 0] = (mag * torch.cos(heading)).unsqueeze(1)
         forces[:, :, 1] = (mag * torch.sin(heading)).unsqueeze(1)

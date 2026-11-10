@@ -150,6 +150,28 @@ FULL_COLLISION = CollisionCfg(
     conaffinity=0,
 )
 
+# xTerra's evaluator (scripts/sim2sim_mujoco_dhav1w.py) loads xmls/dhav1w.xml AS WRITTEN; it
+# never sees FULL_COLLISION above. That file gives every wheel condim 6 with friction
+# "0.8 0.02 0.01" (sliding, torsional, ROLLING) and the default solimp width 0.001, and every
+# other collision geom condim 3. FULL_COLLISION trains on condim-3 wheels (no torsional or
+# rolling friction at all), friction 0.6 and a soft 0.023 solimp width, and on frictionless
+# condim-1 body contacts. Measured in the unmodified evaluator (scripts/sim_gap_sweep.py,
+# model_9799, 5 m/s, flat): 4.65 m/s as scored, 5.79 m/s with only the wheel condim set to 3;
+# every solver setting (timestep, integrator, impratio, iterations) changes nothing.
+# EVAL_COLLISION reproduces the MJCF's contact parameters exactly (tests/test_eval_contact.py
+# compares every geom against the compiled evaluator model). conaffinity 1 = self-collision on,
+# as in the MJCF. Used by the Phase3-EvalContact task only; FULL_COLLISION stays as it was so
+# older tasks and checkpoints are unchanged.
+EVAL_COLLISION = CollisionCfg(
+    geom_names_expr=(".*_collision",),
+    condim={_wheel_regex: 6, ".*_collision": 3},
+    priority={_wheel_regex: 1},
+    friction={_wheel_regex: (0.8, 0.02, 0.01)},
+    solimp={_wheel_regex: (0.9, 0.95, 0.001)},
+    contype=1,
+    conaffinity=1,
+)
+
 DHAV1W_ARTICULATION = EntityArticulationInfoCfg(
     actuators=(
         DHAV1W_HIP_ACTUATOR_CFG,
@@ -169,10 +191,12 @@ DHAV1W_ARTICULATION_DELAYED = EntityArticulationInfoCfg(
 )
 
 
-def get_dhav1w_robot_cfg(delayed: bool = False) -> EntityCfg:
+def get_dhav1w_robot_cfg(delayed: bool = False, eval_contact: bool = False) -> EntityCfg:
+    """``eval_contact``: the evaluator's contact parameters (EVAL_COLLISION) instead of
+    FULL_COLLISION."""
     return EntityCfg(
         init_state=INIT_STATE,
-        collisions=(FULL_COLLISION,),
+        collisions=(EVAL_COLLISION if eval_contact else FULL_COLLISION,),
         spec_fn=get_spec,
         articulation=DHAV1W_ARTICULATION_DELAYED if delayed else DHAV1W_ARTICULATION,
     )

@@ -648,6 +648,500 @@ gait clock and a different action space, which the stateless 360 → 16
 TorchScript contract rules out. Its minimum-power selector would also always
 pick rolling, which caps at 3.44 m/s. What survives of it is in stage 5: one
 gait (the bound) selected by the command through a clock-free reward, with the
-whole policy as the "correction". Plan B if the bound does not emerge from
-rewards: a clock-conditioned teacher with a nominal bound, distilled into the
-stateless student (no published quadruped precedent).
+whole policy as the "correction".
+
+## Config layout from Stage 5e on
+
+Every task from here on has its own config file in `tasks/velocity/config/dhav1w/`, each building
+on the previous one; the stage file `phase3_env_cfg.py` and `rl_cfg.py` are not edited.
+
+| task | env config | RL config |
+|---|---|---|
+| `…-Phase3-EvalContact` | `phase3_eval_contact_env_cfg.py` | `rl_cfg.dhav1w_phase3_ppo_runner_cfg` |
+| `…-Phase3-Sprint` | `phase3_sprint_env_cfg.py` | `rl_cfg.dhav1w_phase3_ppo_runner_cfg` |
+| `…-Phase3-Sprint2` | `phase3_sprint2_env_cfg.py` | `phase3_sprint2_rl_cfg.py` |
+| `…-Phase3-Course` | `phase3_course_env_cfg.py` | `phase3_sprint2_rl_cfg.py` |
+| `…-Phase3-Turn` | `phase3_turn_env_cfg.py` | `phase3_sprint2_rl_cfg.py` |
+| `…-Phase3-Robust` | `phase3_robust_env_cfg.py` | `phase3_sprint2_rl_cfg.py` |
+
+All six are registered at stage 5 whatever `XT_STAGE` is (A3 below). New reward, command,
+curriculum and event terms are in the matching `tasks/velocity/mdp/` file, the bars terrain in
+`xterra_loco/mjlab/terrains/bars.py`. Tests: `tests/` (`python -m pytest tests`).
+
+## Stage 5e — the evaluator's wheels, and the Sprint re-weighting
+
+**Finding (`scripts/sim_gap_sweep.py`, model_9799, evaluator driver unmodified, flat, 5 m/s,
+30 s):** 4.65 m/s / 100 m in 22.46 s as scored; 5.79 m/s / 18.46 s with only the wheel contact
+type set to 3. Every solver setting (timestep 5 ms, implicitfast, impratio 10, iterations 10/20)
+changes nothing (4.64–4.66). Cause: training built the robot with `FULL_COLLISION` (condim-3
+wheels, friction 0.6, solimp width 0.023, condim-1 body geoms); the evaluator loads
+`xmls/dhav1w.xml` as written (condim-6 wheels, friction 0.8 / 0.02 / 0.01, i.e. torsional and
+ROLLING friction, solimp 0.001, condim-3 body geoms). `EVAL_COLLISION` reproduces the MJCF
+(`tests/test_eval_contact.py` compares every geom). `scripts/mjlab_speed_check.py`: 9799 reads
+4.66 m/s on `Phase3-EvalContact` in mjlab (5.76 on stock Phase3).
+
+**Physics of the wall (9799 dash trace, steady state):** body 4.65 m/s, wheels 38.2 rad/s =
+3.29 m/s rim, so every grounded wheel skids forward 1.36 m/s and brakes (kinetic friction 0.8);
+9799 keeps each wheel airborne 65 % of the time, 1.38 wheels on the ground on average.
+
+**EvalContact fine-tune** (`p3_s5e_evalcontact`, `--resume_from runs/p3_s5b/model_9799.pt`,
+9799 → 11798): plateaued at ~10200; dash 22.37–24.34 s across checkpoints (9799: 22.50 ± 0.05
+over 5 headings), all-four-airborne 0 % from 9900 on. Speed cap 3.7 → 3.3: raise gates shut
+(falls at cap 13–15 % vs 8 % allowed; abs err 0.24–0.30 vs 0.35). `wheel_air_time` earned
+~0.003 (mean air time ~0.04 s); the four touch-priced penalties (soft_landing −0.37,
+wheel_contact_cycles −0.18, GRF-moving −0.16, wheel_air_dwell −0.07) totalled −0.78 against
++0.27 for the four speed rewards (`analysis/reward_audit_stage5.md`).
+
+**Task `…-Phase3-Sprint`** = EvalContact plus (`phase3_sprint_env_cfg._sprint_rewards`):
+
+| change | stage 5 | Sprint |
+|---|---|---|
+| speed gate (command) | 3.2 → 4.2 | **3.0 → 3.5** (full from the lane floor; a 3.5 command was 30 % gated) |
+| `soft_landing` | uncapped, no fade | `max_force` 300 N, fade 0.8 |
+| `ground_reaction_force_moving` reference | 100 N | 250 N (100 N saturates once <2.25 wheels carry the 225 N) |
+| `action_rate`, `smoothness` fade | 0.5 | 0.8 |
+| `sprint_speed` | 1.0 | 2.0 |
+| `wheel_air_time` | 0.3, any air time | 1.0, only past a 0.05 s floor (`min_air`) |
+| `wheel_brake` (new, `rewards.wheel_brake`) | — | −1e-3 · Σ \|F_i\| · clamp(v_axle,x − ω_i R, 0, 2): friction power lost to skidding wheels, gated |
+| speed exam raise gates | fall 0.08, abs err 0.35 | fall 0.15, abs err 0.50 |
+
+Not done: HOUND's episode continuation (25 % of episodes resume from their end state) and
+BlackPanther2's command sampling near the achieved speed.
+
+`scripts/sim_gap_sweep.py --repeats N` runs each config at N start headings (0, ±0.05, ±0.10
+rad …) and prints the 100 m mean ± spread.
+
+**Obstacle course (`eval_course_dhav1w.py`, 0 kg):** 7299 finishes at 1.0 m/s, stuck at the
+blocks at 2.0, falls in the corridor at 3.0, falls at the blocks at 5.0; 9799 finishes at 1.0,
+stuck in the corridor at 2.0, falls in the corridor at 3.0, falls at the stairs at 5.0. The
+stairs column was capped at 1.0 m/s from stage 3 on, so neither was ever trained on stairs
+faster than that.
+
+Run (Mars, venv `~/venvs/dhav`, `PYTHONPATH=~/hsl_soumil:$PYTHONPATH MUJOCO_GL=egl
+PYOPENGL_PLATFORM=egl XT_STAGE=5 PYTHONUTF8=1`):
+
+    python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Sprint \
+        --num_envs 4096 --device cuda:0 --max_iterations 2000 --experiment_name mjlab/dhav1w/highspeed \
+        --run_name p3_s5f_sprint --logger tensorboard --headless --resume_from runs/p3_s5b/model_9799.pt
+
+Judge every checkpoint with `sim_gap_sweep.py --policy <ckpt> --configs eval --repeats 5`
+against 9799's 22.50 ± 0.05 s.
+
+### Sprint result (run `2026-11-07_18-24-38_p3_s5f_sprint`, 9799 → 11798) and round 2
+
+5-heading evaluator dash (`sim_gap_sweep.py --repeats 5`, 5 m/s, flat), 100 m mean ± spread / steady
+speed: 9799 22.50 ± 0.05 / 4.65; 10100 21.38 / 4.93; 10600 20.83 / 5.06; 10700 20.92 / 5.04;
+**11000 20.60 ± 0.04 / 5.12**; 11100 21.17 / 4.99; 11200 21.17 / 5.00; 11700 21.03 / 5.03; 11798
+21.56 / 4.93; worst 10900 22.88 and 11500 22.91 (neighbouring checkpoints swing ~1 s). Training:
+`sprint_speed` 0.36 → 0.45 (peak 10500–10700) → 0.39; `stance_retraction` 0.14 → 0.15 → 0.14;
+`wheel_brake` −0.011 and `wheel_air_time` 0.008 throughout (the gain is leg push, not flight); flat
+falls 14 % → 29 % at the end; mean std 0.40 → 0.45 with all four hips and wheels at the 0.5 cap
+(thigh/calf ~0.40); speed cap cycled 3.2 ↔ 4.0 (raise and lower both at 0.50 m/s abs err, measured
+0.38–0.58).
+
+Task `…-Phase3-Sprint2` (resume the best Sprint checkpoint): speed exam demotes only above 0.70 m/s
+abs err (hysteresis band 0.50–0.70); entropy 0.003 → 0.001, std cap 0.5 → 0.4 (stage 8's values).
+Rewards unchanged from Sprint.
+
+### Stance width, frozen std and multi-metric checkpoint choice (A1–A4)
+
+Report: `reports/Stance width and stability at speed.md` (literature + audit). Measurements on the
+evaluator with `scripts/leg_width_probe.py` (wraps `mujoco.mj_step`; driver untouched), data in
+`analysis/leg_width/` and `analysis/a4/`:
+
+- The left-right wheel track narrows with speed in every model (hip adduction): 11000 front/rear
+  0.19/0.16 m at 5.10 m/s vs 0.42/0.39 at 1 m/s. Yaw tracking of a 0.5 rad/s command collapses
+  to 0.15–0.17 rad/s at 5 m/s in all four checkpoints (the sprint lane never commands yaw).
+- 11000's 8 cm stairs fall: a −14.5° yaw kick at stair entry that is never corrected (60 % of the
+  lateral drift; 40 % sideslip), front hips in 0.36 rad.
+- rsl_rl builds the Normal from `std_param.clamp(*std_range)`: an entry above the cap gets zero
+  gradient. 11000's wheel std_param is bit-identical to 9799's; Sprint2's 0.4 cap would have pinned
+  12 of 16 dims at exactly 0.4.
+
+Fixes:
+- **A1** `xterra_loco/mjlab/rl/std_unfreeze.py`: `XTerraOnPolicyRunner.load` moves every std entry
+  above THIS run's cap to 0.9 × cap and zeroes its Adam moments (prints `[INFO] std unfreeze`).
+- **A2** `mjlab_writer.twist_envelope`: deploy.yaml `twist_command.lin_vel_x` is the trained
+  envelope (speed-exam `x_max`/`x_reverse`, sprint lane `sprint_range[1]`) instead of the starting
+  box: Sprint/Sprint2 → [−1, 6]. `runs/p3_s5f/params/deploy.yaml` corrected to [−1, 6] (original
+  in `analysis/a4/deploy_p3_s5f_original.yaml`).
+- **A3** EvalContact/Sprint/Sprint2 are registered at stage 5 regardless of `XT_STAGE`.
+- **A4** battery (`analysis/a4/run_a4.sh`, summary `analysis/a4/summary.md`): stairs 8/10 cm ×
+  3 headings × 0/10 kg, turning at 3/4/5 m/s, straight at 5, suite and course:
+
+| model | dash cmd 5 (s) | 8 cm stairs falls | 10 cm falls | suite fails | course 2 / 3 / 5 m/s | roll-rate std at 5 m/s |
+|---|---|---|---|---|---|---|
+| 9799 | 22.50 | 0/6 | 1/6 | 3 | corridor / corridor / stairs | 0.61 |
+| **10600** | **20.83** | **0/6** | 1/6 | **2 (drop_2m only)** | **corridor / corridor / corridor** | **0.47** |
+| 10700 | 20.92 | 0/6 | 1/6 | 2 (drop_2m only) | corridor / blocks / blocks | 0.42 |
+| 11000 | 20.60 | 3/6 | 1/6 | 3 | corridor / blocks / corridor | 1.03 |
+
+10600 is the multi-metric pick: 0.23 s slower than 11000 on the dash, no stairs falls, every
+course run past the stairs, drop and hurdles.
+
+### Sprint2 result (run `2026-11-08_02-56-12_p3_s5g_sprint2`, 10600 → 12099; checkpoints in `runs/p3_s5g/`)
+
+A1 confirmed: 9 std dims moved under the 0.4 cap at resume; leg std fell 0.36 → 0.27 (median), the
+wheel std climbed back to the 0.4 cap. Training: sprint-lane mean speed 3.53 → 3.80 m/s,
+`sprint_speed` 0.31 → 0.53, cap 3.54 → 3.88, smoothness −0.19 → −0.11; flat early-termination 13 → 19 %.
+
+5-heading evaluator dash (cmd 5): 10700 23.61, 10800 21.64, 10900 22.45, 11000 21.02, 11100 20.74,
+11200 21.87, 11300 21.29, **11400 20.58**, 11500 21.08, 11600 21.65, **11700 20.38**,
+**11800 20.13 ± 0.04 s / 5.27 m/s** (best so far), 11900 20.96, 12000 21.50, 12099 21.42.
+
+Battery (`analysis/s5g/`; the first pass crashed some cells with MemoryError, re-run with fewer jobs):
+
+| model | dash (s) | stairs falls 8 cm / 10 cm (of 6 each) | suite fails | course 2 / 3 / 5 m/s | yaw at vx 5 (cmd 0.5) |
+|---|---|---|---|---|---|
+| 10600 | 20.83 | 0 / 1 | 2 (drop_2m) | corridor / corridor / corridor | 0.15 |
+| s11400 | 20.58 | 0 / 0 | 2 (drop_2m) | stuck@push / corridor / blocks | 0.22 |
+| s11700 | 20.38 | 0 / 1 | 2 (drop_2m) | corridor / blocks / blocks | 0.21 |
+| **s11800** | **20.13** | **0 / 0** | 2 (drop_2m) | stuck@push / blocks / corridor (bypassed the obstacles) | 0.19 |
+
+s11800 is the fastest and the most stair-stable checkpoint; its course runs at 3 and 5 m/s are worse
+than 10600's (falls on the blocks; at 5 m/s it went around the obstacles).
+
+## Phase3-Course (Run 1) — slow down by itself on stairs and obstacles
+
+Why (`analysis/course_diag/README.md`): at a 5 m/s course command the sprint checkpoints hit the
+blocks at 2.4–3.3 m/s and the stairs at 1.7–2.7 m/s (trained: obstacles 2–10 cm, stairs ≤ 1 m/s),
+leg jerk and roll rate triple from cmd 1 to cmd 5 on the same obstacle, and above a 3–3.5 m/s
+command the smoothness / posture penalties are cut on every terrain. 7800, which slows itself
+on the blocks (1.15 m/s) and stairs (0.82), gets through them at cmd 5.
+
+Task `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Course` = Phase3-Sprint2 plus:
+- `XTerraVelocityCommandCfg.terrain_target_caps` = {stairs 1.0, obstacles 1.5, random_rough 4.5}
+  m/s: caps `XTerraVelocityCommand.target_command` (‖xy‖ per terrain column), NOT the observed
+  command. A read-only command term `twist_target` (`TwistTargetCommandCfg`) exposes it; every
+  reward's `command_name` / `_cmd` points at it. So on stairs a 5 m/s command pays for 1.0 m/s,
+  `sprint_speed` and the speed gate read 1.0 (no sprint pay), and the speed-relaxed smoothness /
+  posture penalties stay at full weight. The terrain exam's expected displacement integrates the
+  target, so slowing down on stairs is not demoted.
+- The observed command is no longer capped on stairs / rough (`terrain_speed_caps` drops them;
+  stairs yaw cap 0.3 kept) and the sprint lane (3.5–6 m/s, straight) also runs on obstacles and
+  stairs.
+- Obstacle boxes 2–20 cm (was 2–10; the course blocks are 10–20 cm).
+- The caps RISE as the fleet earns them (curriculum `terrain_target_caps`,
+  `terrain_target_caps_from_falls`, FIRST in the curriculum because `terrain_levels` moves the
+  resetting envs' `env_origins` and progress is measured from them): each column starts at the
+  cap above and moves ±0.25 m/s per evaluation (≥ 200 ended episodes per column and one
+  30 s episode = 1500 steps since the last evaluation). Up when the column's fall fraction ≤
+  flat's + 5 points and the robots cover ≥ 80 % of the target displacement (stairs ≥ 60 %:
+  11800 climbs at 0.45–0.85 of a 1 m/s command on the evaluator); down when it falls > flat's
+  + 15 points. Ceilings: stairs 3.0, obstacles 3.0 (below the 3.0–3.5 m/s `speed_relaxed`
+  gate, so smoothness / posture penalties stay at full weight there), rough 6.0. Logged as
+  `Curriculum/terrain_target_caps/cap/<column>` (+ `fall/`, `progress/`, `fall_ref` of the
+  last evaluation); state in `_xt_speed_tcap*` (checkpointed).
+- Obs groups, the speed exam (flat, uncapped) and Sprint2's PPO settings are unchanged.
+
+Not in Run 1 (deferred by evidence): B1's stair heading penalty and stair width floor (11800
+already 0/12 stair falls); the corridor / turning-at-speed changes are Run 3 (Run 2 became
+the Course redo).
+
+Run (Mars, from the best Sprint2 checkpoint):
+
+    python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Course \
+        --num_envs 4096 --device cuda:0 --max_iterations 1500 --experiment_name mjlab/dhav1w/highspeed \
+        --run_name p3_s5h_course --logger tensorboard --headless --resume_from logs/him_rsl_rl/mjlab/highspeed/highspeed/2026-11-08_02-56-12_p3_s5g_sprint2/model_11800.pt
+
+### Run 1 result (run `2026-11-08_06-01-53_p3_s5h_course`, 11800 → 13299) — the caps never moved
+
+TensorBoard, last 200 iterations vs Sprint2's last 200:
+
+| | Sprint2 | Run 1 |
+|---|---|---|
+| fall fraction, flat / stairs / obstacles / rough (spawn column) | 0.18 / 0.07 / 0.18 / 0.16 | 0.16 / **0.37** / **0.34** / 0.15 |
+| sprint-lane mean vx | 3.84 | 3.16 |
+| speed exam cap | 3.82 | 3.93 |
+
+All three caps stayed at their floors (stairs 1.0, obstacles 1.5, rough 4.5) for the whole run.
+Four defects, all fixed for Run 2:
+
+1. **Progress was NaN.** `Curriculum/terrain_target_caps/progress/*` was finite at one evaluation
+   (iteration 11809: stairs −14.8, obstacles +7.1, rough −0.05, all impossible) and NaN in the
+   other 960 of 1000 logged points. The column mean summed `tested * ratio` over every ending
+   episode, so one env with a non-finite or flung state (`bad_root_state`, ~3 % of
+   terminations) poisoned the column; NaN never passes the bar, so no cap could rise.
+2. **The cap followed the spawn tile.** `target_command` read `terrain_types` (the spawn column).
+   Tiles are 24 m; a 5 m/s sprinter covers ~150 m in a 30 s episode. A flat-spawned robot was
+   paid for 5 m/s across stair and block tiles, a stairs-spawned one stayed capped on flat
+   ground, and falls were charged to the spawn column (which also inflated the flat reference).
+3. **The speed exam and the sprint metric counted capped steps.** The observed command is no
+   longer capped on stairs, so a robot correctly slowing to 1 m/s under a 3–4 m/s command
+   entered the speed exam's band as a 2–3 m/s error, and the sprint-lane metric mixed capped
+   tiles in (the 3.16 above).
+4. **The fall rule could not pass and one column blocked all.** Falls were compared per spawn
+   episode with flat (stairs 0.37 vs flat 0.16: above the 0.31 demote line), and the evaluation
+   waited until every column had 200 episodes.
+
+## Phase3-Course (Run 2) — the cap of the tile under the robot
+
+Same task id (`xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Course`); changes:
+
+- `XTerraVelocityCommand.current_tiles()`: (row, column) of the tile under each robot's base from
+  its world xy (mjlab centres the grid on the origin; column = sub-terrain); −1 on the flat
+  border or for a non-finite position. `target_command` caps by THAT tile's column
+  (`terrain_target_caps`); `target_capped` is the mask of robots whose target is below the
+  observed command right now.
+- Steps with a capped target are excluded from the speed exam's band accumulators and from
+  `sprint_v_sum` / `sprint_cnt`.
+- `TileExam` (on the twist term, device-side, no per-step host sync): per tile, exposure
+  (robot-steps), capped steps, along-target speed clipped to ±cap, cap sum, falls. Off-grid and
+  non-finite robots go to a discard slot.
+- `terrain_target_caps_from_falls` (rewritten): falls are terminations charged to the tile the
+  robot ends on. Per column, over its exam rows only (`exam_min_row`: stairs ≥ 13 = 9.8–12 cm
+  risers, the course's are 10 cm; obstacles ≥ 9 = 10.5–20 cm, the course's blocks are 10–20 cm;
+  rough ≥ 10), hazard = falls per 1500 steps of exposure, progress = mean clipped along-target
+  speed / cap while capped. Raise 0.25 m/s when hazard ≤ flat's + `promote_margin` and progress ≥
+  0.8 (stairs 0.6); lower when hazard > flat's + `demote_margin`. A column is judged only with
+  `min_exposure_episodes` of exposure and `min_capped_episodes` of capped steps; a column short
+  of data keeps its window and does not hold back the others. Logged:
+  `Curriculum/terrain_target_caps/{cap,hazard,progress,exposure}/<column>`, `hazard_ref`.
+
+Calibration (`analysis/run2_calib/calib.py`: model_11800 in this env, 1024 envs × 3000 steps, fleet
+rows sampled from the checkpoint, the cap exam recording but never judging). Hazard = falls per
+30 s on the tiles; progress = clipped along-target speed / cap while capped.
+
+| exam rows | 11800 observing the capped command | 11800 observing the raw command (Run 2's start) |
+|---|---|---|
+| flat (reference, all rows) | 0.045 | 0.039 |
+| stairs ≥ 13, cap 1.0 | 0.113, progress 0.83 | **2.00**, progress 0.81 |
+| obstacles ≥ 9, cap 1.5 | 0.067, progress 0.97 | 0.41, progress 0.98 |
+| rough ≥ 10, cap 4.5 | 0.284, progress 0.80 | 0.28, progress 0.79 |
+
+So a policy that slows on stairs / blocks passes `promote_margin` 0.10 (it is reachable), and the
+raw policy is far above `demote_margin` 0.25. Rough at 4.5 m/s fails the bar even when obeying:
+its cap will rise only if rough gets as safe as flat. `min_exposure_episodes` 100 /
+`min_capped_episodes` 25: at 4096 envs one window holds ~460 / ~240 episodes on the stairs exam
+rows (hazard 0.1 measured to about ±0.015). Slopes (uncapped, 25°) sit at 0.27–0.38 in both
+modes; not addressed here.
+
+Run (Mars, again from the best Sprint2 checkpoint; Run 1's checkpoints trained against the
+spawn-tile target and are not used):
+
+    python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Course \
+        --num_envs 4096 --device cuda:0 --max_iterations 3000 --experiment_name mjlab/dhav1w/highspeed \
+        --run_name p3_s5i_course2 --logger tensorboard --headless --resume_from logs/him_rsl_rl/mjlab/highspeed/highspeed/2026-11-08_02-56-12_p3_s5g_sprint2/model_11800.pt
+
+Watch `Curriculum/terrain_target_caps/hazard/stairs` fall from ~2 towards flat's `hazard_ref`;
+the stairs and obstacles caps can start rising only once it is within 0.10. hazard / progress
+read NaN until a column's first evaluation (~62 iterations).
+
+### Run 2 result (`2026-11-08_11-01-27_p3_s5i_course2`, 11800 -> 14799; checkpoints in `runs/p3_s5i_full/`)
+
+Caps: stairs never left 1.0 (hazard 2.16 -> 0.46 against flat's ~0.03), obstacles 1.5 -> 2.0 ->
+1.5, rough 4.75 from 12363. All 30 checkpoints dash-screened (`analysis/s5i/dash_all.md`), the best
+four through the battery (`analysis/s5i/summary_m14799_m13500_m13600_m13900.md`):
+
+| | 11800 | 12200 | 13500 | 13900 | **14799** |
+|---|---|---|---|---|---|
+| 100 m dash | 20.13 s | 20.18 s | 19.58 s (bounds) | 19.98 s (bounds) | **19.46 s (rolls)** |
+| suite | 20/22 | 20/22 | 19/22 | 20/22 | 20/22 (drop_2m only) |
+| stair probe falls (8/10 cm x cmd 1/3/5 x 3 headings) | 8/18 | 9/18 | 5/18 | 0/18 | **0/18** |
+| course cmd 1 / 2 / 3 / 5 | fin / push / blocks / corridor | fin / corridor / corridor / blocks | fin / corridor / corridor / corridor | fin / corridor / corridor / corridor | fin / corridor / corridor / hurdles |
+
+Correction (per-wheel analysis of the dash traces, Run 4 design doc): 13500 and 13900 are diagonal
+trots (FL-RR wheel-height correlation +0.62 / +0.67, front wheels airborne 52-53 % of the cruise),
+not bounds; 14799 does not purely roll either (each front wheel airborne 34 %, pitch +10 deg).
+
+14799 climbs the probe stairs at 0.4-0.9 m/s whatever the command (the 1.0 m/s stairs target).
+Every finalist stops at the corridor at cmd >= 2.
+
+## Phase3-Turn (Run 3): slow to turn, turns at speed, side pushes
+
+Why the corridor fails (`analysis/run3`, course logs of the finalists): the operator holds the
+test speed through the 1.4 m corridor and its 90 deg turn and caps yaw at 1 rad/s, i.e. a 2-3 m
+turn radius at 2-3 m/s.
+
+- Turn: 13900 / 12200 enter centred at ~2.7 m/s, turn at 0.73-0.80 rad/s (radius ~3.5 m) and hit
+  the outer wall at the corner. 14799 alone in the corridor (no push): finished at 1.0 and
+  1.2 m/s (0.34 s of wall contact at 1.2), stuck at 1.5, fell at 2.0.
+- Push: the course push (150 N x 0.2 s = 30 N*s, straight to the side) at 2 m/s rolls 14799 to
+  -43 deg and spins it at +2.5 rad/s against a -1 rad/s command; it then tracks the saturated
+  -1 rad/s at 0.5-0.85 and reaches the corridor mouth 2.5 m (cmd 2) / 1.3 m (cmd 3) off the line.
+  Training pushes were 15-25 N*s in a random direction.
+
+Changes (task `...-Phase3-Turn` = Phase3-Course plus):
+
+- Slow to turn: the TARGET ``||v_xy||`` (rewards, terrain exam) is capped at `1.0 / |wz_cmd|`
+  (`turn_accel_budget`, m/s^2), together with the terrain caps (the tighter wins). The observed
+  command is unchanged, so a 3 m/s, 1 rad/s operator command pays for 1 m/s; the same cap applies
+  when the operator saturates yaw to recover from a push. The dash (wz = 0) is never capped. The
+  suite's flat_turn (2.0, 0, 0.6) now targets 1.67 m/s. Turn-capped steps leave the speed exam
+  and the sprint metric like terrain-capped ones.
+- Turns in the sprint lane: 35 % of sprint envs get wz = +-U(0, 1) rad/s (report B2); about 70 %
+  of those have a target below the 3.5 m/s sprint floor, so the lane also teaches braking from
+  3.5-6 m/s into a turn.
+- `sprint_speed` x exp(-(wz - wz_cmd)^2 / 0.25^2) on turning commands, so speed bought by
+  ignoring the turn does not pay (report B2). Not applied: B2's pay cap at cmd + 0.2 and the
+  signed-shortfall exam (declined earlier).
+- Pushes: same 150-250 N, now 0.10-0.15 s (15-37.5 N*s), half of them straight at the side
+  (`lateral_frac` 0.5).
+- Not in Run 3: B3 width floor (needs its own A/B arm against this run), B5 / B6, hurdles.
+
+Gate for a Run 3 checkpoint: dash no worse than 19.76 s (14799 + 0.3 s), course past the corridor
+at cmd 2 and 3, stair probes and suite no worse than 14799.
+
+Run (Mars, from Run 2's best):
+
+    python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Turn \
+        --num_envs 4096 --device cuda:0 --max_iterations 3000 --experiment_name mjlab/dhav1w/highspeed \
+        --run_name p3_s5j_turn --logger tensorboard --headless --resume_from logs/him_rsl_rl/mjlab/highspeed/highspeed/2026-11-08_11-01-27_p3_s5i_course2/model_14799.pt
+
+### Run 3 result (`2026-11-08_19-27-54_p3_s5j_turn`, 14799 -> 17798; checkpoints in `runs/p3_s5j_full/`, battery in `analysis/s5j`)
+
+Training: yaw tracking up (track_ang_vel_z 0.32 -> 0.41, high-band yaw error 34 % -> 20 %),
+fell_over -47 %, stairs hazard 0.51 -> 0.24 (cap still 1.0), obstacles cap 1.5 -> 2.0 at ~17200.
+Evaluator: the corridor is fixed (every finalist finishes it alone at 1.5 and 2.0 m/s; 14799 was
+stuck / fell) and the push rolls the robot 10-24 deg instead of 27-43. But only 17000 (19.44 s)
+and 15800 (19.59 s) pass the dash gate, the last checkpoints run 20.1-20.5 s, stairs probes fall
+1-4/18 (14799: 0), the suite drops to 18-19/22, and 17000 / 17200 stall on the 12 cm hurdles.
+15800 is the first checkpoint to finish the course at cmd 2. No checkpoint passes the whole gate;
+14799 stays the best single checkpoint from Runs 1-3 (the soups below beat it).
+
+Other observations: in the first ~200 iterations body-contact terminations jumped to 0.32 and the
+reward fell to 78 (the new side pushes), recovered by 15200. `model_14800`, saved two updates
+after the resume, crawls at 0.93 m/s on the dash while 14900 is back to 19.97 s (guess, not
+checked: the first updates under the new rewards knocked the policy and it recovered). Of
+15800's course failures at cmd 3 / 5, the push leaves it 0.8 m off the line and it pins
+nose-first on the end of the corridor's left wall, 1.5 m before the entrance. The fleet
+`sprint_v` metric now also counts lightly turning sprint envs, so its 3.88 -> 3.75 m/s drop is not
+like-for-like.
+
+| | 14799 | 15800 | 17000 | 17200 |
+|---|---|---|---|---|
+| 100 m dash | 19.46 s | 19.59 s | **19.44 s** | 19.89 s |
+| suite | **20/22** | 18/22 | 19/22 | 20/22 |
+| stairs probe falls | **0/18** | 4/18 | 1/18 | 3/18 |
+| course cmd 1 / 2 / 3 / 5 | fin / corr / corr / hurdles | **fin / fin** / push / push | hurdles x4 | blocks / hurdles / fin / hurdles |
+| corridor alone 1.5 / 2 / 2.5 / 3 | stuck / fell / fell / fell | fin / fin / fin / stuck | fin / fin / stuck / fin | fin / fin / stuck / stuck |
+
+Checkpoint averaging ("soups") beats every Run 2 / Run 3 checkpoint on the dash: see
+"Checkpoint soups" after Run 4.
+
+## Phase3-Robust (Run 4): long stairs, bars, the dash lane, the trot's brake
+
+Design and evidence: `docs/run4_robust_design.md`. In short:
+
+- The dash is a 1-2 s start plus 100 m at the cruise speed, and the cruise is a gait: the fast
+  checkpoints (13500 5.63 m/s, 13900 5.58, 15200 5.66) trot at ~0 deg pitch with the front wheels
+  airborne half the time; the slow ones (16600 4.92, 17798 4.94) run nose-down 15-17 deg with the
+  front wheels pressed into the ground and dragging (the rim is capped at 3.44 m/s, so a grounded
+  wheel above that brakes). `bound_gait` paid the bound, not the trot, and `wheel_brake` at -1e-3
+  logged -0.008: dragging was free.
+- The suite's stairs scenes (`_scene_builder.build_stairs_scene`, xTerra's default
+  `n_steps=64`) are 64 consecutive 10 cm risers with 0.2 m treads; the suite runs 12 s at cmd 1
+  and scores only falls, not reaching the top (14799 passes while reaching riser 25-40, the
+  13500 + 14799 soup riser 19-25). Training hills had at most 4 risers. Run 3's probe falls all
+  happen 35-40 risers in (stall, slide back, roll over), i.e. a faster climber reaches the
+  long-climb failure inside the 12 s. The course itself has 3 stairs (4 in HARD).
+- The course's hurdles are 12 cm x 5 cm bars; the obstacles column's boxes are 0.3-1.0 m wide, so
+  no bar was ever trained.
+- Adjacent checkpoints differ by up to 1 s on the dash and 0-4 stairs falls, and no logged metric
+  tracked the evaluator (fleet `sprint_v` 3.75 while the cruise was 4.9-5.4).
+
+Changes (task `...-Phase3-Robust` = Phase3-Turn plus):
+
+- Stairs `max_steps` 4 -> 12 (exam rows: 9-12 risers of 9.8-12 cm).
+- New column `bars` (`terrains/bars.py`, `BoxBarsTerrainCfg`): concentric square bars 5-10 cm
+  deep (one depth per tile), 1.5-2.5 m apart, 4 cm -> 15 cm high by difficulty; spawn share 0.10; target cap (1.5, 3.0), exam row >= 10;
+  in the sprint terrains. Spawn shares: flat 0.30, rough 0.175, slopes 0.025 + 0.025, obstacles
+  0.175, stairs 0.20, bars 0.10 (no evaluator scene has a slope).
+- Dash lane (`rel_dash_envs` 0.25 of the flat-spawned envs): at every episode reset, one straight
+  command U(5, 6) m/s held for the whole episode from the standing start; sprint envs for every
+  exam. `Metrics/twist/dash_v_sum / dash_cnt` = mean speed over the first 18 s: the dash proxy to
+  pick checkpoints by (14799 would read ~5.1).
+- `sprint_turn_frac` 0.35 -> 0.20; `wheel_brake` -1e-3 -> -3e-3; `bound_gait` removed.
+- Runner: a resume whose terrain column count changed keeps every env's terrain level and
+  re-draws its column by the new proportions (`resample_terrain_types`); before, levels restarted
+  at 0.
+- Not in Run 4: B3 width floor (every checkpoint narrows to 0.30 m on stairs, fallers and
+  non-fallers alike), a trot-shaping term, a low-KL polish phase, softer landings at speed.
+
+Gate for a Run 4 submission candidate: dash <= 18.9 s, stairs probes 0/18, suite >= 20/22, course
+cmd 1 and 2 finished, corridor alone at 2.0 m/s. Soups of the best checkpoints (adjacent, and with
+13500 / 14799) go through the same battery.
+
+Status: implemented and tested, **not trained yet**. Tests:
+`tests/test_robust_task.py` (bars geometry, 12-riser layout, env cfg vs Turn, play cfg, column
+re-draw, terrain restore across a column change, task registration) and
+`tests/test_robust_env_runtime.py` (a real 112-env Robust env: dash envs = the flat envs, command
+held through the 4.5 s resample, dash metric, reset re-draw, bars / stairs columns step finite);
+with the existing turn / course / sprint / std tests 60 unit + 13 runtime tests pass. A
+2-iteration laptop train from 15800 (64 envs) loaded the policy, std unfreeze and curriculum state
+and wrote a deploy.yaml identical to Run 3's.
+
+Run (Mars, from Run 3's 15800):
+
+    python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Robust \
+        --num_envs 4096 --device cuda:0 --max_iterations 3000 --experiment_name mjlab/dhav1w/highspeed \
+        --run_name p3_s5k_robust --logger tensorboard --headless \
+        --resume_from logs/him_rsl_rl/mjlab/highspeed/highspeed/2026-11-08_19-27-54_p3_s5j_turn/model_15800.pt
+
+Expect `[WARN] terrain grid columns changed (6 -> 7); terrain levels kept, columns re-drawn` at
+start. Pick checkpoints by `Metrics/twist/dash_v_sum / dash_cnt` (above ~5.1 beats 14799).
+
+## Checkpoint soups — the current submission candidate
+
+A soup is ONE checkpoint whose actor and critic weights are the (weighted) mean of several
+checkpoints of the same lineage (`scripts/soup_checkpoints.py`; not an ensemble: same size, same
+speed, same deploy files). The best one is in the repo: `runs/p3_soup/` (checkpoint, TorchScript
+export, `params/`; deploy.yaml is identical across Runs 2 and 3). Dash sweep (5 headings, cmd 5, `analysis/soups/dash_sweep.md`):
+
+| soup | 100 m | parents |
+|---|---|---|
+| **13500 + 14799 + 17000** | **18.25 s (5.48 m/s)** | 19.58 / 19.46 / 19.44 |
+| 13500 + 14799 + 15800 | 18.46 | 19.58 / 19.46 / 19.59 |
+| 13500 + 14799 | 18.66 | 19.58 / 19.46 |
+| 13500 + 15800 | 18.73 | 19.58 / 19.59 |
+| 13500 x 0.3 + 14799 x 0.7 | 18.77 | |
+| 13500 + 13900 + 14799 | 18.78 | 19.58 / 19.98 / 19.46 |
+| 13900 + 14799 | 18.81 | 19.98 / 19.46 |
+| 14799 + 15800 | 18.82 | 19.46 / 19.59 |
+| 13500 + 13600 + 13900 + 14799 | 18.83 | |
+| 13500 x 0.7 + 14799 x 0.3 | 18.89 | |
+| 14799 + 17000 | 19.22 | 19.46 / 19.44 |
+| 15800 + 17000 | 19.27 | 19.59 / 19.44 |
+| 12200 + 13500 + 14799 | 19.64 | 20.18 / 19.58 / 19.46 |
+| 15700 + 15800 + 15900 | 19.78 | 20.02 / 19.59 / 20.30 |
+| 16900 + 17000 + 17100 | 19.98 | 20.18 / 19.44 / 20.24 |
+
+13500 has the cruise (5.63 m/s, trot), 14799 the start (5 m/s in 3.2 s); their mean has both.
+Battery (`analysis/soups/battery.sh TAG CKPT`, summaries `analysis/soups/analyse_*.log`):
+
+| | 14799 | 13500 + 14799 | 13500 + 14799 + 15800 | **13500 + 14799 + 17000** |
+|---|---|---|---|---|
+| 100 m dash | 19.46 s | 18.66 s | 18.46 s | **18.25 s** |
+| suite | 20/22 | 20/22 | 20/22 | 20/22 (drop_2m only) |
+| stairs probes | 0/18 | 2/18 (cmd 5, 10 cm) | 2/18 (8 cm, cmd 3 and 5) | 2/18 (cmd 5, 10 cm) |
+| course cmd 1 / 2 / 3 / 5 | fin / corr / corr / hurdles | fin / corr / push / corr | fin / push / corr / blocks | fin / corr / corr / corr |
+| corridor alone 1.5-3.0 | fails | fails | fails | fails |
+
+No soup keeps the corridor skill of 15800 or 17000: a soup has only what its parents share.
+
+**13500 + 14799 + 17000** (`runs/p3_soup/soup_13500_14799_17000.pt`), in detail:
+- 100 m dash (video run, heading 0): 18.20 s = 5.49 m/s average, 5 m/s reached at 2.7 s, 5.95 m/s
+  over 50-100 m, top 6.07 m/s. Command 5 / 5.5 / 6: 18.25 / 18.26 / 18.33 s (drift up to 18 m over
+  170 m at cmd 6): a command above 5 adds nothing, the leg-propelled gait is at its ceiling.
+- Suite: every flat, turn, push (250 N x 0.1 s, 0 and 10 kg), uneven 6 / 10 cm, step 10 cm,
+  stairs 8 / 10 cm, drop 10 / 30 cm run passes; drop_2m fails (as every model).
+- Course (standard: blocks 10-20 cm, hurdles 12 cm), one run per command:
+
+  | cmd | result | distance / time | average | top |
+  |---|---|---|---|---|
+  | 1 | finished | 53.5 m / 56.9 s | 0.94 m/s | 1.71 |
+  | 3 | fell in the corridor | 44.7 m / 19.6 s | 2.28 | 3.37 |
+  | 5 | fell in the corridor | 45.5 m / 20.7 s | 2.20 | 4.22 |
+
+  At cmd 5 it slows itself on the obstacles (uneven 3.82 m/s, blocks 1.19, stairs 1.06, drop 2.32,
+  hurdles 2.54, push 3.14), crosses all of them and survives the push; it falls on the 90 deg turn.
+- Course with blocks and hurdles lowered to 10 cm (no code change: `eval_course_dhav1w.py`
+  `--block-height 0.10 0.10 --hurdle-height 0.10`; uneven 8 cm and stairs 10 cm unchanged):
+  cmd 1 finished (55.6 s, 0.96 m/s), cmd 2 stuck on the blocks (one run; it crosses the same blocks
+  at 1, 3 and 5), cmd 3 fell in the corridor (2.29 m/s), cmd 5 fell in the corridor after 43.8 m in
+  14.0 s (3.13 m/s average, top 5.05).
+- Videos: `analysis/videos/soup3/` (`dash_100m.mp4`, `course_1/3/5.mp4`) and
+  `analysis/videos/soup3_10cm/` (`course_1/2/3/5.mp4`). Course videos are 640 x 360: MuJoCo's
+  default offscreen buffer is 640 px wide and the course scene does not widen it.
+- TorchScript export: `runs/p3_soup/soup_13500_14799_17000_jit.pt` (max |jit − eager| = 0).
+  `submission/` is unchanged: it still holds the earlier model.
