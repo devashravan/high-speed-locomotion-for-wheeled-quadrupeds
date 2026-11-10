@@ -241,3 +241,58 @@ def test_every_reward_term_is_finite_on_the_real_env(env):
         assert name in rm.active_terms
     env.step(torch.zeros(N, env.action_manager.total_action_dim))
     assert torch.isfinite(rm._step_reward).all()
+
+
+# ------------------------------------------------------------------ sprint turn
+TURN = "xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTurnXml-Dhav1w-Phase1"
+CAP = "xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6Sprint5CapXml-Dhav1w-Phase1"
+
+
+def test_sprint_turn_changes_only_turning_cap_margin_and_fine_tracking():
+    env, ref = load_env_cfg(TURN), load_env_cfg(CAP)
+    tw = env.commands["twist"]
+    assert (tw.sprint_turn_frac, tw.sprint_cap_margin, tw.sprint_range) == (0.5, 1.0, (3.5, 6.0))
+    tw.sprint_turn_frac, tw.sprint_cap_margin = 0.0, None
+    tw.sprint_range = ref.commands["twist"].sprint_range
+    fine = env.rewards.pop("track_lin_vel_x_fine")
+    assert fine.func is xr.track_lin_vel_x_percmd_exp and fine.weight == 1.0
+    assert fine.params == {"command_name": "twist", "k": 0.0, "std_min": 0.3, "std_max": 0.3}
+    terms = env.curriculum["tracking_weights"].params["terms"]
+    assert terms == (*ref.curriculum["tracking_weights"].params["terms"], "track_lin_vel_x_fine")
+    env.curriculum["tracking_weights"].params["terms"] = terms[:-1]
+    assert _norm(env) == _norm(ref)
+    play = load_env_cfg(TURN, play=True)
+    assert play.commands["twist"].sprint_turn_frac == 0.0 and play.commands["twist"].rel_sprint_envs == 0.0
+    assert _norm(load_rl_cfg(TURN)) == _norm(load_rl_cfg(CAP))
+
+
+def test_fine_tracking_kernel_has_a_fixed_std():
+    env = _kernel_env([5.0, 5.0, 1.0], [4.55, 5.0, 0.7], [[0.0] * 4] * 3, ALL_DOWN * 3, [[0.0] * 4] * 3)
+    r = xr.track_lin_vel_x_percmd_exp(env, "twist", k=0.0, std_min=0.3, std_max=0.3)
+    assert torch.allclose(r, torch.exp(-torch.tensor([0.45, 0.0, 0.3]) ** 2 / 0.09))
+
+
+def test_sprint_lane_turns_and_follows_the_cap_when_enabled(env):
+    tw = env.command_manager.get_term("twist")
+    cfg = tw.cfg
+    saved = (cfg.sprint_turn_frac, cfg.sprint_cap_margin, cfg.sprint_range, cfg.ranges.lin_vel_x)
+    try:
+        cfg.ranges.lin_vel_x = (-1.0, 4.0)          # cap 4.0 -> sprint U(3.5, 5.0)
+        cfg.sprint_range, cfg.sprint_cap_margin = (3.5, 6.0), 1.0
+        ids = torch.arange(N)
+        cfg.sprint_turn_frac = 1.0
+        for _ in range(5):
+            tw._resample_command(ids)
+            c = tw.vel_command_b[tw.is_sprint_env]
+            assert c.shape[0] > 0
+            assert ((c[:, 0] >= 3.5) & (c[:, 0] <= 5.0)).all()
+            assert (c[:, 2].abs() <= cfg.max_lat_acc / c[:, 0] + 1e-6).all()
+            assert (c[:, 1:] != 0).any()             # sampled turns kept
+        cfg.sprint_turn_frac = 0.0
+        tw._resample_command(ids)
+        assert (tw.vel_command_b[tw.is_sprint_env][:, 1:] == 0).all()
+        cfg.ranges.lin_vel_x = (-1.0, 0.5)          # cap below the range: pinned to lo
+        tw._resample_command(ids)
+        assert torch.allclose(tw.vel_command_b[tw.is_sprint_env][:, 0], torch.tensor(3.5))
+    finally:
+        cfg.sprint_turn_frac, cfg.sprint_cap_margin, cfg.sprint_range, cfg.ranges.lin_vel_x = saved

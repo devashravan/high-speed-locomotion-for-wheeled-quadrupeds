@@ -365,10 +365,20 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             sel &= self._sprint_terrain_mask(env_ids)
             ids = env_ids[sel]
             if ids.numel() > 0:
+                m = ids.numel()
                 lo, hi = (float(v) for v in self.cfg.sprint_range)
-                self.vel_command_b[ids, 0] = lo + torch.rand(ids.numel(), device=self.device) * (hi - lo)
-                self.vel_command_b[ids, 1] = 0.0
-                self.vel_command_b[ids, 2] = 0.0
+                hi = torch.full((m,), hi, device=self.device)
+                margin = getattr(self.cfg, "sprint_cap_margin", None)
+                if margin is not None:
+                    # Top of the range follows the cap: never below lo.
+                    hi = torch.clamp(caps[0][ids] + float(margin), min=lo).minimum(hi)
+                self.vel_command_b[ids, 0] = lo + torch.rand(m, device=self.device) * (hi - lo)
+                # Straight ahead, except a ``sprint_turn_frac`` share that keeps
+                # its sampled lateral and yaw commands (the lat-acc limit runs
+                # after the lanes, so the turn stays feasible at speed).
+                straight = torch.rand(m, device=self.device) >= float(getattr(self.cfg, "sprint_turn_frac", 0.0))
+                self.vel_command_b[ids, 1] = torch.where(straight, 0.0, self.vel_command_b[ids, 1])
+                self.vel_command_b[ids, 2] = torch.where(straight, 0.0, self.vel_command_b[ids, 2])
                 self.vel_command_w[ids] = self.vel_command_b[ids]
                 self.is_sprint_env[ids] = True
 
@@ -615,6 +625,13 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     never certify (like probe envs). 0.0 disables the lane."""
     sprint_range: tuple[float, float] = (3.5, 6.0)
     """Forward command range [m/s] of the sprint lane."""
+    sprint_turn_frac: float = 0.0
+    """Share of sprint envs that keep their sampled lateral and yaw commands
+    (clipped by ``max_lat_acc``) instead of running straight ahead."""
+    sprint_cap_margin: float | None = None
+    """If set, the sprint range's top is ``min(cap_x + margin, sprint_range[1])``
+    (never below ``sprint_range[0]``), so sprint commands follow the speed cap.
+    None (default) = the fixed ``sprint_range``."""
     sprint_terrains: tuple[str, ...] = ("flat",)
     """Sub-terrain names whose envs may be sprint envs (curriculum mode)."""
     axis_only_min_frac: float = 0.4

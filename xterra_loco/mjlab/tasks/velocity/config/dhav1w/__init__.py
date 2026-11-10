@@ -36,6 +36,7 @@ from .moe_sprint_rl_cfg import dhav1w_moe_sprint_ppo_runner_cfg
 from .sprint_env_cfg import dhav1w_sprint_env_cfg
 from .sprint5_env_cfg import dhav1w_sprint5_env_cfg
 from .sprint5_capped_env_cfg import dhav1w_sprint5_capped_env_cfg
+from .sprint_turn_env_cfg import dhav1w_sprint_turn_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
 from .vpies_env_cfg import dhav1w_vpies_env_cfg
 from .vpies_rl_cfg import Dhav1wVpiesRunner, dhav1w_vpies_ppo_runner_cfg
@@ -193,6 +194,18 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6Sprint5CapXml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint5_capped_env_cfg(),
     play_env_cfg=dhav1w_sprint5_capped_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_sprint_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeRunner,
+)
+
+# Sprint5CapXml + half the sprint lane turning, a strict (std 0.3 m/s) forward
+# tracking reward and a sprint range of U(3.5, min(cap + 1, 6))
+# (sprint_turn_env_cfg.py). Env-only change: a sprint5cap checkpoint resumes
+# onto it.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTurnXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_turn_env_cfg(),
+    play_env_cfg=dhav1w_sprint_turn_env_cfg(play=True),
     rl_cfg=dhav1w_moe_sprint_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeRunner,
 )
