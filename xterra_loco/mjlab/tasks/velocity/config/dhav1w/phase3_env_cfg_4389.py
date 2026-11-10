@@ -50,16 +50,25 @@ Rewards (on top of Phase 1's), keyed on a per-wheel riser flag
     replaces it).
   - ``heading_hold`` (the base's, -0.5) also stops "turn away from the block
     and drive on".
-  - While a wheel is flagged: ``wheel_air_dwell`` ramp 0.30 s and x0.2,
-    ``joint_pos_penalty``, ``front_leg_pose`` and ``rear_hip_pose`` x0.2
-    (looser legs for the swing; x0.4 in the 1.0 m/s run).
+  - Leg pose, strong unless a wheel is flagged. Weights ``joint_pos_penalty``
+    -0.5 -> -1.0, ``front_leg_pose`` -0.5 -> -1.5, ``rear_hip_pose`` -0.5;
+    while flagged, each is relaxed to the same -0.1 (``riser_relax`` 0.9,
+    0.933, 0.8), so a swing over a riser costs what it did at x0.2 of -0.5.
+    The 2026-11-10 run (1300 it) held its front legs bent low and forward and
+    moved its legs at low speed on flat ground: the blind policy reads a low
+    command as "maybe blocks" (every blocks command is <= 2 m/s) and hedges
+    with a stepping stance. Gated on the riser flag (contact forces), not on
+    the command, so stepping on blocks keeps its price.
+  - While a wheel is flagged: ``wheel_air_dwell`` ramp 0.30 s and x0.2.
   - Trunk steadiness: ``ang_vel_xy`` -0.05 -> -0.15, ``flat_orientation``
     -2.5 -> -4.0 (terrain-relative), everywhere. The 1.0 m/s run's trunk
     wobbled visibly on blocks and uneven ground; the base's Go2 weights barely
     register on a 23-34 kg robot. Not relaxed while stepping.
-  - While stalled (projected speed < 0.1 m/s, held 0.5 s after):
-    ``wheel_air_dwell`` x0.2 (soumil's Stage 2 ``stall_relax``), so a lift
-    tried before the riser flag sets is not charged in full.
+  - No ``stall_relax`` on ``wheel_air_dwell`` (soumil's Stage 2, tried in the
+    2026-11-10 run): "stalled" (< 0.1 m/s on a > 0.1 m/s command, held 0.5 s)
+    is true at every low-speed start on any terrain, so it made lifting
+    cheap at low speed everywhere. The riser flag covers the blocks, and
+    ``lift_limb_on_face`` the lift before the flag sets.
 """
 
 from mjlab.envs import ManagerBasedRlEnvCfg
@@ -83,14 +92,19 @@ _BLOCKS_MAX_RADIUS = 12.0  # m half-side of the placement square
 _BLOCKS_MAX_TRIES = 5000
 _BLOCKS_SPEED_CAP = 2.0  # m/s forward ceiling and max ||cmd_xy|| on blocks
 _BLOCKS_PROMOTE_RATIO = 0.7
-# lift_limb_on_face stall bar: projected speed < clip(frac * ||cmd||, min, max)
-_LEG_RISER_RELAX = 0.8  # leg-pose penalties x0.2 while a wheel is flagged
+# Leg-pose weights; while a wheel is flagged each is relaxed to the same
+# _LEG_POSE_FLAGGED_WEIGHT (riser_relax = 1 - flagged / |weight|).
+_LEG_POSE_WEIGHTS = {
+    "joint_pos_penalty": -1.0,  # Phase 1: -0.5
+    "front_leg_pose": -1.5,  # Phase 1: -0.5
+    "rear_hip_pose": -0.5,  # Phase 1: -0.5
+}
+_LEG_POSE_FLAGGED_WEIGHT = 0.1  # = 0.5 x 0.2, the previous run's flagged cost
 _ANG_VEL_XY_WEIGHT = -0.15  # base: -0.05
 _FLAT_ORIENTATION_WEIGHT = -4.0  # base: -2.5
+# lift_limb_on_face stall bar: projected speed < clip(frac * ||cmd||, min, max)
 _LIFT_STALL_FRAC = 0.7
 _LIFT_STALL_BAR = (0.1, 1.5)  # m/s
-_AIR_DWELL_STALL_RELAX = 0.8
-_AIR_DWELL_STALL_HOLD_S = 0.5
 
 
 def _phase3_4389_rewards() -> dict[str, RewardTermCfg]:
@@ -153,13 +167,14 @@ def dhav1w_phase3_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
         **cfg.rewards["wheel_air_dwell"].params,
         "riser_relax": 0.8,
         "riser_ramp": 0.30,
-        "stall_relax": _AIR_DWELL_STALL_RELAX,
-        "stall_relax_hold": _AIR_DWELL_STALL_HOLD_S,
     }
-    for name in ("joint_pos_penalty", "front_leg_pose", "rear_hip_pose"):
-        cfg.rewards[name].params = {
-            **cfg.rewards[name].params,
-            "riser_relax": _LEG_RISER_RELAX,
+    # Leg pose: strong off the riser flag, the same small cost on it.
+    for name, weight in _LEG_POSE_WEIGHTS.items():
+        term = cfg.rewards[name]
+        term.weight = weight
+        term.params = {
+            **term.params,
+            "riser_relax": 1.0 - _LEG_POSE_FLAGGED_WEIGHT / abs(weight),
         }
     # Trunk steadiness (wobble on blocks and uneven ground).
     cfg.rewards["ang_vel_xy"].weight = _ANG_VEL_XY_WEIGHT
