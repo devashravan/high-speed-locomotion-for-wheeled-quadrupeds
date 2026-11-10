@@ -1,42 +1,58 @@
-"""VPIES actor with a skid-steer wheel feed-forward, trained from scratch.
+"""VPIES actor with a torque-compensated skid-steer wheel feed-forward,
+trained from scratch.
 
-The VPIES actor (``vpies.py``) plus a nominal wheel speed computed from the
-velocity command (Yang et al., arXiv 2601.10723, Eq. 3; soumil's Phase3
-stage 7), so the head's wheel outputs are residuals on it:
+The VPIES actor (``vpies.py``) plus a wheel speed target computed from the
+velocity command, so the head's wheel outputs are residuals on it. Per wheel
+(side s = -1 left, +1 right):
 
-    v_nom(left)  = (vx_cmd - d * wz_cmd) / R
-    v_nom(right) = (vx_cmd + d * wz_cmd) / R
-    action_wheel = head_wheel + gain * clamp(v_nom, -v_max, v_max) / action_scale
+    v_nom  = clamp((vx_cmd + s * d * wz_cmd) / R, -v_max, v_max)        (1)
+    w_roll = sign(v_nom) * min(|v_nom| / w_fade, 1) * (tau_r + b |v_nom|) / kd   (2)
+    w_turn = s * tau_turn * tanh(wz_cmd / wz_ref) / kd                    (3)
+    action_wheel = head_wheel
+                   + gain * clamp(v_nom + w_roll + w_turn, -w_tot, w_tot) / action_scale
+
+(1) is the skid-steer kinematics (Yang et al., arXiv 2601.10723, Eq. 3;
+soumil's Phase3 stage 7). (2) and (3) are there because the wheel is not a
+speed source: its actuator is a velocity loop with gain kd = 0.5 N m s/rad,
+``tau = kd (w_target - w)``, so it only pushes by lagging its target. A wheel
+that needs torque tau settles tau / kd below the target:
+
+  (2) Rolling: joint friction (0.2 N m) + rolling resistance (0.01 m x the
+      ~56 N a wheel carries) = tau_r ~0.76 N m, plus joint damping b w. With
+      the bare (1) the wheel sat ~1.5-1.7 rad/s short: 0.26-0.34 m/s at a
+      0.5 m/s command, which held the speed curriculum at 0.5 m/s. Faded in
+      over |v_nom| < w_fade so a zero command stays zero.
+  (3) Skid-steer turning drags the front and rear wheels sideways; the
+      resisting moment is Coulomb (it hardly depends on the turn rate), so the
+      torque is a saturating function of wz. With the bare (1) (+-2.3 rad/s at
+      wz = 1) a turn in place never broke away. MuJoCo, legs held at the
+      stance, nominal friction 0.8: tau_turn 5 N m starts a turn in place,
+      8 N m reaches wz ~1.0; while driving at 1-2 m/s, 4 N m gives ~0.5
+      rad/s. tau_turn is a middle value: the head corrects the rest, and
+      friction (0.25-1.5 under randomisation) moves the answer by ~6x either
+      way, which only the history can tell.
 
 ``vx_cmd`` and ``wz_cmd`` are the MEAN command over the newest
 ``wheel_ff_window`` frames (25 = 0.5 s) of the raw actor vector, so a command
-step becomes a linear ramp over the window instead of a one-step jump of the
-wheel target (up to 35 rad/s at a 0 -> 3 m/s step, which saturates the 14 N.m
-wheel and pitches the trunk). 0.5 s is about how fast the wheels can bring the
-robot to 3 m/s on grip (~6-8 m/s^2); the head can still react at once. The
-window uses the history the actor already gets, so there is no extra state and
-training, the JIT file, sim2sim and hardware behave the same. On reset the
-history is backfilled with the first frame (mjlab's CircularBuffer, and
-sim2sim with ``history_backfill_first_frame``), so an episode that starts on
-a moving command gets the full feed-forward at once; a step from a zero
-command (standing -> dash) ramps. ``v_max`` is the speed the wheel can reach (40 rad/s): above
-3.44 m/s the feed-forward stops asking for more and the head decides what the
-wheels do. The leg outputs are untouched.
+step becomes a ramp over the window instead of a one-step jump of the wheel
+target. On reset the history is backfilled with the first frame (mjlab's
+CircularBuffer, and sim2sim with ``history_backfill_first_frame``). ``v_max``
+(40 rad/s) is the speed the wheel can reach; the compensated target is clamped
+at ``w_tot`` (45 rad/s, the no-load speed and the env's wheel clip). The leg
+outputs are untouched.
 
-Unlike soumil's version, ``gain`` is fixed (no 0 -> 1 ramp): his ramp only
-kept a warm-started policy that already drove the wheels from getting double
-the speed. From scratch the head starts near zero, so the feed-forward is the
-whole wheel command from the first step.
+``gain`` is fixed (no 0 -> 1 ramp): from scratch the head starts near zero, so
+the feed-forward is the whole wheel command from the first step.
 
 The feed-forward is added inside ``_mean``, so under ``mirror`` both branches
-get it; it is itself mirror-equivariant (left and right swap, wz flips), so
+get it; every term is mirror-equivariant (left and right swap, wz flips), so
 the averaged mean carries it exactly.
 
-Its coefficients are SAVED buffers (``wheel_ff_weight``, ``wheel_ff_out_gain``):
-a plain VPIES checkpoint fails the strict load into this model (and back),
-which blocks warm-starting a policy that already outputs full wheel speeds.
-The deploy contract is unchanged: same input vector, same 16 raw actions; the
-TorchScript export (``as_jit``) contains the feed-forward.
+Its coefficients are SAVED buffers (``wheel_ff_weight``, ``wheel_ff_side``,
+``wheel_ff_out_gain``, ``wheel_ff_comp``): a checkpoint loads only into the
+feed-forward it was trained with (a plain VPIES or an uncompensated one fails
+the strict load). The deploy contract is unchanged: same input vector, same 16
+raw actions; the TorchScript export (``as_jit``) contains the feed-forward.
 """
 
 from __future__ import annotations
@@ -47,6 +63,18 @@ from tensordict import TensorDict
 
 from .velocity_estimator import ACTOR_TERMS, WHEEL_ACTION_COLS, WHEEL_SIDE
 from .vpies import VpiesActor, _JitVpiesActor
+
+# Order of the scalars in the ``wheel_ff_comp`` buffer.
+_COMP_FIELDS = (
+    "max_speed",  # v_max, clamp on the kinematic speed (rad/s)
+    "total_max_speed",  # w_tot, clamp on the compensated target (rad/s)
+    "kd",  # wheel velocity-loop gain (N m s/rad)
+    "roll_torque",  # tau_r (N m)
+    "roll_damping",  # b (N m s/rad)
+    "fade_speed",  # w_fade (rad/s)
+    "turn_torque",  # tau_turn (N m)
+    "turn_wz_ref",  # wz_ref (rad/s)
+)
 
 
 def command_window_cols(term_dims: tuple[int, ...], history: int, window: int) -> list[int]:
@@ -67,6 +95,26 @@ def command_window_cols(term_dims: tuple[int, ...], history: int, window: int) -
     raise ValueError("ACTOR_TERMS has no 'command' term")
 
 
+def wheel_ff_actions(
+    cmd: torch.Tensor,
+    weight: torch.Tensor,
+    side: torch.Tensor,
+    out_gain: torch.Tensor,
+    comp: torch.Tensor,
+) -> torch.Tensor:
+    """Feed-forward actions (B, O) from the window-mean command ``cmd`` (B, 2) =
+    (vx, wz). Zero on the leg columns (their weight, side and gain are 0).
+    Shared by the training model and its TorchScript export."""
+    v_max = float(comp[0])
+    w_tot = float(comp[1])
+    kd = comp[2]
+    v = (cmd @ weight).clamp(-v_max, v_max)  # (1), rad/s
+    speed = v.abs()
+    roll = torch.sign(v) * (speed / comp[5]).clamp(max=1.0) * (comp[3] + comp[4] * speed) / kd  # (2)
+    turn = side * comp[6] * torch.tanh(cmd[:, 1:2] / comp[7]) / kd  # (3)
+    return (v + roll + turn).clamp(-w_tot, w_tot) * out_gain
+
+
 class WheelFFVpiesActor(VpiesActor):
     """``VpiesActor`` whose wheel outputs are residuals on a skid-steer feed-forward."""
 
@@ -82,31 +130,55 @@ class WheelFFVpiesActor(VpiesActor):
         wheel_action_scale: float = 5.0,
         wheel_ff_max_speed: float = 40.0,
         wheel_ff_window: int = 25,
+        wheel_ff_total_max_speed: float = 45.0,
+        wheel_ff_kd: float = 0.5,
+        wheel_ff_roll_torque: float = 0.0,
+        wheel_ff_roll_damping: float = 0.0,
+        wheel_ff_fade_speed: float = 1.0,
+        wheel_ff_turn_torque: float = 0.0,
+        wheel_ff_turn_wz_ref: float = 0.5,
         **kwargs,
     ) -> None:
         super().__init__(obs, obs_groups, obs_set, output_dim, **kwargs)
         if output_dim <= max(WHEEL_ACTION_COLS):
             raise ValueError(f"output_dim {output_dim} has no wheel columns {WHEEL_ACTION_COLS}")
+        if wheel_ff_kd <= 0.0 or wheel_ff_fade_speed <= 0.0 or wheel_ff_turn_wz_ref <= 0.0:
+            raise ValueError("wheel_ff_kd, wheel_ff_fade_speed and wheel_ff_turn_wz_ref must be > 0")
         self.wheel_ff_window = int(wheel_ff_window)
         cols = command_window_cols(self.term_dims, self.history_long, self.wheel_ff_window)
         self.register_buffer("wheel_ff_cmd_idx", torch.tensor(cols), persistent=False)
 
         # v_nom = cmd @ weight (rad/s), cmd = (vx, wz); zero on the leg columns.
         weight = torch.zeros(2, output_dim)
+        side_vec = torch.zeros(output_dim)
         out_gain = torch.zeros(output_dim)
         for col, side in zip(WHEEL_ACTION_COLS, WHEEL_SIDE):
             weight[0, col] = 1.0 / wheel_radius
             weight[1, col] = side * wheel_half_track / wheel_radius
+            side_vec[col] = side
             out_gain[col] = wheel_ff_gain / wheel_action_scale
+        comp = torch.tensor(
+            [
+                wheel_ff_max_speed,
+                wheel_ff_total_max_speed,
+                wheel_ff_kd,
+                wheel_ff_roll_torque,
+                wheel_ff_roll_damping,
+                wheel_ff_fade_speed,
+                wheel_ff_turn_torque,
+                wheel_ff_turn_wz_ref,
+            ],
+            dtype=torch.float32,
+        )
         self.register_buffer("wheel_ff_weight", weight)
+        self.register_buffer("wheel_ff_side", side_vec)
         self.register_buffer("wheel_ff_out_gain", out_gain)
-        self.wheel_ff_max_speed = float(wheel_ff_max_speed)
+        self.register_buffer("wheel_ff_comp", comp)
 
     def wheel_feedforward(self, x: torch.Tensor) -> torch.Tensor:
         """Feed-forward actions (B, output_dim) from the raw flat actor vector."""
         cmd = x.index_select(-1, self.wheel_ff_cmd_idx).view(x.shape[0], 2, self.wheel_ff_window).mean(-1)
-        v_nom = cmd @ self.wheel_ff_weight
-        return v_nom.clamp(-self.wheel_ff_max_speed, self.wheel_ff_max_speed) * self.wheel_ff_out_gain
+        return wheel_ff_actions(cmd, self.wheel_ff_weight, self.wheel_ff_side, self.wheel_ff_out_gain, self.wheel_ff_comp)
 
     def _mean(self, x: torch.Tensor) -> torch.Tensor:
         return super()._mean(x) + self.wheel_feedforward(x)
@@ -122,15 +194,15 @@ class _JitWheelFFVpiesActor(_JitVpiesActor):
         super().__init__(m)
         self.register_buffer("wheel_ff_cmd_idx", m.wheel_ff_cmd_idx.clone())
         self.register_buffer("wheel_ff_weight", m.wheel_ff_weight.clone())
+        self.register_buffer("wheel_ff_side", m.wheel_ff_side.clone())
         self.register_buffer("wheel_ff_out_gain", m.wheel_ff_out_gain.clone())
-        self.wheel_ff_max_speed: float = m.wheel_ff_max_speed
+        self.register_buffer("wheel_ff_comp", m.wheel_ff_comp.clone())
         self.wheel_ff_window: int = m.wheel_ff_window
 
     def _mean(self, x: torch.Tensor) -> torch.Tensor:
         # _JitVpiesActor._mean in full (TorchScript has no super() calls) + feed-forward.
         cmd = x.index_select(1, self.wheel_ff_cmd_idx).view(x.shape[0], 2, self.wheel_ff_window).mean(-1)
-        v_nom = cmd @ self.wheel_ff_weight
-        ff = v_nom.clamp(-self.wheel_ff_max_speed, self.wheel_ff_max_speed) * self.wheel_ff_out_gain
+        ff = wheel_ff_actions(cmd, self.wheel_ff_weight, self.wheel_ff_side, self.wheel_ff_out_gain, self.wheel_ff_comp)
         x = self.obs_normalizer(x)
         b = x.shape[0]
         seq = x.index_select(1, self.frame_index).view(b, self.history_long, self.frame_dim)

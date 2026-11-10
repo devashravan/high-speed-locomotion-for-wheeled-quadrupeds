@@ -53,6 +53,20 @@ class WheelFFVpiesActorCfg(VpiesActorCfg):
     """Clamp on the nominal wheel speed (rad/s): the speed the wheel can reach."""
     wheel_ff_window: int = 25
     """Newest command frames averaged into the feed-forward (25 = 0.5 s ramp on a step)."""
+    wheel_ff_total_max_speed: float = 45.0
+    """Clamp on the compensated wheel target (rad/s): the no-load speed / wheel clip."""
+    wheel_ff_kd: float = 0.5
+    """Gain of the wheel's velocity loop (N m s/rad); the compensation torques are divided by it."""
+    wheel_ff_roll_torque: float = 0.0
+    """Torque a rolling wheel needs at any speed (N m): joint friction + rolling resistance. 0 = off."""
+    wheel_ff_roll_damping: float = 0.0
+    """Speed-proportional rolling torque (N m s/rad): the wheel joint damping. 0 = off."""
+    wheel_ff_fade_speed: float = 1.0
+    """Wheel speed (rad/s) below which the rolling compensation fades to 0, so a zero command stays 0."""
+    wheel_ff_turn_torque: float = 0.0
+    """Extra wheel torque (N m, opposite on left and right) for skid-steer turning. 0 = off."""
+    wheel_ff_turn_wz_ref: float = 0.5
+    """Yaw command (rad/s) at which the turn torque reaches tanh(1) = 76 % of its value."""
 
 
 @dataclass

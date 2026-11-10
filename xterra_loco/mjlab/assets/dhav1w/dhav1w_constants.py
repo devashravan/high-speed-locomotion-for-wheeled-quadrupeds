@@ -213,6 +213,10 @@ DHAV1W_WHEEL_RADIUS = 0.086
 # skid-steer half track of the wheel feed-forward (rl/wheel_ff_vpies.py).
 DHAV1W_WHEEL_HALF_TRACK = 0.1976
 
+# Total robot mass (kg, compiled xmls/dhav1w.xml), no payload. Used to size the
+# rolling resistance in the wheel feed-forward (rl/wheel_ff_vpies.py).
+DHAV1W_MASS = 22.914
+
 
 if __name__ == "__main__":
     import mujoco.viewer as viewer
