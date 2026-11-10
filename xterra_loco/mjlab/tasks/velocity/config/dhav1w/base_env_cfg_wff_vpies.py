@@ -1,0 +1,528 @@
+"""dhav1w base env for the wheel feed-forward VPIES phase ladder
+(``phaseN_env_cfg_wff_vpies.py``).
+
+The env side of ``WheelFFVpiesActor`` (``rl/wheel_ff_vpies.py``,
+``wheel_ff_vpies_rl_cfg.py``). Standalone on purpose: it does not import the
+4389 ladder, even where the two are the same today, so either can change
+without moving the other.
+
+Builds on :func:`.phase1_env_cfg.dhav1w_phase1_env_cfg` for its deploy
+contract: actions, the 60-value actor frame (incl. ``pose_commands``) and the
+critic layout are inherited unchanged. Not registered as a task: every phase
+builds on it and warm-starts from the phase before, so everything that must
+stay identical across the ladder lives here (sensors, observations, command
+terms, terminations, the curriculum mechanism). What a phase teaches lives in
+the phase files: command ranges, events, rewards, terrain proportions and
+curriculum settings.
+
+Simulation
+  - 10 s episodes. At 4 m/s that is 40 m, inside the 50 m from the tile
+    centre to its edge, so a run stays on its own tile.
+Scene
+  - The evaluator's contact (``EVAL_COLLISION``, copied from the MJCF that
+    sim2sim and xTerra's evaluator load): condim-6 wheels with rolling
+    resistance, condim-3 body geoms, self-collisions on.
+  - Sensors: phase1's (``wheels_ground_contact``, ``terrain_scan``,
+    ``foot_terrain_patch``, ``trunk_ground_touch``) plus ``base_clearance``
+    (height above terrain), ``leg_terrain_contact`` and ``self_contact``.
+  - Terrain: 100 x 100 m tiles, 20 rows, two columns in this order:
+    ``flat`` and ``uneven`` (smooth Perlin bumps and dips, 0 -> 15 cm
+    peak-to-trough), 0.5 / 0.5. Obstacle columns are added by later phases.
+Commands
+  - twist: forward cap owned by the curriculum, one per terrain column
+    (starts at 0.5 m/s); lateral and yaw 0; new command every 4-5 s; the
+    speed check waits 1 s after each new command.
+  - base_pose: pinned to the nominal stance, height measured above terrain.
+  - The feed-forward reads the ``command`` term of the actor history (raw
+    m/s and rad/s, no noise, no scale), averaged over its newest
+    ``wheel_ff_window`` frames. Keep that term noise- and scale-free.
+Observations
+  - Actor: phase1's terms, history = the model's ``history_long`` (50), read
+    from ``dhav1w_wheel_ff_vpies_ppo_runner_cfg`` so the two cannot drift
+    (the runner also checks it at startup).
+  - Critic: phase1's.
+  - ``vel_target`` (base linear velocity): the VPIES velocity estimator's
+    label. Training only.
+Terminations (all of them, final for the ladder)
+  - ``time_out``, ``base_contact`` (trunk touches the ground),
+    ``bad_root_state`` (20 rad/s, 12 m/s), ``fell_over`` (70 deg).
+Events
+  - Resets only (``reset_base``, ``reset_robot_joints``). Phases add
+    friction, encoder bias, payload, pushes.
+Rewards (the core set, fixed for the ladder; see ``_base_wff_vpies_rewards``)
+  - phase1's tracking, stability, smoothness and standing terms and weights,
+    with ``base_height`` above terrain, terrain-relative orientation and the
+    speed kernels' ``std_max`` tied to ``target``.
+  - Linear lateral and yaw terms at weight 1.0.
+  - ``heading_hold`` -0.5: heading drift on straight commands (the yaw
+    kernels only see the rate).
+  - Safety: ``termination`` (real terminations), ``self_collision``,
+    ``leg_contact``.
+  - ``wheel_action_rate`` / ``wheel_action_smoothness`` score the full wheel
+    action, feed-forward included. The feed-forward ramps a command step over
+    its window (0 -> 3 m/s: ~0.28 per step for 0.5 s), which costs about
+    -0.002 per command change, so they mostly score the head's residual.
+  - Phases add progress, gait, energy and wheel-contact shaping; they change
+    the speed target with ``with_speed_target``.
+Curriculum
+  - ``speed_terrain_levels``: ``column_speed_and_terrain_levels``.
+    Speed: one forward cap per column, judged on that column's envs over all
+    its rows: +0.1 m/s at < 10 % error (or < 0.15 m/s), never at >= 0.35 m/s,
+    and <= 3 % real falls; -0.1 m/s at > 20 % and > 0.3 m/s error, > 0.5 m/s
+    error or > 10 % falls. Ceiling =
+    ``target`` x column fraction (flat 1.0, uneven 0.8; phases add their
+    columns' fractions); a phase raises ``target`` to raise every column.
+    The flat ``target`` 3.0 m/s stays below the feed-forward's 40 rad/s clamp
+    (3.44 m/s). Rows (every column but flat): up once the column's cap is at
+    its ceiling and the env's episode had no real fall and covered >= 90 % of
+    the commanded distance; down on a real fall or < 40 %. Flat envs stay on
+    row 0.
+"""
+
+import dataclasses
+import math
+
+from mjlab.envs import ManagerBasedRlEnvCfg
+from mjlab.envs import mdp as envs_mdp
+from mjlab.managers import CurriculumTermCfg, TerminationTermCfg
+from mjlab.managers.observation_manager import ObservationGroupCfg, ObservationTermCfg
+from mjlab.managers.reward_manager import RewardTermCfg
+from mjlab.managers.scene_entity_config import SceneEntityCfg
+from mjlab.tasks.velocity import mdp as mjlab_mdp
+from mjlab.sensor import (
+    ContactMatch,
+    ContactSensorCfg,
+    GridPatternCfg,
+    ObjRef,
+    TerrainHeightSensorCfg,
+)
+from mjlab.terrains import (
+    BoxFlatTerrainCfg,
+    HfPerlinNoiseTerrainCfg,
+    TerrainGeneratorCfg,
+)
+
+from xterra_loco.mjlab.assets.dhav1w import EVAL_COLLISION
+from xterra_loco.mjlab.tasks.velocity.mdp import go2_parity_rewards as gpr
+from xterra_loco.mjlab.tasks.velocity.mdp import observations as xo
+from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
+from xterra_loco.mjlab.tasks.velocity.mdp.commands import (
+    UniformBasePoseCommandCfg,
+    XTerraVelocityCommandCfg,
+)
+from xterra_loco.mjlab.tasks.velocity.mdp.curriculums import (
+    column_speed_and_terrain_levels,
+)
+
+from .env_cfgs import (
+    LEG_JOINT_NAMES,
+    POS_ACTION_TERMS,
+    VEL_ACTION_TERMS,
+    WHEEL_JOINT_NAMES,
+)
+from .phase1_env_cfg import dhav1w_phase1_env_cfg
+from .wheel_ff_vpies_rl_cfg import dhav1w_wheel_ff_vpies_ppo_runner_cfg
+
+_EPISODE_LENGTH_S = 10.0
+_TILE_M = 100.0
+_NUM_ROWS = 20
+_HF_SCALE = 0.2  # m per heightfield cell; >= 0.2 keeps contacts in budget
+_UNEVEN_HEIGHT = (0.0, 0.15)  # m peak-to-trough, row 0 -> top row
+
+# The actor model's W_l: the env must hand it exactly this many frames.
+_ACTOR_HISTORY = dhav1w_wheel_ff_vpies_ppo_runner_cfg().actor.history_long
+
+_TWIST_RESAMPLE_S = (4.0, 5.0)
+_SETTLE_S = 1.0
+_X_MIN = 0.5
+_TARGET = 3.0  # flat ceiling; pure rolling tops out ~3.1 m/s. Phases set it.
+_X_REVERSE = 1.0
+_COLUMN_FRACS = {"flat": 1.0, "uneven": 0.8}
+
+_FALL_ANGLE_DEG = 70.0
+_OBS_CLIP = (-100.0, 100.0)  # repo-wide obs bound, see env_cfgs.py
+_LEGS = ("FL", "FR", "RL", "RR")
+
+# Per-command tracking std = clip(k * |cmd|, std_min, std_max). std_max must be
+# k * the top commanded speed, or the kernel goes flat above it and standing
+# still wins (phase1_highspeed_env_cfg.py). ``with_speed_target`` keeps it tied.
+_TRACK_K = 0.4
+_TRACK_STD_MIN = 0.1
+_SPEED_STD_TERMS = ("track_lin_vel_x", "track_avg_lin_vel_xy")
+# The ladder's full lateral / yaw envelope, so the y and yaw kernels stay
+# fixed across phases. std_min keeps zero commands (no drift, no spin) tight.
+_Y_MAX = 1.0  # m/s
+_WZ_MAX = 2.0  # rad/s
+# Per-step weight x dt (scale_rewards_by_dt): -200 is -4 once per real
+# termination, about 1 s of full tracking reward.
+_TERMINATION_WEIGHT = -200.0
+
+
+def _base_wff_vpies_rewards(target: float) -> dict[str, RewardTermCfg]:
+    """Core reward set shared by every phase of the ladder.
+
+    phase1's weights, with: ``base_height`` measured above terrain
+    (``base_clearance``), ``flat_orientation`` relative to the terrain plane,
+    the x / averaged-xy kernels' ``std_max`` tied to ``target``, the y / yaw
+    kernels sized for the full +-1 m/s / +-2 rad/s envelope plus a linear yaw
+    term, ``heading_hold`` (heading drift on straight commands), and three
+    safety terms (termination, self-collision, leg-terrain contact). Phases
+    add their own terms (progress, gait, energy, wheel-contact shaping) on top
+    and should leave these weights alone: the warm-started critic learned them.
+    """
+    R = RewardTermCfg
+    std_top = _TRACK_K * float(target)
+
+    def percmd(std_max: float) -> dict:
+        return {"command_name": "twist", "k": _TRACK_K, "std_min": _TRACK_STD_MIN,
+                "std_max": std_max}
+
+    return {
+        # ---- tracking ----
+        "track_lin_vel_x": R(
+            func=xr.track_lin_vel_x_percmd_exp, weight=1.0, params=percmd(std_top),
+        ),
+        "track_lin_vel_x_lin": R(
+            func=xr.track_lin_vel_x_lin,
+            weight=0.3,
+            params={"command_name": "twist", "scale": 5.0},
+        ),
+        "track_lin_vel_y": R(
+            func=xr.track_lin_vel_y_percmd_exp, weight=1.0, params=percmd(_TRACK_K * _Y_MAX),
+        ),
+        "track_lin_vel_y_lin": R(
+            func=xr.track_lin_vel_y_lin,
+            weight=1.0,
+            params={"command_name": "twist", "scale": 2.5},
+        ),
+        "track_avg_lin_vel_xy": R(
+            func=xr.track_avg_lin_vel_xy_percmd_exp,
+            weight=0.5,
+            params={**percmd(std_top), "window_s": 1.0},
+        ),
+        "track_ang_vel_z": R(
+            func=xr.track_ang_vel_z_percmd_exp, weight=1.0, params=percmd(_TRACK_K * _WZ_MAX),
+        ),
+        # Linear lateral / yaw terms at soumil's weight 1.0: gradient at errors
+        # the exp kernels have flattened (with only the kernels, yaw was never
+        # learned in his Phase2).
+        "track_ang_vel_z_lin": R(
+            func=xr.track_ang_vel_z_lin,
+            weight=1.0,
+            params={"command_name": "twist", "scale": _WZ_MAX},
+        ),
+        # Heading drift on (near-)straight commands. The yaw kernels only see
+        # the rate, so a small steady yaw-rate bias costs little there but
+        # integrates into a large heading error. Gated to |wz_cmd| <= 0.35.
+        # soumil's -0.5: stronger, it fights yaw-tracking lag at speed (his
+        # -1.0 on all commands sent flat falls 0.05 -> 0.34), and the mirror
+        # actor already rules out a built-in turn.
+        "heading_hold": R(func=xr.heading_hold, weight=-0.5, params={"command_name": "twist"}),
+        # ---- body stability ----
+        "lin_vel_z": R(func=gpr.lin_vel_z_l2, weight=-2.0, params={}),
+        "ang_vel_xy": R(func=gpr.ang_vel_xy_l2, weight=-0.05, params={}),
+        "flat_orientation": R(
+            func=xr.orientation_command_terrain_relative,
+            weight=-2.5,
+            params={
+                "command_name": "base_pose",
+                "sensor_names": ("terrain_scan",),
+                "max_slope_deg": 40.0,
+            },
+        ),
+        "base_height": R(
+            func=xr.base_height_command,
+            weight=-5.0,
+            params={"command_name": "base_pose", "height_sensor_name": "base_clearance"},
+        ),
+        # ---- smoothness and effort ----
+        "joint_torques": R(
+            func=gpr.joint_torques_l2,
+            weight=-2.0e-5,
+            params={"asset_cfg": SceneEntityCfg("robot", joint_names=LEG_JOINT_NAMES)},
+        ),
+        "action_rate": R(
+            func=xr.action_rate_l2_term,
+            weight=-0.08,
+            params={"action_term_names": POS_ACTION_TERMS},
+        ),
+        "smoothness": R(
+            func=xr.smoothness_term,
+            weight=-0.04,
+            params={"action_term_names": POS_ACTION_TERMS},
+        ),
+        # Full wheel action, feed-forward included: its windowed ramp makes a
+        # command step cost ~-0.002 here, so these mostly score the residual.
+        "wheel_action_rate": R(
+            func=xr.action_rate_l2_term,
+            weight=-0.01,
+            params={"action_term_names": VEL_ACTION_TERMS},
+        ),
+        "wheel_action_smoothness": R(
+            func=xr.smoothness_term,
+            weight=-0.005,
+            params={"action_term_names": VEL_ACTION_TERMS},
+        ),
+        # ---- standing (rel_standing_envs) ----
+        "stand_still": R(
+            func=gpr.stand_still,
+            weight=-0.5,
+            params={
+                "command_name": "twist",
+                "command_threshold": 0.1,
+                "velocity_threshold": 0.1,
+                "asset_cfg": SceneEntityCfg("robot", joint_names=LEG_JOINT_NAMES),
+            },
+        ),
+        "no_command_motion": R(
+            func=xr.no_command_base_velocity,
+            weight=-5e-3,
+            params={
+                "command_name": "twist",
+                "command_threshold": 0.1,
+                "wheel_asset_cfg": SceneEntityCfg("robot", joint_names=WHEEL_JOINT_NAMES),
+            },
+        ),
+        # ---- safety ----
+        # Real terminations only (time-outs excluded): without it a negative
+        # per-step total makes falling early pay.
+        "termination": R(func=envs_mdp.is_terminated, weight=_TERMINATION_WEIGHT, params={}),
+        # Substeps (of 4 per policy step) with a leg pressing on the robot > 10 N.
+        "self_collision": R(
+            func=mjlab_mdp.self_collision_cost,
+            weight=-1.0,
+            params={"sensor_name": "self_contact", "force_threshold": 10.0},
+        ),
+        # Hip / thigh / calf on the ground (only the wheels should touch it).
+        "leg_contact": R(
+            func=gpr.undesired_contacts,
+            weight=-1.0,
+            params={"sensor_name": "leg_terrain_contact", "threshold": 1.0},
+        ),
+    }
+
+
+BASE_WFF_VPIES_TERRAIN_CFG = TerrainGeneratorCfg(
+    seed=42,
+    size=(_TILE_M, _TILE_M),
+    border_width=20.0,
+    num_rows=_NUM_ROWS,
+    num_cols=2,
+    curriculum=True,
+    difficulty_range=(0.0, 1.0),
+    sub_terrains={
+        "flat": BoxFlatTerrainCfg(proportion=0.5),
+        "uneven": HfPerlinNoiseTerrainCfg(
+            proportion=0.5,
+            height_range=_UNEVEN_HEIGHT,
+            octaves=4,
+            persistence=0.5,
+            lacunarity=2.0,
+            scale=10.0,
+            # grid spacing; the generator's default 0.05 m would be 4M cells
+            # per 100 m tile
+            resolution=_HF_SCALE,
+            horizontal_scale=_HF_SCALE,
+        ),
+    },
+)
+
+
+def dhav1w_base_wff_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+    cfg = dhav1w_phase1_env_cfg(play=play)
+
+    # ================= simulation =================
+    if not play:
+        cfg.episode_length_s = _EPISODE_LENGTH_S
+
+    # ================= scene: the evaluator's contact =================
+    # EVAL_COLLISION includes self-collisions (conaffinity 1). A copy, not an
+    # in-place edit: the entity cfg is shared with other tasks.
+    robot = cfg.scene.entities["robot"]
+    cfg.scene.entities["robot"] = dataclasses.replace(robot, collisions=(EVAL_COLLISION,))
+
+    # ================= scene: sensors =================
+    cfg.scene.sensors = (cfg.scene.sensors or ()) + (
+        # Height above terrain under the base (mean of a 0.4 x 0.2 m grid).
+        TerrainHeightSensorCfg(
+            name="base_clearance",
+            frame=(ObjRef(type="body", name="base", entity="robot"),),
+            pattern=xo.ElevatedPatternCfg(
+                inner=GridPatternCfg(size=(0.4, 0.2), resolution=0.1),
+                origin_height=2.0,
+            ),
+            max_distance=8.0,
+            include_geom_groups=(0,),
+            ray_alignment="yaw",
+            reduction="mean",
+        ),
+        # Thigh/calf on the ground.
+        ContactSensorCfg(
+            name="leg_terrain_contact",
+            primary=ContactMatch(
+                mode="geom", entity="robot",
+                pattern=r"(FL|FR|RL|RR)_(hip|thigh|calf)_collision\d*",
+            ),
+            secondary=ContactMatch(mode="body", pattern="terrain"),
+            fields=("found", "force"),
+            reduce="netforce",
+            num_slots=1,
+            history_length=4,
+        ),
+        # Legs touching the trunk.
+        ContactSensorCfg(
+            name="self_contact",
+            primary=ContactMatch(
+                mode="subtree", entity="robot",
+                pattern=tuple(f"{leg}_hip_link" for leg in _LEGS),
+            ),
+            secondary=ContactMatch(mode="subtree", entity="robot", pattern="base"),
+            fields=("found", "force"),
+            reduce="netforce",
+            num_slots=1,
+            history_length=4,
+        ),
+    )
+
+    # ================= scene: terrain =================
+    generator = dataclasses.replace(
+        BASE_WFF_VPIES_TERRAIN_CFG,
+        sub_terrains={
+            k: dataclasses.replace(v) for k, v in BASE_WFF_VPIES_TERRAIN_CFG.sub_terrains.items()
+        },
+    )
+    if play:
+        generator.num_rows = 5
+        generator.border_width = 10.0
+    assert cfg.scene.terrain is not None
+    cfg.scene.terrain.terrain_type = "generator"
+    cfg.scene.terrain.terrain_generator = generator
+    cfg.scene.terrain.max_init_terrain_level = generator.num_rows - 1 if play else 0
+
+    # ================= commands =================
+    twist = cfg.commands["twist"]
+    assert isinstance(twist, XTerraVelocityCommandCfg)
+    if not play:
+        # lin_vel_x is rewritten by the speed curriculum; this is its start.
+        twist.ranges.lin_vel_x = (-_X_MIN, _X_MIN)
+        twist.ranges.lin_vel_y = (0.0, 0.0)
+        twist.ranges.ang_vel_z = (0.0, 0.0)
+        twist.heading_command = False
+        twist.rel_heading_envs = 0.0
+        twist.ranges.heading = None
+        twist.resampling_time_range = _TWIST_RESAMPLE_S
+        twist.rel_standing_envs = 0.15
+        twist.rel_atcap_envs = 0.25
+        twist.atcap_band_frac = 0.10
+        twist.rel_probe_envs = 0.0
+        twist.rel_lowspeed_envs = 0.0
+        twist.rel_axis_only_envs = 0.0
+        twist.band_settle_s = _SETTLE_S
+
+    # Pinned to nominal (the RC only sends velocity); the obs term stays, so
+    # the actor input is unchanged.
+    pose = cfg.commands["base_pose"]
+    assert isinstance(pose, UniformBasePoseCommandCfg)
+    pose.height_sensor_name = "base_clearance"
+    pose.ranges.height = (0.0, 0.0)
+    pose.ranges.pitch = (0.0, 0.0)
+    pose.ranges.roll = (0.0, 0.0)
+    pose.rel_default_envs = 1.0
+
+    # ================= observations =================
+    # The VPIES encoders read W_l frames; the wheel feed-forward averages the
+    # newest wheel_ff_window of them. Only the length changes, not the layout.
+    cfg.observations["actor"].history_length = _ACTOR_HISTORY
+
+    # Training-only label of the VPIES velocity estimator. It feeds neither
+    # the actor nor deploy.yaml.
+    cfg.observations["vel_target"] = ObservationGroupCfg(
+        terms={"base_lin_vel": ObservationTermCfg(func=envs_mdp.base_lin_vel, clip=_OBS_CLIP)},
+        concatenate_terms=True,
+        enable_corruption=False,
+    )
+
+    # ================= terminations =================
+    # time_out, base_contact (inherited); bad_root_state's speed limit must
+    # stay above the top commanded speed.
+    cfg.terminations["bad_root_state"].params = {
+        **cfg.terminations["bad_root_state"].params,
+        "max_lin_vel": 12.0,
+    }
+    cfg.terminations["fell_over"] = TerminationTermCfg(
+        func=envs_mdp.bad_orientation,
+        params={"limit_angle": math.radians(_FALL_ANGLE_DEG)},
+    )
+
+    # ================= events: resets only =================
+    for name in ("push_robot", "foot_friction", "encoder_bias", "base_inertia", "base_com"):
+        cfg.events.pop(name, None)
+
+    # ================= rewards: the core set =================
+    cfg.rewards = _base_wff_vpies_rewards(_TARGET)
+
+    # ================= curriculum =================
+    if not play:
+        cfg.curriculum = {
+            # One forward cap per column, rows promote once it is reached.
+            # Phases set ``target`` (and may retune the rest).
+            "speed_terrain_levels": CurriculumTermCfg(
+                func=column_speed_and_terrain_levels,
+                params={
+                    "command_name": "twist",
+                    "target": _TARGET,
+                    "column_fracs": dict(_COLUMN_FRACS),
+                    "x_min": _X_MIN,
+                    "x_reverse": _X_REVERSE,
+                    "step": 0.1,
+                    "promote_err": 0.10,
+                    "demote_err": 0.20,
+                    "promote_abs_err": 0.15,
+                    "demote_abs_err": 0.30,
+                    # Absolute bars (soumil Stage 1): at 4 m/s a 10-15 %
+                    # relative error passes while 0.4-0.6 m/s short.
+                    "max_abs_err_up": 0.35,
+                    "max_abs_err_down": 0.50,
+                    "max_fall_frac_up": 0.03,
+                    "min_fall_frac_down": 0.10,
+                    "min_count": 5000,
+                    "min_episodes": 30,
+                    # None = one episode, so a new cap is judged only on
+                    # episodes that started under it.
+                    "cooldown_steps": None,
+                    "fall_terms": ("fell_over", "base_contact"),
+                    "promote_ratio": 0.9,
+                    "demote_ratio": 0.4,
+                    # 10 s at the 0.5 m/s starting cap is at most 5 m.
+                    "min_expected_m": 2.0,
+                    "fixed_columns": ("flat",),
+                },
+            ),
+        }
+
+    return cfg
+
+
+def with_speed_target(cfg: ManagerBasedRlEnvCfg, target: float) -> ManagerBasedRlEnvCfg:
+    """Set the flat column's speed ceiling and everything tied to it.
+
+    The curriculum's ``target`` (other columns follow by their fractions), the
+    x / averaged-xy tracking ``std_max`` (``k * target``) and, when a phase
+    has added it, ``directional_progress``'s ``max_progress_rate``. Phases
+    call this instead of setting ``target`` alone.
+    """
+    target = float(target)
+    max_lin_vel = cfg.terminations["bad_root_state"].params["max_lin_vel"]
+    if target >= max_lin_vel:
+        raise ValueError(f"target {target} m/s must stay below bad_root_state's {max_lin_vel}")
+    curriculum = cfg.curriculum.get("speed_terrain_levels")
+    if curriculum is not None:
+        curriculum.params = {**curriculum.params, "target": target}
+    for name in _SPEED_STD_TERMS:
+        term = cfg.rewards.get(name)
+        if term is not None:
+            term.params = {**term.params, "std_max": _TRACK_K * target}
+    progress = cfg.rewards.get("directional_progress")
+    if progress is not None:
+        progress.params = {**progress.params, "max_progress_rate": target}
+    return cfg

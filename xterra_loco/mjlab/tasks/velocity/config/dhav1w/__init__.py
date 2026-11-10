@@ -9,6 +9,9 @@
   (``vpies_rl_cfg.py``) and ``VelocityEstimator``
   (``velocity_estimator_rl_cfg.py``). The env is the same for all three
   except the actor history, which VPIES sets to its model's ``history_long``.
+* Wheel feed-forward VPIES ladder: ``xTerra-Mjlab-Velocity-HighSpeedWffVpies-Dhav1w-PhaseN``,
+  its own envs (``base_env_cfg_wff_vpies.py``, ``phaseN_env_cfg_wff_vpies.py``)
+  and actor (``wheel_ff_vpies_rl_cfg.py``); Phase 1 trains from scratch.
 """
 
 from mjlab.tasks.registry import register_mjlab_task
@@ -27,6 +30,8 @@ from .velocity_estimator_rl_cfg import (
     Dhav1wVelocityEstimatorRunner,
     dhav1w_velocity_estimator_ppo_runner_cfg,
 )
+from .phase1_env_cfg_wff_vpies import dhav1w_phase1_wff_vpies_env_cfg
+from .wheel_ff_vpies_rl_cfg import dhav1w_wheel_ff_vpies_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -113,4 +118,15 @@ register_mjlab_task(
     play_env_cfg=dhav1w_phase3_4389_env_cfg(play=True),
     rl_cfg=dhav1w_velocity_estimator_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# Wheel feed-forward VPIES ladder (base_env_cfg_wff_vpies.py,
+# phaseN_env_cfg_wff_vpies.py, wheel_ff_vpies_rl_cfg.py). Phase 1 trains from
+# scratch (VPIES's Phase 1 PPO defaults); later phases warm-start from it.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedWffVpies-Dhav1w-Phase1",
+    env_cfg=dhav1w_phase1_wff_vpies_env_cfg(),
+    play_env_cfg=dhav1w_phase1_wff_vpies_env_cfg(play=True),
+    rl_cfg=dhav1w_wheel_ff_vpies_ppo_runner_cfg(),
+    runner_cls=Dhav1wVpiesRunner,
 )
