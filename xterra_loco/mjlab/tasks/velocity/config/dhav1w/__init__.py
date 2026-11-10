@@ -39,6 +39,8 @@ from .highspeed_stride3_gait_sprint2_env_cfg import dhav1w_highspeed_stride3_gai
 from .highspeed_stride3_gait_sprint2_rl_cfg import dhav1w_highspeed_stride3_gait_sprint2_ppo_runner_cfg
 from .highspeed_stride3_gait_sprint3_env_cfg import dhav1w_highspeed_stride3_gait_sprint3_env_cfg
 from .highspeed_stride3_gait_sprint3_rl_cfg import dhav1w_highspeed_stride3_gait_sprint3_ppo_runner_cfg
+from .highspeed_stride3_gait_sprint4_env_cfg import dhav1w_highspeed_stride3_gait_sprint4_env_cfg
+from .highspeed_stride3_gait_sprint4_rl_cfg import dhav1w_highspeed_stride3_gait_sprint4_ppo_runner_cfg
 from .highspeed_stride3_gait_sprint_rl_cfg import dhav1w_highspeed_stride3_gait_sprint_ppo_runner_cfg
 from .highspeed_stride3_gait_eval_rl_cfg import dhav1w_highspeed_stride3_gait_eval_ppo_runner_cfg
 from .highspeed_stride3_hist_env_cfg import dhav1w_highspeed_stride3_hist_env_cfg
@@ -260,5 +262,19 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride3_gait_sprint3_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride3_gait_sprint3_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride3_gait_sprint3_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# highspeed_stride3_gait_sprint4_*: gait_sprint3 with the 6.0 m/s reward ceiling
+# lifted (sprint_speed v_ceiling, exam, dashes to 7.5), stroke cap 4.5, wheel_brake
+# -1e-2, a stride-period penalty above 4.2 Hz (phase A); then, ramped in over
+# iterations 800-1200, adaptive calf-stop / leg-saturation weights, leg smoothness
+# at speed and wider ground / motor randomisation (phase B).
+# --warm_start from gait_sprint3 model_1500.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint4-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint4_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint4_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint4_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

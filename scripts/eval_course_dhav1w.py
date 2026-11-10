@@ -465,14 +465,15 @@ def make_figures(logs, course, title, outdir: Path):
     fig.savefig(outdir / "course_profile.png", dpi=120); plt.close(fig)
 
 
-def _make_recorder(model, base_id, width, height, writer):
+def _make_recorder(model, base_id, width, height, writer, view=(3.0, -20.0, 135.0)):
     """Render one frame per policy tick straight into ``writer`` (no frame buffer:
-    a 2-minute run is ~6000 frames, gigabytes if held in memory)."""
+    a 2-minute run is ~6000 frames, gigabytes if held in memory).
+    ``view`` = (distance m, elevation deg, azimuth deg) of the tracking camera."""
     renderer = mujoco.Renderer(model, height=height, width=width)
     cam = mujoco.MjvCamera()
     cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
     cam.trackbodyid = base_id
-    cam.distance, cam.elevation, cam.azimuth = 3.0, -20.0, 135.0
+    cam.distance, cam.elevation, cam.azimuth = view
 
     def rec(data):
         renderer.update_scene(data, camera=cam)
@@ -559,6 +560,10 @@ def main():
     ap.add_argument("--viewer", action="store_true", help="Watch live (needs a display).")
     ap.add_argument("--video-out", type=str, default=None,
                     help="Record mp4s here (one per speed, <dir>/course_<speed>.mp4). Works headless (EGL).")
+    ap.add_argument("--cam-view", type=float, nargs=3, default=None,
+                    metavar=("DIST", "ELEV", "AZIM"),
+                    help="Tracking camera for the viewer and videos: distance [m], elevation [deg, "
+                         "negative = looking down], azimuth [deg]. E.g. 6 -55 135 for an angled top view.")
     ap.add_argument("--video-width", type=int, default=960)
     ap.add_argument("--video-height", type=int, default=544)
     ap.add_argument("--out", type=str, default=None,
@@ -616,6 +621,12 @@ def main():
         from mujoco import viewer as _mjviewer
         viewer = _mjviewer.launch_passive(model, data)
         _setup_viewer_cam(viewer, model, idx.base_id)
+        if args.cam_view is not None:
+            # --cam-view: a tracking camera at the given angle (e.g. 6 -55 135 =
+            # 6 m away, 55 deg down, from behind-left: an angled top view).
+            viewer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+            viewer.cam.trackbodyid = idx.base_id
+            viewer.cam.distance, viewer.cam.elevation, viewer.cam.azimuth = args.cam_view
 
     runs, segs, logs = [], [], {}
     try:
@@ -627,7 +638,8 @@ def main():
                 vdir = Path(args.video_out); vdir.mkdir(parents=True, exist_ok=True)
                 vpath = vdir / f"course_{v:g}.mp4"
                 writer = imageio.get_writer(vpath, fps=int(round(1.0 / rt.policy_dt)))
-                rec = _make_recorder(model, idx.base_id, args.video_width, args.video_height, writer)
+                rec = _make_recorder(model, idx.base_id, args.video_width, args.video_height, writer,
+                                     **({"view": tuple(args.cam_view)} if args.cam_view else {}))
             print(f"[course] speed {v:g} m/s (cap {dur:.0f} s) ...", flush=True)
             try:
                 lg = rollout_course(model, data, rt, idx, course, path, v, dur, args.steer_gain,

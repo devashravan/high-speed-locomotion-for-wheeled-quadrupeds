@@ -570,3 +570,51 @@ def wheel_contact_softness(
     _randomize_model_field(env, env_ids, "geom_friction", entity_type="geom",
                            ranges=rolling_range, operation="abs", asset_cfg=asset_cfg,
                            axes=[2], default_axes=[0], valid_axes=[0, 1, 2])
+
+
+
+def _phase_lerp(env: "ManagerBasedRlEnv", a: tuple[float, float], b: tuple[float, float],
+                start_step: int, ramp_steps: int) -> tuple[float, float]:
+    r = min(max((int(env.common_step_counter) - start_step) / max(ramp_steps, 1), 0.0), 1.0)
+    return (a[0] + r * (b[0] - a[0]), a[1] + r * (b[1] - a[1]))
+
+
+@requires_model_fields("geom_solref", "geom_friction")
+def scheduled_wheel_contact_softness(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    timeconst_range: tuple[float, float],
+    rolling_range: tuple[float, float],
+    timeconst_range_end: tuple[float, float],
+    rolling_range_end: tuple[float, float],
+    start_step: int,
+    ramp_steps: int,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> None:
+    """:func:`wheel_contact_softness` with its ranges moved linearly from the
+    start to the ``*_end`` ranges between ``start_step`` and
+    ``start_step + ramp_steps`` (env steps): ground randomisation that widens in
+    a later phase of the same run instead of slowing the early one."""
+    wheel_contact_softness(
+        env, env_ids,
+        timeconst_range=_phase_lerp(env, timeconst_range, timeconst_range_end, start_step, ramp_steps),
+        rolling_range=_phase_lerp(env, rolling_range, rolling_range_end, start_step, ramp_steps),
+        asset_cfg=asset_cfg)
+
+
+def scheduled_motor_strength_scale(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    scale_range: tuple[float, float],
+    scale_range_end: tuple[float, float],
+    start_step: int,
+    ramp_steps: int,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> None:
+    """:func:`motor_strength_scale` with ``scale_range`` moved to
+    ``scale_range_end`` over the phase ramp (see
+    :func:`scheduled_wheel_contact_softness`)."""
+    motor_strength_scale(
+        env, env_ids,
+        scale_range=_phase_lerp(env, scale_range, scale_range_end, start_step, ramp_steps),
+        asset_cfg=asset_cfg)

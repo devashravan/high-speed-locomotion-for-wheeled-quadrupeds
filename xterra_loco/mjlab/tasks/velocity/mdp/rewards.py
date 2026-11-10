@@ -3498,3 +3498,121 @@ def lateral_velocity_error_l2(
     asset: Entity = env.scene[asset_cfg.name]
     cmd = env.command_manager.get_command(command_name)[:, 1]
     return (asset.data.root_link_lin_vel_b[:, 1] - cmd).square()
+
+
+
+# --------------------------------------------------------------------------- #
+# Sprint4: past 6 m/s with longer strides, inside the motor limits            #
+# --------------------------------------------------------------------------- #
+
+def touchdown_cycle_excess(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    f_max: float = 4.2,
+    min_air: float = 0.02,
+    v0: float = 3.0,
+    v1: float = 3.5,
+) -> torch.Tensor:
+    """Per touchdown, how much shorter the stride just finished was than
+    ``1 / f_max``: ``clamp((T_min - T) / T_min, 0, 1)`` with ``T`` = the air time
+    that just ended + the stance before it (the contact sensor's
+    ``last_air_time + last_contact_time``), summed over wheels, ``/ step_dt``
+    (so the weight is a cost per short stride, like
+    :func:`wheel_touchdown_rate`), times :func:`speed_gate`.
+
+    gait_sprint3 model_1500 strides at 5.1 Hz per wheel at 5.8 m/s with ~35 ms
+    stances (under two policy steps) and its calves at 85 % of their no-load
+    speed in swing: the cadence regime. Above ~3 m/s the fast legged robots
+    run at 3-4 Hz and gain speed from stride length (Walk These Ways, CPG-RL,
+    HOUND). Air runs shorter than ``min_air`` are contact flicker, not strides.
+    Use with a negative weight."""
+    sensor: ContactSensor = env.scene[sensor_name]
+    first = sensor.compute_first_contact(env.step_dt)
+    d = sensor.data
+    cycle = d.last_air_time + d.last_contact_time
+    t_min = 1.0 / f_max
+    short = torch.clamp((t_min - cycle) / t_min, min=0.0, max=1.0)
+    real = first & (d.last_air_time > min_air) & (d.last_contact_time > 0.0)
+    rate = torch.where(real, short, torch.zeros_like(short)).sum(dim=1) / env.step_dt
+    return rate * speed_gate(env, command_name, v0, v1)
+
+
+def leg_torque_saturation(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    cmd_min: float = 3.5,
+    cruise_frac: float = 0.8,
+    tol: float = 0.05,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Share of the ``asset_cfg`` (leg) joints whose delivered torque sits within
+    ``tol`` x the torque cap of their DC motor's torque-speed limit
+    (``dc_motor_clip``: ``sat (+-1 - qd / v_nl)`` bounded by the cap), read from
+    each actuator's own per-env ``saturation_effort`` / ``velocity_limit_motor``
+    / ``force_limit`` (so motor-strength randomisation is respected).
+
+    Only while cruising: commanded ``>= cmd_min`` and ``v_x >= cruise_frac x cmd``,
+    so the launch, which needs full torque, stays free. The proxy's hardware
+    audit reads the same thing (``leg_sat_frac_max``: 0.26-0.33 for gait_sprint3
+    1100 / 1500, target <= 0.2). In [0, 1]; use with a negative weight."""
+    asset: Entity = env.scene[asset_cfg.name]
+    tau = asset.data.qfrc_actuator
+    vel = asset.data.joint_vel
+    sat = torch.zeros_like(vel, dtype=torch.bool)
+    for a in asset.actuators:
+        se = getattr(a, "saturation_effort", None)
+        vl = getattr(a, "velocity_limit_motor", None)
+        fl = getattr(a, "force_limit", None)
+        if se is None or vl is None or fl is None:
+            continue
+        ids = a.target_ids
+        v, t = vel[:, ids], tau[:, ids]
+        top = torch.clamp(se * (1.0 - v / vl), max=fl)
+        bot = torch.clamp(se * (-1.0 - v / vl), min=-fl)
+        band = tol * fl
+        sat[:, ids] = (t >= top - band) | (t <= bot + band)
+    frac = sat[:, asset_cfg.joint_ids].float().mean(dim=1)
+    cmd = env.command_manager.get_command(command_name)[:, 0]
+    vx = asset.data.root_link_lin_vel_b[:, 0]
+    cruising = (cmd >= cmd_min) & (vx >= cruise_frac * cmd)
+    return frac * cruising.float()
+
+
+def adaptive_state(env: "ManagerBasedRlEnv", key: str) -> dict:
+    """Shared state of one adaptively weighted term (:func:`adaptive_scaled`
+    writes the running mean of its raw value, the ``adaptive_penalty_weights``
+    curriculum reads it and sets ``mult``)."""
+    store = getattr(env, "_xt_adapt", None)
+    if store is None:
+        store = {}
+        env._xt_adapt = store
+    if key not in store:
+        store[key] = {"sum": torch.zeros((), device=env.device), "cnt": 0, "mult": 1.0,
+                      "dual": 1.0, "ref": None, "rate": float("nan"), "last": 0}
+    return store[key]
+
+
+def adaptive_scaled(
+    env: "ManagerBasedRlEnv",
+    _ainner: str,
+    _akey: str,
+    **inner_params,
+) -> torch.Tensor:
+    """``inner(env, **inner_params) * mult``, where ``mult`` is set by the
+    ``adaptive_penalty_weights`` curriculum (a phase ramp times a dual-ascent
+    multiplier, Lagrangian style) and the running mean of the raw value is
+    handed back to it. ``_ainner`` is a dotted path (it may itself be
+    :func:`speed_gated` with its own ``_inner``). No termination, so unlike CaT
+    it never cuts the value of launching (CaT caused the stall band twice:
+    CHANGES §9, §10)."""
+    fn = _SPEED_RELAXED_INNER.get(_ainner)
+    if fn is None:
+        mod, name = _ainner.rsplit(".", 1)
+        fn = getattr(importlib.import_module(mod), name)
+        _SPEED_RELAXED_INNER[_ainner] = fn
+    val = fn(env, **inner_params)
+    st = adaptive_state(env, _akey)
+    st["sum"] = st["sum"] + val.detach().mean()
+    st["cnt"] += 1
+    return val * float(st["mult"])

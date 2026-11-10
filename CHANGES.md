@@ -506,3 +506,35 @@ CUDA_VISIBLE_DEVICES=<n> python scripts/mjlab/train.py --task xTerra-Mjlab-Veloc
 ```
 
 Watch: `Metrics/twist/evaldash_v_sum / evaldash_cnt` (S2-1400 should start near ~5.4), `Episode_Reward/energy_eff_run`, `Episode_Reward/wheel_brake`, `Curriculum/speed_levels/speed_cap_x`. Stop if the dash metric is below 5.2 at iteration 300 or the stall guard fails on two checkpoints in a row. Accept: proxy top ≥ 5.8, flat steady ≥ 5.6, 100 m ≤ 18.7 s, dash CoT ≤ 0.57, 23/23, stall guard PASS, yaw at speed ≥ 0.8.
+
+
+## 14. `highspeed_stride3_gait_sprint4` (one run, two phases; implemented, verified on CPU, not trained)
+
+Warm start from gait_sprint3 `model_1500`. Task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint4-Dhav1w-Phase3`, experiment `mjlab/dhav1w_highspeed_stride3_gait_sprint4`, 2500 iterations, lr 1e-4, std cap 0.35 (+ unfreeze), entropy 0.001. Plan and measurements: project doc `claude/sprint4-plan.md`; docstrings in `config/dhav1w/highspeed_stride3_gait_sprint4_{env,rl}_cfg.py`.
+
+**Why** (measured on gait_sprint3 1500, 100 m dash at a 6.5 command): it holds exactly 6.00 m/s because `sprint_speed` pays nothing above `v_ceiling` 6.0; it strides at 5.1 Hz per wheel with ~35 ms stances; stance rim speed is pinned at 2.84–3.0 m/s by the loaded wheel's torque balance; the legs add a 2.3–2.5 m/s stroke and the wheels skid (brake) 0.5 m/s; calves at 85 % of no-load speed, thighs at 31 %; energy split wheels 36 % / calf 33 % / thigh 29 % (197 W of it negative: braking).
+
+| Phase | | Change |
+|---|---|---|
+| A (it 0–) | A1 | `sprint_speed` `v_ceiling` 6.0 → 7.5; `directional_progress` max rate 7 → 8 |
+| | A2 | speed exam `x_max` 6.5 → 7.5; eval dashes U(6.0, 7.5); dashes 4.5–7.5; full-launch step starts 3.5–7.0 |
+| | A3 | `stance_stroke` `s_max` 3.0 → 4.5 m/s |
+| | A4 | `wheel_brake` −3e-3 → −1e-2 |
+| | A5 | new `touchdown_cycle` (−0.3, `rewards.touchdown_cycle_excess`): per touchdown, shortfall of the stride period below 1/4.2 Hz, speed-gated |
+| B (ramp it 800–1200, held) | B1 | `calf_end_stop` wrapped in `rewards.adaptive_scaled` (always on, dual-ascent ×1–10, target 20 % of its phase-start rate); new `leg_saturation` (−1.0 × ramp × dual, `rewards.leg_torque_saturation`, cruise only, target 60 %) |
+| | B2 | new `leg_action_rate_run` (−0.06) / `leg_smoothness_run` (−0.03): speed-gated leg action rate / smoothness, ramped in |
+| | B3 | `scheduled_wheel_contact_softness` / `scheduled_motor_strength_scale`: rolling 0.005–0.025 m, contact time const 0.02–0.04 s, motor ×0.85–1.1 by the end of the ramp |
+
+The schedule and the dual ascent are one curriculum term, `phase_b` = `curriculums.adaptive_penalty_weights` (logged as `Curriculum/phase_b/<term>_mult`, `<term>_rate`, `ramp`). Phase-B state lives on the env, so a `--resume` restarts it.
+
+Verified (cloud CPU, mjlab 1.5.3): `tests/test_sprint4.py` 3 passed (stride-period cost, schedule + dual ascent, cfg values: only `sprint_speed`, `stance_stroke`, `wheel_brake`, `directional_progress`, `calf_end_stop` change and 4 terms are added); `tests/test_sprint3.py` still passes; a 24-env rollout of 1500 at ~6 m/s gives `touchdown_cycle_excess` ≈ 2.8 (−0.8/s weighted, ~14 % of `sprint_speed`) and `leg_saturation` ≈ 0.09, and the schedule reads ramp 0 / 0.5 / 1 at the start / mid-ramp / phase B; a 3-iteration train from S700 (64 envs) runs, unfreezes the std and writes `lin_vel_x: [-1.0, 7.5]`.
+
+Run (cluster, `dhav`):
+
+```bash
+CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=<n> python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint4-Dhav1w-Phase3 \
+  --experiment_name mjlab/dhav1w_highspeed_stride3_gait_sprint4 --logger tensorboard --device cuda:0 --headless \
+  --warm_start <gait_sprint3 run>/model_1500.pt 2>&1 | tee logs/console/gait_sprint4.log
+```
+
+Watch: `Metrics/twist/evaldash_v_sum / evaldash_cnt`, `Episode_Reward/touchdown_cycle`, `Episode_Reward/wheel_brake`, `Curriculum/phase_b/*`. Stop phase A if the dash metric is below 6.0 at iteration 400. Evaluate with `SPEED=7.0` in `watch_eval_checkpoints.sh`. Accept: proxy top ≥ 6.4 m/s, 100 m ≤ 17.6 s, 23/23, stall guard PASS, grass-like ≤ 22 s; phase B: calf margin ≥ 0, leg sat ≤ 0.2, dash hf ≤ 0.12, yaw ≥ 0.8.

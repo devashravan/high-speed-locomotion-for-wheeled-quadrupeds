@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 import torch
@@ -405,3 +406,57 @@ def speed_from_tracking_stride3(
     if hasattr(env, "_xt_push_relax"):
         res["push_relax"] = torch.tensor(float(env._xt_push_relax))
     return res
+
+
+
+def adaptive_penalty_weights(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    terms: dict[str, dict],
+    start_step: int,
+    ramp_steps: int,
+    period_steps: int,
+    eta: float = 0.2,
+    mult_max: float = 10.0,
+) -> dict[str, torch.Tensor]:
+    """Phase schedule + dual ascent for terms wrapped in ``rewards.adaptive_scaled``.
+
+    ``ramp`` goes 0 -> 1 between ``start_step`` and ``start_step + ramp_steps``
+    (env steps, ``common_step_counter``). Per term ``key -> spec``:
+
+    * ``always_on`` (default False): the term already runs before the phase
+      (e.g. ``calf_end_stop``): ``mult = 1 + ramp (dual - 1)``; otherwise
+      ``mult = ramp * dual`` (off before the phase).
+    * ``adaptive`` (default True): every ``period_steps`` once the phase has
+      started, ``dual <- clip(dual * exp(eta (rate - target) / target), 1,
+      mult_max)``, where ``rate`` is the running mean of the raw value since the
+      last update and ``target = target_frac x`` the rate measured at the first
+      update of the phase (relative, so no units to guess). ``adaptive=False``
+      keeps ``dual = 1`` (a plain scheduled term).
+
+    Logged as ``Curriculum/<name>/<key>_mult`` and ``<key>_rate``. Not restored
+    on ``--resume`` (state on the env, not in the checkpoint)."""
+    del env_ids
+    from xterra_loco.mjlab.tasks.velocity.mdp.rewards import adaptive_state
+
+    step = int(env.common_step_counter)
+    ramp = min(max((step - start_step) / max(ramp_steps, 1), 0.0), 1.0)
+    out: dict[str, torch.Tensor] = {"ramp": torch.tensor(ramp)}
+    for key, spec in terms.items():
+        st = adaptive_state(env, key)
+        if (step - st["last"] >= period_steps) and st["cnt"] > 0:
+            rate = float(st["sum"]) / st["cnt"]
+            st["sum"] = torch.zeros((), device=env.device)
+            st["cnt"] = 0
+            st["last"] = step
+            st["rate"] = rate
+            if ramp > 0.0 and spec.get("adaptive", True):
+                if st["ref"] is None:
+                    st["ref"] = max(rate, 1e-6)
+                target = max(float(spec.get("target_frac", 0.5)) * st["ref"], 1e-9)
+                st["dual"] = min(max(st["dual"] * math.exp(eta * (rate - target) / target), 1.0), mult_max)
+        dual = float(st["dual"])
+        st["mult"] = (1.0 + ramp * (dual - 1.0)) if spec.get("always_on", False) else ramp * dual
+        out[f"{key}_mult"] = torch.tensor(st["mult"])
+        out[f"{key}_rate"] = torch.tensor(st["rate"])
+    return out
