@@ -888,7 +888,14 @@ def lateral_trot_sync(
     needs a stepping gait; end-to-end RL without guidance never found one.
     Wheel order in the contact sensor: FL, FR, RL, RR.
     """
-    contact: ContactSensor = env.scene[sensor_name]
+    vy = env.command_manager.get_command(command_name)[:, 1].abs()
+    return _diagonal_trot_kernel(env.scene[sensor_name], std, max_err) * (vy > vy_threshold).float()
+
+
+def _diagonal_trot_kernel(contact: ContactSensor, std: float, max_err: float) -> torch.Tensor:
+    """``[B]`` in [0, 1]: diagonal pairs FL-RR and FR-RL synchronised in air and
+    contact time, the two pairs anti-synchronised (``GaitReward`` kernel,
+    clock-free). Wheel order in the contact sensor: FL, FR, RL, RR."""
     air = contact.data.current_air_time
     con = contact.data.current_contact_time
     assert air is not None and con is not None
@@ -906,8 +913,7 @@ def lateral_trot_sync(
 
     sync = _sync(0, 3) * _sync(1, 2)
     asyncr = _async(0, 1) * _async(3, 2) * _async(0, 2) * _async(1, 3)
-    vy = env.command_manager.get_command(command_name)[:, 1].abs()
-    return (sync * asyncr) * (vy > vy_threshold).float()
+    return sync * asyncr
 
 
 def _reserve_bounds(env, asset, joint_ids):
@@ -2737,6 +2743,46 @@ def stance_retraction(
     retract = torch.clamp(v_base - v_b[..., 0], min=0.0, max=max_rate) * in_contact.float()
     n = in_contact.float().sum(dim=1).clamp(min=1.0)
     return speed_gate(env, command_name, v0, v1) * retract.sum(dim=1) / n
+
+
+def trot_gait(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    std: float = 0.05,
+    max_err: float = 0.2,
+) -> torch.Tensor:
+    """Diagonal-trot guidance, paid in proportion to :func:`speed_gate`.
+
+    The fast-gait counterpart of :func:`bound_gait` on the diagonal pairing
+    (FL-RR, FR-RL; the :func:`lateral_trot_sync` kernel): one diagonal pair
+    swings while the other rolls and pushes, so two opposite corners are always
+    on the ground and the robot keeps grip against roll, slip and yaw. Pure
+    rolling (all four down for seconds) scores ~0, as does a bound. In [0, 1].
+
+    ``std`` 0.05 (``lateral_trot_sync`` uses 0.1): with 0.1 s air/contact
+    times a bound still scored 0.45 against a trot's 1.0 at 0.1; at 0.05 a
+    bound with 0.2 s phases scores ~0.002.
+    """
+    return speed_gate(env, command_name, v0, v1) * _diagonal_trot_kernel(env.scene[sensor_name], std, max_err)
+
+
+def flight_penalty(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    max_air_wheels: int = 2,
+) -> torch.Tensor:
+    """Wheels off the ground beyond ``max_air_wheels``: 0 while at least two
+    wheels touch, 1 with three up, 2 with all four up (a bound's flight phase).
+    Not speed-gated: a trot, a step-up and lateral stepping never need more
+    than two wheels up. ``[B]`` in [0, 4 - max_air_wheels]."""
+    contact: ContactSensor = env.scene[sensor_name]
+    air = contact.data.current_air_time
+    assert air is not None
+    n_air = (air > 0.0).float().sum(dim=1)
+    return torch.clamp(n_air - float(max_air_wheels), min=0.0)
 
 
 def wheel_air_time(

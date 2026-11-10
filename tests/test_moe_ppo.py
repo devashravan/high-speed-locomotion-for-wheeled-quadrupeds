@@ -352,3 +352,36 @@ def test_flag_off_keeps_the_stock_schedule_and_logs():
     _rollout(alg)
     out = alg.update()
     assert "moe/kl_kept" not in out and "moe/kl_all" in out
+
+
+# ----------------------------------------------- std projected into its range
+def _std_build(project: bool) -> MoePPO:
+    torch.manual_seed(0)
+    cfg = copy.deepcopy(_cfg())
+    cfg["actor"]["distribution_cfg"]["std_range"] = (1e-6, 0.5)
+    cfg["algorithm"]["project_std"] = project
+    alg = MoePPO.construct_algorithm(_obs(), _FakeEnv(), cfg, "cpu")
+    p = alg._raw_actor.distribution.std_param
+    with torch.no_grad():  # wheel dims above the cap, as in model_4999
+        p.fill_(0.3)
+        p[list(WHEELS)] = 1.02
+    return alg
+
+
+def test_std_above_the_cap_is_frozen_without_projection():
+    alg = _std_build(project=False)
+    _rollout(alg)
+    alg.update()
+    p = alg._raw_actor.distribution.std_param.detach()
+    assert torch.allclose(p[list(WHEELS)], torch.tensor(1.02))  # no gradient through the clamp
+
+
+def test_projected_std_stays_in_range_and_keeps_learning():
+    alg = _std_build(project=True)
+    for seed in (1, 2):
+        _rollout(alg, seed)
+        alg.update()
+    p = alg._raw_actor.distribution.std_param.detach()
+    assert (p <= 0.5).all() and (p > 0).all()
+    legs = [i for i in range(p.numel()) if i not in WHEELS]
+    assert not torch.allclose(p[legs], torch.tensor(0.3))  # in-range dims still learn

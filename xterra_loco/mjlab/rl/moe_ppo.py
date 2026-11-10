@@ -31,6 +31,14 @@ size; averaged in, it holds the KL above 2 x desired_kl and the LR at its 1e-5
 floor. ``Loss/moe/kl_all`` (stock) and ``moe/kl_kept`` are both logged, with
 ``moe/kept_frac``. The PPO loss itself is unchanged (all samples, clipped).
 
+With ``project_std`` the actor's std parameter is clamped into its
+``std_range`` after every optimizer step. The distribution clamps the std in
+its forward pass, and a clamp passes no gradient for a parameter outside its
+range: a std parameter above the cap (the wheel dims at 1.02-1.04 since the
+sprint stage set a 0.5 cap) is frozen there, and the policy can never lower
+that noise. Projected onto the range, it sits at most at the cap, where the
+gradient flows (``clamp`` is inclusive).
+
 Unsupported here (raises): recurrent actor/critic, RND, symmetry.
 """
 
@@ -63,6 +71,7 @@ class MoePPO(PPO):
         speed_band_edges: tuple[float, ...] = (),
         estimator_learning_rate: float = 1.0e-3,
         kl_on_kept_routes: bool = False,
+        project_std: bool = False,
         **kwargs,
     ) -> None:
         super().__init__(actor, critic, storage, **kwargs)
@@ -79,6 +88,11 @@ class MoePPO(PPO):
         self.wheel_action_ids = tuple(int(i) for i in wheel_action_ids)
         self.speed_band_edges = tuple(float(e) for e in speed_band_edges)
         self.kl_on_kept_routes = bool(kl_on_kept_routes)
+        self.project_std = bool(project_std)
+        if self.project_std:
+            dist = self._raw_actor.distribution
+            if getattr(dist, "std_type", None) != "scalar":
+                raise ValueError("project_std needs a scalar-std Gaussian distribution")
         self._terrain_columns: Callable[[], torch.Tensor] | None = None
         self._terrain_names: list[str] = []
         est = self._raw_actor.estimator
@@ -181,6 +195,8 @@ class MoePPO(PPO):
             nn.utils.clip_grad_norm_(self.actor.parameters(), self.max_grad_norm)
             nn.utils.clip_grad_norm_(self.critic.parameters(), self.max_grad_norm)
             self.optimizer.step()
+            if self.project_std:
+                self._project_std()
 
             mean_value_loss += value_loss.item()
             mean_surrogate_loss += surrogate_loss.item()
@@ -210,6 +226,12 @@ class MoePPO(PPO):
                 loss_dict["moe/kept_frac"] = mean_kept / num_updates
         loss_dict.update(before["log"])
         return loss_dict
+
+    @torch.no_grad()
+    def _project_std(self) -> None:
+        """Clamp the std parameter into ``std_range`` (see the module docstring)."""
+        dist = self._raw_actor.distribution
+        dist.std_param.clamp_(dist.std_range[0], dist.std_range[1])
 
     def _update_estimator(self) -> float | None:
         """Supervised velocity-estimator pass over the rollout (its own Adam)."""

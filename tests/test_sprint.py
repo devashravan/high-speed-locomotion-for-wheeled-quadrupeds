@@ -296,3 +296,97 @@ def test_sprint_lane_turns_and_follows_the_cap_when_enabled(env):
         assert torch.allclose(tw.vel_command_b[tw.is_sprint_env][:, 0], torch.tensor(3.5))
     finally:
         cfg.sprint_turn_frac, cfg.sprint_cap_margin, cfg.sprint_range, cfg.ranges.lin_vel_x = saved
+
+
+def test_sprint_turn_std_changes_only_the_std_projection():
+    std = "xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTurnStdXml-Dhav1w-Phase1"
+    assert _norm(load_env_cfg(std)) == _norm(load_env_cfg(TURN))
+    cfg, ref = load_rl_cfg(std), load_rl_cfg(TURN)
+    assert cfg.algorithm.project_std is True and ref.algorithm.project_std is False
+    cfg.algorithm.project_std = False
+    assert _norm(cfg) == _norm(ref)
+
+
+# ------------------------------------------------------------------ sprint trot
+TROT = "xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotXml-Dhav1w-Phase1"
+
+
+def test_sprint_trot_env_changes_only_gait_stability_heading_obstacles_and_push():
+    env, ref = load_env_cfg(TROT), load_env_cfg(TURN)
+    R, Rr = env.rewards, ref.rewards
+    assert "bound_gait" not in R and "wheel_air_time" not in R
+    assert R["trot_gait"].func is xr.trot_gait and R["trot_gait"].weight == 0.5
+    assert R["flight_penalty"].func is xr.flight_penalty and R["flight_penalty"].weight == -1.0
+    for name, relax in {"lin_vel_z": 0.5, "ang_vel_xy": 0.0, "flat_orientation": 0.0, "energy_eff": 0.5}.items():
+        assert R[name].params["_relax"] == relax
+        R[name].params["_relax"] = Rr[name].params["_relax"]
+    for name in ("wheel_air_dwell", "wheel_contact_cycles"):
+        assert R[name].params["speed_relax"] == 0.5
+        R[name].params["speed_relax"] = Rr[name].params["speed_relax"]
+    assert R["heading_hold"].weight == -2.0
+    R["heading_hold"].weight = Rr["heading_hold"].weight
+    for name in ("trot_gait", "flight_penalty"):
+        R.pop(name)
+    for name in ("bound_gait", "wheel_air_time"):
+        Rr.pop(name)
+    tw, rtw = env.commands["twist"], ref.commands["twist"]
+    assert tw.sprint_terrains == ("flat", "random_rough", "obstacles")
+    assert tw.terrain_speed_caps == {**rtw.terrain_speed_caps, "obstacles": 4.0}
+    tw.sprint_terrains, tw.terrain_speed_caps = rtw.sprint_terrains, rtw.terrain_speed_caps
+    assert env.events["push_force"].params["force_magnitude"] == (150.0, 300.0)
+    env.events["push_force"].params["force_magnitude"] = ref.events["push_force"].params["force_magnitude"]
+    assert _norm(env) == _norm(ref)
+
+
+def test_sprint_trot_rl_cfg_adds_std_projection_and_low_entropy():
+    cfg, ref = load_rl_cfg(TROT), load_rl_cfg(TURN)
+    assert cfg.algorithm.project_std is True and cfg.algorithm.entropy_coef == 0.001
+    assert cfg.actor.distribution_cfg["std_range"] == (1e-6, 0.5)
+    cfg.algorithm.project_std, cfg.algorithm.entropy_coef = ref.algorithm.project_std, ref.algorithm.entropy_coef
+    assert _norm(cfg) == _norm(ref)
+
+
+def _gait_env(cmd_x, air, con):
+    cmd = torch.zeros(len(cmd_x), 3)
+    cmd[:, 0] = torch.tensor(cmd_x)
+    sensor = SimpleNamespace(data=SimpleNamespace(
+        current_air_time=torch.tensor(air), current_contact_time=torch.tensor(con)))
+    return SimpleNamespace(scene={"wheels_ground_contact": sensor},
+                           command_manager=SimpleNamespace(get_command=lambda name: cmd))
+
+
+# Wheel order FL, FR, RL, RR. Trot: FL+RR swing 0.2 s while FR+RL have been down 0.2 s.
+TROT_AIR, TROT_CON = [0.2, 0.0, 0.0, 0.2], [0.0, 0.2, 0.2, 0.0]
+BOUND_AIR, BOUND_CON = [0.2, 0.2, 0.0, 0.0], [0.0, 0.0, 0.2, 0.2]
+ROLL_AIR, ROLL_CON = [0.0] * 4, [2.0] * 4
+
+
+def test_trot_gait_pays_a_diagonal_trot_only_at_speed():
+    env = _gait_env([5.0, 5.0, 5.0, 3.0], [TROT_AIR, BOUND_AIR, ROLL_AIR, TROT_AIR],
+                    [TROT_CON, BOUND_CON, ROLL_CON, TROT_CON])
+    r = xr.trot_gait(env, "wheels_ground_contact", "twist")
+    assert r[0] > 0.9                 # diagonal trot at full gate
+    assert r[1] < 0.05 and r[2] < 0.05  # bound, pure rolling
+    assert r[3] == 0.0                # gate closed below 3.2 m/s
+
+
+def test_flight_penalty_counts_wheels_up_beyond_two():
+    air = [[0.0] * 4, TROT_AIR, [0.1, 0.1, 0.1, 0.0], [0.1] * 4]
+    env = _gait_env([5.0] * 4, air, [[0.0] * 4] * 4)
+    assert torch.equal(xr.flight_penalty(env, "wheels_ground_contact"), torch.tensor([0.0, 0.0, 1.0, 2.0]))
+
+
+def test_every_reward_term_is_finite_on_the_trot_env():
+    cfg = load_env_cfg(TROT)
+    cfg.scene.num_envs = 8
+    e = ManagerBasedRlEnv(cfg=cfg, device="cpu")
+    try:
+        e.reset()
+        rm = e.reward_manager
+        assert {"trot_gait", "flight_penalty"} <= set(rm.active_terms)
+        assert not {"bound_gait", "wheel_air_time"} & set(rm.active_terms)
+        for _ in range(30):
+            e.step(torch.zeros(8, e.action_manager.total_action_dim))
+            assert torch.isfinite(rm._step_reward).all()
+    finally:
+        e.close()
