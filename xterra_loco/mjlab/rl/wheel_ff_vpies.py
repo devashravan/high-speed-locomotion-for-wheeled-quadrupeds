@@ -8,8 +8,18 @@ stage 7), so the head's wheel outputs are residuals on it:
     v_nom(right) = (vx_cmd + d * wz_cmd) / R
     action_wheel = head_wheel + gain * clamp(v_nom, -v_max, v_max) / action_scale
 
-``vx_cmd`` and ``wz_cmd`` are read from the newest command frame of the raw
-actor vector. ``v_max`` is the speed the wheel can reach (40 rad/s): above
+``vx_cmd`` and ``wz_cmd`` are the MEAN command over the newest
+``wheel_ff_window`` frames (25 = 0.5 s) of the raw actor vector, so a command
+step becomes a linear ramp over the window instead of a one-step jump of the
+wheel target (up to 35 rad/s at a 0 -> 3 m/s step, which saturates the 14 N.m
+wheel and pitches the trunk). 0.5 s is about how fast the wheels can bring the
+robot to 3 m/s on grip (~6-8 m/s^2); the head can still react at once. The
+window uses the history the actor already gets, so there is no extra state and
+training, the JIT file, sim2sim and hardware behave the same. On reset the
+history is backfilled with the first frame (mjlab's CircularBuffer, and
+sim2sim with ``history_backfill_first_frame``), so an episode that starts on
+a moving command gets the full feed-forward at once; a step from a zero
+command (standing -> dash) ramps. ``v_max`` is the speed the wheel can reach (40 rad/s): above
 3.44 m/s the feed-forward stops asking for more and the head decides what the
 wheels do. The leg outputs are untouched.
 
@@ -39,8 +49,11 @@ from .velocity_estimator import ACTOR_TERMS, WHEEL_ACTION_COLS, WHEEL_SIDE
 from .vpies import VpiesActor, _JitVpiesActor
 
 
-def newest_command_cols(term_dims: tuple[int, ...], history: int) -> tuple[int, int]:
-    """(vx, wz) columns of the newest ``command`` frame in the term-major actor vector."""
+def command_window_cols(term_dims: tuple[int, ...], history: int, window: int) -> list[int]:
+    """Columns of the newest ``window`` command frames in the term-major actor
+    vector: ``[vx (oldest -> newest)..., wz (oldest -> newest)...]``."""
+    if not 1 <= window <= history:
+        raise ValueError(f"wheel_ff_window {window} must be in [1, history_long {history}]")
     if tuple(term_dims) != tuple(d for _, d in ACTOR_TERMS):
         raise ValueError(
             f"the wheel feed-forward needs the dhav1w actor layout {list(ACTOR_TERMS)}; got term_dims {list(term_dims)}"
@@ -48,8 +61,8 @@ def newest_command_cols(term_dims: tuple[int, ...], history: int) -> tuple[int, 
     start = 0
     for name, dim in ACTOR_TERMS:
         if name == "command":
-            newest = start + (history - 1) * dim
-            return newest + 0, newest + 2
+            frames = [start + h * dim for h in range(history - window, history)]
+            return [f + 0 for f in frames] + [f + 2 for f in frames]
         start += dim * history
     raise ValueError("ACTOR_TERMS has no 'command' term")
 
@@ -68,13 +81,15 @@ class WheelFFVpiesActor(VpiesActor):
         wheel_radius: float = 0.086,
         wheel_action_scale: float = 5.0,
         wheel_ff_max_speed: float = 40.0,
+        wheel_ff_window: int = 25,
         **kwargs,
     ) -> None:
         super().__init__(obs, obs_groups, obs_set, output_dim, **kwargs)
         if output_dim <= max(WHEEL_ACTION_COLS):
             raise ValueError(f"output_dim {output_dim} has no wheel columns {WHEEL_ACTION_COLS}")
-        vx_col, wz_col = newest_command_cols(self.term_dims, self.history_long)
-        self.register_buffer("wheel_ff_cmd_idx", torch.tensor([vx_col, wz_col]), persistent=False)
+        self.wheel_ff_window = int(wheel_ff_window)
+        cols = command_window_cols(self.term_dims, self.history_long, self.wheel_ff_window)
+        self.register_buffer("wheel_ff_cmd_idx", torch.tensor(cols), persistent=False)
 
         # v_nom = cmd @ weight (rad/s), cmd = (vx, wz); zero on the leg columns.
         weight = torch.zeros(2, output_dim)
@@ -89,7 +104,8 @@ class WheelFFVpiesActor(VpiesActor):
 
     def wheel_feedforward(self, x: torch.Tensor) -> torch.Tensor:
         """Feed-forward actions (B, output_dim) from the raw flat actor vector."""
-        v_nom = x.index_select(-1, self.wheel_ff_cmd_idx) @ self.wheel_ff_weight
+        cmd = x.index_select(-1, self.wheel_ff_cmd_idx).view(x.shape[0], 2, self.wheel_ff_window).mean(-1)
+        v_nom = cmd @ self.wheel_ff_weight
         return v_nom.clamp(-self.wheel_ff_max_speed, self.wheel_ff_max_speed) * self.wheel_ff_out_gain
 
     def _mean(self, x: torch.Tensor) -> torch.Tensor:
@@ -108,10 +124,12 @@ class _JitWheelFFVpiesActor(_JitVpiesActor):
         self.register_buffer("wheel_ff_weight", m.wheel_ff_weight.clone())
         self.register_buffer("wheel_ff_out_gain", m.wheel_ff_out_gain.clone())
         self.wheel_ff_max_speed: float = m.wheel_ff_max_speed
+        self.wheel_ff_window: int = m.wheel_ff_window
 
     def _mean(self, x: torch.Tensor) -> torch.Tensor:
         # _JitVpiesActor._mean in full (TorchScript has no super() calls) + feed-forward.
-        v_nom = x.index_select(1, self.wheel_ff_cmd_idx) @ self.wheel_ff_weight
+        cmd = x.index_select(1, self.wheel_ff_cmd_idx).view(x.shape[0], 2, self.wheel_ff_window).mean(-1)
+        v_nom = cmd @ self.wheel_ff_weight
         ff = v_nom.clamp(-self.wheel_ff_max_speed, self.wheel_ff_max_speed) * self.wheel_ff_out_gain
         x = self.obs_normalizer(x)
         b = x.shape[0]

@@ -51,6 +51,8 @@ class WheelFFVpiesActorCfg(VpiesActorCfg):
     """Wheel action scale (rad/s per action unit) of the env's wheel action term."""
     wheel_ff_max_speed: float = 40.0
     """Clamp on the nominal wheel speed (rad/s): the speed the wheel can reach."""
+    wheel_ff_window: int = 25
+    """Newest command frames averaged into the feed-forward (25 = 0.5 s ramp on a step)."""
 
 
 @dataclass
