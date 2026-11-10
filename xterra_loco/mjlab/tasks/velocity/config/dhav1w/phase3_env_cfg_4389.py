@@ -24,7 +24,10 @@ Terrain
     every block is a box geom.
   - Proportions flat 0.3, uneven 0.3, blocks 0.4.
 Commands (blocks column, training)
-  - Forward ceiling 1.0 m/s (the column curriculum), ||cmd_xy|| <= 1.0 m/s.
+  - Forward ceiling 2.0 m/s (the column curriculum), ||cmd_xy|| <= 2.0 m/s.
+    The run behind this (2026-11-10_02-28-32, 1.0 m/s) held block level ~13
+    of 19 with 0 % falls. Rows only promote once the cap reaches 2.0, so
+    after a warm start they wait for the speed gate.
 Curriculum
   - Blocks rows promote at 70 % of the commanded displacement (90 %
     elsewhere): each block costs a stall and a step.
@@ -48,7 +51,12 @@ Rewards (on top of Phase 1's), keyed on a per-wheel riser flag
   - ``heading_hold`` (the base's, -0.5) also stops "turn away from the block
     and drive on".
   - While a wheel is flagged: ``wheel_air_dwell`` ramp 0.30 s and x0.2,
-    ``joint_pos_penalty`` and ``front_leg_pose`` x0.4.
+    ``joint_pos_penalty``, ``front_leg_pose`` and ``rear_hip_pose`` x0.2
+    (looser legs for the swing; x0.4 in the 1.0 m/s run).
+  - Trunk steadiness: ``ang_vel_xy`` -0.05 -> -0.15, ``flat_orientation``
+    -2.5 -> -4.0 (terrain-relative), everywhere. The 1.0 m/s run's trunk
+    wobbled visibly on blocks and uneven ground; the base's Go2 weights barely
+    register on a 23-34 kg robot. Not relaxed while stepping.
   - While stalled (projected speed < 0.1 m/s, held 0.5 s after):
     ``wheel_air_dwell`` x0.2 (soumil's Stage 2 ``stall_relax``), so a lift
     tried before the riser flag sets is not charged in full.
@@ -73,9 +81,12 @@ _BLOCK_SIZE = (0.4, 1.2)  # m block side, x and y drawn independently
 _BLOCK_GAP = 1.0  # m flat ground between blocks (no impassable clusters)
 _BLOCKS_MAX_RADIUS = 12.0  # m half-side of the placement square
 _BLOCKS_MAX_TRIES = 5000
-_BLOCKS_SPEED_CAP = 1.0  # m/s forward ceiling and max ||cmd_xy|| on blocks
+_BLOCKS_SPEED_CAP = 2.0  # m/s forward ceiling and max ||cmd_xy|| on blocks
 _BLOCKS_PROMOTE_RATIO = 0.7
 # lift_limb_on_face stall bar: projected speed < clip(frac * ||cmd||, min, max)
+_LEG_RISER_RELAX = 0.8  # leg-pose penalties x0.2 while a wheel is flagged
+_ANG_VEL_XY_WEIGHT = -0.15  # base: -0.05
+_FLAT_ORIENTATION_WEIGHT = -4.0  # base: -2.5
 _LIFT_STALL_FRAC = 0.7
 _LIFT_STALL_BAR = (0.1, 1.5)  # m/s
 _AIR_DWELL_STALL_RELAX = 0.8
@@ -145,14 +156,14 @@ def dhav1w_phase3_4389_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
         "stall_relax": _AIR_DWELL_STALL_RELAX,
         "stall_relax_hold": _AIR_DWELL_STALL_HOLD_S,
     }
-    cfg.rewards["joint_pos_penalty"].params = {
-        **cfg.rewards["joint_pos_penalty"].params,
-        "riser_relax": 0.6,
-    }
-    cfg.rewards["front_leg_pose"].params = {
-        **cfg.rewards["front_leg_pose"].params,
-        "riser_relax": 0.6,
-    }
+    for name in ("joint_pos_penalty", "front_leg_pose", "rear_hip_pose"):
+        cfg.rewards[name].params = {
+            **cfg.rewards[name].params,
+            "riser_relax": _LEG_RISER_RELAX,
+        }
+    # Trunk steadiness (wobble on blocks and uneven ground).
+    cfg.rewards["ang_vel_xy"].weight = _ANG_VEL_XY_WEIGHT
+    cfg.rewards["flat_orientation"].weight = _FLAT_ORIENTATION_WEIGHT
 
     if play:
         return cfg
