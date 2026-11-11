@@ -152,6 +152,7 @@ def speed_from_tracking(
     max_abs_err_up_frac: float | None = None,
     max_abs_err_down_frac: float | None = None,
     max_drop_below_best: float | None = None,
+    exam_env_frac: float | None = None,
 ) -> dict[str, torch.Tensor]:
     """Fleet-wide forward speed cap gated on tracking AT the cap.
 
@@ -198,10 +199,21 @@ def speed_from_tracking(
     so one bad exam can start a slide: in SprintTrotWide the cap fell 4.7 -> 3.7
     in 430 iterations, below the 3.87 m/s wheel rolling limit.
 
+    ``exam_env_frac`` (None = off): a fixed group of this fraction of ALL envs,
+    taken evenly from those on ``exam_terrains``, is kept in
+    ``_xt_speed_exam_env``; only they are examined, and the MoE runner makes
+    them act with the policy mean. Judged on stochastic rollouts the at-cap
+    error held 0.49-0.68 m/s while the mean policy (model_19000, sim2sim)
+    tracked 5.0 m/s within 0.06: the exam measured the exploration noise.
+
     State lives on ``env._xt_speed_*`` so the runner checkpoints it.
     """
     term = env.command_manager.get_term(command_name)
     assert term is not None
+    if exam_env_frac is not None and getattr(env, "_xt_speed_exam_env", None) is None:
+        env._xt_speed_exam_env = _exam_env_mask(env, exam_env_frac, exam_terrains)
+    if exam_env_frac is not None and env_ids.numel() > 0:
+        env_ids = env_ids[env._xt_speed_exam_env[env_ids]]
     if exam_terrains and env_ids.numel() > 0:
         terrain = env.scene.terrain
         gen = terrain.cfg.terrain_generator if terrain is not None else None
@@ -310,6 +322,27 @@ def speed_from_tracking(
         "atcap_fall_frac": torch.tensor(env._xt_speed_fall_frac),
         "atcap_sprint_fall_frac": torch.tensor(getattr(env, "_xt_speed_sprint_fall_frac", float("nan"))),
     }
+
+
+def _exam_env_mask(env: "ManagerBasedRlEnv", frac: float, exam_terrains: tuple[str, ...] | None) -> torch.Tensor:
+    """bool [num_envs]: ``round(frac * num_envs)`` envs spread evenly over those
+    spawned on ``exam_terrains`` (all envs without a curriculum terrain)."""
+    n = env.num_envs
+    cand = torch.arange(n, device=env.device)
+    terrain = env.scene.terrain
+    gen = terrain.cfg.terrain_generator if terrain is not None else None
+    if exam_terrains and gen is not None and getattr(terrain, "terrain_types", None) is not None:
+        names = list(gen.sub_terrains.keys())
+        keep = torch.zeros(n, dtype=torch.bool, device=env.device)
+        for k in [names.index(t) for t in exam_terrains if t in names]:
+            keep |= terrain.terrain_types == k
+        cand = cand[keep]
+    k = min(int(round(frac * n)), cand.numel())
+    mask = torch.zeros(n, dtype=torch.bool, device=env.device)
+    if k > 0:
+        idx = torch.linspace(0, cand.numel() - 1, k, device=env.device).round().long()
+        mask[cand[idx]] = True
+    return mask
 
 
 def episode_continuation(

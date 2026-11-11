@@ -36,6 +36,7 @@ from .moe_sprint_rl_cfg import dhav1w_moe_sprint_ppo_runner_cfg
 from .moe_sprint_std_proj_rl_cfg import dhav1w_moe_sprint_std_proj_ppo_runner_cfg
 from .moe_sprint_trot_rl_cfg import dhav1w_moe_sprint_trot_ppo_runner_cfg
 from .moe_sprint_entropy_rl_cfg import dhav1w_moe_sprint_entropy_ppo_runner_cfg
+from .moe_sprint_leg_std_rl_cfg import dhav1w_moe_sprint_leg_std_ppo_runner_cfg
 from .moe_sprint_wheel_std_rl_cfg import dhav1w_moe_sprint_wheel_std_ppo_runner_cfg
 from .sprint_env_cfg import dhav1w_sprint_env_cfg
 from .sprint5_env_cfg import dhav1w_sprint5_env_cfg
@@ -43,6 +44,7 @@ from .sprint5_capped_env_cfg import dhav1w_sprint5_capped_env_cfg
 from .sprint_turn_env_cfg import dhav1w_sprint_turn_env_cfg
 from .sprint_trot_env_cfg import dhav1w_sprint_trot_env_cfg
 from .sprint_trot_barrier_env_cfg import dhav1w_sprint_trot_barrier_env_cfg
+from .sprint_trot_exam_env_cfg import dhav1w_sprint_trot_exam_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
 from .vpies_env_cfg import dhav1w_vpies_env_cfg
@@ -265,5 +267,19 @@ register_mjlab_task(
     env_cfg=dhav1w_sprint_trot_barrier_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_barrier_env_cfg(play=True),
     rl_cfg=dhav1w_moe_sprint_entropy_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeRunner,
+)
+
+# SprintTrotBarrier + the speed exam judged on the policy mean (10 % of envs,
+# flat column, act with the mean and are the only ones examined), the speed
+# barrier from 0.5-1.5 m/s commanded, stance_wheel_headroom x2, yaw-rate and
+# lateral barriers, off_direction x2, the leg std capped at 0.30 and
+# entropy_coef 0.001. Same network: a SprintTrotBarrierXml
+# checkpoint resumes onto it.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotExamXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_exam_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_exam_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_sprint_leg_std_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeRunner,
 )

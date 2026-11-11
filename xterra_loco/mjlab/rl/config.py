@@ -94,3 +94,5 @@ class MoePpoCfg(RslRlPpoAlgorithmCfg):
     """Clamp the std parameter into the actor's std_range after every step."""
     wheel_std_max: float | None = None
     """With project_std: also clamp the wheel dims (wheel_action_ids) to this cap."""
+    leg_std_max: float | None = None
+    """With project_std: also clamp the other (leg) dims to this cap."""

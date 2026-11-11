@@ -413,3 +413,53 @@ def test_wheel_std_cap_needs_projection():
     cfg["algorithm"]["wheel_std_max"] = 0.25
     with pytest.raises(ValueError, match="wheel_std_max"):
         MoePPO.construct_algorithm(_obs(), _FakeEnv(), cfg, "cpu")
+
+
+def test_leg_std_cap_projects_only_the_leg_dims():
+    torch.manual_seed(0)
+    cfg = copy.deepcopy(_cfg())
+    cfg["actor"]["distribution_cfg"]["std_range"] = (1e-6, 0.5)
+    cfg["algorithm"].update(project_std=True, wheel_std_max=0.25, leg_std_max=0.30)
+    alg = MoePPO.construct_algorithm(_obs(), _FakeEnv(), cfg, "cpu")
+    p = alg._raw_actor.distribution.std_param
+    with torch.no_grad():
+        p.fill_(0.45)
+    _rollout(alg)
+    alg.update()
+    wheels, legs = list(WHEELS), [i for i in range(p.numel()) if i not in WHEELS]
+    assert (p[legs] <= 0.30 + 1e-6).all() and (p[wheels] <= 0.25 + 1e-6).all()
+
+
+def test_leg_std_cap_needs_projection():
+    cfg = copy.deepcopy(_cfg())
+    cfg["algorithm"]["leg_std_max"] = 0.3
+    with pytest.raises(ValueError, match="leg_std_max"):
+        MoePPO.construct_algorithm(_obs(), _FakeEnv(), cfg, "cpu")
+
+
+# ------------------------------------------------------- mean-action exam envs
+def test_mean_action_envs_act_with_the_mean_and_get_zero_advantage():
+    alg = _build()
+    mask = torch.zeros(N_ENVS, dtype=torch.bool)
+    mask[::4] = True
+    alg.set_mean_action_envs(lambda: mask)
+    alg.train_mode()
+    with torch.inference_mode():
+        obs = _obs()
+        a = alg.act(obs)
+        mean = alg.actor.output_mean
+        assert torch.allclose(a[mask], mean[mask])            # exam envs: the mean
+        assert not torch.allclose(a[~mask], mean[~mask])      # the rest: sampled
+        assert torch.allclose(alg.transition.actions_log_prob, alg.actor.get_output_log_prob(a))
+    alg.storage.clear()
+    _rollout(alg)
+    adv = alg.storage.advantages
+    assert (adv[:, mask] == 0).all() and (adv[:, ~mask] != 0).any()
+    alg.update()  # trains with the zeroed samples
+
+
+def test_no_mask_leaves_act_and_returns_stock():
+    alg = _build()
+    alg.set_mean_action_envs(lambda: None)
+    _rollout(alg)
+    assert (alg.storage.advantages != 0).all()

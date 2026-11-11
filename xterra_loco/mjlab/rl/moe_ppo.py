@@ -40,7 +40,14 @@ that noise. Projected onto the range, it sits at most at the cap, where the
 gradient flows (``clamp`` is inclusive). ``wheel_std_max`` projects the
 wheel dims (``wheel_action_ids``) onto a lower cap of their own, below the
 distribution's ``std_range`` max, so the forward clamp never binds there and
-they keep their gradient.
+they keep their gradient. ``leg_std_max`` does the same for the other dims.
+
+Mean-action envs (``set_mean_action_envs``, wired by the runner when the speed
+curriculum keeps an exam group): those envs act with the policy mean instead
+of a sample, so the speed exam judges the policy that is deployed, not its
+exploration noise. Their transitions get a zero advantage after
+normalisation, so they add nothing to the surrogate loss (the behaviour policy
+was not the stochastic one); value, entropy and estimator losses keep them.
 
 Unsupported here (raises): recurrent actor/critic, RND, symmetry.
 """
@@ -76,6 +83,7 @@ class MoePPO(PPO):
         kl_on_kept_routes: bool = False,
         project_std: bool = False,
         wheel_std_max: float | None = None,
+        leg_std_max: float | None = None,
         **kwargs,
     ) -> None:
         super().__init__(actor, critic, storage, **kwargs)
@@ -100,6 +108,10 @@ class MoePPO(PPO):
         self.wheel_std_max = None if wheel_std_max is None else float(wheel_std_max)
         if self.wheel_std_max is not None and not (self.project_std and self.wheel_action_ids):
             raise ValueError("wheel_std_max needs project_std and wheel_action_ids")
+        self.leg_std_max = None if leg_std_max is None else float(leg_std_max)
+        if self.leg_std_max is not None and not (self.project_std and self.wheel_action_ids):
+            raise ValueError("leg_std_max needs project_std and wheel_action_ids")
+        self._mean_action_envs: Callable[[], torch.Tensor | None] | None = None
         self._terrain_columns: Callable[[], torch.Tensor] | None = None
         self._terrain_names: list[str] = []
         est = self._raw_actor.estimator
@@ -112,6 +124,38 @@ class MoePPO(PPO):
         (set by the runner for curriculum terrains; one column per sub-terrain)."""
         self._terrain_columns = get_columns
         self._terrain_names = list(names)
+
+    def set_mean_action_envs(self, get_mask: Callable[[], torch.Tensor | None]) -> None:
+        """``get_mask()`` -> bool [num_envs] of envs that act with the policy mean
+        (None while no mask exists yet)."""
+        self._mean_action_envs = get_mask
+
+    def _mean_mask(self) -> torch.Tensor | None:
+        if self._mean_action_envs is None:
+            return None
+        m = self._mean_action_envs()
+        if m is None or not bool(m.any()):
+            return None
+        if self.normalize_advantage_per_mini_batch:
+            raise ValueError("mean-action envs need whole-batch advantage normalisation")
+        return m
+
+    # -------------------------------------------------------------- rollout
+    def act(self, obs):
+        actions = super().act(obs)
+        m = self._mean_mask()
+        if m is None:
+            return actions
+        actions = torch.where(m.unsqueeze(-1), self.actor.output_mean.detach(), actions)
+        self.transition.actions = actions
+        self.transition.actions_log_prob = self.actor.get_output_log_prob(actions).detach()
+        return actions
+
+    def compute_returns(self, obs) -> None:
+        super().compute_returns(obs)
+        m = self._mean_mask()
+        if m is not None:
+            self.storage.advantages[:, m] = 0.0
 
     # ------------------------------------------------------------- update
     def update(self) -> dict[str, float]:  # noqa: C901
@@ -237,12 +281,15 @@ class MoePPO(PPO):
     @torch.no_grad()
     def _project_std(self) -> None:
         """Clamp the std parameter into ``std_range``, the wheel dims into
-        ``wheel_std_max`` (see the module docstring)."""
+        ``wheel_std_max`` and the leg dims into ``leg_std_max`` (see the module docstring)."""
         dist = self._raw_actor.distribution
         dist.std_param.clamp_(dist.std_range[0], dist.std_range[1])
         if self.wheel_std_max is not None:
             ids = list(self.wheel_action_ids)
             dist.std_param[ids] = dist.std_param[ids].clamp(max=self.wheel_std_max)
+        if self.leg_std_max is not None:
+            legs = [i for i in range(dist.std_param.shape[-1]) if i not in self.wheel_action_ids]
+            dist.std_param[legs] = dist.std_param[legs].clamp(max=self.leg_std_max)
 
     def _update_estimator(self) -> float | None:
         """Supervised velocity-estimator pass over the rollout (its own Adam)."""

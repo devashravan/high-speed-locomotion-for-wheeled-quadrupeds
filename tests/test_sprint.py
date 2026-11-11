@@ -646,3 +646,107 @@ def test_every_reward_term_is_finite_on_the_barrier_env():
             assert (rm._step_reward[:, i] <= 0).all()
     finally:
         e.close()
+
+
+# ------------------------------------------------------------- SprintTrotExam
+EXAM = "xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotExamXml-Dhav1w-Phase1"
+
+
+def test_sprint_trot_exam_env_changes_only_exam_barriers_headroom_and_off_direction():
+    env, ref = load_env_cfg(EXAM), load_env_cfg(BARRIER)
+    R, Rr = env.rewards, ref.rewards
+    yaw, lat = R.pop("track_ang_vel_z_barrier"), R.pop("track_lin_vel_y_barrier")
+    assert yaw.func is xr.track_vel_barrier and yaw.weight == -0.1
+    assert {k: yaw.params[k] for k in ("axis", "margin", "delta")} == {"axis": "yaw", "margin": 0.3, "delta": 0.2}
+    assert lat.func is xr.track_vel_barrier and lat.weight == -0.05
+    assert {k: lat.params[k] for k in ("axis", "margin", "delta")} == {"axis": "y", "margin": 0.2, "delta": 0.15}
+    b = R["track_lin_vel_x_barrier"].params
+    assert (b["v0"], b["v1"]) == (0.5, 1.5)
+    b["v0"], b["v1"] = Rr["track_lin_vel_x_barrier"].params["v0"], Rr["track_lin_vel_x_barrier"].params["v1"]
+    for name, w in {"stance_wheel_headroom": 2.0, "off_direction": -1.0}.items():
+        assert R[name].weight == w
+        R[name].weight = Rr[name].weight
+    sp, spr = env.curriculum["speed_levels"].params, ref.curriculum["speed_levels"].params
+    assert sp.pop("exam_env_frac") == 0.1
+    assert (sp["max_abs_err_up"], sp["max_abs_err_up_frac"], sp["max_abs_err_down"], sp["max_abs_err_down_frac"]) == (
+        0.35, None, 0.5, None)
+    for k in ("max_abs_err_up", "max_abs_err_up_frac", "max_abs_err_down", "max_abs_err_down_frac"):
+        sp[k] = spr[k]
+    assert _norm(env) == _norm(ref)
+
+
+def test_sprint_trot_exam_rl_cfg_changes_only_leg_std_cap_and_entropy():
+    cfg, ref = load_rl_cfg(EXAM), load_rl_cfg(BARRIER)
+    assert cfg.algorithm.leg_std_max == 0.30 and cfg.algorithm.entropy_coef == 0.001
+    cfg.algorithm.leg_std_max, cfg.algorithm.entropy_coef = ref.algorithm.leg_std_max, ref.algorithm.entropy_coef
+    assert _norm(cfg) == _norm(ref)
+
+
+def test_yaw_and_lateral_barriers_charge_drift_from_any_command():
+    def cost(axis, cmd, vel):
+        B = len(cmd)
+        c = torch.zeros(B, 3)
+        c[:, {"y": 1, "yaw": 2}.get(axis, 0)] = torch.tensor(cmd)
+        v = torch.zeros(B, 3)
+        v[:, {"y": 1, "yaw": 2}.get(axis, 0)] = torch.tensor(vel)
+        robot = SimpleNamespace(data=SimpleNamespace(root_link_lin_vel_b=v, root_link_ang_vel_b=v))
+        env = SimpleNamespace(scene={"robot": robot}, command_manager=SimpleNamespace(get_command=lambda n: c))
+        return xr.track_vel_barrier(env, "twist", axis, margin=0.3, delta=0.2).tolist()
+    exact, drift, turn_lag, big = cost("yaw", [0.0, 0.0, 1.0, 1.0], [0.0, 0.2, 0.5, -0.5])
+    assert exact == 0.0 and 0 < drift < turn_lag < big       # straight-line drift is charged too
+    assert cost("y", [0.3], [0.1]) == cost("y", [-0.3], [-0.1])  # sign-symmetric
+    with pytest.raises(ValueError):
+        cost("z", [0.0], [0.0])
+
+
+def _mask_env(types, n_cols=6):
+    from xterra_loco.mjlab.tasks.velocity.mdp import curriculums
+    gen = SimpleNamespace(sub_terrains={k: None for k in
+                                        ["flat", "random_rough", "hf_pyramid_slope", "hf_pyramid_slope_inv", "obstacles", "stairs"]})
+    terrain = SimpleNamespace(cfg=SimpleNamespace(terrain_generator=gen), terrain_types=torch.tensor(types))
+    env = SimpleNamespace(num_envs=len(types), device="cpu", scene=SimpleNamespace(terrain=terrain))
+    return curriculums._exam_env_mask(env, 0.1, ("flat",))
+
+
+def test_exam_env_mask_takes_the_fraction_of_all_envs_from_the_exam_terrain_only():
+    types = [0] * 40 + [1] * 40 + [5] * 20  # 100 envs, 40 on flat
+    m = _mask_env(types)
+    assert int(m.sum()) == 10 and bool(m[:40].sum() == 10) and not m[40:].any()
+    assert int(_mask_env([0] * 3 + [1] * 97).sum()) == 3  # fewer flat envs than the fraction: all of them
+
+
+def test_speed_exam_judges_only_the_exam_envs():
+    from test_speed6 import _fake_env
+
+    from xterra_loco.mjlab.tasks.velocity.mdp import curriculums
+
+    n, cap = 600, 5.0  # 300 exam envs x 200 band steps: above the 50k-step window
+    env, twist = _fake_env(cap, n)
+    env.num_envs, env.device = n, "cpu"
+    env._xt_speed_exam_env = torch.zeros(n, dtype=torch.bool)
+    env._xt_speed_exam_env[::2] = True
+    twist.metrics["band_x_cnt"][:] = 200.0
+    twist.metrics["band_x_mag"][:] = 200.0 * cap
+    twist.metrics["band_x_err"][:] = 200.0 * 1.5               # noisy envs: far off the cap ...
+    twist.metrics["band_x_err"][::2] = 200.0 * 0.1             # ... the mean-action envs track it
+    params = {**load_env_cfg(EXAM).curriculum["speed_levels"].params, "exam_terrains": None}
+    curriculums.speed_from_tracking(env, torch.arange(n), **params)
+    assert env._xt_speed_cap_x == pytest.approx(5.1)           # promoted on the exam envs alone
+    assert float(env._xt_speed_abs_err) == pytest.approx(0.1)
+
+
+def test_every_reward_term_is_finite_on_the_exam_env():
+    cfg = load_env_cfg(EXAM)
+    cfg.scene.num_envs = 8
+    e = ManagerBasedRlEnv(cfg=cfg, device="cpu")
+    try:
+        e.reset()
+        rm = e.reward_manager
+        idx = [rm.active_terms.index(n) for n in ("track_ang_vel_z_barrier", "track_lin_vel_y_barrier")]
+        assert getattr(e, "_xt_speed_exam_env", None) is not None   # created by the first curriculum call
+        for _ in range(30):
+            e.step(torch.zeros(8, e.action_manager.total_action_dim))
+            assert torch.isfinite(rm._step_reward).all()
+            assert (rm._step_reward[:, idx] <= 0).all()
+    finally:
+        e.close()

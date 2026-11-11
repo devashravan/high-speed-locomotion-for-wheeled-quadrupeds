@@ -2972,6 +2972,36 @@ def track_lin_vel_x_barrier(
     return gate * cost
 
 
+def track_vel_barrier(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    axis: str,
+    margin: float,
+    delta: float,
+    max_cost: float = 30.0,
+) -> torch.Tensor:
+    """Barrier cost on the lateral (``axis="y"``, body vy) or yaw-rate
+    (``axis="yaw"``, body wz) tracking error, ``>= 0`` (use a negative weight):
+    ``log(margin) - B(margin - |e|; delta)`` with :func:`relaxed_log_barrier`,
+    clipped at ``max_cost``. Every env, every speed: a zero command charges
+    drift, so a straight run is charged for wandering off its heading.
+
+    The exp kernels pay most of their reward far from the command (yaw:
+    std 0.4 |cmd|, at least 0.1; lateral: std 0.5 on a 0.5 m/s range):
+    model_19000 kept ~half of ``track_ang_vel_z`` with yaw RMS 0.51 rad/s on a
+    +-1 rad/s turn at 5 m/s, and lateral errors near 65 % of the command."""
+    asset: Entity = env.scene["robot"]
+    cmd = env.command_manager.get_command(command_name)
+    if axis == "y":
+        e = asset.data.root_link_lin_vel_b[:, 1] - cmd[:, 1]
+    elif axis == "yaw":
+        e = asset.data.root_link_ang_vel_b[:, 2] - cmd[:, 2]
+    else:
+        raise ValueError(f"axis must be 'y' or 'yaw', got {axis!r}")
+    z = margin - e.abs()
+    return torch.clamp(math.log(margin) - relaxed_log_barrier(z, delta), min=0.0, max=max_cost)
+
+
 def wheel_air_time(
     env: "ManagerBasedRlEnv",
     sensor_name: str,

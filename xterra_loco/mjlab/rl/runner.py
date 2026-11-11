@@ -410,6 +410,7 @@ class XTerraMoeRunner(TerrainCurriculumMixin, XTerraOnPolicyRunner):
         super().__init__(env, train_cfg, log_dir, device, **kwargs)
         self._check_moe_layout()
         self._attach_terrain_columns()
+        self._attach_mean_action_envs()
 
     # --------------------------------------------------------------- layout
     def _check_moe_layout(self) -> None:
@@ -474,6 +475,12 @@ class XTerraMoeRunner(TerrainCurriculumMixin, XTerraOnPolicyRunner):
         if terrain is None or gen is None or not gen.curriculum or getattr(terrain, "terrain_types", None) is None:
             return
         self.alg.set_terrain_columns(lambda: terrain.terrain_types, list(gen.sub_terrains.keys()))
+
+    def _attach_mean_action_envs(self) -> None:
+        """Let MoePPO act with the policy mean in the speed exam's envs
+        (``_xt_speed_exam_env``, kept by ``speed_from_tracking`` with ``exam_env_frac``)."""
+        uenv = getattr(self.env, "unwrapped", self.env)
+        self.alg.set_mean_action_envs(lambda: getattr(uenv, "_xt_speed_exam_env", None))
 
     # ----------------------------------------------------------- warm start
     def warm_start(self, path: str) -> None:
