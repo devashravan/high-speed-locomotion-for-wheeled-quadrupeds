@@ -11,7 +11,8 @@
   except the actor history, which VPIES sets to its model's ``history_long``.
 * Wheel feed-forward VPIES ladder: ``xTerra-Mjlab-Velocity-HighSpeedWffVpies-Dhav1w-PhaseN``,
   its own envs (``base_env_cfg_wff_vpies.py``, ``phaseN_env_cfg_wff_vpies.py``)
-  and actor (``wheel_ff_vpies_rl_cfg.py``); Phase 1 trains from scratch.
+  and actor (``wheel_ff_vpies_rl_cfg.py``); Phase 1 trains from scratch,
+  each later phase warm-starts from the one before.
 """
 
 from mjlab.tasks.registry import register_mjlab_task
@@ -31,6 +32,7 @@ from .velocity_estimator_rl_cfg import (
     dhav1w_velocity_estimator_ppo_runner_cfg,
 )
 from .phase1_env_cfg_wff_vpies import dhav1w_phase1_wff_vpies_env_cfg
+from .phase2_env_cfg_wff_vpies import dhav1w_phase2_wff_vpies_env_cfg
 from .wheel_ff_vpies_rl_cfg import dhav1w_wheel_ff_vpies_ppo_runner_cfg
 
 register_mjlab_task(
@@ -128,5 +130,17 @@ register_mjlab_task(
     env_cfg=dhav1w_phase1_wff_vpies_env_cfg(),
     play_env_cfg=dhav1w_phase1_wff_vpies_env_cfg(play=True),
     rl_cfg=dhav1w_wheel_ff_vpies_ppo_runner_cfg(),
+    runner_cls=Dhav1wVpiesRunner,
+)
+
+# From Phase 2 on (warm starts): the 4389 ladder's warm-start PPO settings.
+_WFF_VPIES_WARM_PPO = dict(entropy_coef=0.003, std_cap=0.5, init_std=0.5, learning_rate=1.0e-4)
+
+# Phase 2: Phase 1 + box blocks and riser stepping; warm-start from a Phase 1 run.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedWffVpies-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_wff_vpies_env_cfg(),
+    play_env_cfg=dhav1w_phase2_wff_vpies_env_cfg(play=True),
+    rl_cfg=dhav1w_wheel_ff_vpies_ppo_runner_cfg(**_WFF_VPIES_WARM_PPO),
     runner_cls=Dhav1wVpiesRunner,
 )

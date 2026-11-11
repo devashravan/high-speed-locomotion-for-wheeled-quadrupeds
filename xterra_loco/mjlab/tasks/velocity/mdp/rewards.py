@@ -680,12 +680,17 @@ def riser_state(
     return cache
 
 
-def riser_any(env: ManagerBasedRlEnv) -> torch.Tensor:
-    """``[B]`` bool: any wheel flagged, from the latest riser_state (zeros before the first)."""
+def riser_any(env: ManagerBasedRlEnv, wheels: tuple[int, ...] | None = None) -> torch.Tensor:
+    """``[B]`` bool: any wheel flagged, from the latest riser_state (zeros before the first).
+
+    ``wheels``: only these wheels count (contact-sensor order FL, FR, RL, RR,
+    e.g. ``(0, 1)`` for the front pair); None counts all four.
+    """
     cache = getattr(env, "_xt_riser", None)
     if cache is None or cache.get("n") != env.num_envs:
         return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
-    return cache["latch"].any(dim=1)
+    latch = cache["latch"] if wheels is None else cache["latch"][:, list(wheels)]
+    return latch.any(dim=1)
 
 
 def stance_symmetry(
@@ -1856,11 +1861,14 @@ def joint_pos_penalty(
     speed_relax: float = 0.0,
     speed_v0: float = 3.2,
     speed_v1: float = 4.2,
+    riser_wheels: tuple[int, ...] | None = None,
 ) -> torch.Tensor:
     """L2 leg-pose deviation that scales differently while running vs standing.
 
     ``riser_relax``: scaled by ``1 - riser_relax`` while a riser is flagged (a
-    raised knee is the point of stepping). ``speed_relax``: scaled by
+    raised knee is the point of stepping). ``riser_wheels``: only flags on
+    these wheels relax it (contact-sensor order FL, FR, RL, RR; e.g. ``(0, 1)``
+    for a front-leg term); None relaxes on any wheel. ``speed_relax``: scaled by
     ``1 - speed_relax * speed_gate(speed_v0, speed_v1)`` (a stride is the point
     of running).
 
@@ -1884,7 +1892,7 @@ def joint_pos_penalty(
     )
     reward *= torch.clamp(-asset.data.projected_gravity_b[:, 2], 0, 0.7) / 0.7
     if riser_relax > 0.0:
-        reward = torch.where(riser_any(env), reward * (1.0 - riser_relax), reward)
+        reward = torch.where(riser_any(env, riser_wheels), reward * (1.0 - riser_relax), reward)
     if speed_relax > 0.0:
         reward = reward * (1.0 - speed_relax * speed_gate(env, command_name, speed_v0, speed_v1))
     return reward
