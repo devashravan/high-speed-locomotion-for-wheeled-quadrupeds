@@ -24,13 +24,27 @@ apart:
 * swing lift per wheel (peak wheel height in each airborne run over the higher
   of its lift-off and touchdown heights, so it reads the step, not the
   terrain) and sideways drift;
-* a gait gate (``gait_gate`` in diag.json, also printed): swing lift p50
-  >= 5 cm on the dash and on 10 cm uneven ground at 5 m/s, |mean vy| <= 0.1
-  m/s, |mean roll| <= 2 deg, no falls and no self-contacts. Pick checkpoints
-  on it together with the leaderboard proxy, not on speed alone.
+* contact gait from the physics-rate contacts (``_stability.contact_gait``):
+  strides and bounces counted from the air runs themselves (a bounce = the
+  wheel re-touching < 40 ms after lift-off), flight share, contact / air
+  times, footfall order and a gait label. NOTE: the old FFT "stride_hz" picks
+  the 2nd harmonic of a narrow, regular contact pulse train (32 ms contacts at
+  4.5 Hz -> a 9 Hz peak), which read as a "bounce" that is not there; it is
+  kept only as ``contact_fft_peak_hz`` next to the counted rates;
+* joint stops: share of the window with a calf past its extension stop (rear
+  and front), and how deep;
+* a gait gate (``gait_gate`` in diag.json and diag.md, also printed) on the
+  Sprint5 acceptance targets (``GATE``, override with ``--gate JSON``): no
+  falls / self-contacts, diagonal contact correlation, no bounce, roll std and
+  max tilt, no calf past its stop, rear stance skid, swing lift, |vy|. Pick
+  checkpoints on it together with the leaderboard proxy, not on speed alone.
+* every fall gets the proxy's forensic narrative (``_stability.fall_forensics``).
+
+The uneven runs use the proxy's long rough strips (``rough:<h>:<len>``): the
+old ``uneven:0.10`` field is only +-8 m, so a 5 m/s run left it after 1.6 s.
+``--vmax`` defaults to the policy's ``deploy.yaml`` forward limit.
 
 Writes ``analysis/stride_diag/<label>/diag.json`` and ``diag.md``.
-Requires ``scripts/leaderboard_eval_dhav1w.py`` (``logs/leaderboard_eval.tar.gz``).
 """
 
 from __future__ import annotations
@@ -51,6 +65,11 @@ import mujoco  # noqa: E402
 
 import leaderboard_eval_dhav1w as lb  # noqa: E402
 import sim2sim_mujoco_dhav1w as drv  # noqa: E402
+import _stability as stab  # noqa: E402
+
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 
 WHEELS = ("FL", "FR", "RL", "RR")
 WHEEL_R = 0.086
@@ -147,7 +166,8 @@ def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
     return list(zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1)))
 
 
-def gait_stats(F: dict, win: np.ndarray, default_q: np.ndarray, td_ms: float) -> dict:
+def gait_stats(F: dict, win: np.ndarray, default_q: np.ndarray, td_ms: float,
+               jr_leg: np.ndarray | None = None) -> dict:
     dt = F["dt"]; n_td = max(1, int(round(td_ms * 1e-3 / dt)))
     con = F["con"] > 0.5
     S: dict = {"window_s": float(win.sum() * dt)}
@@ -171,9 +191,19 @@ def gait_stats(F: dict, win: np.ndarray, default_q: np.ndarray, td_ms: float) ->
                          "FL-RL": corr(0, 2), "FR-RR": corr(1, 3)}
     x = c[:, 0] - c[:, 0].mean()
     if len(x) > 64:
+        # FFT peak of the FL contact signal: for narrow regular contacts the 2nd
+        # harmonic can win (9 Hz for 4.5 Hz strides). Kept for reference only;
+        # the stride / bounce rates below are counted from the air runs.
         f = np.fft.rfftfreq(len(x), dt); P = np.abs(np.fft.rfft(x)) ** 2
         band = (f > 0.5) & (f < 10)
-        S["stride_hz"] = float(f[band][np.argmax(P[band])]) if band.any() else float("nan")
+        S["contact_fft_peak_hz"] = float(f[band][np.argmax(P[band])]) if band.any() else float("nan")
+    cg = stab.contact_gait(con[win], dt)
+    S["contact_gait"] = cg
+    S["stride_hz"] = cg.get("strides_per_s")
+    S["bounce_share"] = cg.get("bounce_share")
+    S["diag_corr"] = cg.get("diag_corr")
+    S["flight_share"] = cg.get("flight_share")
+    S["gait"] = cg.get("gait")
     # slip decomposition, per wheel
     vb = F["vx"]
     per = {}
@@ -215,6 +245,16 @@ def gait_stats(F: dict, win: np.ndarray, default_q: np.ndarray, td_ms: float) ->
     S["thigh_speed_p95_frac"] = float(np.percentile(u[:, [1, 4, 7, 10]], 95))
     S["vy_mean"] = float(F["vy"][win].mean())
     S["swing_lift"] = swing_lift_stats(F, win)
+    S["roll_max_deg_window"] = float(np.degrees(np.abs(F["roll"][win]).max()))
+    S["pitch_max_deg_window"] = float(np.degrees(np.abs(F["pitch"][win]).max()))
+    if jr_leg is not None:
+        q = F["q"][win]
+        for nm, cols in (("rear", [8, 11]), ("front", [2, 5])):
+            over = q[:, cols] - jr_leg[cols, 1]          # > 0: calf past its extension (upper) stop
+            S[f"{nm}_calf_past_stop_share"] = float((over > 0).any(1).mean())
+            S[f"{nm}_calf_past_stop_depth_rad"] = float(max(0.0, over.max()))
+    rear = [S["wheels"][w]["stance_long_slip_mean"] for w in ("RL", "RR")]
+    S["rear_stance_skid"] = float(np.nanmean(rear)) if np.isfinite(rear).any() else float("nan")
     return S
 
 
@@ -242,27 +282,51 @@ def swing_lift_stats(F: dict, win: np.ndarray, min_air_s: float = 0.04) -> dict:
     return out
 
 
-GATE = {"swing_lift_p50_min": 0.05, "vy_abs_max": 0.10, "roll_abs_max_deg": 2.0}
+# Sprint5 acceptance targets (docs: sprint5-plan.md section 5). --gate JSON overrides.
+GATE = {"swing_lift_p50_min": 0.05, "vy_abs_max": 0.10, "roll_abs_max_deg": 2.0, "diag_corr_min": 0.20,
+        "bounce_share_max": 0.30, "roll_std_max_deg": 1.2, "tilt_max_deg": 10.0, "rear_calf_past_max": 0.0,
+        "rear_skid_max": 0.5}
 
 
-def gait_gate(res: dict) -> dict:
-    """Pass/fail on gait quality from the dash (and uneven_v5 when it ran)."""
+def gait_gate(res: dict, gate: dict | None = None) -> dict:
+    """Pass/fail on gait quality from the dash (and the rough-ground run at 5
+    m/s and the 10 kg dash when they ran)."""
+    G = dict(GATE, **(gate or {}))
     checks: dict = {}
+    values: dict = {}
+
+    def put(key, ok, val):
+        checks[key] = bool(ok); values[key] = val
     for name in ("dash", "uneven_v5", "dash_pl10"):
         r = res.get(name)
         if not r:
             continue
-        checks[f"{name}_no_fall"] = not r["fell"]
-        checks[f"{name}_no_self_contact"] = r["self_contacts"] == 0
+        put(f"{name}_no_fall", not r["fell"], r.get("fall_reason"))
+        put(f"{name}_no_self_contact", r["self_contacts"] == 0, r["self_contacts"])
         g = r.get("gait", {})
         if name in ("dash", "uneven_v5") and "swing_lift" in g:
             lift = g["swing_lift"]["all_p50"]
-            checks[f"{name}_swing_lift_p50>={GATE['swing_lift_p50_min']}"] = bool(
-                np.isfinite(lift) and lift >= GATE["swing_lift_p50_min"])
+            put(f"{name}_swing_lift_p50>={G['swing_lift_p50_min']}", np.isfinite(lift)
+                and lift >= G["swing_lift_p50_min"], lift)
         if name == "dash" and "vy_mean" in g:
-            checks["dash_|vy|<=0.1"] = abs(g["vy_mean"]) <= GATE["vy_abs_max"]
-            checks["dash_|roll|<=2deg"] = abs(g["roll_mean_deg"]) <= GATE["roll_abs_max_deg"]
-    return {"pass": bool(checks) and all(checks.values()), "checks": checks}
+            put(f"dash_|vy|<={G['vy_abs_max']}", abs(g["vy_mean"]) <= G["vy_abs_max"], g["vy_mean"])
+            put(f"dash_|roll mean|<={G['roll_abs_max_deg']}deg", abs(g["roll_mean_deg"]) <= G["roll_abs_max_deg"],
+                g["roll_mean_deg"])
+            dc = g.get("diag_corr")
+            put(f"dash_diag_corr>={G['diag_corr_min']}", dc is not None and np.isfinite(dc)
+                and dc >= G["diag_corr_min"], dc)
+            put(f"dash_bounce_share<={G['bounce_share_max']}", (g.get("bounce_share") or 0) <= G["bounce_share_max"],
+                g.get("bounce_share"))
+            put(f"dash_roll_std<={G['roll_std_max_deg']}deg", g["roll_std_deg"] <= G["roll_std_max_deg"],
+                g["roll_std_deg"])
+            put(f"dash_max_tilt<={G['tilt_max_deg']}deg", r["max_tilt_deg"] <= G["tilt_max_deg"], r["max_tilt_deg"])
+            if "rear_calf_past_stop_share" in g:
+                put(f"dash_rear_calf_past_stop<={G['rear_calf_past_max']}",
+                    g["rear_calf_past_stop_share"] <= G["rear_calf_past_max"], g["rear_calf_past_stop_share"])
+            sk = g.get("rear_stance_skid")
+            put(f"dash_rear_skid<={G['rear_skid_max']}", sk is not None and np.isfinite(sk) and sk <= G["rear_skid_max"],
+                sk)
+    return {"pass": bool(checks) and all(checks.values()), "checks": checks, "values": values, "targets": G}
 
 
 def launch_stats(F: dict) -> dict:
@@ -284,15 +348,17 @@ def scenarios(vmax: float) -> list[tuple[str, "lb.Scenario", dict]]:
     S = []
     S.append(("dash", lb.Scenario("dash", "diag", program="dash", program_args={"v": vmax},
                                   duration=40.0, stop_at_distance=100.0), {"steady_from_vx": 0.95}))
-    for v in (3.0, 4.0, 5.0):
+    yaw_vs = sorted({v for v in (3.0, 4.0, 5.0, round(0.9 * vmax, 1)) if v <= vmax + 1e-6})
+    for v in yaw_vs:
         for w in (0.3, 0.5, 1.0):
             S.append((f"yaw_v{v:g}_w{w:g}", lb.Scenario(
                 f"yaw_v{v:g}_w{w:g}", "diag", program="yaw_steps",
-                program_args={"v": v, "w": w, "lead": 7.0, "win": 3.0}, duration=19.0), {}))
-    S.append(("uneven_v4", lb.Scenario("uneven_v4", "diag", scene="uneven:0.10", program="dash",
+                program_args={"v": v, "w": w, "lead": lb.default_lead(v), "win": 3.0},
+                duration=lb.default_lead(v) + 12.0), {}))
+    S.append(("uneven_v4", lb.Scenario("uneven_v4", "diag", scene="rough:0.1:80:2.5:3", program="dash",
                                        program_args={"v": 4.0}, duration=25.0, stop_at_distance=60.0),
               {"steady_from_t": 4.0}))
-    S.append(("uneven_v5", lb.Scenario("uneven_v5", "diag", scene="uneven:0.10", program="dash",
+    S.append(("uneven_v5", lb.Scenario("uneven_v5", "diag", scene="rough:0.1:80:2.5:4", program="dash",
                                        program_args={"v": 5.0}, duration=25.0, stop_at_distance=60.0),
               {"steady_from_t": 4.0}))
     S.append(("dash_pl10", lb.Scenario("dash_pl10", "diag", program="dash", program_args={"v": vmax},
@@ -316,13 +382,75 @@ def yaw_stats(log: dict, args_: dict) -> dict:
             "max_tilt_deg": float(log["tilt_deg"][log["t"] >= 0].max()) if (log["t"] >= 0).any() else float("nan")}
 
 
+def _clean(o):
+    """JSON-safe copy: NaN / inf -> None, numpy -> Python."""
+    if isinstance(o, dict):
+        return {k: _clean(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_clean(v) for v in o]
+    if isinstance(o, (np.floating, float)):
+        return float(o) if np.isfinite(o) else None
+    if isinstance(o, (np.integer,)):
+        return int(o)
+    if isinstance(o, (np.bool_,)):
+        return bool(o)
+    if isinstance(o, np.ndarray):
+        return _clean(o.tolist())
+    return o
+
+
+def _f(v, nd=2):
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return "-"
+    return f"{v:.{nd}f}" if np.isfinite(v) else "-"
+
+
+def write_md(path: Path, res: dict) -> None:
+    lines = [f"# Gait diagnostics: {res['label']}", "", f"Policy `{res['policy']}`, dash throttle {res['vmax']:g} m/s.", ""]
+    g = res.get("gait_gate", {})
+    lines += [f"## Gait gate: {'PASS' if g.get('pass') else 'FAIL'}", "", "| check | value | result |", "| --- | --- | --- |"]
+    for k, ok in g.get("checks", {}).items():
+        v = g.get("values", {}).get(k)
+        lines.append(f"| {k} | {_f(v, 3) if isinstance(v, (int, float)) else v} | {'ok' if ok else 'FAIL'} |")
+    lines += ["", "## Runs", "", "| run | result | 100 m / finish | max tilt | gait | contact/air ms | strides/s | "
+              "bounce | flight | diag corr | roll sd | rear calf past stop | rear skid | swing lift p50 |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for name, r in res.items():
+        if not isinstance(r, dict) or "fell" not in r:
+            continue
+        gs = r.get("gait") or {}
+        cg = gs.get("contact_gait") or {}
+        lines.append(f"| {name} | {'FALL' if r['fell'] else 'ok'} | {_f(r.get('finish_s'), 1)} | "
+                     f"{_f(r.get('max_tilt_deg'), 1)} | {gs.get('gait', '-')} | {_f(cg.get('contact_ms_p50'), 0)}/"
+                     f"{_f(cg.get('air_ms_p50'), 0)} | {_f(gs.get('stride_hz'))} | {_f(gs.get('bounce_share'))} | "
+                     f"{_f(gs.get('flight_share'))} | {_f(gs.get('diag_corr'))} | {_f(gs.get('roll_std_deg'))} | "
+                     f"{_f(gs.get('rear_calf_past_stop_share'), 3)} | {_f(gs.get('rear_stance_skid'))} | "
+                     f"{_f((gs.get('swing_lift') or {}).get('all_p50'), 3)} |")
+    yaws = [(n, r) for n, r in res.items() if isinstance(r, dict) and "yaw" in r]
+    if yaws:
+        lines += ["", "## Yaw at speed", "", "| run | result | left | right | drift | vx in turns | max tilt |",
+                  "| --- | --- | --- | --- | --- | --- | --- |"]
+        for n, r in yaws:
+            y = r["yaw"]
+            lines.append(f"| {n} | {'FALL' if r['fell'] else 'ok'} | {_f(y.get('left_ratio'))} | "
+                         f"{_f(y.get('right_ratio'))} | {_f(y.get('drift'), 3)} | "
+                         f"{', '.join(_f(v) for v in y.get('vx_in_turns') or [])} | {_f(y.get('max_tilt_deg'), 1)} |")
+    falls = [(n, r) for n, r in res.items() if isinstance(r, dict) and r.get("forensics")]
+    if falls:
+        lines += ["", "## Falls", ""] + [f"- **{n}**: {r['forensics']['narrative']}" for n, r in falls]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--policy", required=True)
     ap.add_argument("--label", required=True)
-    ap.add_argument("--vmax", type=float, default=5.5, help="dash throttle [m/s]")
+    ap.add_argument("--vmax", type=float, default=None, help="dash throttle [m/s] (default: deploy.yaml lin_vel_x max)")
     ap.add_argument("--only", nargs="*", default=None, help="scenario name prefixes")
     ap.add_argument("--td-ms", type=float, default=20.0, help="touchdown window [ms]")
+    ap.add_argument("--gate", type=str, default=None, help="JSON dict overriding the gait-gate targets (GATE)")
     ap.add_argument("--out", default=None)
     args = ap.parse_args()
 
@@ -330,25 +458,37 @@ def main():
     lb.mujoco = _MujocoProxy(rec)
     lb._worker_init(args.policy, "auto")
     rt = lb._RT
-    limits = {"vx_max": args.vmax, "vy_max": 0.5, "wz_max": 1.0, "source": "stride_diag"}
+    lim = lb.deploy_limits(args.policy, argparse.Namespace(vmax=args.vmax))
+    args.vmax = lim["vx_max"]
+    limits = {"vx_max": args.vmax, "vy_max": lim["vy_max"], "wz_max": lim["wz_max"], "source": "stride_diag"}
     leg_cols = [i for i in range(16) if i not in drv.WHEEL_COLUMN_IDX]
     default_q = np.asarray(rt.default_joint_pos, dtype=np.float64)[leg_cols]
+    leg_names = [n for i, n in enumerate(drv.POLICY_JOINT_NAMES) if i in leg_cols]
     out_dir = Path(args.out) if args.out else _SCRIPT_DIR.parent / "analysis" / "stride_diag" / args.label
     out_dir.mkdir(parents=True, exist_ok=True)
+    print(f"[diag] {args.label}: dash throttle {args.vmax:g} m/s ({lim['source']})")
 
     res = {"label": args.label, "policy": args.policy, "vmax": args.vmax}
+    jr_leg = None
     for name, sc, opt in scenarios(args.vmax):
         if args.only and not any(name.startswith(p) for p in args.only):
             continue
         t_wall = time.time()
         rec.model = None
         log = lb.run(sc, rt, limits)
+        if jr_leg is None and rec.model is not None:
+            jr_leg = np.array([rec.model.jnt_range[mujoco.mj_name2id(rec.model, mujoco.mjtObj.mjOBJ_JOINT, n)]
+                               for n in leg_names])
         F = rec.frame()
         F["t"] = F["t"] - sc.settle
         r = {"fell": bool(log["fell"]), "fell_at": log["fell_at"], "fall_reason": log["fall_reason"],
              "finish_s": log["finish_t"], "max_tilt_deg": float(log["tilt_deg"][log["t"] >= 0].max()),
              "lateral_dev_max_m": float(np.abs(log["y"][log["t"] >= 0]).max()),
              "self_contacts": int(log["self_contacts"])}
+        if log["fell"]:
+            r["forensics"] = stab.fall_forensics(
+                log, joint_names=lb.JOINT_NAMES, jrange=log["jrange"], jlimited=log["jlimited"],
+                weight_n=log["weight_n"], reason=log["fall_reason"], push_t=log.get("push_t"), scenario=name)
         if sc.program == "dash":
             run_m = F["t"] >= 0
             if "steady_from_vx" in opt:
@@ -359,7 +499,7 @@ def main():
                 t_ss = opt.get("steady_from_t", 4.0)
             win = run_m & (F["t"] >= t_ss)
             r["steady_from_s"] = float(t_ss)
-            r["gait"] = gait_stats(F, win, default_q, args.td_ms)
+            r["gait"] = gait_stats(F, win, default_q, args.td_ms, jr_leg)
             r["launch"] = launch_stats({k: (v[run_m] if isinstance(v, np.ndarray) else v) for k, v in F.items()})
             r["roll_max_deg"] = float(np.degrees(np.abs(F["roll"][run_m]).max()))
             r["pitch_max_deg"] = float(np.degrees(np.abs(F["pitch"][run_m]).max()))
@@ -369,17 +509,23 @@ def main():
             r["roll_max_deg"] = float(np.degrees(np.abs(F["roll"][run_m]).max()))
         r["wall_s"] = round(time.time() - t_wall, 1)
         res[name] = r
-        print(f"  {name:16s} {'FALL ' + str(r['fall_reason']) if r['fell'] else 'ok'}  ({r['wall_s']} s)", flush=True)
-        (out_dir / "diag.json").write_text(json.dumps(res, indent=2, default=lambda o: None
-                                                      if isinstance(o, float) and not np.isfinite(o) else o))
-    res["gait_gate"] = gait_gate(res)
-    (out_dir / "diag.json").write_text(json.dumps(res, indent=2, default=lambda o: None
-                                                  if isinstance(o, float) and not np.isfinite(o) else o))
+        gs = r.get("gait") or {}
+        info = (f"{gs.get('gait')}, strides {_f(gs.get('stride_hz'))}/s, bounce {_f(gs.get('bounce_share'))}, "
+                f"flight {_f(gs.get('flight_share'))}, roll sd {_f(gs.get('roll_std_deg'))}" if gs else "")
+        print(f"  {name:16s} {'FALL ' + str(r['fall_reason']) if r['fell'] else 'ok'}  ({r['wall_s']} s)  {info}",
+              flush=True)
+        if r.get("forensics"):
+            print("      " + r["forensics"]["narrative"], flush=True)
+        (out_dir / "diag.json").write_text(json.dumps(_clean(res), indent=2), encoding="utf-8")
+    res["gait_gate"] = gait_gate(res, json.loads(args.gate) if args.gate else None)
+    (out_dir / "diag.json").write_text(json.dumps(_clean(res), indent=2), encoding="utf-8")
+    write_md(out_dir / "diag.md", _clean(res))
     g = res["gait_gate"]
     print(f"[diag] gait gate: {'PASS' if g['pass'] else 'FAIL'}")
     for k, v in g["checks"].items():
-        print(f"    {'ok  ' if v else 'FAIL'} {k}")
-    print(f"[diag] wrote {out_dir / 'diag.json'}")
+        val = g["values"].get(k)
+        print(f"    {'ok  ' if v else 'FAIL'} {k}  ({_f(val, 3) if isinstance(val, (int, float)) else val})")
+    print(f"[diag] wrote {out_dir / 'diag.json'} and diag.md")
 
 
 if __name__ == "__main__":

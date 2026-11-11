@@ -1414,3 +1414,145 @@ Source: his `CHANGES.md` (Sprint2, Course Runs 1–2, Turn Run 3, Robust Run 4, 
 
 - [ ] His Run 4 has no hardware terms: add our motor strength ×U(0.9, 1.1), ground rolling 0.005–0.015 m / contact softness, and check the calf joint margin and leg torque saturation before his checkpoint becomes the submission.
 - [ ] Flag the risk in Run 4: ~6 changes at once and 47.5 % of envs on hard terrain (Run 3 already lost dash speed in 29 of 31 checkpoints).
+
+---
+
+## 23. `highspeed_stride3_gait_sprint3` (Run 1): results (9–10 Nov)
+
+Task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint3-Dhav1w-Phase3` (CHANGES.md §13), warm-started from gait_sprint2 `model_1400`, run `2026-11-09_23-38-15` on the cluster, checkpoints 100–1900 (800 missing). Evaluated on the cluster with `HOST=local ... SPEED=6.0 scripts/watch_eval_checkpoints.sh`: proxy (`--vmax 6.0 --mc 8`) + stall guard, 100 m flat / 10 cm uneven / 10 cm blocks / grass-like at a 6.0 command, seed 0. Summary: `analysis/progress_gait_sprint3.txt`.
+
+### 23.1 Every checkpoint
+
+23/23, 8/8 MC worlds, stall guard PASS and 0 self-contacts at every checkpoint.
+
+| ckpt | Top / 100 m | 10 kg 100 m | Flat 104 m / steady | Uneven 108 m | Blocks 108 m | Grass 108 m | CoT | Leg sat | dash hf | Yaw |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 200 | 5.90 / 18.22 | 19.08 | 18.8 / 5.78 | **fell** | fin 38.2 | 22.0 | 0.64 | 0.41 | 0.25 | 0.84 |
+| 900 | 5.94 / 18.34 | 19.30 | 18.9 / 5.75 | 25.3 | fin 40.5 | 23.1 | 0.67 | 0.34 | 0.23 | 0.89 |
+| **1100** | **5.99 / 18.22** | 19.10 | **18.7 / 5.81** | 25.1 | fin 39.1 | 22.8 | 0.66 | 0.33 | 0.20 | **0.90** |
+| 1200 | 5.88 / 18.38 | 19.34 | 18.9 / 5.75 | **24.5** | fin 36.4 | 22.8 | 0.67 | 0.32 | 0.16 | 0.90 |
+| **1500** | **6.00** / 18.48 | 19.46 | 18.7 / 5.79 | 25.7 | fin 39.3 | 23.0 | 0.69 | **0.26** | **0.12** | 0.89 |
+| 1900 | 5.92 / 18.44 | 19.24 | 18.9 / 5.75 | 26.4 | **fell** | 22.4 | 0.68 | 0.36 | 0.30 | 0.83 |
+
+Blocks: 8 of 18 checkpoints fell or got stuck. Calf margin −0.04 to −0.07 rad everywhere.
+
+### 23.2 CoT vs speed
+
+| Speed (m/s) | 1.1 | 2.2 | 3.0 | 3.6 | 4.3 | 4.9 | 5.3 | dash ~5.8 |
+|---|---|---|---|---|---|---|---|---|
+| S2-1400 | 0.27 | 0.38 | 0.47 | 0.47 | 0.54 | 0.59 | 0.62 | 0.65 |
+| sprint3 1500 | 0.27 | 0.38 | 0.47 | 0.48 | 0.56 | 0.62 | 0.65 | 0.69 |
+
+- Identical below 3.5 m/s (wheel friction / damping / rolling: physics).
+- Above 4 m/s, 1500 is 0.02–0.03 worse at the same speed, and runs faster.
+- CoT rose with the iteration (correlation 0.8): the `energy_eff_run` change (weight 1.5, scale 0.5) did not work.
+- Top − average over 100 m is 0.5–0.6 m/s (the launch); cruise ≈ top − 0.15–0.2; the 100 m time follows the average (1100 beats 1500 on 100 m with a lower top).
+
+### 23.3 Viewer runs on the PC (`sim2sim` with the live speed log)
+
+- 1500, flat, 6.0 command, 22 s: 121.6 m, 0.38 m sideways, mean 5.53 incl. the launch (cruise ≈ 6.0).
+- 1100, flat, 6.5 command, 22 s: 5 m/s at 2.5 s, 5.5 at 4 s, 5.9 at 8 s, then **exactly 6.00 m/s from 10 s to 22 s**; 100 m at ~18.0 s; 1.3 m sideways; body height 0.50–0.52 m. A 6.5 command does not go above 6.0.
+- 1500 on the courses (6.0 command): grass-like 23.0 s (4.88 m/s on the grass, roll 11°), 10 cm uneven 25.4–25.7 s (roll 16–19°), 10 cm blocks finished but **52° roll / 44° pitch** on the PC and 34° / 29° on the cluster: same model, same seed, different outcome (MuJoCo build differences grow on blocks). Judge blocks over several seeds.
+
+### 23.4 Verdict
+
+Fastest and stable at the time (1100 for the 100 m, 1500 for motor load), but no CoT gain, more jitter, slower launch, blocks unreliable, calf margin negative. The 6.0 plateau is explained in §24.
+
+---
+
+## 24. Why gait_sprint3 stops at exactly 6.0 m/s: diagnostics on `model_1500` (10 Nov)
+
+100 m dash at a 6.5 command, cloud CPU, leaderboard harness: `scripts/stride_diag_dhav1w.py --vmax 6.5 --only dash` plus a per-joint energy hook on the actuator clip.
+
+| Quantity | Value | Meaning |
+|---|---|---|
+| Cruise / top 1 s | 5.83 (p05–p95 5.69–5.93) / 6.00 m/s | plateau |
+| **`sprint_speed`** | `clamp(v − 3.0, 0, v_ceiling − 3.0)`, **`v_ceiling` 6.0** | **pays nothing above 6.0 m/s** |
+| Stride frequency | 5.1 Hz per wheel | cadence regime (literature: 3–4 Hz, speed from stride length) |
+| Duty / wheels down | 0.16–0.19; 0 wheels 44 %, 1 wheel 42 %, 2 wheels 14 % | stance ~35 ms, under 2 policy steps |
+| Stance rim speed | 2.84 (rear) – 3.01 (front) m/s | pinned: at ~240 N, 14(1 − ω/45) = 0.2 + 0.0339ω + 0.01·240 → ω ≈ 33 rad/s |
+| Stance stroke | 2.34–2.49 m/s | the legs' contribution |
+| Stance skid | +0.48–0.50 m/s (+0.6–0.9 at touchdown) | the grounded wheels brake |
+| Swing lift p50 | 3.2–3.9 cm | gait gate FAIL (≥ 5 cm) |
+| Calf / thigh speed p95 | 85 % / 31 % of no-load | the calf binds, the thigh has headroom |
+| Launch | 5 m/s at 2.4 s (7.3 m) | |
+| Energy (cruise, abs) | wheels 316 W (36 %, CoT 0.24), calf 293 W (255 positive), **thigh 257 W (197 W negative)**, hips 8 W; CoT 0.667 | the thigh is braking (driven back by the skidding wheels), not retracting |
+| Joint-limit margin | **rear calves past their upper (extension) stop −0.86 rad 12 % of dash steps, 6.5 cm deep**; front calves 0.3–0.5 %, 2 cm | the proxy's −0.06 margin is the rear calves in push-off |
+
+v_body ≈ rim (2.9) + stroke (2.4) + skid (0.5). 7 m/s without skid needs a ≈ 4.2 m/s stroke: thigh ≈ 11.6 rad/s (61 % of no-load, ≈ 15.6 N·m left vs ≈ 10 N·m needed against rolling resistance), feasible on paper; the calf and the 35 ms stance bind. This motivated gait_sprint4 (CHANGES.md §14; plan: project doc `claude/sprint4-plan.md`).
+
+---
+
+## 25. `highspeed_stride3_gait_sprint4`: results (10 Nov)
+
+Task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint4-Dhav1w-Phase3` (CHANGES.md §14), warm-started from gait_sprint3 `model_1500`; phase A (speed: ceiling 7.5, stroke cap 4.5, `wheel_brake` −1e-2, stride-period penalty) from iteration 0, phase B (adaptive calf / saturation weights, leg smoothness, wider DR) ramped in over 800–1200. Checkpoints 100–1800, proxy `--vmax 7.0 --mc 8`, courses at a 7.0 command, seed 0. Summary: `analysis/progress_gait_sprint4.txt`.
+
+### 25.1 Every checkpoint
+
+8/8 MC worlds, stall guard PASS, 0 self-contacts everywhere; 23/23 except **700 and 1000** (22/23, `payload_com_x+0.07`).
+
+| ckpt | Top / 100 m | Flat steady | 10 kg 100 m | Grass | Uneven | Blocks | CoT | t90 | Leg sat | hf dash/max | Yaw | Calf margin |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| S3-1500 (cmd 6) | 6.00 / 18.48 | 5.79 | 19.46 | 23.0 | 25.7 | fin | 0.69 | 3.5 | 0.26 | 0.12/0.16 | 0.89 | −0.06 |
+| 100 | 5.43 / 19.52 | 5.37 | 19.62 | 24.7 | 34.4 | fin 31.5 | 0.66 | 2.1 | 0.30 | 0.23/0.26 | 0.86 | −0.07 |
+| 200 | 6.23 / 17.48 | 6.06 | 19.08 | 22.0 | 24.8 | fell | 0.68 | 3.3 | 0.40 | 0.11/0.17 | 0.83 | −0.07 |
+| **300** | **6.50 / 17.10** | **6.22** | 19.02 | **21.2** | 24.9 | fin 28.7 (17.9 m off line) | 0.70 | 4.1 | 0.36 | 0.10/0.13 | 0.86 | −0.07 |
+| 400 | 6.45 / 17.34 | 6.11 | 19.18 | 21.1 | 25.4 | fin 32.3 | 0.69 | 5.2 | 0.40 | 0.11/0.14 | 0.82 | −0.07 |
+| 500 | 5.78 / 18.52 | 5.59 | 19.28 | 21.3 | 24.7 | fin 35.3 | 0.69 | 2.5 | 0.33 | 0.21/0.21 | 0.80 | −0.07 |
+| 600 | 6.38 / 17.40 | 6.12 | 19.10 | 21.8 | 25.3 | fin 27.9 | 0.70 | 4.4 | 0.40 | 0.12/0.14 | 0.83 | −0.07 |
+| 700 | 6.32 / 17.42 | 6.10 | 19.16 | 21.4 | 25.9 | fell | 0.70 | 3.7 | 0.40 | 0.11/0.13 | 0.83 | −0.07 |
+| 800 | 6.30 / 17.82 | 6.05 | 19.02 | 22.0 | 25.3 | fell | 0.70 | 4.5 | 0.37 | 0.11/0.13 | 0.82 | −0.07 |
+| 1000 | 5.97 / 18.32 | 5.78 | 19.30 | 21.9 | 25.2 | fell | 0.71 | 3.7 | 0.23 | 0.13/0.14 | 0.79 | −0.07 |
+| 1300 | 6.37 / 18.44 | 5.83 | 19.62 | 22.3 | 25.2 | fin 31.9 | 0.68 | **8.8** | 0.23 | 0.09/0.11 | 0.76 | −0.07 |
+| 1400 | 5.51 / 19.88 | 5.32 | 20.22 | 23.4 | 25.4 | fin 33.0 | 0.66 | 3.7 | **0.17** | **0.07/0.08** | 0.72 | −0.07 |
+| 1500 | 5.45 / 19.90 | 5.29 | 20.14 | 23.9 | **fell** | fell | 0.66 | 3.6 | 0.21 | 0.08/0.08 | 0.71 | −0.08 |
+| 1800 | 5.60 / 19.40 | 5.44 | 19.80 | – | 25.1 | fin 29.7 | 0.64 | 3.5 | 0.20 | 0.08/0.09 | 0.74 | −0.07 |
+
+Below a 5 m/s command the sweeps are unchanged (5.0 → 5.22–5.30 for 300 / 400 / 600, 5.24 for S3-1500): the gain is entirely above 6 m/s.
+
+### 25.2 `model_300` in the viewer on the PC (`--cam-view 2.5 -20 150`, 7.0 command)
+
+| Course | Result | Time | Section avg | Top 1 s | Max roll / pitch |
+|---|---|---|---|---|---|
+| Flat 104 m | finished | 17.6 s | 6.22 | 6.49 | 4° / 5° |
+| Grass-like 108 m | finished | 21.5 s | 5.25 | 5.52 | 9° / 7° |
+| 10 cm uneven 108 m | finished | 24.8 s | 4.46 | 4.76 | 18° / **22°** |
+| 10 cm blocks | **stuck at 6.3 m** | – | – | 5.62 (run-up) | 18° / **59°** (nose wedged on the first block) |
+
+Flat, grass and uneven reproduce the cluster within 0.3 s. Launch pitch 12° (S3-1500: 10°).
+
+### 25.3 What worked, what failed
+
+- **Phase A worked:** +0.5 m/s top (6.00 → 6.50), −1.4 s over 100 m (18.5 → 17.1), flat cruise 5.8 → 6.2, grass-like 23.0 → 21.2 s, all stable. Lifting `sprint_speed`'s 6.0 ceiling was the main lever.
+- **Phase B over-corrected:** leg saturation 0.36 → 0.17–0.21 and jitter 0.10 → 0.07–0.09 (targets met), but −0.8 m/s (top 5.45–5.7, 100 m 19.4–19.9 s), yaw at speed 0.86 → 0.71–0.76, and the **calf margin did not move**: it is the rear calves' push-off into the extension stop, which no penalty removed.
+- **Still weak:** launch (t90 3.3–5.2 s, 8.8 s at 1300), 10 cm blocks (6/18 fell; nose-down wedging at full speed), CoT ~0.70.
+
+### 25.4 Decision and next
+
+- **Submission candidate: `model_300`** (400 / 600 alternatives). Proxy 6.50 m/s ≈ 6.3 on the board (leader 6.21). Check blocks over seeds 0–2 at 5.0 and 7.0 before the final pick.
+- Next run (warm start from 300): keep phase A; lighter phase B (smoothness at ~1/3, looser saturation target, no grass widening yet); rear-calf fix by a **training-only stricter calf limit** (§26); obstacle-terrain speed target + front-leg clearance for blocks; optionally a longer actor history (§26).
+
+---
+
+## 26. Judge's clarifications (xTerra, 10 Nov)
+
+Also recorded in `CLAUDE.md` §1 and the project doc `claude/judge-rules.md`.
+
+| # | Item | Clarification |
+|---|---|---|
+| 1 | Action scales | Not recommended unless the hardware effect is understood |
+| 2 | Joint limits, torques, velocities | Fixed on the robot, no point changing them in `deploy.yaml`; **in training anything goes** |
+| 3 | Default joint positions | May change |
+| 4 | Kp / Kd | May change; kp 40 / kd 1.0 is the only hardware-tested set; watch for oscillation or slow motion; **wheel kd ≤ 1.5** |
+| 5 | Observations | Don't change |
+| 6 | Policy rate | 50 Hz |
+| 7 | History length | Our choice |
+| 8 | Nominal height | Follows the default joint positions |
+
+What it opens up for us:
+
+- **Calf margin:** train with the rear-calf upper limit moved inward (e.g. −0.86 → −0.94 rad) in the training model only; the push-off then stops short of the real stop. Cheapest fix for the −0.07 margin.
+- **History 6 → 10–16 frames** (`scripts/mjlab/extend_history.py`, zero-initialised older frames: exact warm start): contact / terrain inference for blocks and grass.
+- **Default pose:** an exact warm start is possible by shifting the actor's and estimator's input biases and the output bias by the pose change; trade-off between push-off range and block clearance.
+- **Wheel kd** does not raise top speed: the policy commands 45 rad/s and kd·(45 − ω) > 14(1 − ω/45) for any kd ≥ 0.31, so the DC curve limits the wheel torque. Only low-speed tracking and braking change.
+- **Leg Kd:** damping dissipates roughly kd·q̇² (≈ 0.1 of CoT estimated at kd 1.0); lowering it may save energy but is untested on hardware.

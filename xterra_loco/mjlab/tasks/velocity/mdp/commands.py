@@ -1040,6 +1040,67 @@ class XTerraSprint3VelocityCommandCfg(XTerraSprintVelocityCommandCfg):
         return XTerraSprint3VelocityCommand(self, env)
 
 
+class XTerraSprint5VelocityCommand(XTerraSprint3VelocityCommand):
+    """:class:`XTerraSprint3VelocityCommand` plus a **stop lane**.
+
+    ``rel_stop_dash`` of the (non eval-) dash episodes release the stick at
+    ``U(stop_after_range)`` seconds into the episode: from then on the command
+    is held at zero (any resample or ramp overridden every step) and the env is
+    flagged standing, so the robot has to brake from running speed and settle
+    back into the calibrated stance. That is the real run's end (and eval v3's
+    ``dash100_stop``); in gait_sprint4 no episode ever stopped from speed, and
+    the stance at rest was 0.19 rad off ``default_joint_pos``.
+    """
+
+    def __init__(self, cfg: "XTerraSprint5VelocityCommandCfg", env: ManagerBasedRlEnv):
+        super().__init__(cfg, env)
+        self.stop_time = torch.full((self.num_envs,), float("inf"), device=self.device)
+
+    def _apply_dash_lane(self, env_ids: torch.Tensor, start: torch.Tensor) -> None:
+        super()._apply_dash_lane(env_ids, start)
+        cfg = self.cfg
+        start_ids = env_ids[start]
+        if start_ids.numel() == 0:
+            return
+        self.stop_time[start_ids] = float("inf")
+        frac = float(cfg.rel_stop_dash)
+        if frac <= 0.0:
+            return
+        pick = torch.rand(start_ids.numel(), device=self.device) < frac
+        pick &= self.is_dash_episode[start_ids] & ~self.is_evaldash_episode[start_ids]
+        ids = start_ids[pick]
+        if ids.numel() > 0:
+            lo, hi = cfg.stop_after_range
+            self.stop_time[ids] = lo + torch.rand(ids.numel(), device=self.device) * (hi - lo)
+
+    def compute(self, dt: float) -> None:
+        super().compute(dt)
+        t = self._env.episode_length_buf.float() * self._env.step_dt
+        stop = t >= self.stop_time
+        if bool(stop.any()):
+            ids = stop.nonzero(as_tuple=False).squeeze(-1)
+            self.vel_command_b[ids] = 0.0
+            self.vel_command_w[ids] = 0.0
+            self.ramp_time_left[ids] = 0.0
+            self.yaw_target[ids] = 0.0
+            self.is_standing_env[ids] = True
+            self.is_heading_env[ids] = False
+            self.is_heading_dash[ids] = False
+
+
+@dataclass(kw_only=True)
+class XTerraSprint5VelocityCommandCfg(XTerraSprint3VelocityCommandCfg):
+    """``XTerraSprint3VelocityCommandCfg`` + the stop lane."""
+
+    rel_stop_dash: float = 0.0
+    """Share of (non eval-) dash episodes that release the stick mid-episode. 0 disables."""
+    stop_after_range: tuple[float, float] = (3.0, 8.0)
+    """Seconds into the episode at which the stick is released [s]."""
+
+    def build(self, env: ManagerBasedRlEnv) -> XTerraSprint5VelocityCommand:
+        return XTerraSprint5VelocityCommand(self, env)
+
+
 def upgrade_twist_command_cfg(env_cfg) -> None:
     """Swap an inherited ``UniformVelocityCommandCfg`` twist term for the XTerra
     subclass IN PLACE, preserving every configured field. The subclass's own

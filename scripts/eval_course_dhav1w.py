@@ -19,6 +19,18 @@ in :func:`rollout_course`). What is new:
 * per-section metrics: entry/exit time, mean speed, speed error, roll/pitch,
   slip, lateral deviation, wall contacts, where it fell, push recovery.
 
+Falls follow the shared rule (``_stability.py``, as the leaderboard proxy):
+|roll| or |pitch| >= 70 deg (the hardware cutoff), the trunk touching the
+terrain, or the base within 12 cm of the floor under it. Every fall gets a
+forensic narrative (section, place, speed, command, which axis diverged and
+how fast, precursors: push, steering, airborne wheel, hard touchdown, joint
+past its stop, saturation, a leg hitting an obstacle), printed live and
+written to ``course_falls.md`` with a policy-rate trace under ``traces/``.
+Near-falls (>= 30 deg) are listed per run. ``--seeds N`` repeats every speed
+on N differently seeded courses and reports the success rate. The push
+defaults to the problem statement's 250 N x 0.1 s; the throttle ramps over
+``--ramp`` s (an RC stick, not a step).
+
 ::
 
     python scripts/eval_course_dhav1w.py --policy runA/model_2999.pt
@@ -58,6 +70,7 @@ if "--video-out" in sys.argv and "MUJOCO_GL" not in os.environ and not os.enviro
 import mujoco  # noqa: E402
 
 import sim2sim_mujoco_dhav1w as drv  # noqa: E402
+import _stability as stab  # noqa: E402
 import _course_builder as course_builder  # noqa: E402
 from _actuator import add_actuator_args  # noqa: E402
 from _scene_load import load_model  # noqa: E402
@@ -67,7 +80,7 @@ from eval_policy_dhav1w import (  # noqa: E402
     _safe, _setup_viewer_cam, build_runtime, index_model,
 )
 
-FALL_TILT_GZ = -0.5      # projected-gravity z above this = tilted > 60 deg
+FALL_DEG = stab.FALL_DEG   # |roll| or |pitch| >= 70 deg = the hardware cutoff (was total tilt > 60 deg)
 FALL_MIN_CLEARANCE = 0.12  # base this close to the local floor = down
 STUCK_S = 6.0            # no progress along the course for this long = stuck
 
@@ -132,7 +145,7 @@ def rollout_course(model, data, rt: PolicyRuntime, idx: ModelIndex, course, path
                    speed: float, max_duration: float, steer_gain: float, wz_max: float,
                    lookahead: float, push_force: float, push_dur: float,
                    corridor_speed: float | None = None, viewer=None,
-                   probe: ContactProbe | None = None, recorder=None) -> dict:
+                   probe: ContactProbe | None = None, recorder=None, ramp: float = 0.5) -> dict:
     """Drive the course once. The control loop is ``eval_policy_dhav1w.rollout``'s
     verbatim; the command is recomputed every policy tick and a push is applied
     on entering the push section."""
@@ -152,8 +165,16 @@ def rollout_course(model, data, rt: PolicyRuntime, idx: ModelIndex, course, path
     # lookup misreads a robot standing BESIDE the deck as fallen.
     ray_grp = np.array([1, 0, 0, 0, 0, 0], dtype=np.uint8)
     ray_gid = np.array([-1], dtype=np.int32)
+    # contact bookkeeping for the fall forensics (wheels, trunk, other robot geoms)
+    gbody = np.asarray(model.geom_bodyid)
+    gname = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, g) or f"geom{g}" for g in range(model.ngeom)]
+    wheel_slot = {mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, n): i for i, n in enumerate(drv.FOOT_GEOM_NAMES)}
+    trunk_geoms = {g for g in range(model.ngeom) if gname[g].startswith("trunk")}
+    short = [gname[g].replace("_collision", "").rstrip("0123456789").rstrip("_") for g in range(model.ngeom)]
+    f6 = np.zeros(6)
 
     mujoco.mj_resetData(model, data)
+    t_start = float(data.time)           # 0 after the reset; the throttle ramps from here
     data.qpos[idx.floating_base_qadr + 2] = rt.spawn_z
     qadr = idx.floating_base_qadr
     data.qpos[qadr + 3:qadr + 7] = (1.0, 0.0, 0.0, 0.0)
@@ -173,6 +194,9 @@ def rollout_course(model, data, rt: PolicyRuntime, idx: ModelIndex, course, path
 
     log = {k: [] for k in ("t", "s", "lat", "px", "py", "pz", "vx", "vy", "wz", "cmd_vx", "cmd_wz",
                            "roll", "pitch", "wheel_slip", "power", "wall_contact", "pushing")}
+    flog = {"con_frac": [], "fn_peak": [], "q": [], "sat": [], "body_hits": []}
+    con_acc = np.zeros(4); n_cs = 0; fn_pk = np.zeros(4); hits: set = set(); sat_acc = np.zeros(NUM_JOINTS)
+    n_phys = 0; trunk_hit = None; fall_reason = None
     sec_names = [n for n, _, _ in course.sections]
     log["section"] = []
     push_t0 = None
@@ -200,8 +224,17 @@ def rollout_course(model, data, rt: PolicyRuntime, idx: ModelIndex, course, path
             if s >= path.length - 0.3:
                 end_reason = "finished"
                 break
+            # window stats of the physics steps since the previous tick
+            if log["t"]:
+                flog["con_frac"].append(con_acc / max(n_cs, 1)); flog["fn_peak"].append(fn_pk.copy())
+                flog["sat"].append(sat_acc / max(n_phys, 1)); flog["body_hits"].append(";".join(sorted(hits)))
+                con_acc[:] = 0; n_cs = 0; fn_pk[:] = 0; hits = set(); sat_acc[:] = 0; n_phys = 0
             clearance = _clearance(model, data, idx.base_id, ray_grp, ray_gid)
-            if proj_grav[2] > FALL_TILT_GZ or clearance < FALL_MIN_CLEARANCE:
+            roll_now, pitch_now = stab.roll_pitch(rot)
+            att = stab.attitude_fall(roll_now, pitch_now, FALL_DEG)
+            if trunk_hit or att or clearance < FALL_MIN_CLEARANCE:
+                fall_reason = (f"trunk ({trunk_hit}) touched the terrain" if trunk_hit else att
+                               or f"base {clearance * 100:.0f} cm above the floor (< {FALL_MIN_CLEARANCE * 100:.0f})")
                 end_reason = f"fell@{sec}"
                 break
             if float(data.time) - best_s_t > STUCK_S:
@@ -211,6 +244,9 @@ def rollout_course(model, data, rt: PolicyRuntime, idx: ModelIndex, course, path
             tgt = path.point(s + lookahead)
             heading_err = _wrap(float(np.arctan2(tgt[1] - bxy[1], tgt[0] - bxy[0])) - yaw)
             v_cmd = corridor_speed if (corridor_speed is not None and sec == "corridor") else speed
+            t_run = float(data.time) - t_start
+            if ramp > 0:
+                v_cmd = v_cmd * min(1.0, t_run / ramp)
             cmd_vel = np.array([v_cmd, 0.0, np.clip(steer_gain * heading_err, -wz_max, wz_max)],
                                dtype=np.float32)
             if course.push_s is not None and push_t0 is None and s >= course.push_s:
@@ -296,6 +332,7 @@ def rollout_course(model, data, rt: PolicyRuntime, idx: ModelIndex, course, path
             log["wall_contact"].append(wall_hit)
             log["pushing"].append(int(pushing))
             log["section"].append(sec_names.index(sec))
+            flog["q"].append(data.qpos[qpos_idx_arr].copy())
 
         q_step = data.qpos[qpos_idx_arr]
         dq_step = data.qvel[dof_idx_arr]
@@ -305,10 +342,30 @@ def rollout_course(model, data, rt: PolicyRuntime, idx: ModelIndex, course, path
             rt.kd * (ctrl_targets - dq_step),
         )
         tau_step = rt.actuator.clip(tau_step_des, dq_step)[0]
+        sat_acc += np.abs(tau_step - tau_step_des) > 1e-6
+        n_phys += 1
         for i in range(NUM_JOINTS):
             if idx.act_idx[i] >= 0 and np.isfinite(tau_step[i]):
                 data.ctrl[idx.act_idx[i]] = tau_step[i]
         mujoco.mj_step(model, data)
+        if step % 2 == 0:
+            for ci in range(data.ncon):
+                c = data.contact[ci]
+                r1, r2 = gbody[c.geom1] != 0, gbody[c.geom2] != 0
+                if r1 == r2:
+                    continue
+                g = c.geom1 if r1 else c.geom2
+                sl = wheel_slot.get(g)
+                if sl is not None:
+                    if con_acc[sl] < n_cs + 1:
+                        con_acc[sl] += 1
+                    mujoco.mj_contactForce(model, data, ci, f6)
+                    fn_pk[sl] = max(fn_pk[sl], abs(float(f6[0])))
+                elif g in trunk_geoms:
+                    trunk_hit = short[g]
+                elif g not in wall_ids:
+                    hits.add(short[g])
+            n_cs += 1
 
         if step % decimation == 0:
             if recorder is not None:
@@ -325,10 +382,41 @@ def rollout_course(model, data, rt: PolicyRuntime, idx: ModelIndex, course, path
         step += 1
 
     data.xfrc_applied[idx.base_id, :] = 0.0
+    if log["t"] and len(flog["con_frac"]) < len(log["t"]):
+        flog["con_frac"].append(con_acc / max(n_cs, 1)); flog["fn_peak"].append(fn_pk.copy())
+        flog["sat"].append(sat_acc / max(n_phys, 1)); flog["body_hits"].append(";".join(sorted(hits)))
     out = {k: np.asarray(v, dtype=np.float64) for k, v in log.items()}
     out["end_reason"] = end_reason
+    out["fall_reason"] = fall_reason
     out["push_t0"] = push_t0
+    out["section_names"] = sec_names
+    for k in ("con_frac", "fn_peak", "q", "sat"):
+        out[k] = np.asarray(flog[k], dtype=np.float64)
+    out["body_hits"] = flog["body_hits"]
+    jids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, n) for n in drv.POLICY_JOINT_NAMES]
+    out["jrange"] = np.array([model.jnt_range[j] for j in jids])
+    out["jlimited"] = np.array([bool(model.jnt_limited[j]) for j in jids])
+    out["weight_n"] = float(mujoco.mj_getTotalmass(model)) * 9.81
     return out
+
+
+def course_forensics(lg: dict, speed: float, push_force: float) -> dict | None:
+    """The shared fall forensics on a course log (x = distance along the course,
+    y = lateral offset from the centre line, phase = the course section)."""
+    if not lg["end_reason"].startswith("fell") or not len(lg["t"]):
+        return None
+    n = len(lg["t"])
+    t = lg["t"] - lg["t"][0]
+    view = {"t": t, "x": lg["s"], "y": lg["lat"], "z": lg["pz"], "roll_deg": np.degrees(lg["roll"]),
+            "pitch_deg": np.degrees(lg["pitch"]), "vx_b": lg["vx"], "vy_b": lg["vy"], "wz_b": lg["wz"],
+            "cmd_vx": lg["cmd_vx"], "cmd_vy": np.zeros(n), "cmd_wz": lg["cmd_wz"],
+            "phase": [lg["section_names"][int(k)] for k in lg["section"]],
+            "con_frac": lg["con_frac"][:n], "fn_peak": lg["fn_peak"][:n], "q": lg["q"][:n], "sat": lg["sat"][:n],
+            "body_hits": lg["body_hits"][:n]}
+    push_t = (lg["push_t0"] - lg["t"][0]) if lg.get("push_t0") is not None else None
+    return stab.fall_forensics(view, joint_names=list(drv.POLICY_JOINT_NAMES), jrange=lg["jrange"],
+                               jlimited=lg["jlimited"], weight_n=lg["weight_n"], reason=lg["fall_reason"] or "fell",
+                               push_t=push_t, push_dir=1.0, push_force=push_force, scenario=f"course @ {speed:g} m/s")
 
 
 # --------------------------------------------------------------------------- #
@@ -362,6 +450,15 @@ def summarize_course(log: dict, course, speed: float, mass: float, push_dur: flo
         "cot": float(np.mean(log["power"]) / (mass * 9.81 * max(np.mean(np.abs(log["vx"])), 1e-3)))
         if len(t) else float("nan"),
     }
+    att = stab.attitude_summary(t, np.degrees(log["roll"]), np.degrees(log["pitch"]), s)
+    run["tilt_worst_deg"] = att.get("tilt_worst_deg")
+    run["margin_to_fall_deg"] = att.get("margin_to_fall_deg")
+    eps = stab.near_fall_episodes(t - t[0] if len(t) else t, np.degrees(log["roll"]), np.degrees(log["pitch"]),
+                                  stab.WARN_TILT_DEG, x=s, phase=[names[int(k)] for k in log["section"]],
+                                  vx=log["vx"]) if len(t) else []
+    run["near_falls"] = len(eps)
+    run["near_fall_where"] = "; ".join(f"{e['phase']} s={e['x_m']} m {e['axis']} {e['peak_deg']} deg" for e in eps[:4])
+    run["fall_reason"] = log.get("fall_reason") or ""
     # Top speed: highest 1 s moving average of the body forward speed (the
     # leaderboard's definition), and the instantaneous maximum.
     run["vx_peak_1s"] = _peak_1s(t, log["vx"])
@@ -416,7 +513,7 @@ def _write_csv(rows, path):
     keys = []
     for r in rows:
         keys += [k for k in r if k not in keys]
-    with open(path, "w", newline="") as f:
+    with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=keys)
         w.writeheader()
         for r in rows:
@@ -542,8 +639,14 @@ def main():
             ap.add_argument(flag, type=float, nargs=2, default=None, metavar=("LO", "HI"))
         else:
             ap.add_argument(flag, type=type(f.default), default=None)
-    ap.add_argument("--push-force", type=float, default=150.0, help="Lateral push [N] in the push section (0 disables).")
-    ap.add_argument("--push-dur", type=float, default=0.2, help="Push duration [s].")
+    ap.add_argument("--push-force", type=float, default=250.0,
+                    help="Lateral push [N] in the push section (0 disables); problem statement 250 N.")
+    ap.add_argument("--push-dur", type=float, default=0.1, help="Push duration [s]; problem statement 0.1 s.")
+    ap.add_argument("--ramp", type=float, default=0.5,
+                    help="Throttle ramp [s] from standing to the test speed (RC stick; 0 = step).")
+    ap.add_argument("--seeds", type=int, default=1,
+                    help="Run every speed on this many differently seeded courses (bumps, blocks); "
+                         "reports the success rate per speed.")
     ap.add_argument("--steer-gain", type=float, default=2.0, help="Operator yaw-rate gain on heading error.")
     ap.add_argument("--wz-max", type=float, default=1.0, help="Operator yaw-rate cap [rad/s] (trained range is +-1).")
     ap.add_argument("--lookahead", type=float, default=1.0, help="Operator pure-pursuit look-ahead [m].")
@@ -587,11 +690,14 @@ def main():
         if v is not None and f.name not in ("sections",):
             cfg_kw[f.name] = tuple(v) if isinstance(f.default, tuple) else v
     cfg_kw["sections"] = tuple(args.sections)
-    cfg = course_builder.CourseCfg(**cfg_kw)
-    course = course_builder.build_course(cfg)
-    if args.push_force <= 0:
-        course.push_s = None  # no push event, no push metrics
-    scene = course_builder.write_course(course)
+
+    def make_course(seed):
+        cfg = course_builder.CourseCfg(**dict(cfg_kw, seed=seed))
+        crs = course_builder.build_course(cfg)
+        if args.push_force <= 0:
+            crs.push_s = None  # no push event, no push metrics
+        return crs, course_builder.write_course(crs)
+    course, scene = make_course(args.seed)
     path = Path2D(course.centerline)
     print(f"[course] {scene}  length {path.length:.1f} m")
     for name, a, b in course.sections:
@@ -628,54 +734,113 @@ def main():
             viewer.cam.trackbodyid = idx.base_id
             viewer.cam.distance, viewer.cam.elevation, viewer.cam.azimuth = args.cam_view
 
-    runs, segs, logs = [], [], {}
+    runs, segs, logs, falls = [], [], {}, []
+    seeds = [args.seed + k for k in range(max(1, args.seeds))]
     try:
-        for v in args.speeds:
-            dur = args.max_duration or (2.0 * path.length / max(v, 0.1) + 10.0)
-            writer = rec = None
-            if args.video_out:
-                import imageio.v2 as imageio
-                vdir = Path(args.video_out); vdir.mkdir(parents=True, exist_ok=True)
-                vpath = vdir / f"course_{v:g}.mp4"
-                writer = imageio.get_writer(vpath, fps=int(round(1.0 / rt.policy_dt)))
-                rec = _make_recorder(model, idx.base_id, args.video_width, args.video_height, writer,
-                                     **({"view": tuple(args.cam_view)} if args.cam_view else {}))
-            print(f"[course] speed {v:g} m/s (cap {dur:.0f} s) ...", flush=True)
-            try:
-                lg = rollout_course(model, data, rt, idx, course, path, v, dur, args.steer_gain,
-                                    args.wz_max, args.lookahead, args.push_force, args.push_dur,
-                                    corridor_speed=args.corridor_speed, viewer=viewer, probe=probe,
-                                    recorder=rec)
-            finally:
-                if writer is not None:
-                    writer.close()
-                    print(f"[course]   video {vpath}")
-            run, seg = summarize_course(lg, course, v, idx.mass, args.push_dur)
-            runs.append(run); segs += seg; logs[v] = lg
-            print(f"[course]   -> {run['result']}: {run['distance_m']:.1f}/{path.length:.1f} m in "
-                  f"{run['course_time_s']:.1f} s, wall contact {run['wall_contact_s']:.2f} s")
-            if lg["end_reason"] == "viewer_closed":
-                break
+        for si, seed in enumerate(seeds):
+            if si > 0:      # a differently seeded course (bumps / blocks move)
+                course, scene = make_course(seed)
+                path = Path2D(course.centerline)
+                model = load_model(str(scene), args.payload_kg, args.payload_com_z)
+                _apply_ground_overrides(model, rt, argparse.Namespace(**dict(vars(args), motor_scale=None)))
+                data = mujoco.MjData(model)
+                idx = index_model(model)
+                probe = ContactProbe(model, drv.FOOT_GEOM_NAMES, None)
+            for v in args.speeds:
+                dur = args.max_duration or (2.0 * path.length / max(v, 0.1) + 10.0)
+                writer = rec = None
+                if args.video_out and si == 0:
+                    import imageio.v2 as imageio
+                    vdir = Path(args.video_out); vdir.mkdir(parents=True, exist_ok=True)
+                    vpath = vdir / f"course_{v:g}.mp4"
+                    writer = imageio.get_writer(vpath, fps=int(round(1.0 / rt.policy_dt)))
+                    rec = _make_recorder(model, idx.base_id, args.video_width, args.video_height, writer,
+                                         **({"view": tuple(args.cam_view)} if args.cam_view else {}))
+                tag = f"{v:g} m/s" + (f", seed {seed}" if len(seeds) > 1 else "")
+                print(f"[course] speed {tag} (cap {dur:.0f} s) ...", flush=True)
+                try:
+                    lg = rollout_course(model, data, rt, idx, course, path, v, dur, args.steer_gain,
+                                        args.wz_max, args.lookahead, args.push_force, args.push_dur,
+                                        corridor_speed=args.corridor_speed, viewer=viewer, probe=probe,
+                                        recorder=rec, ramp=args.ramp)
+                finally:
+                    if writer is not None:
+                        writer.close()
+                        print(f"[course]   video {vpath}")
+                run, seg = summarize_course(lg, course, v, idx.mass, args.push_dur)
+                run["seed"] = seed
+                for r_ in seg:
+                    r_["seed"] = seed
+                fr = course_forensics(lg, v, args.push_force)
+                if fr is not None:
+                    run["fall_detail"] = fr["narrative"]
+                    falls.append({"speed": v, "seed": seed, **fr})
+                    n = len(lg["t"]); k0 = max(0, n - int(round(4.0 / rt.policy_dt)))
+                    view = {"t": lg["t"] - lg["t"][0], "phase": [lg["section_names"][int(k)] for k in lg["section"]],
+                            "x": lg["s"], "y": lg["lat"], "z": lg["pz"], "vx_b": lg["vx"], "vy_b": lg["vy"],
+                            "wz_b": lg["wz"], "cmd_vx": lg["cmd_vx"], "cmd_wz": lg["cmd_wz"],
+                            "roll_deg": np.degrees(lg["roll"]), "pitch_deg": np.degrees(lg["pitch"]),
+                            "power": lg["power"], "con_frac": lg["con_frac"][:n], "fn_peak": lg["fn_peak"][:n],
+                            "q": lg["q"][:n], "sat": lg["sat"][:n], "body_hits": lg["body_hits"][:n]}
+                    stab.write_trace(out / "traces" / f"fall_{v:g}_seed{seed}.csv", view, k0, n,
+                                     list(drv.POLICY_JOINT_NAMES))
+                runs.append(run); segs += seg
+                if si == 0:
+                    logs[v] = lg
+                print(f"[course]   -> {run['result']}: {run['distance_m']:.1f}/{path.length:.1f} m in "
+                      f"{run['course_time_s']:.1f} s, worst tilt {run.get('tilt_worst_deg')} deg, "
+                      f"near-falls {run.get('near_falls')}, wall contact {run['wall_contact_s']:.2f} s")
+                if fr is not None:
+                    print(f"[course]      {fr['narrative']}")
+                if lg["end_reason"] == "viewer_closed":
+                    break
     finally:
         if viewer is not None:
             viewer.close()
 
     _write_csv(runs, out / "course_runs.csv")
     _write_csv(segs, out / "course_segments.csv")
-    print(f"\n[course] wrote {out/'course_runs.csv'} and {out/'course_segments.csv'}")
+    write_falls_md(out / "course_falls.md", label, runs, falls)
+    print(f"\n[course] wrote {out/'course_runs.csv'}, {out/'course_segments.csv'} and {out/'course_falls.md'}")
     try:
-        make_figures(logs, course, f"{label}{' [hard]' if args.hard else ''}", out)
+        make_figures(logs, course if len(seeds) == 1 else make_course(args.seed)[0],
+                     f"{label}{' [hard]' if args.hard else ''}", out)
         print(f"[course] figures: {out/'course_map.png'}, {out/'course_profile.png'}")
     except Exception as e:  # noqa: BLE001
         import traceback
         print(f"[WARN] figure generation failed: {e}\n{traceback.format_exc()}")
 
     print("\n[course] summary")
-    print(f"  {'speed':>5}  {'result':<18}{'dist':>7}{'time':>7}  sections reached")
+    print(f"  {'speed':>5} {'seed':>4}  {'result':<18}{'dist':>7}{'time':>7} {'tilt':>6}  sections reached")
     for r in runs:
         reached = [n for n in course_builder.SECTIONS if r.get(f"reached_{n}")]
-        print(f"  {r['speed_cmd']:5.1f}  {r['result']:<18}{r['distance_m']:7.1f}{r['course_time_s']:7.1f}  "
+        print(f"  {r['speed_cmd']:5.1f} {r['seed']:4d}  {r['result']:<18}{r['distance_m']:7.1f}"
+              f"{r['course_time_s']:7.1f} {r.get('tilt_worst_deg') or 0:6.1f}  "
               f"{' > '.join(reached)}" + (f"   [bypassed: {r['bypassed']}]" if r["bypassed"] else ""))
+    if len(seeds) > 1:
+        print("\n[course] success rate per speed")
+        for v in args.speeds:
+            rs = [r for r in runs if r["speed_cmd"] == v]
+            k = sum(1 for r in rs if r["finished"])
+            p, lo, hi = stab.wilson(k, len(rs))
+            print(f"  {v:5.1f} m/s: {k}/{len(rs)} finished (95 % CI {lo:.2f}-{hi:.2f}); falls at: "
+                  + (", ".join(sorted({r['result'] for r in rs if r['result'].startswith('fell')})) or "none"))
+
+
+def write_falls_md(path: Path, label: str, runs: list, falls: list) -> None:
+    lines = [f"# Course falls and near-falls: {label}", "",
+             "Fall = |roll| or |pitch| >= 70 deg, trunk contact, or the base < 12 cm above the floor. x is the "
+             "distance along the course, y the offset from its centre line, phase the course section.", ""]
+    if not falls:
+        lines += ["No run fell.", ""]
+    for f in falls:
+        lines += [f"## {f['speed']:g} m/s, seed {f['seed']}: {f.get('phase_at_fall')}", "", f["narrative"], "",
+                  f"Trace: `traces/fall_{f['speed']:g}_seed{f['seed']}.csv`", ""]
+    lines += ["## Near-falls (>= 30 deg)", ""]
+    nf = [r for r in runs if r.get("near_falls")]
+    lines += ([f"- {r['speed_cmd']:g} m/s seed {r['seed']} ({r['result']}): {r['near_fall_where']}" for r in nf]
+              or ["None."])
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

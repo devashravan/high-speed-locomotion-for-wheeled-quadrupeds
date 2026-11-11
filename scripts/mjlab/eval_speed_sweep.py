@@ -25,7 +25,7 @@ def main():
     ap.add_argument("--num-envs", type=int, default=128)
     ap.add_argument("--settle", type=int, default=180)
     ap.add_argument("--measure", type=int, default=120)
-    ap.add_argument("--speeds", default="0.5,1.0,1.5,2.0,2.5,3.0,3.5")
+    ap.add_argument("--speeds", default="0.5,1.0,1.5,2.0,2.5,3.0,3.5,4.0,4.5,5.0,5.5,6.0,6.5,7.0")
     a = ap.parse_args()
     dev = a.device
 

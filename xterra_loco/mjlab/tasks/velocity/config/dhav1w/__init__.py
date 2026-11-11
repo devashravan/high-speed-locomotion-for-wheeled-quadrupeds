@@ -41,6 +41,8 @@ from .highspeed_stride3_gait_sprint3_env_cfg import dhav1w_highspeed_stride3_gai
 from .highspeed_stride3_gait_sprint3_rl_cfg import dhav1w_highspeed_stride3_gait_sprint3_ppo_runner_cfg
 from .highspeed_stride3_gait_sprint4_env_cfg import dhav1w_highspeed_stride3_gait_sprint4_env_cfg
 from .highspeed_stride3_gait_sprint4_rl_cfg import dhav1w_highspeed_stride3_gait_sprint4_ppo_runner_cfg
+from .highspeed_stride3_gait_sprint5_env_cfg import dhav1w_highspeed_stride3_gait_sprint5_env_cfg
+from .highspeed_stride3_gait_sprint5_rl_cfg import dhav1w_highspeed_stride3_gait_sprint5_ppo_runner_cfg
 from .highspeed_stride3_gait_sprint_rl_cfg import dhav1w_highspeed_stride3_gait_sprint_ppo_runner_cfg
 from .highspeed_stride3_gait_eval_rl_cfg import dhav1w_highspeed_stride3_gait_eval_ppo_runner_cfg
 from .highspeed_stride3_hist_env_cfg import dhav1w_highspeed_stride3_hist_env_cfg
@@ -276,5 +278,19 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride3_gait_sprint4_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride3_gait_sprint4_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride3_gait_sprint4_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# highspeed_stride3_gait_sprint5_*: gait_sprint4 made hardware-safe (wheel clearance,
+# training-only calf stop -0.94, train with --max_delay 6) with one clean gait
+# 4-7 m/s (trot x2.5, landing bounce, body motion, leg load balance, stride
+# regularity), the calibrated stance at rest (stand_pose, stop lane) and yaw at
+# speed (envelope 3.5 m/s^2, yaw tracking at speed, no outward lean); all ramped
+# in over iterations 0-300. --warm_start from gait_sprint4 model_300.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint5-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint5_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint5_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint5_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

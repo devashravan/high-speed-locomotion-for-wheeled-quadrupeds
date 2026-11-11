@@ -482,7 +482,7 @@ Use `--weights` for a non-uniform average. Params and `deploy.yaml` are copied f
 **Decision:** S700 stays the submission candidate. Set `deploy.yaml` `lin_vel_x: [-1.0, 5.5]`.
 
 
-## 13. `highspeed_stride3_gait_sprint3` (Run 1 of the 9 Nov plan; implemented, verified on CPU, not trained)
+## 13. `highspeed_stride3_gait_sprint3` (Run 1 of the 9 Nov plan; trained 9–10 Nov: ✅ `model_1100` / `model_1500`, 6.0 m/s, 18.2–18.5 s, 23/23)
 
 Warm start from gait_sprint2 `model_1400`. Task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint3-Dhav1w-Phase3`, experiment `mjlab/dhav1w_highspeed_stride3_gait_sprint3`, 2000 iterations, lr 1e-4, std cap 0.35, entropy 0.001. Plan: project doc `claude/sprint3-plan.md` (Run 1 = G0–G2; hardware and grass, G3–G4, are Run 2). Docstrings: `config/dhav1w/highspeed_stride3_gait_sprint3_{env,rl}_cfg.py`.
 
@@ -508,7 +508,25 @@ CUDA_VISIBLE_DEVICES=<n> python scripts/mjlab/train.py --task xTerra-Mjlab-Veloc
 Watch: `Metrics/twist/evaldash_v_sum / evaldash_cnt` (S2-1400 should start near ~5.4), `Episode_Reward/energy_eff_run`, `Episode_Reward/wheel_brake`, `Curriculum/speed_levels/speed_cap_x`. Stop if the dash metric is below 5.2 at iteration 300 or the stall guard fails on two checkpoints in a row. Accept: proxy top ≥ 5.8, flat steady ≥ 5.6, 100 m ≤ 18.7 s, dash CoT ≤ 0.57, 23/23, stall guard PASS, yaw at speed ≥ 0.8.
 
 
-## 14. `highspeed_stride3_gait_sprint4` (one run, two phases; implemented, verified on CPU, not trained)
+### Result (run `2026-11-09_23-38-15`, checkpoints 100–1900; full analysis `docs/doc.md` §23)
+
+Proxy at `--vmax 6.0`, courses at a 6.0 command. Every checkpoint: 23/23, 8/8 MC worlds, stall guard PASS, 0 self-contacts.
+
+| | S2-1400 (cmd 5.5) | **1100** | **1500** |
+|---|---|---|---|
+| Top / 100 m / avg | 5.66 / 19.0 s / 5.27 | **5.99 / 18.22 s / 5.49** | **6.00** / 18.48 s / 5.41 |
+| Flat steady | 5.54 | **5.81** | 5.79 |
+| Grass-like 100 m | – | 22.8 s | 23.0 s |
+| CoT dash | 0.65 | 0.66 | 0.69 |
+| t90 / leg sat / dash hf | 2.9 s / 0.32 / 0.09 | 3.5 s / 0.33 / 0.19 | 3.5 s / 0.26 / 0.12 |
+| Yaw at speed / calf margin | 0.87 / −0.06 | **0.90** / −0.07 | 0.89 / −0.06 |
+
+- **Worked:** speed and 100 m (at a 6.0 command), stability at every checkpoint, yaw; grass-like 100 m finished by every checkpoint (22.0–24.1 s).
+- **Did not work:** CoT unchanged (0.63–0.70, the stronger energy bonus had no effect; CoT rose with iteration); jitter up; launch slower; 10 cm blocks 8/18 checkpoints fell or stuck; calf margin unchanged.
+- **Std freeze confirmed:** all 16 std dims of S700/S2-1400 were above the 0.35 cap (Sprint2 trained fully pinned).
+- 1500 holds exactly 6.00 m/s even at a 6.5 command: the reward ceiling (§14).
+
+## 14. `highspeed_stride3_gait_sprint4` (one run, two phases; trained 10 Nov: ✅ phase A `model_300` 6.50 m/s, 17.1 s, 23/23; phase B over-corrected)
 
 Warm start from gait_sprint3 `model_1500`. Task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint4-Dhav1w-Phase3`, experiment `mjlab/dhav1w_highspeed_stride3_gait_sprint4`, 2500 iterations, lr 1e-4, std cap 0.35 (+ unfreeze), entropy 0.001. Plan and measurements: project doc `claude/sprint4-plan.md`; docstrings in `config/dhav1w/highspeed_stride3_gait_sprint4_{env,rl}_cfg.py`.
 
@@ -538,3 +556,112 @@ CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=<n> python scripts/mjlab/train
 ```
 
 Watch: `Metrics/twist/evaldash_v_sum / evaldash_cnt`, `Episode_Reward/touchdown_cycle`, `Episode_Reward/wheel_brake`, `Curriculum/phase_b/*`. Stop phase A if the dash metric is below 6.0 at iteration 400. Evaluate with `SPEED=7.0` in `watch_eval_checkpoints.sh`. Accept: proxy top ≥ 6.4 m/s, 100 m ≤ 17.6 s, 23/23, stall guard PASS, grass-like ≤ 22 s; phase B: calf margin ≥ 0, leg sat ≤ 0.2, dash hf ≤ 0.12, yaw ≥ 0.8.
+
+### Result (checkpoints 100–1800; full analysis `docs/doc.md` §24–25)
+
+Proxy at `--vmax 7.0`, courses at a 7.0 command. 8/8 MC worlds, stall guard PASS, 0 self-contacts at every checkpoint; 23/23 except 700 and 1000 (22/23: `payload_com_x+0.07`).
+
+| | S3-1500 (cmd 6) | 200 | **300** | 400 | 600 | 1300 | 1400 | 1800 |
+|---|---|---|---|---|---|---|---|---|
+| Top / 100 m | 6.00 / 18.48 | 6.23 / 17.48 | **6.50 / 17.10** | 6.45 / 17.34 | 6.38 / 17.40 | 6.37 / 18.44 | 5.51 / 19.88 | 5.60 / 19.40 |
+| Flat steady | 5.79 | 6.06 | **6.22** | 6.11 | 6.12 | 5.83 | 5.32 | 5.44 |
+| Grass-like 100 m | 23.0 | 22.0 | **21.2** | 21.1 | 21.8 | 22.3 | 23.4 | – |
+| Leg sat / dash hf | 0.26 / 0.12 | 0.40 / 0.11 | 0.36 / 0.10 | 0.40 / 0.11 | 0.40 / 0.12 | 0.23 / 0.09 | **0.17 / 0.07** | 0.20 / 0.08 |
+| Yaw / calf margin | 0.89 / −0.06 | 0.83 / −0.07 | 0.86 / −0.07 | 0.82 / −0.07 | 0.83 / −0.07 | 0.76 / −0.07 | 0.72 / −0.07 | 0.74 / −0.07 |
+
+- **Phase A worked:** +0.5 m/s top, −1.4 s over 100 m, grass-like −1.8 s. Below a 5 m/s command the sweep is unchanged: the gain is above 6 m/s, where the old `sprint_speed` paid nothing.
+- **Phase B over-corrected:** leg saturation and jitter targets met, but −0.8 m/s, yaw down to 0.71–0.76, and the calf margin did not move (rear calves on their extension stop in push-off; the adaptive end-stop penalty cannot remove it).
+- Still weak: launch (t90 3.3–5.2 s), 10 cm blocks (6/18 fell; `model_300` wedged nose-down at 59° pitch in a PC viewer run while finishing on the cluster), CoT ~0.70.
+- **Candidate: `model_300`** (400 / 600 alternatives).
+
+
+## 15. Evaluation tooling (9–10 Nov)
+
+| File | Change |
+|---|---|
+| `scripts/watch_eval_checkpoints.sh` | `HOST=local` runs it on the cluster against the run dir (no scp); `WORKERS` (parallel proxy); `--label <tag>/model_<N>_jit` so results land in `analysis/leaderboard/<tag>__model_<N>_jit`; a 5th course, **grass-like 100 m** (3 cm bumps, friction 0.6, rolling 0.02 m, solref 0.035 s, motors ×0.9; `GRASS_ARGS` overrides) |
+| `scripts/eval_course_dhav1w.py` | `--ground-friction`, `--ground-rolling`, `--ground-timeconst`, `--motor-scale` (grass-like worlds); `--cam-view DIST ELEV AZIM` (tracking camera for the viewer and videos; e.g. `2.5 -20 150` 3/4 front, `10 -25 90` broadcast side view) |
+| `scripts/sim2sim_mujoco_dhav1w.py` | live speed log every 0.5 s (`v1s` 1 s average, `top1s` best 1 s average, distance); fix: `contact_probe` / `self_probe` were only defined with `--analyze` (crash without it) |
+
+Cluster usage (CPU only, low priority, no GPU):
+
+```bash
+CUDA_VISIBLE_DEVICES="" HOST=local WATCH=1 INTERVAL=900 WORKERS=4 SPEED=7.0 nice -n 19 \
+  scripts/watch_eval_checkpoints.sh <run dir> <tag>
+```
+
+## 16. Evaluation v3: velocity ladder, real-run scenarios, fall forensics (10 Nov)
+
+The repo's `leaderboard_eval_dhav1w.py` was still v1 (the v2 fixes described in
+the project doc were never committed). v3 rewrites it on the same harness
+(xTerra's loader, observation builder, DC-motor clip and `deploy.yaml`, imported,
+not edited) and brings the other eval scripts onto one shared rule set
+(`scripts/_stability.py`).
+
+| File | Change |
+|---|---|
+| `scripts/_stability.py` (new) | Shared rules: fall = \|roll\| or \|pitch\| >= 70 deg (hardware cutoff) or trunk contact; near-fall >= 45 deg (gate FAIL); episodes >= 30 deg logged. Gait from 1 kHz wheel contacts: strides (air >= 40 ms), bounces (10-40 ms), chatter (< 10 ms), flight, contact / air times, footfall order, diagonal correlation, gait label (trot / gallop / rolling ...). Wilson intervals. `fall_forensics`: place, speed, command, phase, which axis diverged and how fast, precursors compared with the rollout's own baseline (push, yaw command, unusual airborne wheel, flight, hard touchdown, joint past its stop and whether that is chronic, saturation, leg-terrain contact, self-contact). Trace CSV writer. |
+| `scripts/leaderboard_eval_dhav1w.py` (v3) | **Velocity ladder** 0.5..vmax every 0.5 m/s (`--ladder-max/--ladder-step`) in a nominal world (gated) and a field world (grass + latency + noise + bias + weak motors), graded PASS / WARN / FAIL per speed (tracking, roll/pitch std and peaks, bounce, flight, side slip, yaw drift, joint stops, saturation, CoT). **Dashes**: nominal, 10 kg (centre and two COM corners), stick released at 100 m (braking from top speed), throttle slammed, driver yaw corrections, football field (grass, 2 cm bumps, sensor/actuator realism), sim-to-real on flat. **Gate**: pushes 250 N x 0.1 s applied once AT speed (0 / 0.5 / 0.9 vmax), yaw steps and slalom at 0.9 vmax (v1: 2.7 m/s), long rough strips (v1's `uneven:0.10` field is only +-8 m), curbs at 3..18 m, 90 blocks with heading hold, stand posture / drift; DNF, < 70 % terrain progress, an uncleared curb and near-falls now FAIL. **Stress** (not gated): full yaw at 0.9 vmax, 375 N, 40 ms latency, 15 kg, mu 0.3, 2x noise, 10 cm at 4 m/s. **Robustness**: 16 Monte-Carlo worlds and 12 randomised field dashes -> P(fall per attempt) with a 95 % interval. `World` adds latency, observation noise (training levels), IMU / encoder bias, Kp/Kd error, rolling resistance, contact softness. Self-collision checked every 2 ms; clearance fixed (MuJoCo returns 0 for some cylinder pairs). Outputs: `scorecard.md` (verdict first), `falls.md` / `falls.json`, `ladder.csv`, `run.log`, `traces/`, `ladder.png`, `falls.png`. Speed reference 7 m/s (was 4). Workers use `spawn`; files are UTF-8; `--strict` exits 1 on a gate failure. |
+| `scripts/stall_guard.py` | Reads v3 results: cap = the policy's own dash top speed (was a fixed 4.5), ladder rungs, dash DNF, no stop after the stick is released, gate failures with reasons, every fall with its narrative; v1 folders still work. |
+| `scripts/stride_diag_dhav1w.py` | `--vmax` defaults to `deploy.yaml`; uneven runs on long rough strips; yaw runs up to 0.9 vmax; contact gait counted from air runs (the old FFT `stride_hz` picked the 2nd harmonic: 9 Hz for 4.5 Hz strides, kept only as `contact_fft_peak_hz`); calf past-stop share; Sprint5 gait gate (diagonal correlation, bounce, roll std, max tilt, rear calf past stop, rear skid, swing lift; `--gate JSON`); fall forensics; `diag.md`; valid JSON (no NaN). |
+| `scripts/eval_course_dhav1w.py` | Shared fall rule (70 deg roll/pitch, trunk contact, base < 12 cm; was total tilt > 60 deg); push 250 N x 0.1 s (was 150 N x 0.2 s); throttle ramp `--ramp 0.5`; `--seeds N` (success rate per speed); fall forensics printed live, `course_falls.md`, `traces/`; worst tilt, margin and near-falls per run. |
+| `scripts/course_summary.py` | Seeds, worst tilt / margin, near-falls, fall narrative; `--brief`. |
+| `scripts/watch_eval_checkpoints.sh` | `SPEED` 7.0 by default; proxy v3 with `MC`, `SERIES`, `QUICK`; stride_diag gait gate per checkpoint; `COURSE_SEEDS`; one `VERDICT` line per checkpoint (stability / stall / gait gate / ladder / series / readiness) plus the fall narratives in `analysis/progress_<tag>.txt`. |
+| `scripts/mjlab/eval_speed_sweep.py` | default speeds up to 7.0. |
+| `tests/test_leaderboard_eval_v3.py` (new) | 15 CPU tests (rules, gait, forensics, suite, scenes, worlds, driver, ladder summary, scoring, stall guard, gait gate) + an optional real rollout (`LB_TEST_POLICY=...`). |
+
+### What v3 found on gait_sprint4 `model_300` (`--vmax 7.0`)
+
+See `analysis/leaderboard/gait_sprint4__model_300_jit_v3/scorecard.md` and `analysis/stride_diag/gait_sprint4_300_v3/diag.md`.
+
+- No falls in any rollout; the gate passes. Ladder: stable to 7.0, tracks to 7.0, reaches 6.46 m/s. Gait
+  by speed: rolling (with contact chatter) to 3.0, trot 3.5-5.0 (landing bounce share 0.3-0.45), a
+  one-wheel-at-a-time gallop from 5.5 (32 ms contacts, 185 ms air, 45 % of the time no wheel down, no
+  bounce).
+- **The "9 Hz bounce" at top speed is an FFT artefact**: the contact pulse train's 2nd harmonic. Air runs
+  at 6.5-7 m/s are all 183-190 ms; there are no re-touches. Bounces exist, but at 3.5-5.5 m/s.
+- **Self-collision with latency**: front and rear wheels on the same side touch when the action latency is
+  >= 20 ms (0 ms: 7.3 cm clearance, 10 ms: 3.5 cm, 20 ms: contact, 30 ms: 2700 samples). It shows up in
+  most randomised field dashes, so v3 says NOT READY for the real run.
+- Rear calves past their real stop 12-23 % of the time from 5 m/s up; stand posture 0.19 rad rms from
+  `default_joint_pos` (worst RL thigh -0.41 rad); yaw at 6.3 m/s reaches only ~0.22 of the commanded
+  rate.
+
+## 17. `highspeed_stride3_gait_sprint5` (one run; implemented 11 Nov, warm start gait_sprint4 `model_300`)
+
+Plan: project doc `claude/sprint5-plan.md` (revised 11 Nov after eval v3). One run, the full change set
+("variant A"); nothing existing is edited except the new terms appended to `mdp/rewards.py`, a new command
+class in `mdp/commands.py` and the task registration.
+
+| Group | Change |
+|---|---|
+| S1 | `wheel_clearance` (-30, always on): sum over wheel pairs of relu(2r + 6 cm - d) [m], wheel centres. Same-side wheels touched at >= 20 ms latency in eval v3. |
+| S2 | Train with `--max_delay 6`: action delay U[0, 6] physics steps = 0-30 ms (constants: 5-20 ms). CLI only. |
+| S3 | Training-only calf extension stop -0.86 -> -0.94 rad (`get_spec_training_calf_margin`, this task's scene only). `deploy.yaml` carries no joint ranges; proxy / sim2sim / xTerra load the real MJCF. |
+| S4 | `calf_end_stop` -30 at a fixed weight (no dual ascent), margin 0.05 -> 0.02 rad from the training stop. |
+| G1 | `trot_gait` +1.0 -> +2.5. |
+| G2 | `touchdown_bounce` (-0.2 per re-touch 10-40 ms after lift-off, > 3.5 m/s). |
+| G3 | `body_vz_run` (-2.0 x vz^2), `body_rollpitch_run` (-0.05 x \|w_xy\|^2), > 3.5 m/s. |
+| G4 | `touchdown_cycle` `min_air` 0.02 -> 0.04 s. |
+| G5 | `leg_saturation` -1.0 adaptive -> -0.3 fixed; `leg_torque_balance` (-2.0, std across legs of thigh / calf torque use, > 3.5 m/s). |
+| G6 | `stride_regularity` (-0.1 per touchdown, \|T - T_mean\| / T_mean, > 4 m/s) + reset event. |
+| G7 | `leg_action_rate_run` -0.06 -> -0.02, `leg_smoothness_run` -0.03 -> -0.01. |
+| P1 | `stand_pose` (-2.0): leg offsets from `default_joint_pos` + 4 x tilt^2 at zero command. |
+| P2 | `XTerraSprint5VelocityCommand`: 15 % of (non eval-) dash episodes release the stick at U(3, 8) s and stand; standing envs 15 -> 20 %. |
+| Y1-Y3 | `lat_acc_max` 2.5 -> 3.5 m/s^2; dash straight share 0.3 -> 0.15; `track_yaw_run` (+1.0, safe-target yaw tracking > 4 m/s); `turn_outward_lean` (-1.0). |
+| C2 | Rolling 0.005-0.02 m, contact tc 0.02-0.035 s, motor x0.88-1.1. |
+| Schedule | `phase_b` starts at 0, ramps every new / changed penalty in over 300 iterations, no dual ascent; 2000 iterations, lr 1e-4, std cap 0.35, entropy 0.001. |
+| Eval | proxy yaw-at-speed check now against the safe target min(cmd, 3.5 / v) (raw ratio still reported). |
+| Tests | `tests/test_sprint5.py` (7): every new term, the cfg diff vs sprint4 (exact added / changed sets, observations and actions identical, calf -0.94 in training only, lanes, schedule). CPU smoke: 16 envs x 3 iterations with `--max_delay 6`, stop lane checked on a live env. |
+
+Deferred from the plan (one run only): weakest-speed sampling (C1) and the B / C variants.
+
+```bash
+python scripts/mjlab/train.py \
+    --task xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint5-Dhav1w-Phase3 \
+    --experiment_name mjlab/dhav1w_highspeed_stride3_gait_sprint5 \
+    --logger tensorboard --max_delay 6 \
+    --warm_start <gait_sprint4 run>/model_300.pt
+CUDA_VISIBLE_DEVICES="" HOST=local WATCH=1 INTERVAL=900 WORKERS=8 SPEED=7.0 nice -n 19 \
+    scripts/watch_eval_checkpoints.sh <sprint5 run dir> gait_sprint5
+```

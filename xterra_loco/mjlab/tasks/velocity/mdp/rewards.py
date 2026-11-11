@@ -3616,3 +3616,178 @@ def adaptive_scaled(
     st["sum"] = st["sum"] + val.detach().mean()
     st["cnt"] += 1
     return val * float(st["mult"])
+
+
+# --------------------------------------------------------------------------- #
+# gait_sprint5: hardware-safe, clean gait 4-7 m/s (project doc sprint5-plan.md)
+# --------------------------------------------------------------------------- #
+_WHEEL_BODIES = ("FL_wheel", "FR_wheel", "RL_wheel", "RR_wheel")
+
+
+def wheel_clearance(
+    env: "ManagerBasedRlEnv",
+    wheel_radius: float = 0.086,
+    margin: float = 0.06,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=_WHEEL_BODIES, preserve_order=True),
+) -> torch.Tensor:
+    """``sum over wheel pairs relu(2 r + margin - d)`` [m], ``d`` = distance
+    between the two wheel centres (linear, so a weight of -30 costs ~0.9 per
+    second 3 cm inside the margin and ~1.8 per second at contact).
+
+    Eval v3 on gait_sprint4 model_300: the front and rear wheels on one side
+    pass 7.3 cm apart with no action latency, 3.5 cm at 10 ms and touch from
+    20 ms on (9 of 12 randomised field dashes). ``self_collision`` only charges
+    the contact itself, so nothing kept the gait away from the edge. This
+    charges the approach: zero while the rims are more than ``margin`` apart.
+    Speed-independent; use with a negative weight."""
+    asset: Entity = env.scene[asset_cfg.name]
+    p = asset.data.body_link_pos_w[:, asset_cfg.body_ids]          # [B, 4, 3]
+    d = torch.cdist(p, p)                                            # [B, 4, 4]
+    lim = 2.0 * wheel_radius + margin
+    iu = torch.triu_indices(p.shape[1], p.shape[1], offset=1, device=p.device)
+    gap = torch.clamp(lim - d[:, iu[0], iu[1]], min=0.0)
+    return torch.sum(gap, dim=1)
+
+
+def touchdown_bounce(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    air_min: float = 0.010,
+    air_max: float = 0.040,
+    v0: float = 3.5,
+    v1: float = 4.0,
+) -> torch.Tensor:
+    """Per touchdown, 1 if the air run that just ended was ``air_min..air_max``
+    seconds long: the wheel left the ground and came straight back, a landing
+    bounce. Summed over wheels, ``/ step_dt`` (a cost per event, like
+    :func:`touchdown_cycle_excess`), times :func:`speed_gate`.
+
+    Eval v3 (counted from 1 kHz contacts): bounce share 0.31-0.45 of the
+    touchdowns at 3.5-5.5 m/s, none at 6-7 m/s (air runs 183-190 ms); the old
+    "9 Hz" contact peak was the 2nd FFT harmonic. Air runs under ``air_min``
+    are contact chatter. Use with a negative weight."""
+    sensor: ContactSensor = env.scene[sensor_name]
+    first = sensor.compute_first_contact(env.step_dt)
+    air = sensor.data.last_air_time
+    hit = first & (air >= air_min) & (air < air_max)
+    return hit.float().sum(dim=1) / env.step_dt * speed_gate(env, command_name, v0, v1)
+
+
+def stride_regularity(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    min_air: float = 0.04,
+    alpha: float = 0.2,
+    v0: float = 4.0,
+    v1: float = 4.5,
+) -> torch.Tensor:
+    """Per real touchdown (air run >= ``min_air``), ``|T - T_ema| / T_ema`` with
+    ``T`` the stride just finished (``last_air_time + last_contact_time``) and
+    ``T_ema`` that wheel's running mean (rate ``alpha``, kept on the env as
+    ``_xt_stride_ema``). Summed over wheels, ``/ step_dt``, speed-gated.
+
+    A periodic, repeatable stride without a phase input to the actor (the
+    actor observations are frozen by the deploy contract): the reward-side
+    counterpart of a CPG coordinator (literature review #8, #19), and the
+    period-doubling / irregular strides the IRRL stability analysis flags
+    (#4). Use with a negative weight."""
+    sensor: ContactSensor = env.scene[sensor_name]
+    first = sensor.compute_first_contact(env.step_dt)
+    d = sensor.data
+    cycle = d.last_air_time + d.last_contact_time
+    ema = getattr(env, "_xt_stride_ema", None)
+    if ema is None or ema.shape != cycle.shape:
+        ema = torch.zeros_like(cycle)
+    real = first & (d.last_air_time >= min_air) & (d.last_contact_time > 0.0)
+    known = ema > 0.0
+    dev = torch.where(real & known, torch.abs(cycle - ema) / ema.clamp(min=1e-3), torch.zeros_like(cycle))
+    new = torch.where(known, (1.0 - alpha) * ema + alpha * cycle, cycle)
+    env._xt_stride_ema = torch.where(real, new, ema)
+    return torch.clamp(dev, max=1.0).sum(dim=1) / env.step_dt * speed_gate(env, command_name, v0, v1)
+
+
+def stride_regularity_reset(env: "ManagerBasedRlEnv", env_ids: torch.Tensor | None) -> None:
+    """Event (``mode="reset"``): forget the stride means of the reset envs."""
+    ema = getattr(env, "_xt_stride_ema", None)
+    if ema is not None:
+        if env_ids is None:
+            ema.zero_()
+        else:
+            ema[env_ids] = 0.0
+
+
+def leg_torque_balance(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    v0: float = 3.5,
+    v1: float = 4.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Spread of the load over the four legs: standard deviation across legs of
+    each leg's mean ``|tau| / tau_cap`` over its ``asset_cfg`` joints (thigh and
+    calf), speed-gated. HOUND's motor-operating-region work (literature review
+    #15 / #29) distributes torque across the legs so no single motor saturates;
+    eval v3 has the rear calves past their stop 12-23 % and leg saturation
+    0.34-0.36 at 6-7 m/s. ``asset_cfg.joint_names`` must list the joints leg by
+    leg (FL, FR, RL, RR), the same count per leg. Use with a negative weight."""
+    asset: Entity = env.scene[asset_cfg.name]
+    tau = asset.data.qfrc_actuator.abs()
+    util = torch.zeros_like(tau)
+    for a in asset.actuators:
+        fl = getattr(a, "force_limit", None)
+        if fl is None:
+            continue
+        ids = a.target_ids
+        util[:, ids] = tau[:, ids] / torch.as_tensor(fl, device=tau.device).clamp(min=1e-6)
+    sel = util[:, asset_cfg.joint_ids]
+    u = sel.reshape(sel.shape[0], 4, -1).mean(dim=2)
+    return u.std(dim=1) * speed_gate(env, command_name, v0, v1)
+
+
+def stand_pose(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    cmd_max: float = 0.1,
+    level_weight: float = 4.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """At (near) zero command: ``sum (q - q_default)^2`` over the ``asset_cfg``
+    (leg) joints plus ``level_weight x |g_xy|^2``.
+
+    README sec. 5: the robot is handed over zero-calibrated in INIT_STATE and the
+    dash starts from standing. Eval v3 on gait_sprint4 model_300: 0.19 rad rms
+    off ``default_joint_pos`` at rest (RL thigh -0.41 rad), which the existing
+    ``joint_pos_penalty`` (-0.5) and ``stand_still`` (-0.5) leave in place. Use
+    with a negative weight."""
+    asset: Entity = env.scene[asset_cfg.name]
+    cmd = env.command_manager.get_command(command_name)
+    still = (cmd[:, :3].abs().max(dim=1).values < cmd_max).float()
+    dq = asset.data.joint_pos[:, asset_cfg.joint_ids] - asset.data.default_joint_pos[:, asset_cfg.joint_ids]
+    g = asset.data.projected_gravity_b[:, :2]
+    return (torch.sum(dq * dq, dim=1) + level_weight * torch.sum(g * g, dim=1)) * still
+
+
+def turn_outward_lean(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    wz_min: float = 0.15,
+    v0: float = 3.5,
+    v1: float = 4.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """In a turn at speed, how far the body leans OUT of the turn:
+    ``relu(-sign(wz_target) * g_y)`` (``g_y`` = projected gravity, body frame;
+    a left turn, ``wz > 0``, leaning right gives ``g_y < 0``), only while
+    ``|yaw_target| > wz_min``, speed-gated.
+
+    Lateral load transfer to the outer wheels is what tips a fast turn; the
+    racing wheeled quadruped (literature review #5) uses the legs as active
+    anti-roll. Eval v3: at 6.3 m/s model_300 turns at 0.22 of the command.
+    Use with a negative weight."""
+    asset: Entity = env.scene[asset_cfg.name]
+    wz = _yaw_target(env, command_name)
+    g_y = asset.data.projected_gravity_b[:, 1]
+    turning = (wz.abs() > wz_min).float()
+    return torch.clamp(-torch.sign(wz) * g_y, min=0.0) * turning * speed_gate(env, command_name, v0, v1)
