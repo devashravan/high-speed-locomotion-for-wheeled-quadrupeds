@@ -446,7 +446,7 @@ def test_non_diagonal_lift_charges_bound_gallop_and_pace_pairs_only():
     assert r.tolist() == [1.0 if k in ("front", "rear", "left") else 0.0 for k in keys]
 
 
-def _site_env(y, joint_vel=None, ang_vel=None, axle_vel=None, force=None, cmd_x=5.0):
+def _site_env(y, joint_vel=None, ang_vel=None, axle_vel=None, force=None, cmd_x=5.0, base_vx=0.0):
     """Robot at the origin, unrotated; axle i at (0, y_i, 0)."""
     B = len(y)
     pos = torch.zeros(B, 4, 3)
@@ -457,7 +457,8 @@ def _site_env(y, joint_vel=None, ang_vel=None, axle_vel=None, force=None, cmd_x=
         site_lin_vel_w=torch.zeros(B, 4, 3) if axle_vel is None else torch.tensor(axle_vel),
         body_link_ang_vel_w=torch.zeros(B, 4, 3) if ang_vel is None else torch.tensor(ang_vel),
         joint_vel=torch.zeros(B, 4) if joint_vel is None else torch.tensor(joint_vel),
-        qfrc_actuator=torch.zeros(B, 4))
+        qfrc_actuator=torch.zeros(B, 4),
+        root_link_lin_vel_b=torch.tensor([[base_vx, 0.0, 0.0]] * B))
     robot = SimpleNamespace(data=data, actuators=[SimpleNamespace(
         target_ids=[0, 1, 2, 3], cfg=SimpleNamespace(velocity_limit=45.0, effort_limit=14.0))])
     fh = torch.zeros(B, 4, 1, 3)
@@ -514,5 +515,134 @@ def test_every_reward_term_is_finite_on_the_wide_trot_env():
             e.step(torch.zeros(8, e.action_manager.total_action_dim))
             assert torch.isfinite(rm._step_reward).all()
             assert (rm._step_reward[:, idx] <= 0).all()
+    finally:
+        e.close()
+
+
+# ------------------------------------------------------------ SprintTrotBarrier
+BARRIER = "xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotBarrierXml-Dhav1w-Phase1"
+
+
+def test_sprint_trot_barrier_env_changes_only_barrier_headroom_symmetry_flight_and_floor():
+    env, ref = load_env_cfg(BARRIER), load_env_cfg(WIDE)
+    R, Rr = env.rewards, ref.rewards
+    b = R.pop("track_lin_vel_x_barrier")
+    assert b.func is xr.track_lin_vel_x_barrier and b.weight == -0.1
+    assert {k: b.params[k] for k in ("margin", "delta_under", "delta_over", "v0", "v1")} == {
+        "margin": 0.3, "delta_under": 0.15, "delta_over": 0.2, "v0": 2.0, "v1": 3.0}
+    assert R["stance_wheel_headroom"].params.pop("speed_ratio_power") == 2.0
+    sym = R["stance_symmetry"].params
+    assert (sym.pop("fade_v0"), sym.pop("fade_v1")) == (3.2, 4.2)
+    assert R["flight_penalty"].weight == -1.0
+    R["flight_penalty"].weight = Rr["flight_penalty"].weight
+    assert env.curriculum["speed_levels"].params.pop("max_drop_below_best") == 0.2
+    assert _norm(env) == _norm(ref)
+
+
+def test_sprint_trot_barrier_rl_cfg_changes_only_the_entropy_coef():
+    cfg, ref = load_rl_cfg(BARRIER), load_rl_cfg(WIDE)
+    assert cfg.algorithm.entropy_coef == 0.002 and ref.algorithm.entropy_coef == 0.001
+    cfg.algorithm.entropy_coef = ref.algorithm.entropy_coef
+    assert _norm(cfg) == _norm(ref)
+
+
+def test_relaxed_log_barrier_is_log_inside_and_continuous_at_delta():
+    z = torch.tensor([0.3, 0.2, 0.15 + 1e-6, 0.15 - 1e-6, 0.0, -1.0])
+    b = xr.relaxed_log_barrier(z, 0.15)
+    assert torch.allclose(b[:2], torch.log(z[:2]))
+    assert abs(b[2] - b[3]) < 1e-4  # value continuous at delta
+    assert torch.isfinite(b).all() and b[4] > b[5]
+
+
+def _barrier_env(cmd_x, vx, sprint=None):
+    B = len(cmd_x)
+    cmd = torch.zeros(B, 3)
+    cmd[:, 0] = torch.tensor(cmd_x)
+    robot = SimpleNamespace(data=SimpleNamespace(
+        root_link_lin_vel_b=torch.stack([torch.tensor(vx), torch.zeros(B), torch.zeros(B)], dim=1)))
+    twist = SimpleNamespace(is_sprint_env=torch.zeros(B, dtype=torch.bool) if sprint is None
+                            else torch.tensor(sprint))
+    return SimpleNamespace(scene={"robot": robot}, command_manager=SimpleNamespace(
+        get_command=lambda name: cmd, get_term=lambda name: twist))
+
+
+def test_speed_barrier_charges_lag_more_than_overshoot_and_exempts_sprints_and_slow_commands():
+    c = xr.track_lin_vel_x_barrier(_barrier_env(
+        [5.0, 5.0, 5.0, 5.0, 5.0, -5.0, 1.5], [5.0, 4.8, 4.5, 5.5, 4.0, -4.5, 0.5]), "twist")
+    exact, small, under, over, lag1, rev, slow = c.tolist()
+    assert exact == 0.0 and slow == 0.0           # exact tracking; gate shut below 2 m/s
+    assert 0.5 < small < 2.0                      # 0.2 m/s off: inside the band, ~1.1
+    assert under > over > small                    # behind the command costs more than ahead
+    assert abs(rev - under) < 1e-5                 # sign-symmetric in the command direction
+    assert 0.1 * lag1 > 2.0                        # 1 m/s behind costs > 2 /s at weight -0.1
+    sprinting = xr.track_lin_vel_x_barrier(_barrier_env([5.0], [4.0], sprint=[True]), "twist")
+    assert sprinting.item() == 0.0
+
+
+def test_stance_wheel_headroom_speed_ratio_stops_paying_for_lagging():
+    def h(vx):
+        env = _site_env(WIDE_Y, joint_vel=[[9.0] * 4], base_vx=vx)
+        return xr.stance_wheel_headroom(env, "wheels_ground_contact", "twist", AXLES, WHEEL_J, WHEEL_B,
+                                        speed_ratio_power=2.0).item()
+    assert abs(h(5.0) - 0.8) < 1e-5 and abs(h(6.0) - 0.8) < 1e-5  # at or above the command: full
+    assert abs(h(2.5) - 0.8 * 0.25) < 1e-5                          # half the command: a quarter
+    assert h(-1.0) == 0.0
+
+
+def test_stance_symmetry_fades_out_at_trot_speed():
+    B = 3
+    action = torch.zeros(B, 16)
+    action[:, 1] = 0.5  # FL thigh off its mirror: mismatch 0.5
+    cmd = torch.tensor([[2.0, 0.0, 0.0], [3.7, 0.0, 0.0], [5.0, 0.0, 0.0]])
+    env = SimpleNamespace(action_manager=SimpleNamespace(action=action),
+                          command_manager=SimpleNamespace(get_command=lambda name: cmd))
+    import unittest.mock as um
+    with um.patch.object(xr, "riser_any", lambda env: torch.zeros(B, dtype=torch.bool)):
+        full = xr.stance_symmetry(env, "twist")
+        faded = xr.stance_symmetry(env, "twist", fade_v0=3.2, fade_v1=4.2)
+    assert torch.allclose(full, torch.tensor([0.5, 0.5, 0.5]))
+    assert torch.allclose(faded, torch.tensor([0.5, 0.25, 0.0]))
+
+
+def _floor_exam(cap, best, err):
+    from test_speed6 import _fake_env
+
+    from xterra_loco.mjlab.tasks.velocity.mdp import curriculums
+
+    n = 300
+    env, twist = _fake_env(cap, n)
+    if best is not None:
+        env._xt_speed_best_cap_x = best
+    twist.metrics["band_x_cnt"][:] = 200.0
+    twist.metrics["band_x_err"][:] = 200.0 * err
+    twist.metrics["band_x_mag"][:] = 200.0 * cap
+    params = {**load_env_cfg(BARRIER).curriculum["speed_levels"].params, "exam_terrains": None}
+    curriculums.speed_from_tracking(env, torch.arange(n), **params)
+    return env
+
+
+def test_speed_cap_never_demotes_more_than_the_floor_below_its_best():
+    env = _floor_exam(4.5, best=4.7, err=1.5)    # failing exam at the floor: held
+    assert env._xt_speed_cap_x == pytest.approx(4.5)
+    env = _floor_exam(4.7, best=4.7, err=1.5)    # above the floor: still demotes
+    assert env._xt_speed_cap_x == pytest.approx(4.6)
+    env = _floor_exam(4.7, best=None, err=1.5)   # no best yet (old checkpoint): the cap is the best
+    assert env._xt_speed_cap_x == pytest.approx(4.6) and env._xt_speed_best_cap_x == pytest.approx(4.7)
+    env = _floor_exam(4.6, best=4.7, err=0.05)   # promotion unaffected
+    assert env._xt_speed_cap_x == pytest.approx(4.7)
+
+
+def test_every_reward_term_is_finite_on_the_barrier_env():
+    cfg = load_env_cfg(BARRIER)
+    cfg.scene.num_envs = 8
+    e = ManagerBasedRlEnv(cfg=cfg, device="cpu")
+    try:
+        e.reset()
+        rm = e.reward_manager
+        i = rm.active_terms.index("track_lin_vel_x_barrier")
+        for _ in range(30):
+            e.step(torch.zeros(8, e.action_manager.total_action_dim))
+            assert torch.isfinite(rm._step_reward).all()
+            assert (rm._step_reward[:, i] <= 0).all()
     finally:
         e.close()

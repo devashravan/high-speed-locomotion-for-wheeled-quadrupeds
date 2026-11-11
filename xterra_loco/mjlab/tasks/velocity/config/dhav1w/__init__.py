@@ -35,12 +35,14 @@ from .moe_stable_lr_rl_cfg import dhav1w_moe_stable_lr_ppo_runner_cfg
 from .moe_sprint_rl_cfg import dhav1w_moe_sprint_ppo_runner_cfg
 from .moe_sprint_std_proj_rl_cfg import dhav1w_moe_sprint_std_proj_ppo_runner_cfg
 from .moe_sprint_trot_rl_cfg import dhav1w_moe_sprint_trot_ppo_runner_cfg
+from .moe_sprint_entropy_rl_cfg import dhav1w_moe_sprint_entropy_ppo_runner_cfg
 from .moe_sprint_wheel_std_rl_cfg import dhav1w_moe_sprint_wheel_std_ppo_runner_cfg
 from .sprint_env_cfg import dhav1w_sprint_env_cfg
 from .sprint5_env_cfg import dhav1w_sprint5_env_cfg
 from .sprint5_capped_env_cfg import dhav1w_sprint5_capped_env_cfg
 from .sprint_turn_env_cfg import dhav1w_sprint_turn_env_cfg
 from .sprint_trot_env_cfg import dhav1w_sprint_trot_env_cfg
+from .sprint_trot_barrier_env_cfg import dhav1w_sprint_trot_barrier_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
 from .vpies_env_cfg import dhav1w_vpies_env_cfg
@@ -250,5 +252,18 @@ register_mjlab_task(
     env_cfg=dhav1w_sprint_trot_wide_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_wide_env_cfg(play=True),
     rl_cfg=dhav1w_moe_sprint_wheel_std_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeRunner,
+)
+
+# SprintTrotWide + a relaxed-log-barrier cost on the forward speed error,
+# stance_wheel_headroom gated on achieved speed, stance_symmetry faded out at
+# trot speed, flight_penalty back to -1, a 0.2 m/s floor under the best speed
+# cap, and entropy_coef 0.002. Same network: a SprintTrotWideXml checkpoint
+# resumes onto it.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotBarrierXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_barrier_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_barrier_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_sprint_entropy_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeRunner,
 )

@@ -151,6 +151,7 @@ def speed_from_tracking(
     cooldown_steps: int = 480,
     max_abs_err_up_frac: float | None = None,
     max_abs_err_down_frac: float | None = None,
+    max_drop_below_best: float | None = None,
 ) -> dict[str, torch.Tensor]:
     """Fleet-wide forward speed cap gated on tracking AT the cap.
 
@@ -189,6 +190,13 @@ def speed_from_tracking(
     0.35 m/s is 10.6% of a 3.3 m/s cap but 5.8% of 6 m/s, a far stricter test
     than the relative ``promote_err``; scaled, the bars stay ~10% / ~15% of the
     cap above 3.5 m/s and are unchanged below it.
+
+    ``max_drop_below_best`` (m/s, None = off): never demote more than this below
+    the highest cap reached (``_xt_speed_best_cap_x``; on a resume from a
+    checkpoint saved before that key, the restored cap). A demotion lowers the
+    tracking weights, the sprint-lane ceiling and the at-cap commands with it,
+    so one bad exam can start a slide: in SprintTrotWide the cap fell 4.7 -> 3.7
+    in 430 iterations, below the 3.87 m/s wheel rolling limit.
 
     State lives on ``env._xt_speed_*`` so the runner checkpoints it.
     """
@@ -248,6 +256,9 @@ def speed_from_tracking(
         # getattr: speed state restored from a checkpoint saved before this key.
         env._xt_speed_win_sprint_falls = getattr(env, "_xt_speed_win_sprint_falls", 0.0) + sums[5]
 
+    # Before the exam: a cap restored from a checkpoint saved without this key
+    # counts as reached.
+    env._xt_speed_best_cap_x = max(getattr(env, "_xt_speed_best_cap_x", env._xt_speed_cap_x), env._xt_speed_cap_x)
     if env._xt_speed_win_cnt >= min_count and env._xt_speed_win_eps >= min_episodes:
         rel_err = env._xt_speed_win_err / max(env._xt_speed_win_mag, 1e-6)
         abs_err = env._xt_speed_win_err / max(env._xt_speed_win_cnt, 1.0)
@@ -280,12 +291,16 @@ def speed_from_tracking(
                 cap += step
             elif err_bad or fall_frac > min_fall_frac_down:
                 cap -= step
-            cap = min(max(cap, x_min), x_max)
+            floor = x_min
+            if max_drop_below_best is not None:
+                floor = max(floor, env._xt_speed_best_cap_x - max_drop_below_best)
+            cap = min(max(cap, floor), x_max)
             if cap != env._xt_speed_cap_x:
                 env._xt_speed_cap_x = cap
                 env._xt_speed_last_change = env.common_step_counter
 
     cap = env._xt_speed_cap_x
+    env._xt_speed_best_cap_x = max(getattr(env, "_xt_speed_best_cap_x", cap), cap)
     term.cfg.ranges.lin_vel_x = (-min(x_reverse, cap), cap)
 
     return {

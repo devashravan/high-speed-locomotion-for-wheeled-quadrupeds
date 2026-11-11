@@ -692,6 +692,8 @@ def stance_symmetry(
     env: ManagerBasedRlEnv,
     command_name: str,
     max_cmd: float = 0.3,
+    fade_v0: float | None = None,
+    fade_v1: float = 4.2,
 ) -> torch.Tensor:
     """L1 left/right mismatch of the raw leg targets (hip sign mirrored, thigh and
     calf equal) for (near-)straight commands (|vy_cmd|, |wz_cmd| <= ``max_cmd``)
@@ -699,13 +701,21 @@ def stance_symmetry(
     yaw disturbance is countered. model_7299 held a lopsided rear stance
     (thigh RL -1.0 vs RR -0.53 raw) that is yaw-neutral in MuJoCo-Warp but turns
     left in MuJoCo; this removes the cause, ``constant_yaw_moment`` teaches the
-    correction."""
+    correction.
+
+    ``fade_v0`` (None = off): scale by ``1 - speed_gate(fade_v0, fade_v1)``. A
+    trot moves FL with RR and FR with RL, so per step the left and right legs of
+    each pair are half a stride apart: the mismatch is the gait itself, not a
+    lopsided stance (SprintTrotWide model_16200: -1.10 /s above 4.2 m/s)."""
     a = env.action_manager.action
     mirror = torch.tensor([-1.0, 1.0, 1.0], device=a.device)
     err = (a[:, 0:3] - a[:, 4:7] * mirror).abs().sum(dim=1) + (a[:, 8:11] - a[:, 12:15] * mirror).abs().sum(dim=1)
     cmd = env.command_manager.get_command(command_name)
     straight = (cmd[:, 1].abs() <= max_cmd) & (cmd[:, 2].abs() <= max_cmd)
-    return err * straight.float() * (~riser_any(env)).float()
+    out = err * straight.float() * (~riser_any(env)).float()
+    if fade_v0 is not None:
+        out = out * (1.0 - speed_gate(env, command_name, fade_v0, fade_v1))
+    return out
 
 
 def riser_lift(
@@ -2866,6 +2876,7 @@ def stance_wheel_headroom(
     wheel_radius: float = 0.086,
     slip_scale: float = 0.5,
     contact_force: float = 10.0,
+    speed_ratio_power: float = 0.0,
 ) -> torch.Tensor:
     """Driving-torque headroom of the wheels on the ground, paid in proportion to
     :func:`speed_gate`: ``mean over contact wheels of (1 - |w| / w_nl) * grip``.
@@ -2886,7 +2897,11 @@ def stance_wheel_headroom(
     the world frame): a locked wheel skidding along scores ~0, so headroom pays
     only with the wheel holding the ground. :func:`stance_retraction` pays the
     leg's backward sweep; this pays keeping the torque to make it count.
-    In [0, 1]."""
+
+    ``speed_ratio_power`` (0 = off): also scale by ``clip(v_x / cmd_x, 0, 1) ** p``
+    (base-frame forward speed). The command gate alone pays slow wheels under a
+    fast command, i.e. for falling behind it: in SprintTrotWide the term rose
+    0.058 -> 0.086 while the speed cap fell 4.7 -> 3.7. In [0, 1]."""
     asset: Entity = env.scene[site_cfg.name]
     sensor: ContactSensor = env.scene[sensor_name]
     fh = sensor.data.force_history
@@ -2902,7 +2917,59 @@ def stance_wheel_headroom(
     v_patch = v_axle + torch.cross(w_wheel, down, dim=-1)
     grip = torch.exp(-torch.square(torch.norm(v_patch[..., :2], dim=-1) / slip_scale))
     n = in_contact.sum(dim=1).clamp(min=1.0)
-    return speed_gate(env, command_name, v0, v1) * (head * grip * in_contact).sum(dim=1) / n
+    out = speed_gate(env, command_name, v0, v1) * (head * grip * in_contact).sum(dim=1) / n
+    if speed_ratio_power > 0.0:
+        cmd_x = env.command_manager.get_command(command_name)[:, 0]
+        ratio = asset.data.root_link_lin_vel_b[:, 0] * torch.sign(cmd_x) / cmd_x.abs().clamp(min=1e-3)
+        out = out * torch.clamp(ratio, min=0.0, max=1.0) ** speed_ratio_power
+    return out
+
+
+def relaxed_log_barrier(z: torch.Tensor, delta: float | torch.Tensor) -> torch.Tensor:
+    """``log z`` for ``z > delta``, else ``log delta - ((z - 2 delta) / delta)^2 / 2 + 1/2``.
+
+    Relaxed log barrier (HOUND barrier style rewards, ICRA 2025): equal to
+    ``log z`` inside the band, continued by a quadratic (same value and slope at
+    ``z = delta``) so it stays finite and keeps a gradient once ``z <= 0``."""
+    delta = torch.as_tensor(delta, dtype=z.dtype, device=z.device)
+    quad = torch.log(delta) - 0.5 * (torch.square((z - 2.0 * delta) / delta) - 1.0)
+    return torch.where(z > delta, torch.log(torch.maximum(z, delta)), quad)
+
+
+def track_lin_vel_x_barrier(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    margin: float = 0.3,
+    delta_under: float = 0.15,
+    delta_over: float = 0.2,
+    v0: float = 2.0,
+    v1: float = 3.0,
+    max_cost: float = 30.0,
+    exclude_sprint: bool = True,
+) -> torch.Tensor:
+    """Barrier cost on the forward speed error, ``>= 0`` (use a negative weight):
+    ``log(margin) - B(margin - |e|; delta)`` with ``e = (v_x - cmd_x) sign(cmd_x)``,
+    clipped at ``max_cost`` and paid in proportion to :func:`speed_gate` (v0, v1).
+
+    Zero at exact tracking, ~1.1 at 0.2 m/s off, then quadratic outside the
+    ``margin`` band. The exp tracking kernels scale their std with the command
+    (0.4 cmd), so at 5 m/s a 0.5 m/s miss still pays 94 % and slowing down cost
+    less than the speed-scaled stance and flight penalties it saved. The smaller
+    ``delta_under`` makes falling behind steeper than overshooting. Sprint-lane
+    envs (commands above the cap that the robot is not expected to reach) are
+    exempt when ``exclude_sprint``."""
+    asset: Entity = env.scene["robot"]
+    cmd_x = env.command_manager.get_command(command_name)[:, 0]
+    e = (asset.data.root_link_lin_vel_b[:, 0] - cmd_x) * torch.sign(cmd_x)
+    z = margin - e.abs()
+    delta = torch.where(e < 0, torch.full_like(e, delta_under), torch.full_like(e, delta_over))
+    cost = torch.clamp(math.log(margin) - relaxed_log_barrier(z, delta), min=0.0, max=max_cost)
+    gate = speed_gate(env, command_name, v0, v1)
+    if exclude_sprint:
+        sprint = getattr(env.command_manager.get_term(command_name), "is_sprint_env", None)
+        if sprint is not None:
+            gate = gate * (~sprint).float()
+    return gate * cost
 
 
 def wheel_air_time(
