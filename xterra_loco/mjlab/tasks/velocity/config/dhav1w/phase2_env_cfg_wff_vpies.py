@@ -19,28 +19,28 @@ Terrain
     0 is 3-5 cm, the top row 12-20 cm, ~0.8 cm per row. Kinematically far
     inside the leg's reach: at the stance, within the soft joint limits, a
     front wheel lifts ~50 cm without moving more than 10 cm forward.
-  - Proportions flat 0.3, uneven 0.3, blocks 0.4.
+  - Proportions flat 0.2, uneven 0.3, blocks 0.5.
 Commands (blocks column, training)
-  - Forward ceiling and max ||cmd_xy|| 2.0 m/s on blocks; flat and uneven
+  - Forward ceiling and max ||cmd_xy|| 1.5 m/s on blocks; flat and uneven
     keep Phase 1's 3.3 / 2.64 m/s. vy stays 0: sideways stepping is a later
     phase (it needs the pose relaxed under vy commands, which this phase's
     "strict unless stuck" rule forbids).
 Curriculum
-  - Blocks rows promote at 70 % of the commanded displacement (90 %
+  - Blocks rows promote at 55 % of the commanded displacement (90 %
     elsewhere): each block costs a stall and a step. Rows promote only once
-    the column's cap reaches 2.0 m/s; the warm start restarts every cap at
+    the column's cap reaches 1.5 m/s; the warm start restarts every cap at
     0.5 m/s and every env at row 0.
 Rewards (on top of Phase 1's), keyed on the per-wheel riser flag
 (``rewards.riser_state``: wheel contact force > 15 N and > 1.5 x vertical for
 3 steps while the robot is below 70 % of its command; held 0.5 s after the
 last face contact, cleared once the wheel lands >= 3 cm higher). The flag is
 what "a wheel is stuck" means here; the policy never sees it.
-  - ``lift_limb_on_face`` +0.5: upward wheel speed on face contact while
+  - ``lift_limb_on_face`` +1.5: upward wheel speed on face contact while
     stalled (the gradient toward the first lift; Phase 1 is a pure roller).
-  - ``riser_lift`` +1: the flagged wheel (one per front / rear pair) swings.
+  - ``riser_lift`` +3: the flagged wheel (one per front / rear pair) swings.
   - ``riser_push`` -1: pressing on a face > 0.3 s without rising.
   - ``pair_double_lift`` -1: both wheels of a pair airborne while flagged.
-  - ``terrain_rise`` +3: ground climbed under the base while flagged (a hop
+  - ``terrain_rise`` +10: ground climbed under the base while flagged (a hop
     changes clearance, not ground, so it pays nothing).
   - Leg pose relaxed only while the matching wheel is stuck, to the same
     effective -0.1 as 4389: ``front_leg_pose`` (-1.5) on a front-wheel flag,
@@ -63,6 +63,12 @@ what "a wheel is stuck" means here; the policy never sees it.
     low-speed start), ``body_lift_when_stalled`` (paid the nose-up hop),
     ``wheel_stumble`` (cancelled ``lift_limb_on_face``; ``riser_push``
     replaces it).
+Tuning history
+  - First run (2026-11-11_15-24-31) used stepping weights 0.5 / 1 / 3, a
+    2.0 m/s blocks ceiling, 70 % promotion and proportions 0.3 / 0.3 / 0.4:
+    flat and uneven converged, but blocks stalled at row ~7.5 (<= 11 cm)
+    from iteration ~1180 to 2000, the cap bouncing 1.6-1.9 under 2.0, with
+    stepping paying ~0.001-0.003 vs ~0.8 for tracking. Hence the values above.
 Feed-forward note
   - A stalled robot's feed-forward still commands the full wheel speed (~23
     rad/s at 2 m/s), so the wheel presses into the face at its torque limit:
@@ -85,7 +91,7 @@ from .env_cfgs import AXLE_SITES
 from .phase1_env_cfg_wff_vpies import dhav1w_phase1_wff_vpies_env_cfg
 
 # ---- terrain ----
-_PROPORTIONS = {"flat": 0.3, "uneven": 0.3, "blocks": 0.4}
+_PROPORTIONS = {"flat": 0.2, "uneven": 0.3, "blocks": 0.5}
 _BLOCK_HEIGHT = (0.05, 0.20)  # m, row 0 -> top row; each block U[0.6, 1] x this
 _BLOCK_COUNT = (40, 90)  # blocks inside the placement square, row 0 -> top row (~90 fit with a 1 m gap)
 _BLOCK_SIZE = (0.4, 1.2)  # m block side, x and y drawn independently
@@ -94,8 +100,8 @@ _BLOCKS_MAX_RADIUS = 12.0  # m half-side of the placement square
 _BLOCKS_MAX_TRIES = 5000
 
 # ---- commands and curriculum on blocks ----
-_BLOCKS_SPEED_CAP = 2.0  # m/s forward ceiling and max ||cmd_xy|| on blocks
-_BLOCKS_PROMOTE_RATIO = 0.7
+_BLOCKS_SPEED_CAP = 1.5  # m/s forward ceiling and max ||cmd_xy|| on blocks
+_BLOCKS_PROMOTE_RATIO = 0.55
 
 # ---- leg pose: strict unless the matching wheel is stuck ----
 # Contact-sensor wheel order: FL, FR, RL, RR. None = any wheel.
@@ -131,7 +137,7 @@ def _phase2_wff_vpies_rewards(std_max: float) -> dict[str, RewardTermCfg]:
         # ---- stepping over a riser ----
         "lift_limb_on_face": R(
             func=gpr.lift_limb_on_face_contact,
-            weight=0.5,
+            weight=1.5,
             params={
                 "sensor_name": "wheels_ground_contact",
                 "asset_cfg": axles,
@@ -141,12 +147,12 @@ def _phase2_wff_vpies_rewards(std_max: float) -> dict[str, RewardTermCfg]:
                 "projected_velocity_max": _LIFT_STALL_BAR[1],
             },
         ),
-        "riser_lift": R(func=xr.riser_lift, weight=1.0, params=dict(riser)),
+        "riser_lift": R(func=xr.riser_lift, weight=3.0, params=dict(riser)),
         "riser_push": R(func=xr.riser_push, weight=-1.0, params=dict(riser)),
         "pair_double_lift": R(func=xr.pair_double_lift, weight=-1.0, params=dict(riser)),
         "terrain_rise": R(
             func=xr.terrain_rise,
-            weight=3.0,
+            weight=10.0,
             params={"height_sensor_name": "base_clearance", "h_ref": 0.10},
         ),
         # ---- energy ----
