@@ -27,7 +27,7 @@ Commands
     warm start still works).
   - Yaw +-2 rad/s with |vx * wz| <= 3 m/s^2 (2 rad/s up to 1.5 m/s,
     0.9 rad/s at 3.3). The feed-forward turns by skid steer.
-  - Axis-only lane 15 %: half pure turns (down to 10 % of the yaw cap), half
+  - Axis-only lane 35 %: half pure turns (1-2 rad/s, 50-100 % of the yaw cap), half
     draw the y axis, whose cap is 0, i.e. zero commands.
   - Probe lane 10 %: one axis above the env's cap (up to
     min(1.2 x cap, cap + 0.5)), never certified; a y probe is 0.
@@ -86,8 +86,8 @@ _X_REVERSE = 1.0  # m/s, the base's reverse limit
 _WZ_MAX = 2.0  # rad/s
 _MAX_TURN_ACCEL = 3.0  # m/s^2, |vx * wz|
 _PROBE_ENVS = 0.10
-_AXIS_ONLY_ENVS = 0.15
-_AXIS_ONLY_MIN_FRAC = 0.1
+_AXIS_ONLY_ENVS = 0.35  # half draw y (cap 0 -> zero command), so ~17 % pure spins
+_AXIS_ONLY_MIN_FRAC = 0.5  # pure spins at 1-2 rad/s: model_2499 stalled above 1
 
 # ---- stance ----
 _HIP_JOINTS = tuple(f"{leg}_hip_joint" for leg in LEG_ORDER)
