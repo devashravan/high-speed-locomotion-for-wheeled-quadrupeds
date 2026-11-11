@@ -21,14 +21,14 @@ Terrain
     front wheel lifts ~50 cm without moving more than 10 cm forward.
   - Proportions flat 0.2, uneven 0.3, blocks 0.5.
 Commands (blocks column, training)
-  - Forward ceiling and max ||cmd_xy|| 1.5 m/s on blocks; flat and uneven
+  - Forward ceiling and max ||cmd_xy|| 1.2 m/s on blocks; flat and uneven
     keep Phase 1's 3.3 / 2.64 m/s. vy stays 0: sideways stepping is a later
     phase (it needs the pose relaxed under vy commands, which this phase's
     "strict unless stuck" rule forbids).
 Curriculum
   - Blocks rows promote at 55 % of the commanded displacement (90 %
     elsewhere): each block costs a stall and a step. Rows promote only once
-    the column's cap reaches 1.5 m/s; the warm start restarts every cap at
+    the column's cap reaches 1.2 m/s; the warm start restarts every cap at
     0.5 m/s and every env at row 0.
 Rewards (on top of Phase 1's), keyed on the per-wheel riser flag
 (``rewards.riser_state``: wheel contact force > 15 N and > 1.5 x vertical for
@@ -68,7 +68,13 @@ Tuning history
     2.0 m/s blocks ceiling, 70 % promotion and proportions 0.3 / 0.3 / 0.4:
     flat and uneven converged, but blocks stalled at row ~7.5 (<= 11 cm)
     from iteration ~1180 to 2000, the cap bouncing 1.6-1.9 under 2.0, with
-    stepping paying ~0.001-0.003 vs ~0.8 for tracking. Hence the values above.
+    stepping paying ~0.001-0.003 vs ~0.8 for tracking. Retuned to a
+    1.5 m/s ceiling, 55 % promotion, weights 1.5 / 3 / 10 and 0.2 / 0.3 / 0.5.
+  - Second run (2026-11-11_19-24-48, warm start from the first's 1999):
+    blocks reached row ~11.5 (top row 19) by iteration ~1060, then froze for
+    500 iterations: rows promote only while the cap is at its ceiling, and
+    blocks rel_err 0.16-0.21 held the cap at 1.2-1.46 under 1.5. Ceiling
+    lowered to 1.2 m/s so the tall rows get trained.
 Feed-forward note
   - A stalled robot's feed-forward still commands the full wheel speed (~23
     rad/s at 2 m/s), so the wheel presses into the face at its torque limit:
@@ -100,7 +106,7 @@ _BLOCKS_MAX_RADIUS = 12.0  # m half-side of the placement square
 _BLOCKS_MAX_TRIES = 5000
 
 # ---- commands and curriculum on blocks ----
-_BLOCKS_SPEED_CAP = 1.5  # m/s forward ceiling and max ||cmd_xy|| on blocks
+_BLOCKS_SPEED_CAP = 1.2  # m/s forward ceiling and max ||cmd_xy|| on blocks
 _BLOCKS_PROMOTE_RATIO = 0.55
 
 # ---- leg pose: strict unless the matching wheel is stuck ----
