@@ -627,7 +627,7 @@ See `analysis/leaderboard/gait_sprint4__model_300_jit_v3/scorecard.md` and `anal
   `default_joint_pos` (worst RL thigh -0.41 rad); yaw at 6.3 m/s reaches only ~0.22 of the commanded
   rate.
 
-## 17. `highspeed_stride3_gait_sprint5` (one run; implemented 11 Nov, warm start gait_sprint4 `model_300`)
+## 17. `highspeed_stride3_gait_sprint5` (one run; trained 11 Nov from gait_sprint4 `model_300`: ⚠️ faster (`model_1900` 6.68 m/s, 16.54 s) and posture fixed, but wheel self-collision WORSE; only `model_1200` passes 54/54; results docs/doc.md §27)
 
 Plan: project doc `claude/sprint5-plan.md` (revised 11 Nov after eval v3). One run, the full change set
 ("variant A"); nothing existing is edited except the new terms appended to `mdp/rewards.py`, a new command
@@ -665,3 +665,73 @@ python scripts/mjlab/train.py \
 CUDA_VISIBLE_DEVICES="" HOST=local WATCH=1 INTERVAL=900 WORKERS=8 SPEED=7.0 nice -n 19 \
     scripts/watch_eval_checkpoints.sh <sprint5 run dir> gait_sprint5
 ```
+
+### 17.1 Results (eval v3, `--vmax 7.0`, `model_100`..`model_1900`)
+
+| | gait_sprint4 `model_300` | gait_sprint5 |
+|---|---|---|
+| Top / 100 m | 6.49 m/s / 17.14 s | `model_1900` **6.68 / 16.54 s**; `model_1800` 6.53 / 16.94; `model_1200` 6.23 / 17.74 |
+| Gate | 54/54 | 54/54 only at `model_100` and `model_1200`; others 37-53/54, all failures self-contact (plus a 10 kg front-COM launch fall in 300-700) |
+| Self-contact | none without latency; dash wheel gap 7.3 cm | **contacts without latency** (ladder 3.5-5.5, pushes, friction, yaw); dash gap 1.9-3.0 cm |
+| Rear calf past the real stop | -0.076 rad, 22 % of the dash | -0.071 to -0.077 rad, 27-53 % |
+| Stand posture | 0.19 rad | **0.08 rad** from `model_400` |
+| Gait 4-7 m/s | trot to 5.0 (bounce 0.21-0.45), gallop from 5.5 | trot to 5.0-5.5 with no bounce at 4.5-5.5, gallop from 6.0; roll std higher at every speed |
+| Yaw at 6.3 m/s | 0.22 | 0.13-0.28 (no change) |
+
+What worked: `stand_pose` + stop lane (posture), speed (lighter phase B). What failed:
+- the training-only calf stop (S3): the policy rests the calf on the -0.94 stop; with the real -0.86 stop the calves extend further than in training, the legs get longer and same-side wheels close in (hence nominal self-contacts that `wheel_clearance`, measured on the training geometry, never saw);
+- yaw at speed (Y1-Y3) had no effect.
+
+Decision: submission stays gait_sprint4 `model_300` (54/54, 7.3 cm wheel gap, 0.6 s faster than `model_1200`). Sprint6: warm start `model_1900`, real calf stop in training plus a calf target / angle penalty beyond -0.90, stronger `wheel_clearance` (-100) or CaT on wheel distance, yaw-at-speed weight x3 with more turning dashes.
+
+Eval fix (11 Nov): ladder rungs faster than commanded now read `over` (were `under`), and the tracking warning names the first missed rung and whether it overspeeds.
+
+
+## 18. `highspeed_stride3_gait_sprint6` (implemented 11 Nov, not trained yet: real calf stop + CaT, HOUND gait reward, speed-scheduled stance)
+
+Plan: project doc `claude/sprint6-plan.md` (rev. 2). Two tasks (A and B) on one env / rl cfg pair; C is A with a different donor. Nothing existing changes behaviour: new terms appended to `mdp/rewards.py`, a new command class in `mdp/commands.py`, an off-by-default wheel-gap constraint in `mdp/observations.cat_constraint_delta`, new cfg files and the registrations.
+
+| Group | Change |
+|---|---|
+| H1 | Real -0.86 rad calf stop back in training (`spec_fn` = `get_spec`); `calf_end_stop` margin 0.02 -> 0.05 rad (from the real stop). |
+| H2 | CaT again (`cat` group + `CaTVelocityEstimatorPPO`), gait_sprint's config: calf stop 0.02 rad, hip tuck 0.25 rad, tilt 35 deg, p_max 0.02, no motor region / calf speed. |
+| H3 | `calf_target_excess` (-2): calf PD targets past -0.90 rad, capped at 0.25 rad per joint (gait_sprint4 `model_300` at 6 m/s commands ~0.9 rad summed: targets ~-0.67 rad pressing on the stop). |
+| H4 | CaT wheel gap (`use_wheel_gap`): wheel-centre distance predicted 30 ms ahead (`d + min(dd/dt, 0) x 0.03`) inside 2r + 3 cm; `wheel_clearance` -30 -> -60. |
+| G1 | `diag_pair_state` (+1.2, HOUND: one diagonal pair down, the other up) and `diag_contact_mismatch` (-0.3); `trot_gait` 2.5 -> 1.0 (its kernel scores a 70 ms-stance gallop above a 35 ms trot). |
+| G2 | `stance_duration` (-0.05 per stride): \|ln(T_stance / T*)\|, T* = clip(0.18 / (v_cmd - 3.0), 45, 120 ms). Off in variant B. |
+| G3 | `base_motion_run` (-1.5 x (0.8 vz^2 + 0.2 (\|wx\| + \|wy\|)), HOUND) replaces `body_vz_run` and `body_rollpitch_run`. |
+| G4 | `XTerraSprint6VelocityCommand`: 25 % of the (non-eval, non-stop) dash episodes cruise straight at 4-7 m/s; first command from the worst-ridden 0.5 m/s bins (30 % uniform floor), later ones within +-1 m/s of the body speed (adaptive command scheduling). Metric `Metrics/twist/cruise_badness_worst`. |
+| G5 | `overspeed` -2 -> -8. |
+| G6 | `touchdown_vz` (-0.02 per landing, HOUND contact velocity: wheel downward speed on the step before touchdown) + reset event. |
+| Y | `track_yaw_run` +1 -> +2. |
+| Schedule | New terms ramp in over iterations 0-300; sprint5's ramped terms are `always_on` (full from iteration 0). 2000 iterations, lr 1e-4, std cap 0.35, entropy 0.001. |
+| Tests | `tests/test_sprint6.py` (14): every new term on synthetic contact schedules, CaT wheel gap with closing speed, the cfg diff vs sprint5 (exact added / removed / changed sets, actor / critic and actions identical, real calf stop, CaT group and PPO, cruise lane, schedule, variant B). Full suite 62 passed. CPU smoke: 32 envs x 3 iterations, `--max_delay 6`, warm start from gait_sprint4 `model_300` (loads, CaT active, checkpoints + JIT exported). Live check (4 envs, model_300, 6 m/s command, 5.56 m/s, new terms at full weight): stance -0.58 / s, base motion -0.48, touchdown -0.58, calf target -0.74, mismatch -0.12, diagonal state +0.27, CaT delta 0.011 per step. |
+
+| Variant | Task | Donor | Question |
+|---|---|---|---|
+| A | `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint6-Dhav1w-Phase3` | sprint5 `model_1900` | submission track |
+| B | `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint6NoStance-Dhav1w-Phase3` | sprint5 `model_1900` | does the stance schedule cost speed? |
+| C | task A, run name `from_s4_300` | sprint4 `model_300` | is model_1900's calf / wheel-gap habit harder to unlearn? |
+
+```bash
+# A (GPU 1)
+CUDA_VISIBLE_DEVICES=1 python scripts/mjlab/train.py \
+    --task xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint6-Dhav1w-Phase3 \
+    --experiment_name mjlab/dhav1w_highspeed_stride3_gait_sprint6 \
+    --logger tensorboard --device cuda:0 --headless --max_delay 6 \
+    --warm_start logs/him_rsl_rl/mjlab/dhav1w/highspeed_stride3_gait_sprint5/phase3/2026-11-11_11-08-49/model_1900.pt
+# B (GPU 2)
+CUDA_VISIBLE_DEVICES=2 python scripts/mjlab/train.py \
+    --task xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint6NoStance-Dhav1w-Phase3 \
+    --experiment_name mjlab/dhav1w_highspeed_stride3_gait_sprint6_nostance \
+    --logger tensorboard --device cuda:0 --headless --max_delay 6 \
+    --warm_start logs/him_rsl_rl/mjlab/dhav1w/highspeed_stride3_gait_sprint5/phase3/2026-11-11_11-08-49/model_1900.pt
+# C (GPU 3)
+CUDA_VISIBLE_DEVICES=3 python scripts/mjlab/train.py \
+    --task xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint6-Dhav1w-Phase3 \
+    --experiment_name mjlab/dhav1w_highspeed_stride3_gait_sprint6 --run_name from_s4_300 \
+    --logger tensorboard --device cuda:0 --headless --max_delay 6 \
+    --warm_start <gait_sprint4 run>/model_300.pt
+```
+
+Watch in TensorBoard: `Loss/cat_delta_mean` (stall if it stays > ~0.005 and the eval-dash speed falls), `Episode_Reward/diag_pair_state`, `stance_duration`, `Metrics/twist/evaldash_v_sum / evaldash_cnt` (kill if < 6.0 at iteration 400), `Metrics/twist/cruise_badness_worst`. Pick checkpoints by the eval v3 VERDICT line.

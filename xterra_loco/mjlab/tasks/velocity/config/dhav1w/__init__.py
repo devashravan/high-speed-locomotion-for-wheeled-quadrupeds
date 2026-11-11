@@ -43,6 +43,14 @@ from .highspeed_stride3_gait_sprint4_env_cfg import dhav1w_highspeed_stride3_gai
 from .highspeed_stride3_gait_sprint4_rl_cfg import dhav1w_highspeed_stride3_gait_sprint4_ppo_runner_cfg
 from .highspeed_stride3_gait_sprint5_env_cfg import dhav1w_highspeed_stride3_gait_sprint5_env_cfg
 from .highspeed_stride3_gait_sprint5_rl_cfg import dhav1w_highspeed_stride3_gait_sprint5_ppo_runner_cfg
+from .highspeed_stride3_gait_sprint6_env_cfg import (
+    dhav1w_highspeed_stride3_gait_sprint6_env_cfg,
+    dhav1w_highspeed_stride3_gait_sprint6_nostance_env_cfg,
+)
+from .highspeed_stride3_gait_sprint6_rl_cfg import (
+    dhav1w_highspeed_stride3_gait_sprint6_nostance_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint6_ppo_runner_cfg,
+)
 from .highspeed_stride3_gait_sprint_rl_cfg import dhav1w_highspeed_stride3_gait_sprint_ppo_runner_cfg
 from .highspeed_stride3_gait_eval_rl_cfg import dhav1w_highspeed_stride3_gait_eval_ppo_runner_cfg
 from .highspeed_stride3_hist_env_cfg import dhav1w_highspeed_stride3_hist_env_cfg
@@ -292,5 +300,29 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride3_gait_sprint5_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride3_gait_sprint5_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride3_gait_sprint5_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# highspeed_stride3_gait_sprint6_*: gait_sprint5 with the real calf stop back,
+# CaT (calf stop, hip tuck, tilt, wheel gap 30 ms ahead), calf target penalty,
+# HOUND's diagonal-pair gait reward + diagonal mismatch, a speed-scheduled
+# stance (120 ms at 4 m/s -> 45 ms at 7), HOUND base motion and soft touchdown,
+# a 4-7 m/s cruise lane, stronger overspeed and yaw at speed; new terms ramp in
+# over iterations 0-300. --warm_start from sprint5 model_1900 (A, B) or sprint4
+# model_300 (C = A from that donor); train with --max_delay 6.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint6-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint6_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint6_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint6_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# Variant B: sprint6 without the speed-scheduled stance target.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint6NoStance-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint6_nostance_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint6_nostance_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint6_nostance_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

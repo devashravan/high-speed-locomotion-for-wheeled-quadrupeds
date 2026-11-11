@@ -280,6 +280,10 @@ def cat_constraint_delta(
     hip_tuck_band: float = 0.15,
     use_mor: bool = True,
     use_calf_speed: bool = True,
+    use_wheel_gap: bool = False,
+    wheel_radius: float = 0.086,
+    wheel_gap_margin: float = 0.03,
+    wheel_gap_lookahead: float = 0.03,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ) -> torch.Tensor:
     """``[B, 1]`` termination probability of Constraints-as-Terminations (CaT,
@@ -292,7 +296,12 @@ def cat_constraint_delta(
     * calf extension stop: depth past ``q_max - calf_stop_margin`` over
       ``calf_stop_margin``;
     * tilt: ``(max(|roll|, |pitch|) - tilt_deg) / tilt_band_deg``;
-    * hip tuck: inward hip angle past ``hip_tuck_limit`` over ``hip_tuck_band``.
+    * hip tuck: inward hip angle past ``hip_tuck_limit`` over ``hip_tuck_band``;
+    * wheel gap (``use_wheel_gap``, off by default): for every pair of wheels,
+      the centre distance predicted ``wheel_gap_lookahead`` seconds ahead
+      (``d + min(dd/dt, 0) * lookahead``, so an action latency of that size
+      cannot close it unseen) inside ``2 wheel_radius + wheel_gap_margin``, over
+      ``wheel_gap_margin`` (1 = rims touching).
 
     Privileged and training-only: it goes in its own observation group, which
     neither the actor nor the critic reads; ``rl/cat_ppo.py`` takes it from the
@@ -341,5 +350,18 @@ def cat_constraint_delta(
     c.append((torch.maximum(roll, pitch) - math.radians(tilt_deg)) / math.radians(tilt_band_deg))
     inward = q[:, hip] * q.new_tensor((-1.0, 1.0, -1.0, 1.0))
     c.append(((inward - hip_tuck_limit) / hip_tuck_band).max(dim=1).values)
+    if use_wheel_gap:
+        bodies = list(asset.body_names)
+        wid = [bodies.index(f"{l}_wheel") for l in legs]
+        p = asset.data.body_link_pos_w[:, wid]                      # [B, 4, 3]
+        v = asset.data.body_link_lin_vel_w[:, wid]
+        iu = torch.triu_indices(4, 4, offset=1, device=p.device)
+        dp = p[:, iu[0]] - p[:, iu[1]]                              # [B, 6, 3]
+        dv = v[:, iu[0]] - v[:, iu[1]]
+        d = dp.norm(dim=-1).clamp(min=1e-6)
+        closing = torch.clamp((dp * dv).sum(dim=-1) / d, max=0.0)  # dd/dt when closing
+        d_pred = d + closing * wheel_gap_lookahead
+        lim = 2.0 * wheel_radius + wheel_gap_margin
+        c.append(((lim - d_pred) / wheel_gap_margin).max(dim=1).values)
     viol = torch.stack(c, dim=1).max(dim=1).values
     return (p_max * torch.clamp(viol, min=0.0, max=1.0)).unsqueeze(1)

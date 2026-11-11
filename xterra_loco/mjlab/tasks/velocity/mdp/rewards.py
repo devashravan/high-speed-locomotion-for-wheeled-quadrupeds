@@ -3791,3 +3791,178 @@ def turn_outward_lean(
     g_y = asset.data.projected_gravity_b[:, 1]
     turning = (wz.abs() > wz_min).float()
     return torch.clamp(-torch.sign(wz) * g_y, min=0.0) * turning * speed_gate(env, command_name, v0, v1)
+
+
+# --------------------------------------------------------------------------- #
+# gait_sprint6: one clean, hardware-safe gait 4-7 m/s (project doc sprint6-plan.md)
+# --------------------------------------------------------------------------- #
+def diag_pair_state(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    v0: float = 3.5,
+    v1: float = 4.0,
+) -> torch.Tensor:
+    """HOUND's gait reward (Shin et al., literature review #15): 1 while exactly
+    one diagonal pair is on the ground and the other pair is in the air
+    (FL+RR down and FR+RL up, or the reverse), else 0; speed-gated. Flight, a
+    single wheel, a lateral or same-side pair and all four down earn nothing.
+
+    Why not :func:`trot_gait`: at our timings (224 ms stride, ~35 ms stance,
+    20 ms sampling) its timing kernel scores a flying trot 0.51, a rotary gallop
+    0.38 and a 70 ms-stance gallop 0.57, so it pays long stances more than
+    trotting; this discrete state is 1 in every trot stance and 0 in a gallop.
+    HOUND's ablation: 6.0 m/s without it, 6.5 with (torque shared by the legs).
+    Wheel order FL, FR, RL, RR. Use with a positive weight."""
+    c = _stance(env, sensor_name) > 0.5
+    a = c[:, 0] & c[:, 3] & ~c[:, 1] & ~c[:, 2]
+    b = c[:, 1] & c[:, 2] & ~c[:, 0] & ~c[:, 3]
+    return (a | b).float() * speed_gate(env, command_name, v0, v1)
+
+
+def diag_contact_mismatch(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    v0: float = 3.5,
+    v1: float = 4.0,
+) -> torch.Tensor:
+    """``|c_FL - c_RR| + |c_FR - c_RL|`` (contact states, 0/1), speed-gated: a
+    diagonal partner that is not in the same phase. 0 in any trot (flight
+    included), ~0.6-1.3 on average in a gallop. Sprint5 model_1900's ladder:
+    diagonal correlation 0.64 at 4 m/s, 0.15 at 7 m/s (one wheel at a time),
+    roll sd 2 deg. Use with a negative weight."""
+    c = _stance(env, sensor_name)
+    m = (c[:, 0] - c[:, 3]).abs() + (c[:, 1] - c[:, 2]).abs()
+    return m * speed_gate(env, command_name, v0, v1)
+
+
+def stance_time_target(env: "ManagerBasedRlEnv", command_name: str, sweep: float = 0.18,
+                       v_roll: float = 3.0, t_min: float = 0.045, t_max: float = 0.12) -> torch.Tensor:
+    """``[B]`` target stance duration [s] at the commanded forward speed:
+    ``clip(sweep / (v - v_roll), t_min, t_max)``. In stance the wheel rolls at
+    most ~3.3 m/s, so the leg sweeps back at ``v - v_roll`` relative to the body;
+    ``sweep`` is the stroke it can afford (wheel gap and calf stop). 120 ms at
+    4 m/s, 90 at 5, 60 at 6, 45 at 7."""
+    v = env.command_manager.get_command(command_name)[:, 0].abs()
+    t = sweep / (v - v_roll).clamp(min=1e-3)
+    return t.clamp(min=t_min, max=t_max)
+
+
+def stance_duration(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    sweep: float = 0.18,
+    v_roll: float = 3.0,
+    t_min: float = 0.045,
+    t_max: float = 0.12,
+    min_air: float = 0.04,
+    max_cost: float = 1.0,
+    v0: float = 3.5,
+    v1: float = 4.0,
+) -> torch.Tensor:
+    """Per real touchdown (air run >= ``min_air``), ``min(|ln(T_c / T*)|,
+    max_cost)`` with ``T_c`` the stance before that flight (the contact sensor's
+    ``last_contact_time``) and ``T*`` :func:`stance_time_target`. Summed over
+    wheels, ``/ step_dt`` (a cost per stride, like :func:`touchdown_cycle_excess`),
+    speed-gated.
+
+    Sprint5 model_1900 uses one gait from 4 to 7 m/s: 31-38 ms stance (under two
+    20 ms policy steps), ~190 ms air, 52 % flight. Such a stance is ballistic: a
+    30 ms action delay is all of it, the wheel force peaks at ~2x what a 70 ms
+    stance needs (leg saturation 0.5), and there is no ground time for a roll or
+    yaw moment. Use with a negative weight."""
+    sensor: ContactSensor = env.scene[sensor_name]
+    first = sensor.compute_first_contact(env.step_dt)
+    d = sensor.data
+    target = stance_time_target(env, command_name, sweep, v_roll, t_min, t_max).unsqueeze(1)
+    real = first & (d.last_air_time >= min_air) & (d.last_contact_time > 0.0)
+    err = torch.log(d.last_contact_time.clamp(min=1e-3) / target).abs().clamp(max=max_cost)
+    cost = torch.where(real, err, torch.zeros_like(err)).sum(dim=1) / env.step_dt
+    return cost * speed_gate(env, command_name, v0, v1)
+
+
+def base_motion_run(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    w_vz: float = 0.8,
+    w_rate: float = 0.2,
+    v0: float = 3.5,
+    v1: float = 4.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """HOUND's base-motion penalty: ``w_vz v_z^2 + w_rate (|w_x| + |w_y|)``
+    (body frame), speed-gated. HOUND weighs it -4; ours at speed were
+    ``body_vz_run`` -2 v_z^2 and ``body_rollpitch_run`` -0.05 |w_xy|^2, the
+    latter too small to move the roll sd (2 deg at 6-7 m/s). The absolute rate
+    keeps a pull on small roll oscillations that a square lets go. Use with a
+    negative weight."""
+    asset: Entity = env.scene[asset_cfg.name]
+    vz = asset.data.root_link_lin_vel_b[:, 2]
+    w = asset.data.root_link_ang_vel_b
+    val = w_vz * vz.square() + w_rate * (w[:, 0].abs() + w[:, 1].abs())
+    return val * speed_gate(env, command_name, v0, v1)
+
+
+def touchdown_vz(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    max_vz: float = 2.0,
+    v0: float = 3.5,
+    v1: float = 4.0,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=_WHEEL_BODIES, preserve_order=True),
+) -> torch.Tensor:
+    """HOUND's contact-velocity penalty: per touchdown, the squared downward
+    speed of the wheel centre on the policy step BEFORE contact
+    (``min(max(-v_z, 0), max_vz)^2``, kept on the env as ``_xt_wheel_vz_prev``).
+    Summed over wheels, ``/ step_dt`` (a cost per landing), speed-gated.
+
+    A soft landing lowers the impact force, the peak leg torque and the landing
+    bounce. ``soft_landing`` (-0.002) charges the force after the fact; this
+    charges the approach. ``asset_cfg.body_names`` must be the wheels in the
+    contact sensor's order (FL, FR, RL, RR). Use with a negative weight."""
+    asset: Entity = env.scene[asset_cfg.name]
+    vz = asset.data.body_link_lin_vel_w[:, asset_cfg.body_ids, 2]
+    prev = getattr(env, "_xt_wheel_vz_prev", None)
+    if prev is None or prev.shape != vz.shape:
+        prev = vz.clone()
+    sensor: ContactSensor = env.scene[sensor_name]
+    first = sensor.compute_first_contact(env.step_dt)
+    down = torch.clamp(-prev, min=0.0, max=max_vz).square()
+    env._xt_wheel_vz_prev = vz.detach().clone()
+    cost = torch.where(first, down, torch.zeros_like(down)).sum(dim=1) / env.step_dt
+    return cost * speed_gate(env, command_name, v0, v1)
+
+
+def touchdown_vz_reset(env: "ManagerBasedRlEnv", env_ids: torch.Tensor | None) -> None:
+    """Event (``mode="reset"``): forget the pre-contact wheel speeds of the reset envs."""
+    prev = getattr(env, "_xt_wheel_vz_prev", None)
+    if prev is not None:
+        if env_ids is None:
+            prev.zero_()
+        else:
+            prev[env_ids] = 0.0
+
+
+def calf_target_excess(
+    env: "ManagerBasedRlEnv",
+    limit: float = -0.90,
+    max_excess: float = 0.25,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """``sum clamp(q_target - limit, 0, max_excess)`` [rad] over the ``asset_cfg``
+    (calf) joints: the PD TARGET past ``limit`` (extension side), whatever the
+    joint reaches. Capped per joint: gait_sprint4 model_300 at 6 m/s commands
+    ~0.9 rad of summed excess (targets around -0.67 rad pressing on the stop), so
+    an uncapped penalty would dwarf every other term at first.
+
+    Sprint5 trained with the calf stop at -0.94 rad (real -0.86) and the policy
+    learned to rest the calf on it with a target further out; with the real stop
+    the same target extends the calf to -0.86, past where training ever saw it,
+    and the same-side wheels close in (gap 7.3 -> 1.9 cm, docs/doc.md §27.3).
+    ``joint_end_stop`` only sees the angle. Use with a negative weight."""
+    asset: Entity = env.scene[asset_cfg.name]
+    tgt = asset.data.joint_pos_target[:, asset_cfg.joint_ids]
+    return torch.clamp(tgt - limit, min=0.0, max=max_excess).sum(dim=1)

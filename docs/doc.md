@@ -1556,3 +1556,78 @@ What it opens up for us:
 - **Default pose:** an exact warm start is possible by shifting the actor's and estimator's input biases and the output bias by the pose change; trade-off between push-off range and block clearance.
 - **Wheel kd** does not raise top speed: the policy commands 45 rad/s and kd·(45 − ω) > 14(1 − ω/45) for any kd ≥ 0.31, so the DC curve limits the wheel torque. Only low-speed tracking and braking change.
 - **Leg Kd:** damping dissipates roughly kd·q̇² (≈ 0.1 of CoT estimated at kd 1.0); lowering it may save energy but is untested on hardware.
+
+---
+
+## 27. `highspeed_stride3_gait_sprint5`: results (11 Nov)
+
+Run `highspeed_stride3_gait_sprint5/phase3/2026-11-11_11-08-49` (warm start gait_sprint4 `model_300`, `--max_delay 6`, 2000 iterations). Plan: project doc `claude/sprint5-plan.md`; what changed: CHANGES §17. Every 100th checkpoint through eval v3 (`--vmax 7.0`, 103 rollouts each), stall guard, gait gate and the four 100 m courses (`analysis/progress_gait_sprint5.txt`, `analysis/leaderboard/gait_sprint5__model_*_jit/`).
+
+### 27.1 All checkpoints
+
+| it | top m/s | 100 m s | gate | tracks to | rear calf past | wheel self-contact rollouts | latency40 self samples | stand rad | yaw 6.3 | falls |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 100 | 5.99 | 17.90 | 54/54 | 3.5 | 21 % | 7 | 4192 | 0.169 | 0.23 | 0 |
+| 200 | 5.95 | 18.02 | 53/54 | 1.5 | 28 % | 10 | 4601 | 0.129 | 0.24 | 0 |
+| 300 | 6.01 | 17.90 | 52/54 | 1.5 | 34 % | 17 | 3832 | 0.106 | 0.17 | 1 |
+| 400 | 6.20 | 17.62 | 52/54 | 1.5 | 32 % | 13 | 5797 | 0.081 | 0.28 | 1 |
+| 500 | 6.18 | 17.66 | 51/54 | 3.0 | 32 % | 15 | 4997 | 0.081 | 0.26 | 1 |
+| 600 | 6.15 | 17.74 | 47/54 | 3.5 | 32 % | 24 | 4253 | 0.076 | 0.23 | 1 |
+| 700 | 6.21 | 17.56 | 37/54 | 1.5 | 27 % | 40 | 5441 | 0.072 | 0.23 | 1 |
+| 800 | 6.16 | 17.68 | 52/54 | 3.5 | 30 % | 14 | 4402 | 0.086 | 0.19 | 0 |
+| 900 | 6.13 | 17.86 | 47/54 | 4.0 | 26 % | 20 | 3415 | 0.097 | 0.23 | 0 |
+| 1000 | 6.20 | 17.74 | 40/54 | 1.5 | 35 % | 29 | 2355 | 0.092 | 0.21 | 0 |
+| 1100 | 6.30 | 17.54 | 46/54 | 7.0 | 35 % | 21 | 1165 | 0.085 | 0.22 | 0 |
+| **1200** | 6.23 | 17.74 | **54/54** | 6.5 | 31 % | 12 | 2782 | 0.081 | 0.18 | 0 |
+| 1300 | 6.30 | 17.56 | 51/54 | 6.5 | 30 % | 14 | 1035 | 0.080 | 0.19 | 0 |
+| 1400 | 6.26 | 17.68 | 46/54 | 7.0 | 36 % | 19 | 489 | 0.087 | 0.22 | 0 |
+| 1500 | 6.25 | 17.66 | 47/54 | 6.5 | 41 % | 17 | 794 | 0.084 | 0.19 | 0 |
+| 1600 | 6.27 | 17.58 | 43/54 | 6.5 | 53 % | 27 | 769 | 0.078 | 0.20 | 1 |
+| 1700 | 6.42 | 17.32 | 46/54 | 7.0 | 44 % | 24 | 7349 | 0.079 | 0.13 | 0 |
+| 1800 | 6.53 | 16.94 | 52/54 | 7.0 | 34 % | 16 | 2094 | 0.089 | 0.26 | 1 |
+| **1900** | **6.68** | **16.54** | 52/54 | 7.0 | 31 % | 12 | 4658 | 0.094 | 0.21 | 0 |
+
+Rear calf past = worst share of the 4-7 m/s ladder rungs with a rear calf past the real -0.86 stop (min margin -0.071 to -0.077 rad at every checkpoint). Gate failures are all self-contacts (same-side wheels, FL-RL / FR-RR), except the 10 kg front-COM launch (nose down, trunk contact) in 300-700. Falls outside the gate: `stress_latency40` (40 ms latency) in 1600 / 1800. No checkpoint has a ladder rung at 4-7 m/s that passes clean. `model_1900` courses: flat 100 m 17.2 s, 10 cm uneven 26.2 s, 10 cm blocks 27.3 s, grass 21.5 s, worst tilt 24.6 deg, no near-falls.
+
+### 27.2 `model_1200` vs gait_sprint4 `model_300`
+
+| | S4 `model_300` | S5 `model_1200` |
+|---|---|---|
+| Top / 100 m | **6.49 / 17.14 s** | 6.23 / 17.74 s |
+| 100 m 10 kg centre / rear-left COM | 19.02 / **19.38** | 19.04 / 20.60 |
+| 100 m field / s2r | 18.72 / 18.22 | **18.44 / 18.12** |
+| Time to 90 % of top | 4.32 s | **3.94 s** |
+| Stop from top speed | 4.53 m, 6.8 deg | 4.41 m, 5.8 deg |
+| Gate / MC / series | 54/54, 16/16, 12/12 | 54/54, 16/16, 12/12 |
+| Series with self-contact / latency40 samples | 9/12 / 5146 | 8/12 / **2782** |
+| Dash wheel gap | **7.3 cm** | 1.9 cm |
+| Rear calf past stop (dash) | -0.076 rad, 22 % | -0.073 rad, 27 % |
+| Leg saturation (dash) | **0.36** | 0.53 |
+| Stand posture | 0.19 rad | **0.08 rad** |
+| Tracks to / clean to | **7.0 / 3.0** | 6.5 / 2.5 |
+| Field ladder reaches | 5.97 | **6.20** |
+| Yaw 6.3 m/s / 1 rad/s at 4.2 m/s | **0.22-0.23 / 0.44** | 0.18-0.21 / 0.39-0.41 |
+| CoT (dash) | 0.70 | 0.71 |
+| Sim score (ours) | **72.1** | 69.3 |
+
+Gait by speed (gait, roll std, bounce share):
+
+| m/s | S4 `model_300` | S5 `model_1200` |
+|---|---|---|
+| 4.0 | trot, 0.58 deg, 0.21 | trot, 1.04 deg, 0.34 |
+| 4.5 | trot, 0.77, 0.43 | trot, 1.12, **0** |
+| 5.0 | trot, 0.86, 0.45 | trot, 1.56, **0** |
+| 5.5 | gallop, 1.54, 0.34 | **trot**, 2.00, 0 |
+| 6.0-7.0 | gallop, 2.0-2.2, ~0 | gallop, 2.1-2.5, 0 |
+
+### 27.3 Analysis
+
+- **Worked:** `stand_pose` + the stop lane (posture 0.19 -> 0.08 rad from `model_400`); speed with the lighter phase B (late checkpoints beat sprint4: 6.68 m/s, 16.54 s); bounce at 4.5-5.5 m/s gone and the trot held to 5.5 m/s in the middle checkpoints.
+- **Failed, training-only calf stop (S3):** the policy rests the calf on the -0.94 training stop instead of commanding less extension. With the real -0.86 stop the calves extend further than ever in training (past-stop time up from 22 % to 27-53 %, depth unchanged), the legs get longer and the same-side wheels close in: dash gap 7.3 -> 1.9-3.0 cm, self-contacts now without any latency. `wheel_clearance` measured the training geometry, where the gap was larger, so it never saw them. Judge clarification #2 is safe only together with a penalty on the commanded target / angle.
+- **No effect:** yaw at speed (`lat_acc_max` 3.5, `track_yaw_run` +1.0, `turn_outward_lean`): 0.13-0.28 at 6.3 m/s, as before. Roll std went up, not down.
+
+### 27.4 Decision and next
+
+- **Submission stays gait_sprint4 `model_300`**: same gate, 0.6 s faster, 7.3 cm wheel gap. `model_1200` is the alternative if posture weighs more than 0.6 s; `model_1900` (fastest) fails the gate on self-contact.
+- **Sprint6:** warm start `model_1900`; real calf stop back in training, plus penalties on the calf target and angle beyond -0.90 rad; `wheel_clearance` -100 or CaT on wheel distance < 2r + 3 cm; yaw-at-speed weight x3 and more turning dashes; keep `stand_pose`, the stop lane and the speed settings.
+

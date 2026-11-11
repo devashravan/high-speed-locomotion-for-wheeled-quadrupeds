@@ -1101,6 +1101,117 @@ class XTerraSprint5VelocityCommandCfg(XTerraSprint3VelocityCommandCfg):
         return XTerraSprint5VelocityCommand(self, env)
 
 
+class XTerraSprint6VelocityCommand(XTerraSprint5VelocityCommand):
+    """:class:`XTerraSprint5VelocityCommand` plus a **cruise lane**.
+
+    ``rel_cruise_dash`` of the dash episodes that are neither eval dashes nor
+    stop-lane dashes become CRUISE episodes: a straight forward command
+    (``wz = 0``, no heading) inside ``cruise_range``, the eval-v3 velocity
+    ladder's case (one constant speed held for seconds). The first command is
+    drawn per 0.5 m/s bin with weights that favour the bins the policy rides
+    worst (``cruise_floor`` of the mass uniform); every later resample moves
+    to ``clip(v_body + U(+-cruise_step), cruise_range)``: adaptive command
+    scheduling ("Extending the speed limit", literature review #20, Delta v =
+    1 m/s), so speed changes are practised one rung at a time.
+
+    Badness per bin: an EMA (rate ``cruise_ema``) of ``|g_y| + |v_x - cmd| /
+    cmd`` (roll lean plus relative tracking error) over the cruise envs that
+    are not ramping, logged as ``Metrics/twist/cruise_badness_worst``.
+    """
+
+    def __init__(self, cfg: "XTerraSprint6VelocityCommandCfg", env: ManagerBasedRlEnv):
+        super().__init__(cfg, env)
+        lo, hi = cfg.cruise_range
+        self.n_cruise_bins = max(int(round((hi - lo) / float(cfg.cruise_bin))), 1)
+        self.cruise_badness = torch.ones(self.n_cruise_bins, device=self.device)
+        self.is_cruise_episode = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        self.metrics["cruise_badness_worst"] = torch.zeros(self.num_envs, device=self.device)
+
+    def cruise_bin_weights(self) -> torch.Tensor:
+        """``[n_bins]`` sampling probabilities of the first cruise command."""
+        floor = float(self.cfg.cruise_floor)
+        bad = self.cruise_badness.clamp(min=0.0)
+        tot = bad.sum()
+        share = bad / tot if float(tot) > 0.0 else torch.full_like(bad, 1.0 / bad.numel())
+        return floor / bad.numel() + (1.0 - floor) * share
+
+    def _apply_dash_lane(self, env_ids: torch.Tensor, start: torch.Tensor) -> None:
+        super()._apply_dash_lane(env_ids, start)
+        cfg = self.cfg
+        lo, hi = cfg.cruise_range
+        start_ids = env_ids[start]
+        if start_ids.numel() > 0:
+            self.is_cruise_episode[start_ids] = False
+            frac = float(cfg.rel_cruise_dash)
+            if frac > 0.0:
+                pick = torch.rand(start_ids.numel(), device=self.device) < frac
+                pick &= self.is_dash_episode[start_ids] & ~self.is_evaldash_episode[start_ids]
+                pick &= torch.isinf(self.stop_time[start_ids])
+                self.is_cruise_episode[start_ids] = pick
+        ids = env_ids[self.is_cruise_episode[env_ids]]
+        n = ids.numel()
+        if n == 0:
+            return
+        first = (self.command_counter[ids] == 0)
+        vx = torch.empty(n, device=self.device)
+        if bool(first.any()):
+            k = int(first.sum())
+            b = torch.multinomial(self.cruise_bin_weights(), k, replacement=True).float()
+            width = (hi - lo) / self.n_cruise_bins
+            vx[first] = lo + (b + torch.rand(k, device=self.device)) * width
+        if bool((~first).any()):
+            k = int((~first).sum())
+            v = self.robot.data.root_link_lin_vel_b[ids[~first], 0]
+            step = float(cfg.cruise_step)
+            vx[~first] = torch.clamp(v + (2.0 * torch.rand(k, device=self.device) - 1.0) * step, lo, hi)
+        cmd = torch.zeros(n, 3, device=self.device)
+        cmd[:, 0] = vx
+        self.vel_command_b[ids] = cmd
+        self.vel_command_w[ids] = cmd
+        self.is_heading_env[ids] = False
+        self.is_heading_dash[ids] = False
+        self.is_standing_env[ids] = False
+
+    def _update_metrics(self) -> None:
+        super()._update_metrics()
+        lo, _ = self.cfg.cruise_range
+        sel = self.is_cruise_episode & (self.ramp_time_left <= 0.0)
+        cmd = self.vel_command_b[:, 0]
+        width = (self.cfg.cruise_range[1] - lo) / self.n_cruise_bins
+        b = ((cmd - lo) / width).long().clamp(0, self.n_cruise_bins - 1)
+        g_y = self.robot.data.projected_gravity_b[:, 1].abs()
+        vx = self.robot.data.root_link_lin_vel_b[:, 0]
+        bad = g_y + (vx - cmd).abs() / cmd.abs().clamp(min=0.5)
+        s = torch.zeros(self.n_cruise_bins, device=self.device).index_add_(0, b[sel], bad[sel])
+        c = torch.zeros(self.n_cruise_bins, device=self.device).index_add_(0, b[sel], torch.ones_like(bad[sel]))
+        seen = c > 0
+        a = float(self.cfg.cruise_ema)
+        mean = s / c.clamp(min=1.0)
+        self.cruise_badness = torch.where(seen, (1.0 - a) * self.cruise_badness + a * mean, self.cruise_badness)
+        self.metrics["cruise_badness_worst"][:] = self.cruise_badness.max()
+
+
+@dataclass(kw_only=True)
+class XTerraSprint6VelocityCommandCfg(XTerraSprint5VelocityCommandCfg):
+    """``XTerraSprint5VelocityCommandCfg`` + the cruise lane."""
+
+    rel_cruise_dash: float = 0.0
+    """Share of the (non-eval, non-stop) dash episodes that are CRUISE episodes. 0 disables."""
+    cruise_range: tuple[float, float] = (4.0, 7.0)
+    """Cruise forward command range [m/s]."""
+    cruise_bin: float = 0.5
+    """Width of the speed bins the first command is drawn from [m/s]."""
+    cruise_floor: float = 0.3
+    """Share of the first-command probability spread uniformly over the bins."""
+    cruise_step: float = 1.0
+    """Later resamples: ``v_body + U(+-cruise_step)`` [m/s] (adaptive command scheduling)."""
+    cruise_ema: float = 0.02
+    """EMA rate of the per-bin badness (per policy step)."""
+
+    def build(self, env: ManagerBasedRlEnv) -> XTerraSprint6VelocityCommand:
+        return XTerraSprint6VelocityCommand(self, env)
+
+
 def upgrade_twist_command_cfg(env_cfg) -> None:
     """Swap an inherited ``UniformVelocityCommandCfg`` twist term for the XTerra
     subclass IN PLACE, preserving every configured field. The subclass's own

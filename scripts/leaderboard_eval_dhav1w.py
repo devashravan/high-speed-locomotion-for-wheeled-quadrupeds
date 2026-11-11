@@ -1485,9 +1485,13 @@ def score(results: list[dict], limits: dict, weights: dict, L: dict, speed_ref: 
         warnings.append(f"deploy.yaml twist_command.lin_vel_x max = {limits['vx_max']:.2f} m/s: the dash here (and "
                         "probably theirs) commands only up to that value")
     if nom and nom.get("tracks_up_to", 0) < limits["vx_max"] - 0.3 and nom.get("top_achieved"):
-        warnings.append(f"full throttle ({limits['vx_max']:g} m/s) is above what the policy tracks "
-                        f"(tracks up to {nom['tracks_up_to']:g}, reaches {nom['top_achieved']:.2f}): the "
-                        "ladder rungs above that read 'under', not unstable")
+        fu = nom.get("first_untracked") or {}
+        fv, fa = fu.get("v"), fu.get("achieved")
+        how = (f"first miss at {fv:g} m/s: runs {fa:.2f} ({'OVERSPEED' if fa > fv else 'too slow'})"
+               if fv is not None and fa is not None else "")
+        warnings.append(f"speed tracking holds only up to {nom['tracks_up_to']:g} m/s ({how}); reaches "
+                        f"{nom['top_achieved']:.2f}. Rungs above the top speed read 'under' (a ceiling, not "
+                        "instability); 'over' rungs run faster than commanded")
     ng = [x for x in self_runs if not by[x["scenario"]]["gate"]]
     if ng:
         warnings.append(f"self-collisions outside the gate in {len(ng)} rollouts ("
@@ -1726,14 +1730,14 @@ def write_reports(out: Path, label: str, limits: dict, S: dict, results: list[di
         lines += [f"## Velocity ladder: {wname} ({rungs[0]['world']})", "",
                   f"Constant forward command from standing (stick ramp 0.5 s); statistics over the last "
                   f"{L['ladder_window_s']:g} s. FAIL = unsafe at that speed, WARN = not a clean gait, track = within "
-                  f"{100 * L['ladder_track_tol']:.0f} % of the command. Contact/air = median wheel contact and air "
+                  f"{100 * L['ladder_track_tol']:.0f} % of the command (over = faster than commanded). Contact/air = median wheel contact and air "
                   "time; bounce = share of touchdowns that re-touch 10-40 ms after lift-off (with >= 1 stride/s); "
                   "chatter = air runs < 10 ms per wheel per second (contact buzz faster than the 50 Hz policy).", ""]
         rows = []
         for r in rungs:
             g = r.get("gait") or {}
             issues = (r.get("fail_reasons") or []) + (r.get("warn_reasons") or [])
-            rows.append([_fmt(r["ladder_v"]), _fmt(r.get("vx_mean")), "ok" if r.get("tracks") else "under",
+            rows.append([_fmt(r["ladder_v"]), _fmt(r.get("vx_mean")), _track_word(r),
                          r["status"] if not r["fell"] else "FALL", g.get("gait", "-"),
                          f"{_fmt(g.get('contact_ms_p50'), 0)}/{_fmt(g.get('air_ms_p50'), 0)}",
                          _fmt(r.get("roll_std_deg")), _fmt(r.get("pitch_std_deg")),
@@ -2081,6 +2085,13 @@ class Tee:
             self.f.close()
 
 
+def _track_word(m: dict) -> str:
+    """'ok', 'over' (faster than commanded) or 'under' for a ladder rung."""
+    if m.get("tracks"):
+        return "ok"
+    return "over" if (m.get("vx_mean") or 0.0) > (m.get("ladder_v") or 0.0) else "under"
+
+
 def _status_line(sc: Scenario, m: dict) -> str:
     st = "FALL" if m["fell"] else m["status"]
     extra = ""
@@ -2093,7 +2104,7 @@ def _status_line(sc: Scenario, m: dict) -> str:
         extra = "; ".join(w.split(":")[0] for w in m["warn_reasons"][:3])
     if sc.ladder_v is not None and not m["fell"]:
         g = m.get("gait") or {}
-        extra = (f"vx {_fmt(m.get('vx_mean'))} {'ok' if m.get('tracks') else 'under'}, {g.get('gait', '-')}, "
+        extra = (f"vx {_fmt(m.get('vx_mean'))} {_track_word(m)}, {g.get('gait', '-')}, "
                  f"roll sd {_fmt(m.get('roll_std_deg'))}, tilt {_fmt(m.get('tilt_worst_deg'), 1)}"
                  + (f" | {extra}" if extra else ""))
     return f"  {sc.name:34s} {st:4s} {m['wall_s']:6.1f}s  {extra}"
