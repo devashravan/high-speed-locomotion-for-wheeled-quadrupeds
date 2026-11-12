@@ -460,3 +460,85 @@ def adaptive_penalty_weights(
         out[f"{key}_mult"] = torch.tensor(st["mult"])
         out[f"{key}_rate"] = torch.tensor(st["rate"])
     return out
+
+
+def terrain_target_speed_caps(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    command_name: str,
+    step: float = 0.25,
+    period_steps: int = 1200,
+    min_steps: int = 2000,
+    min_ends: int = 20,
+    ratio_up: float = 0.8,
+    fall_up: float = 0.05,
+    fall_down: float = 0.15,
+) -> dict[str, torch.Tensor]:
+    """Per-column speed caps of a ``TerrainTargetVelocityCommand`` (grid
+    curriculum over speed x terrain, literature review #20).
+
+    Over each ``period_steps`` window, per capped column: ``ratio`` = mean
+    forward speed / capped target over the steps where the stick was above
+    the cap (collected by the command term), ``fall`` = share of the episodes
+    ending on that column that fell (``termination_manager.terminated``).
+
+    * raise the cap by ``step`` when ``fall <= fall_up`` and ``ratio >= ratio_up``
+      (it keeps up with the cap without falling);
+    * lower it by ``step`` when ``fall > fall_down``;
+
+    with at least ``min_steps`` clipped steps / ``min_ends`` episode ends in the
+    window; caps stay inside ``[start, max]`` of the term's cfg. Logged as
+    ``cap/<column>``, ``fall/<column>``, ``ratio/<column>``."""
+    term = env.command_manager.get_term(command_name)
+    term._resolve_grid()
+    if term.caps is None:
+        return {}
+    st = getattr(env, "_xt_cap_curriculum", None)
+    n = term.caps.numel()
+    if st is None:
+        st = {"ends": torch.zeros(n, device=env.device), "falls": torch.zeros(n, device=env.device),
+              "last": int(env.common_step_counter), "fall": {}, "ratio": {}}
+        env._xt_cap_curriculum = st
+    # The curriculum runs before the reset: count the episodes ending now on
+    # each column (term.col is the column under the robot at its last step).
+    if env_ids is not None and env_ids.numel() > 0 and env.common_step_counter > 0:
+        col = term.col[env_ids]
+        ok = col >= 0
+        fell = env.termination_manager.terminated[env_ids].float()
+        st["ends"].index_add_(0, col[ok], torch.ones_like(fell[ok]))
+        st["falls"].index_add_(0, col[ok], fell[ok])
+    return _cap_curriculum_step(env, term, st, step, period_steps, min_steps, min_ends, ratio_up,
+                                fall_up, fall_down)
+
+
+def _cap_curriculum_step(env, term, st, step, period_steps, min_steps, min_ends, ratio_up,
+                         fall_up, fall_down) -> dict[str, torch.Tensor]:
+    now = int(env.common_step_counter)
+    if now - st["last"] >= period_steps:
+        st["last"] = now
+        for name, (lo, hi) in term.cfg.caps.items():
+            i = term.col_names.index(name)
+            steps, ends = float(term.stat_steps[i]), float(st["ends"][i])
+            if steps < min_steps or ends < min_ends:
+                continue
+            ratio = float(term.stat_ratio[i]) / steps
+            fall = float(st["falls"][i]) / ends
+            st["ratio"][name], st["fall"][name] = ratio, fall
+            cap = float(term.caps[i])
+            if fall <= fall_up and ratio >= ratio_up:
+                cap += step
+            elif fall > fall_down:
+                cap -= step
+            term.caps[i] = min(max(cap, float(lo)), float(hi))
+            term.stat_steps[i] = 0.0
+            term.stat_ratio[i] = 0.0
+            st["ends"][i] = 0.0
+            st["falls"][i] = 0.0
+    out = {}
+    for name in term.cfg.caps:
+        i = term.col_names.index(name)
+        out[f"cap/{name}"] = term.caps[i].detach().clone()
+        if name in st["fall"]:
+            out[f"fall/{name}"] = torch.tensor(st["fall"][name])
+            out[f"ratio/{name}"] = torch.tensor(st["ratio"][name])
+    return out

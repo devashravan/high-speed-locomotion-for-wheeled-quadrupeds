@@ -51,6 +51,8 @@ from .highspeed_stride3_gait_sprint6_rl_cfg import (
     dhav1w_highspeed_stride3_gait_sprint6_nostance_ppo_runner_cfg,
     dhav1w_highspeed_stride3_gait_sprint6_ppo_runner_cfg,
 )
+from .highspeed_stride3_gait_sprint7_env_cfg import dhav1w_highspeed_stride3_gait_sprint7_env_cfg
+from .highspeed_stride3_gait_sprint7_rl_cfg import dhav1w_highspeed_stride3_gait_sprint7_ppo_runner_cfg
 from .highspeed_stride3_gait_sprint_rl_cfg import dhav1w_highspeed_stride3_gait_sprint_ppo_runner_cfg
 from .highspeed_stride3_gait_eval_rl_cfg import dhav1w_highspeed_stride3_gait_eval_ppo_runner_cfg
 from .highspeed_stride3_hist_env_cfg import dhav1w_highspeed_stride3_hist_env_cfg
@@ -324,5 +326,19 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride3_gait_sprint6_nostance_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride3_gait_sprint6_nostance_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride3_gait_sprint6_nostance_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# highspeed_stride3_gait_sprint7_*: gait_sprint6 + the hardest terrain at a full
+# stick (stairs to 17 cm, obstacles to 20 cm, slopes to 0.50; hard columns dash at
+# 4.5-7 m/s while the rewards read ``twist_target``, the stick clipped to a
+# per-column speed cap moved by a grid curriculum), terrain mix and spawn rows,
+# heading hold on slopes, a touchdown-synchrony trot reward and more speed pay.
+# --warm_start from sprint6 model_1999; train with --max_delay 6.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint7-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint7_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint7_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint7_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

@@ -3966,3 +3966,90 @@ def calf_target_excess(
     asset: Entity = env.scene[asset_cfg.name]
     tgt = asset.data.joint_pos_target[:, asset_cfg.joint_ids]
     return torch.clamp(tgt - limit, min=0.0, max=max_excess).sum(dim=1)
+
+
+# --------------------------------------------------------------------------- #
+# gait_sprint7: trot by touchdown events, heading on slopes (sprint7-plan.md)  #
+# --------------------------------------------------------------------------- #
+_DIAG_PARTNER = (3, 2, 1, 0)     # FL-RR, FR-RL
+_SIDE_PARTNER = (2, 3, 0, 1)     # FL-RL, FR-RR
+_LAT_PARTNER = (1, 0, 3, 2)      # FL-FR, RL-RR
+
+
+def diag_touchdown_sync(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    tol: float = 0.015,
+    other_weight: float = 1.0,
+    v0: float = 3.5,
+    v1: float = 4.0,
+) -> torch.Tensor:
+    """Per touchdown (a wheel's first contact within the last policy step):
+    +1 if its DIAGONAL partner is on the ground and touched down within
+    ``tol`` seconds of it (``|t_contact_i - t_contact_j| <= tol``),
+    ``-other_weight`` for each same-side or lateral partner that did. Summed
+    over wheels, ``/ step_dt`` (a pay per touchdown), speed-gated.
+
+    Sprint6's ``diag_pair_state`` paid a STATE (exactly one diagonal pair down)
+    sampled every 20 ms; with ~35 ms stances it saw both diagonal wheels down
+    in ~15 % of the steps of a perfect trot (+0.27 / s live). Touchdowns are
+    events the contact sensor times at the physics rate, so every stride is
+    judged: a flying trot scores +1 per landing, a rotary gallop (partners
+    ~55 ms apart) ~0, a pace or bound -1. Wheel order FL, FR, RL, RR. Use with
+    a positive weight."""
+    sensor: ContactSensor = env.scene[sensor_name]
+    first = sensor.compute_first_contact(env.step_dt)
+    con = sensor.data.current_contact_time
+    assert con is not None
+    down = con > 0.0
+
+    def sync(partner):
+        p = list(partner)
+        return down[:, p] & ((con - con[:, p]).abs() <= tol)
+
+    score = sync(_DIAG_PARTNER).float() - other_weight * (sync(_SIDE_PARTNER).float()
+                                                          + sync(_LAT_PARTNER).float())
+    score = torch.where(first, score, torch.zeros_like(score))
+    return score.sum(dim=1) / env.step_dt * speed_gate(env, command_name, v0, v1)
+
+
+def heading_error_on_columns(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    columns: tuple[str, ...],
+    max_err: float = 0.5,
+    max_yaw_cmd: float = 0.35,
+    v0: float = 2.0,
+    v1: float = 3.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """The :func:`heading_hold` error (``|heading - integrated commanded
+    heading|``, clipped), only while the robot is ON one of ``columns``
+    (``command_name`` must be a ``TerrainTargetVelocityCommand``, which knows
+    the column under the robot), on near-straight commands, speed-gated.
+
+    Reads the reference ``heading_hold`` keeps on the env (``_xt_heading_ref``)
+    and never updates it, so the ``heading_hold`` term must be active. Sprint
+    test: every hardest-slope run turned across the 25 deg ridge (yaw up to
+    -97 deg) and left the strip. Blind, the policy still sees which way the
+    slope falls (projected gravity). Use with a negative weight."""
+    ref = getattr(env, "_xt_heading_ref", None)
+    if ref is None:
+        return torch.zeros(env.num_envs, device=env.device)
+    asset: Entity = env.scene[asset_cfg.name]
+    yaw = asset.data.heading_w
+    term = env.command_manager.get_term(command_name)
+    term._resolve_grid()
+    names = list(getattr(term, "col_names", []) or [])
+    if not names:
+        return torch.zeros(env.num_envs, device=env.device)
+    col = term.current_column()
+    on = torch.zeros_like(col, dtype=torch.bool)
+    for name in columns:
+        if name in names:
+            on |= col == names.index(name)
+    wz = env.command_manager.get_command(command_name)[:, 2]
+    err = torch.atan2(torch.sin(yaw - ref), torch.cos(yaw - ref)).abs()
+    gate = speed_gate(env, command_name, v0, v1)
+    return torch.clamp(err, max=max_err) * (wz.abs() <= max_yaw_cmd).float() * on.float() * gate

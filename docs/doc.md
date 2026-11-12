@@ -1631,3 +1631,63 @@ Gait by speed (gait, roll std, bounce share):
 - **Submission stays gait_sprint4 `model_300`**: same gate, 0.6 s faster, 7.3 cm wheel gap. `model_1200` is the alternative if posture weighs more than 0.6 s; `model_1900` (fastest) fails the gate on self-contact.
 - **Sprint6:** warm start `model_1900`; real calf stop back in training, plus penalties on the calf target and angle beyond -0.90 rad; `wheel_clearance` -100 or CaT on wheel distance < 2r + 3 cm; yaw-at-speed weight x3 and more turning dashes; keep `stand_pose`, the stop lane and the speed settings.
 
+
+## 28. `highspeed_stride3_gait_sprint6`: results and the 100 m sprint test (11–12 Nov)
+
+Run `highspeed_stride3_gait_sprint6/phase3/2026-11-11_23-00-56` (variant A only: warm start sprint5 `model_1900`, `--max_delay 6`, 2000 iterations). Plan and implementation: CHANGES §18, project docs `claude/sprint6-plan.md`, `sprint6-implemented.md`, `sprint6-results.md`, `sprint-eval-3models.md`.
+
+### 28.1 Eval v3 (`--vmax 7.0`, every 100th checkpoint)
+
+Results: `analysis/leaderboard/2026-11-11_23-00-56__model_*_jit/`, `analysis/stride_diag/gait_sprint6_*`, summary `logs/console/sprint6_eval_summary.txt`.
+
+| it | top / 100 m | gate | latency40 self samples | worst calf margin 4-7 | past-stop share | roll sd 6 / 7 m/s | diag corr 5 / 7 | leg sat 7 m/s |
+|---|---|---|---|---|---|---|---|---|
+| S5 1900 | 6.68 / 16.5 | 52 | 4658 | -0.068 | 0.345 | 1.96 / 2.03 | 0.41 / 0.15 | 0.56 |
+| 100 | 6.46 / 16.9 | 54 | 1180 | -0.054 | 0.013 | 2.27 / 2.35 | 0.24 / 0.12 | 0.61 |
+| 500 | 6.51 / 17.1 | 54 | 832 | -0.049 | 0.033 | 1.78 / 1.79 | 0.29 / 0.20 | 0.56 |
+| 1000 | 6.47 / 17.4 | 54 | 1301 | -0.028 | 0.017 | 2.00 / 2.10 | 0.22 / 0.17 | 0.38 |
+| 1500 | 6.29 / 17.7 | 54 | 312 | -0.012 | 0.000 | 1.85 / 1.93 | 0.02 / 0.11 | 0.41 |
+| **1999** | 6.36 / 17.6 | 54 | **132** | -0.015 | **0.000** | 2.32 / 2.45 | 0.04 / 0.14 | **0.34** |
+
+- **Worked (hardware):** 54/54 at every checkpoint 100-1999 (sprint5: two checkpoints); self-contact only in `stress_latency40` (beyond the trained 30 ms), 4658 -> 132 samples; 12/12 field dashes without self-contact, readiness READY (sprint5 NOT READY); rear calf past the real stop 34 % -> 0 % from `model_1500`; leg saturation at 7 m/s 0.56 -> 0.34; stand posture 0.05-0.08 rad; no falls.
+- **Did not work (gait):** stance stayed 32-38 ms at every speed (target 45-120 ms), flight 0.4-0.5, roll sd ~2 deg at 5-7 m/s; diagonal correlation fell (gallop from 4.5 m/s, ~0 at 5-7 m/s after `model_1000`). `diag_pair_state` / `stance_duration` at their weights did not move the stride. Overspeed worse (5.0 cmd -> 5.3-5.5). Speed drifted 6.5 -> 6.3 m/s over the run; field ladder 5.8-6.0 (sprint5 6.1-6.2). Yaw at 6.3 m/s unchanged (~0.25 of the safe target).
+- `model_0` (donor after one update with the std unfreeze) is not representative (gallop everywhere, 52/54).
+
+### 28.2 100 m sprint test, 3 models (`scripts/sprint_eval/`, 70 runs each)
+
+Tool: the `sprint_eval_dhav1w.py` bundle in `scripts/sprint_eval/` (its `_scene_builder.py`, `custom_eval_dhav1w.py` and `eval_policy_dhav1w.py` paths patched for the subfolder). Flat at 4 / 5 / 6 / 6.5 m/s stick; 11 terrains x 2 difficulties x 3 seeds at a 6 m/s stick; no heading correction. Results: `analysis/sprint_eval/full_{s6_1999,s6_500,s4_300}/sprints.csv`. Clean pass = 100 m, no fall, no trunk contact, `on_terrain_frac` >= 0.8.
+
+| | S6 `model_1999` | S6 `model_500` | S4 `model_300` (submitted) |
+|---|---|---|---|
+| Failures (fell / trunk / stalled) | **7 / 70** | 14 / 70 | 26 / 70 |
+| Clean terrain passes | **52 / 66** | 41 / 66 | 32 / 66 |
+| Terrain runs with roll or pitch >= 45 deg | **3** | 9 | 14 |
+| Median terrain drift | **2.8 m** | 5.2 m | 5.6 m |
+| Average terrain speed (finished) | 3.91 m/s | 4.04 | **4.48** |
+| Flat 100 m at 6.5 stick (top) | 18.4 s (6.28) | 18.3 s (6.37) | **17.2 s (6.35)** |
+| Flat drift at 5 / 6 / 6.5 stick | 8.1 / 6.2 / 1.8 m | 0.4 / 12.4 / 5.7 m | **0.8 / 1.2 / 1.0 m** |
+
+Clean passes out of 3 (F = fell / trunk / stalled; "left" = finished off the terrain strip):
+
+| Terrain | Diff | S6 1999 | S6 500 | S4 300 |
+|---|---|---|---|---|
+| slope | 0.5 | **3/3** | 0/3, 3 F (fell at 59 m) | 0/3, 3 F (trunk) |
+| slope | 1.0 | 0/3, left (turned sideways) | 0/3, left | 0/3, 3 F (fell at 3.5 m) |
+| stairs | 0.5 | **3/3** | 1/3, 1 F | 0/3, 3 F (first step) |
+| stairs | 1.0 | 0/3, 3 F (trunk at ~4.5 m) | 0/3, 3 F | 0/3, 3 F |
+| steps | 0.5 | **3/3** | 1/3, 1 F | 0/3, 3 F (trunk) |
+| steps | 1.0 | 1/3, 1 F (fell at 59.5 m) | 0/3, 2 F | 1/3, 2 F |
+| side_slope | 1.0 | **3/3** | 0/3, 2 F | 0/3, 3 F |
+| obstacles | 0.5 | 2/3, 1 F (trunk) | 2/3, 1 F | 1/3, 2 F |
+| obstacles | 1.0 | 0/3, 2 F (trunk) | 0/3, 1 F | 0/3, 3 F (fell) |
+| random_rough | 0.5 / 1.0 | 3/3 / 2/3 | 3/3 / 3/3 | 2/3 / 0/3 (left) |
+| rubble | 0.5 / 1.0 | 3/3 / 2/3 (roll 45 deg) | 3/3 / 2/3 | 2/3 / 2/3, 1 F |
+| waves | 0.5 / 1.0 | 3/3 / 3/3 | 3/3 / 3/3 | 0/3 (left) / 3/3 |
+| perlin, washboard, ridges, side_slope 0.5 | | all 3/3 | all 3/3 (ridges 1.0: 2/3) | all 3/3, fastest |
+
+### 28.3 Decision
+
+- **Submit S6 `model_1999`** for the real run: a quarter of the current submission's failures, the only model clearing medium slope / stairs / steps and hard side slope, 54/54, no wheel contact up to 30 ms latency, calf inside its stop. Cost: ~1 s slower over 100 m than S4 `model_300` (18.4 vs 17.2 s in the sprint test; 17.6 vs 17.1 s in eval v3) and 6-8 m uncorrected drift on flat at 5-6 m/s.
+- S4 `model_300` stays the fallback for a perfectly flat, groomed surface only.
+- **Still broken for every model:** hardest stairs (trunk at the first step), hardest obstacles, hardest slope (turns sideways, leaves the strip).
+- **Sprint7:** heading hold on rough ground and slopes; recover flat speed (~17 s) without losing robustness; a gait change needs stronger terms (or CaT style constraints) than sprint6's; hard stairs / obstacles need a longer history.

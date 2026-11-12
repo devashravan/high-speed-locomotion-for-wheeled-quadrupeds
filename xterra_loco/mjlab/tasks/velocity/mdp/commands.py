@@ -1212,6 +1212,176 @@ class XTerraSprint6VelocityCommandCfg(XTerraSprint5VelocityCommandCfg):
         return XTerraSprint6VelocityCommand(self, env)
 
 
+class TerrainTargetVelocityCommand(CommandTerm):
+    """The REWARD-side copy of a velocity command: ``source``'s command with
+    ``|cmd_xy|`` clipped to a per-terrain-column speed cap, for the column the
+    robot is ON (from its position on the curriculum grid, not the spawn
+    column: at 6 m/s a robot crosses a 24 m tile in 4 s).
+
+    The actor keeps observing ``source`` (the stick); no observation reads this
+    term, so the deploy contract is untouched. Rewards and curricula that name
+    this term pay for the speed the terrain allows: a blind robot driven at a
+    full 6 m/s stick into a 15 cm staircase is paid for climbing it at the
+    column's cap, not for an impossible 6 m/s, so it learns to slow down when it
+    meets the terrain instead of never seeing a fast command there (sprint6:
+    stairs only ever saw <= 1 m/s commands; every hardest-stairs sprint-test
+    run hit the first riser at the stick's speed). Grid curriculum over (speed
+    x terrain), "Extending the speed limit" (literature review #20).
+
+    ``caps`` (cfg) maps sub-terrain names to ``(start, max)`` [m/s]; the live
+    caps (``self.caps``, one per column, inf = uncapped) are moved by
+    ``curriculums.terrain_target_speed_caps``. Outside curriculum mode (play,
+    eval) nothing is capped. Every attribute this term does not define is read
+    from ``source`` (``heading_target``, ``launch_time_left``, ...);
+    ``yaw_target`` is recomputed against the capped speed.
+
+    Metrics: ``expected_net_dx/dy`` integrate the CAPPED command (what
+    ``terrain_levels_tracking`` judges progress against when pointed here) and
+    ``clipped`` the share of steps with the stick above the cap.
+    """
+
+    cfg: "TerrainTargetVelocityCommandCfg"
+
+    def __init__(self, cfg: "TerrainTargetVelocityCommandCfg", env: ManagerBasedRlEnv):
+        super().__init__(cfg, env)
+        self.robot: Entity = env.scene[cfg.asset_name]
+        z = lambda: torch.zeros(self.num_envs, device=self.device)  # noqa: E731
+        self.metrics["expected_net_dx"] = z()
+        self.metrics["expected_net_dy"] = z()
+        self.metrics["clipped"] = z()
+        self.col = torch.full((self.num_envs,), -1, dtype=torch.long, device=self.device)
+        self._grid = None          # (x0, y0, sx, sy, rows, cols) once resolved
+        self._grid_done = False
+        self.caps: torch.Tensor | None = None
+        self.col_names: list[str] = []
+        # per-column statistics for the cap curriculum (clipped steps only)
+        self.stat_steps: torch.Tensor | None = None
+        self.stat_ratio: torch.Tensor | None = None
+
+    # ------------------------------------------------------------------ #
+    def __getattr__(self, name: str):
+        # Only called for attributes this object does not have: read them from
+        # the source term (heading_target, launch_time_left, is_dash_env, ...).
+        if name.startswith("__") or name in ("cfg", "_env", "robot"):
+            raise AttributeError(name)
+        env = self.__dict__.get("_env")
+        cfg = self.__dict__.get("cfg")
+        if env is None or cfg is None:
+            raise AttributeError(name)
+        return getattr(env.command_manager.get_term(cfg.source), name)
+
+    @property
+    def source_term(self):
+        return self._env.command_manager.get_term(self.cfg.source)
+
+    def _resolve_grid(self) -> None:
+        if self._grid_done:
+            return
+        self._grid_done = True
+        terrain = getattr(self._env.scene, "terrain", None)
+        gen = getattr(getattr(self._env.cfg.scene, "terrain", None), "terrain_generator", None)
+        if terrain is None or gen is None or not gen.curriculum:
+            return
+        names = list(gen.sub_terrains.keys())
+        unknown = sorted(set(self.cfg.caps) - set(names))
+        if unknown:
+            raise ValueError(f"caps names {unknown} not in sub_terrains {names}")
+        rows, cols = int(gen.num_rows), len(names)
+        sx, sy = float(gen.size[0]), float(gen.size[1])
+        self._grid = (-0.5 * rows * sx, -0.5 * cols * sy, sx, sy, rows, cols)
+        self.col_names = names
+        self.caps = torch.full((cols,), float("inf"), device=self.device)
+        for name, (start, _hi) in self.cfg.caps.items():
+            self.caps[names.index(name)] = float(start)
+        self.stat_steps = torch.zeros(cols, device=self.device)
+        self.stat_ratio = torch.zeros(cols, device=self.device)
+
+    def current_column(self) -> torch.Tensor:
+        """``[B]`` long: curriculum-grid column under the robot (-1 off the grid
+        or outside curriculum mode)."""
+        self._resolve_grid()
+        if self._grid is None:
+            return torch.full((self.num_envs,), -1, dtype=torch.long, device=self.device)
+        x0, y0, sx, sy, rows, cols = self._grid
+        p = self.robot.data.root_link_pos_w
+        r = torch.floor((p[:, 0] - x0) / sx).long()
+        c = torch.floor((p[:, 1] - y0) / sy).long()
+        on = (r >= 0) & (r < rows) & (c >= 0) & (c < cols)
+        return torch.where(on, c, torch.full_like(c, -1))
+
+    def env_caps(self) -> torch.Tensor:
+        """``[B]`` speed cap [m/s] for each env's current column (inf = none)."""
+        self.col = self.current_column()
+        if self.caps is None:
+            return torch.full((self.num_envs,), float("inf"), device=self.device)
+        cap = self.caps[self.col.clamp(min=0)]
+        return torch.where(self.col >= 0, cap, torch.full_like(cap, float("inf")))
+
+    @property
+    def command(self) -> torch.Tensor:
+        cmd = self.source_term.command.clone()
+        cap = self.env_caps()
+        mag = torch.linalg.norm(cmd[:, :2], dim=1)
+        scale = torch.where(mag > cap, cap / mag.clamp(min=1e-6), torch.ones_like(mag))
+        cmd[:, :2] = cmd[:, :2] * scale.unsqueeze(1)
+        return cmd
+
+    @property
+    def yaw_target(self) -> torch.Tensor:
+        src = self.source_term
+        lat = getattr(src.cfg, "lat_acc_max", None)
+        raw = src.command[:, 2]
+        if lat is None:
+            return getattr(src, "yaw_target", raw)
+        vx = self.command[:, 0].abs().clamp(min=0.1)
+        lim = float(lat) / vx
+        return torch.maximum(torch.minimum(raw, lim), -lim)
+
+    # ------------------------------------------------------------------ #
+    def _update_metrics(self) -> None:
+        src_cmd = self.source_term.command
+        cmd = self.command
+        yaw = self.robot.data.heading_w
+        c, s = torch.cos(yaw), torch.sin(yaw)
+        dt = self._env.step_dt
+        self.metrics["expected_net_dx"] += (c * cmd[:, 0] - s * cmd[:, 1]) * dt
+        self.metrics["expected_net_dy"] += (s * cmd[:, 0] + c * cmd[:, 1]) * dt
+        clipped = torch.linalg.norm(src_cmd[:, :2], dim=1) > torch.linalg.norm(cmd[:, :2], dim=1) + 1e-3
+        steps = self._env.episode_length_buf.float().clamp(min=1.0)
+        self.metrics["clipped"] += (clipped.float() - self.metrics["clipped"]) / steps
+        if self.caps is not None and bool(clipped.any()):
+            col = self.col[clipped]
+            ok = col >= 0
+            col = col[ok]
+            tgt = torch.linalg.norm(cmd[clipped][ok, :2], dim=1).clamp(min=0.1)
+            vx = self.robot.data.root_link_lin_vel_b[clipped][ok, 0]
+            ratio = torch.clamp(vx / tgt, min=0.0, max=1.5)
+            self.stat_steps.index_add_(0, col, torch.ones_like(ratio))
+            self.stat_ratio.index_add_(0, col, ratio)
+
+    def _resample_command(self, env_ids: torch.Tensor) -> None:
+        pass
+
+    def _update_command(self) -> None:
+        pass
+
+
+@dataclass(kw_only=True)
+class TerrainTargetVelocityCommandCfg(CommandTermCfg):
+    """Config of :class:`TerrainTargetVelocityCommand` (no ``ranges``: the deploy
+    writer and every observation ignore it)."""
+
+    source: str = "twist"
+    """The command term the actor observes."""
+    asset_name: str = "robot"
+    caps: dict[str, tuple[float, float]] = field(default_factory=dict)
+    """``{sub_terrain: (start cap, max cap)}`` [m/s]; other columns uncapped."""
+    resampling_time_range: tuple[float, float] = (1.0e9, 1.0e9)
+
+    def build(self, env: ManagerBasedRlEnv) -> TerrainTargetVelocityCommand:
+        return TerrainTargetVelocityCommand(self, env)
+
+
 def upgrade_twist_command_cfg(env_cfg) -> None:
     """Swap an inherited ``UniformVelocityCommandCfg`` twist term for the XTerra
     subclass IN PLACE, preserving every configured field. The subclass's own

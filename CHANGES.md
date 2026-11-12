@@ -735,3 +735,31 @@ CUDA_VISIBLE_DEVICES=3 python scripts/mjlab/train.py \
 ```
 
 Watch in TensorBoard: `Loss/cat_delta_mean` (stall if it stays > ~0.005 and the eval-dash speed falls), `Episode_Reward/diag_pair_state`, `stance_duration`, `Metrics/twist/evaldash_v_sum / evaldash_cnt` (kill if < 6.0 at iteration 400), `Metrics/twist/cruise_badness_worst`. Pick checkpoints by the eval v3 VERDICT line.
+
+## 19. `highspeed_stride3_gait_sprint7` (implemented 12 Nov, not trained yet: hardest terrain at a full stick, touchdown-synchrony trot, heading on slopes)
+
+Plan: project doc `claude/sprint7-plan.md` (variant A only). Evidence: doc.md §28 (sprint test: S6 1999 fails only on hardest stairs / obstacles / one steps run and leaves the strip on the hardest slope; training never had 15 cm risers or 18 cm blocks, capped the stairs command at 1 m/s and never dashed on stairs or slopes; across sprint6's checkpoints the trot faded as the calf margin was respected, corr -0.77).
+
+| Group | Change |
+|---|---|
+| T1 | Terrain past the sprint test's hardest row: stairs risers 0.05-0.17 m (0.05-0.12), obstacles 0.02-0.20 m and 200 per tile (0.02-0.10, 150), both pyramid slopes 0-0.50 (0-0.466), random rough 0.005-0.12 m. |
+| T2 | Full-stick lane: stairs and both slopes join `dash_terrains`; every hard column dashes at U(4.5, 7.0); the stairs command cap (1 m/s) is removed. New command term `twist_target` (`commands.TerrainTargetVelocityCommand`, read by NO observation): the stick with \|cmd_xy\| clipped to a per-column cap for the column under the robot. Every reward and the terrain curriculum read it instead of `twist`, except `overspeed`. Caps start stairs 1.5, obstacles 3.0, slopes 3.5, rough 4.0 m/s (max 4.0 / 5.5 / 6.5 / 6.5) and move by 0.25 m/s per 50 iterations (`curriculums.terrain_target_speed_caps`: up when <= 5 % of the episodes ending on that column fell and the robot keeps >= 80 % of the cap, down when > 15 % fell). |
+| T3 | Terrain mix: flat 0.40 -> 0.25, obstacles 0.15 -> 0.20, stairs 0.10 -> 0.20 (rough 0.15, slopes 0.10 + 0.10). |
+| T4 | `max_init_terrain_level` 0 -> 10. |
+| T5 | `heading_slope` (-1.5, `rewards.heading_error_on_columns`): the `heading_hold` error while on a slope column (reads its reference, never updates it). |
+| G1 | `diag_touchdown_sync` (+0.06 per touchdown): +1 when the diagonal partner touched down within 15 ms, -1 per same-side / lateral partner that did; replaces `diag_pair_state`. |
+| G2 | `stance_duration` removed. |
+| S1 | `sprint_speed` 2.0 -> 2.6, `track_lin_vel_x` 1.0 -> 1.3 (both read `twist_target`). |
+| Kept | Everything from sprint6 (real calf stop, CaT on calf / hip tuck / tilt / wheel gap, calf target penalty, wheel clearance -60, cruise and stop lanes, overspeed -8). |
+| Schedule | New reward terms ramp over iterations 0-300; every term the donor trained with is `always_on`. 2000 iterations, CaT PPO, lr 1e-4. |
+| Tests | `tests/test_sprint7.py` (11): touchdown synchrony on trot / gallop / pace / bound / pronk, heading on columns, the cap curriculum (up, down, clamp, window reset), the cfg diff vs sprint6 (only `overspeed` reads the stick, observations / actions identical, terrain ranges / mix, lane, curricula, play). Full suite 71 passed. CPU smoke: 32 envs x 3 iterations, warm start, `twist_target` and `target_caps` logged, deploy `lin_vel_x` [-1, 7.5]. Live check (24 envs, S6 `model_1999`, 6 m/s stick): the column under the robot equals `terrain_types` at spawn; target vx 6.0 / 4.0 / 3.5 / 3.5 / 3.0 / 1.5 on flat / rough / slopes / obstacles / stairs; flat `diag_touchdown_sync` +0.47 / s, `sprint_speed` +4.5 / s. |
+
+```bash
+CUDA_VISIBLE_DEVICES=1 python scripts/mjlab/train.py \
+    --task xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint7-Dhav1w-Phase3 \
+    --experiment_name mjlab/dhav1w_highspeed_stride3_gait_sprint7 \
+    --logger tensorboard --device cuda:0 --headless --max_delay 6 \
+    --warm_start logs/him_rsl_rl/mjlab/dhav1w/highspeed_stride3_gait_sprint6/phase3/2026-11-11_23-00-56/model_1999.pt
+```
+
+Watch: `Curriculum/target_caps/cap/<column>` (stairs should climb from 1.5), `fall/<column>`, `Curriculum/terrain_levels/fall_frac/stairs`, `Loss/cat_delta_mean`, `Episode_Reward/diag_touchdown_sync`, eval-dash speed (kill < 6.0 at iteration 400). Not in this run: side-slope terrain (S6 1999 already passes it 3/3), variants B (default pose) and C (12-frame history).
