@@ -29,7 +29,7 @@ Rebuild it from the three parents:
 | same run in detail | 5 m/s reached at 2.7 s, 5.95 m/s over 50–100 m, top 6.07 m/s |
 | 100 m dash at cmd 5.5 / 6.0 | 18.26 s / 18.33 s (a command above 5 adds nothing) |
 | suite (`test_suite_dhav1w.py`, 22 runs, 0 and 10 kg) | 20/22: flat, turn, 250 N push, uneven 6 / 10 cm, step 10 cm, stairs 8 / 10 cm, drop 10 / 30 cm pass; drop_2m fails (as every model) |
-| stairs probes, 8 / 10 cm x cmd 1 / 3 / 5 x 3 headings, 12 s | 2/18 falls, both at cmd 5 on 10 cm |
+| stairs probes, 8 / 10 cm x cmd 1 / 3 / 5 x 3 headings, 12 s | 2/18 falls, both at cmd 5 on 8 cm (0/3 at cmd 5 on 10 cm) |
 | course cmd 1 (`eval_course_dhav1w.py`) | finished, 53.5 m in 56.9 s |
 | course cmd 3 / 5 | every obstacle section and the 150 N push passed, falls on the corridor's 90 deg turn |
 | corridor alone, 1.5–3.0 m/s | fails (as `model_14799`; only the Turn checkpoints take it, and averaging loses it) |

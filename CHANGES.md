@@ -1113,7 +1113,7 @@ Battery (`analysis/soups/battery.sh TAG CKPT`, summaries `analysis/soups/analyse
 |---|---|---|---|---|
 | 100 m dash | 19.46 s | 18.66 s | 18.46 s | **18.25 s** |
 | suite | 20/22 | 20/22 | 20/22 | 20/22 (drop_2m only) |
-| stairs probes | 0/18 | 2/18 (cmd 5, 10 cm) | 2/18 (8 cm, cmd 3 and 5) | 2/18 (cmd 5, 10 cm) |
+| stairs probes | 0/18 | 2/18 (cmd 5, 10 cm) | 2/18 (8 cm, cmd 3 and 5) | 2/18 (cmd 5, 8 cm) |
 | course cmd 1 / 2 / 3 / 5 | fin / corr / corr / hurdles | fin / corr / push / corr | fin / push / corr / blocks | fin / corr / corr / corr |
 | corridor alone 1.5-3.0 | fails | fails | fails | fails |
 
@@ -1144,4 +1144,7 @@ No soup keeps the corridor skill of 15800 or 17000: a soup has only what its par
   `analysis/videos/soup3_10cm/` (`course_1/2/3/5.mp4`). Course videos are 640 x 360: MuJoCo's
   default offscreen buffer is 640 px wide and the course scene does not widen it.
 - TorchScript export: `runs/p3_soup/soup_13500_14799_17000_jit.pt` (max |jit − eager| = 0).
-  `submission/` is unchanged: it still holds the earlier model.
+  `submission/` holds this soup in the five-file layout of xTerra's current README: `final.pt`
+  (TorchScript), `final_weights.pt` (the averaged checkpoint), `deploy.yaml`, `agent.yaml` and
+  `MODEL_CARD.md`. Its `deploy.yaml` lowers the forward limit from the trained 6.0 to 5.0 m/s
+  (cmd 6 vs 5: dash 18.33 vs 18.25 s, terrain sprint 20 vs 14 failures in 67 runs).
