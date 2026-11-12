@@ -85,24 +85,25 @@ falls on rough terrain (see Evaluation).
 ## Evaluation
 
 `scripts/eval_policy_dhav1w.py`, flat terrain, 8 s per command, 2.5 s transient discarded.
-Nominal stance height 0.44049 m.
+Measured is the mean over the rest of the run; err is its distance from the command. Nominal
+stance height 0.44049 m.
 
 | Command | Measured | Height (m) | Fell |
 |---|---|---|---|
-| vx −1.00 | vx −1.012 (err 0.030) | 0.443 | no |
+| vx −1.00 | vx −1.012 (err 0.012) | 0.443 | no |
 | vx −0.50 | vx −0.403 (err 0.097) | 0.435 | no |
 | vx 0.00 | vx −0.000 (err 0.000) | 0.440 | no |
 | vx +0.50 | vx +0.513 (err 0.013) | 0.448 | no |
 | vx +1.00 | vx +1.115 (err 0.115) | 0.451 | no |
 | vx +2.00 | vx +2.237 (err 0.237) | 0.449 | no |
 | vx +3.00 | vx +2.943 (err 0.057) | 0.470 | no |
-| vx +5.00 | vx +5.725 (err 0.787) | 0.427 | no |
-| vy −0.50 | vy −0.487 (err 0.032) | 0.452 | no |
-| vy +0.50 | vy +0.487 (err 0.032) | 0.452 | no |
-| ωz −1.00 | ωz −0.939 (yaw err RMS 0.076) | 0.445 | no |
-| ωz −0.50 | ωz −0.427 (yaw err RMS 0.095) | 0.443 | no |
-| ωz +0.50 | ωz +0.423 (yaw err RMS 0.101) | 0.443 | no |
-| ωz +1.00 | ωz +0.938 (yaw err RMS 0.076) | 0.446 | no |
+| vx +5.00 | vx +5.725 (err 0.725) | 0.427 | no |
+| vy −0.50 | vy −0.487 (err 0.013) | 0.452 | no |
+| vy +0.50 | vy +0.487 (err 0.013) | 0.452 | no |
+| ωz −1.00 | ωz −0.939 (err 0.061) | 0.445 | no |
+| ωz −0.50 | ωz −0.427 (err 0.073) | 0.443 | no |
+| ωz +0.50 | ωz +0.423 (err 0.077) | 0.443 | no |
+| ωz +1.00 | ωz +0.938 (err 0.062) | 0.446 | no |
 
 Aggregate over 14 runs: `vx_err_rms` 0.106 m/s, `track_lin_exp` 0.915, CoT 0.59 (0.22–0.46 for
 forward commands of 0.5–3 m/s, 0.91 at 5 m/s), `alive_frac` 1.00, no falls. At a 5 m/s command
