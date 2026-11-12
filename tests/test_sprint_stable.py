@@ -220,3 +220,17 @@ def test_every_reward_term_is_finite_and_the_new_costs_signed(env):
         assert torch.isfinite(rm._step_reward).all()
         assert (rm._step_reward[:, neg] <= 0).all()
     assert env._xt_hip_sym_ema.shape == (N, 2)
+
+
+# ------------------------------------------------------------------ relax
+RELAX = "xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStableRelaxXml-Dhav1w-Phase1"
+
+
+def test_relax_changes_only_the_raise_bar():
+    env, ref = load_env_cfg(RELAX), load_env_cfg(STABLE)
+    sp = env.curriculum["speed_levels"].params
+    assert sp["max_abs_err_up_frac"] == 0.10 and ref.curriculum["speed_levels"].params["max_abs_err_up_frac"] == 0.08
+    sp["max_abs_err_up_frac"] = 0.08
+    assert _norm(env) == _norm(ref)
+    assert _norm(load_rl_cfg(RELAX)) == _norm(load_rl_cfg(STABLE))
+    assert "speed_levels" not in load_env_cfg(RELAX, play=True).curriculum
