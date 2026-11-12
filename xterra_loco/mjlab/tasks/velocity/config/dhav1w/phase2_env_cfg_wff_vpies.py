@@ -15,18 +15,18 @@ Terrain
     vertical faces (a heightfield edge is a one-cell ramp the wheel rolls up,
     which teaches pushing), 0.4-1.2 m sides, at least 1 m of flat ground
     between them, 40 -> 90 blocks in the central 24 x 24 m of the tile.
-  - Height 5 -> 20 cm by row (4389: 12 cm), each block U[0.6, 1] x that: row
-    0 is 3-5 cm, the top row 12-20 cm, ~0.8 cm per row. Kinematically far
+  - Height 5 -> 15 cm by row (PS: ~10 cm obstacles; 4389: 12 cm), each block U[0.6, 1] x that: row
+    0 is 3-5 cm, the top row 9-15 cm, ~0.5 cm per row. Kinematically far
     inside the leg's reach: at the stance, within the soft joint limits, a
     front wheel lifts ~50 cm without moving more than 10 cm forward.
-  - Proportions flat 0.2, uneven 0.3, blocks 0.5.
+  - Proportions flat 0.34, uneven 0.33, blocks 0.33.
 Commands (blocks column, training)
   - Forward ceiling and max ||cmd_xy|| 1.2 m/s on blocks; flat and uneven
     keep Phase 1's 3.3 / 2.64 m/s. vy stays 0: sideways stepping is a later
     phase (it needs the pose relaxed under vy commands, which this phase's
     "strict unless stuck" rule forbids).
 Curriculum
-  - Blocks rows promote at 55 % of the commanded displacement (90 %
+  - Blocks rows promote at 65 % of the commanded displacement (90 %
     elsewhere): each block costs a stall and a step. Rows promote only once
     the column's cap reaches 1.2 m/s; the warm start restarts every cap at
     0.5 m/s and every env at row 0.
@@ -75,6 +75,11 @@ Tuning history
     500 iterations: rows promote only while the cap is at its ceiling, and
     blocks rel_err 0.16-0.21 held the cap at 1.2-1.46 under 1.5. Ceiling
     lowered to 1.2 m/s so the tall rows get trained.
+  - Third run (2026-11-11_22-17-06, warm start from the second's 1500):
+    blocks reached the top row and cycled there (stepping reward ~100x the
+    first run), but the eval course did not climb blocks above 10 cm and
+    topped out at ~3.0 m/s. Heights cut to 5-15 cm (PS: ~10 cm), promotion
+    raised to 65 %, proportions back toward flat (0.34 / 0.33 / 0.33).
 Feed-forward note
   - A stalled robot's feed-forward still commands the full wheel speed (~23
     rad/s at 2 m/s), so the wheel presses into the face at its torque limit:
@@ -97,8 +102,8 @@ from .env_cfgs import AXLE_SITES
 from .phase1_env_cfg_wff_vpies import dhav1w_phase1_wff_vpies_env_cfg
 
 # ---- terrain ----
-_PROPORTIONS = {"flat": 0.2, "uneven": 0.3, "blocks": 0.5}
-_BLOCK_HEIGHT = (0.05, 0.20)  # m, row 0 -> top row; each block U[0.6, 1] x this
+_PROPORTIONS = {"flat": 0.34, "uneven": 0.33, "blocks": 0.33}
+_BLOCK_HEIGHT = (0.05, 0.15)  # m, row 0 -> top row; each block U[0.6, 1] x this
 _BLOCK_COUNT = (40, 90)  # blocks inside the placement square, row 0 -> top row (~90 fit with a 1 m gap)
 _BLOCK_SIZE = (0.4, 1.2)  # m block side, x and y drawn independently
 _BLOCK_GAP = 1.0  # m flat ground between blocks (no impassable clusters)
@@ -107,7 +112,7 @@ _BLOCKS_MAX_TRIES = 5000
 
 # ---- commands and curriculum on blocks ----
 _BLOCKS_SPEED_CAP = 1.2  # m/s forward ceiling and max ||cmd_xy|| on blocks
-_BLOCKS_PROMOTE_RATIO = 0.55
+_BLOCKS_PROMOTE_RATIO = 0.65
 
 # ---- leg pose: strict unless the matching wheel is stuck ----
 # Contact-sensor wheel order: FL, FR, RL, RR. None = any wheel.
