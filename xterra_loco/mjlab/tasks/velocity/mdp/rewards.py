@@ -3116,3 +3116,137 @@ def leg_power_low_speed(
     v_cmd = torch.norm(env.command_manager.get_command(command_name)[:, :2], dim=1)
     cot = power / (mass_kg * 9.81 * torch.clamp(v_cmd, min=min_speed))
     return cot * (1.0 - speed_gate(env, command_name, v0, v1))
+
+
+_CALF_JOINTS_CFG = SceneEntityCfg("robot", joint_names=(".*_calf_joint",))
+
+
+def joint_limit_overrun(
+    env: "ManagerBasedRlEnv",
+    margin: float = 0.05,
+    asset_cfg: SceneEntityCfg = _CALF_JOINTS_CFG,
+) -> torch.Tensor:
+    """``sum relu(q - (hi - margin)) + relu((lo + margin) - q)`` [rad] against the
+    HARD joint range (the model's, not the 0.9-scaled soft range); use a
+    negative weight.
+
+    MuJoCo's joint limit is a soft constraint, so the simulated joint passes
+    it; the real one hits its end stop. In sim2sim model_21999 drives the rear
+    calves past full extension (-0.86 rad) by up to 0.077 rad, 11 % of the time
+    at 4.4 m/s and 18-21 % from 4.75 m/s (model_19000: 7-11 % from 5 m/s).
+    ``joint_pos_limits`` (-1, linear, every leg joint) took 0.035 /s for it."""
+    asset: Entity = env.scene[asset_cfg.name]
+    lim = asset.data.joint_pos_limits[:, asset_cfg.joint_ids]
+    q = asset.data.joint_pos[:, asset_cfg.joint_ids]
+    over = torch.clamp(q - (lim[..., 1] - margin), min=0.0) + torch.clamp((lim[..., 0] + margin) - q, min=0.0)
+    return over.sum(dim=1)
+
+
+_HIP_JOINTS_CFG = SceneEntityCfg(
+    "robot", joint_names=("FL_hip_joint", "FR_hip_joint", "RL_hip_joint", "RR_hip_joint"), preserve_order=True,
+)
+
+
+def hip_symmetry_avg(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    tau_s: float = 1.0,
+    dead_zone: float = 0.02,
+    max_cmd: float = 0.3,
+    asset_cfg: SceneEntityCfg = _HIP_JOINTS_CFG,
+) -> torch.Tensor:
+    """Left/right hip abduction mismatch of the AVERAGE stance [rad]: an
+    exponential mean (time constant ``tau_s``) of ``q_FL + q_FR`` and
+    ``q_RL + q_RR`` (the hip axes are mirrored, so a symmetric stance sums to
+    zero), ``sum relu(|mean| - dead_zone)``, for (near-)straight commands
+    (``|vy_cmd|, |wz_cmd| <= max_cmd``); use a negative weight.
+
+    ``stance_symmetry`` compares the per-step leg targets and fades out from
+    3.2 m/s, because in a trot the two sides of a pair are half a stride apart.
+    Averaged over ~1 s the stride cancels and only a lopsided stance is left:
+    model_21999 in sim2sim at 5 m/s holds the left hips 0.08 rad (front) and
+    0.13 rad (rear) further in than the right ones. Needs ``asset_cfg`` in
+    FL, FR, RL, RR order. State: ``env._xt_hip_sym_ema`` ``[B, 2]``, restarted
+    on an episode's first step."""
+    asset: Entity = env.scene[asset_cfg.name]
+    q = asset.data.joint_pos[:, asset_cfg.joint_ids]
+    s = torch.stack((q[:, 0] + q[:, 1], q[:, 2] + q[:, 3]), dim=1)
+    ema = getattr(env, "_xt_hip_sym_ema", None)
+    if ema is None or ema.shape != s.shape:
+        ema = s.clone()
+    alpha = min(env.step_dt / max(tau_s, 1e-6), 1.0)
+    ema = torch.where((env.episode_length_buf <= 1).unsqueeze(1), s, ema + alpha * (s - ema))
+    env._xt_hip_sym_ema = ema
+    cmd = env.command_manager.get_command(command_name)
+    straight = (cmd[:, 1].abs() <= max_cmd) & (cmd[:, 2].abs() <= max_cmd)
+    return torch.clamp(ema.abs() - dead_zone, min=0.0).sum(dim=1) * straight.float()
+
+
+_TERRAIN_SCALED_INNER: dict[str, object] = {}
+
+
+def terrain_scaled(
+    env: "ManagerBasedRlEnv",
+    _inner: str,
+    _gains: dict[str, float],
+    **inner_params,
+) -> torch.Tensor:
+    """``inner(env, **inner_params) * gain[terrain column]``.
+
+    ``_gains`` maps sub-terrain names to a factor (missing names: 1). Columns
+    are the generator's sub-terrains in order, which holds in curriculum mode
+    only; without a curriculum terrain (play, flat scenes) the factor is 1.
+    ``_inner`` is the dotted ``module.function`` of the wrapped term, as in
+    :func:`speed_relaxed`."""
+    fn = _TERRAIN_SCALED_INNER.get(_inner)
+    if fn is None:
+        mod, name = _inner.rsplit(".", 1)
+        fn = getattr(importlib.import_module(mod), name)
+        _TERRAIN_SCALED_INNER[_inner] = fn
+    out = fn(env, **inner_params)
+    terrain = getattr(env.scene, "terrain", None)
+    gen = getattr(getattr(env.cfg.scene, "terrain", None), "terrain_generator", None)
+    if terrain is None or gen is None or not gen.curriculum or getattr(terrain, "terrain_types", None) is None:
+        return out
+    tables = getattr(env, "_xt_terrain_gain_tables", None)
+    if tables is None:
+        tables = env._xt_terrain_gain_tables = {}
+    key = tuple(sorted(_gains.items()))
+    gains = tables.get(key)
+    if gains is None:
+        names = list(gen.sub_terrains.keys())
+        unknown = set(_gains) - set(names)
+        if unknown:
+            raise ValueError(f"terrain_scaled gains {sorted(unknown)} not in sub_terrains {names}")
+        gains = tables[key] = torch.tensor([float(_gains.get(n, 1.0)) for n in names], device=out.device)
+    return out * gains[terrain.terrain_types.long()]
+
+
+def track_lin_vel_x_transient(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    window_s: float = 2.0,
+    min_cmd: float = 0.5,
+    max_err: float = 3.0,
+) -> torch.Tensor:
+    """``|cmd_x - v_x|`` [m/s] during the first ``window_s`` after a twist
+    resample (which includes an episode's start, from standing) while
+    ``|cmd_x| >= min_cmd``, else 0; use a negative weight.
+
+    The exp tracking kernels pay most of their reward far from a high command
+    (std up to 2.4 m/s), so the first second after a command step is cheap to
+    spend catching up. ``speed_gap_closing`` (SprintTrotSteady) paid the rate
+    the gap shrinks: it telescopes over a segment, a potential difference, so
+    the optimal policy is unchanged and it did not speed anything up (3->5 m/s
+    rise 0.92 s at model_19000, 1.68 s at 21999, 1.80 s at 24900). This term
+    charges the time spent away from the command instead, so reaching it
+    sooner is strictly better; overshoot is charged the same as lag."""
+    asset: Entity = env.scene["robot"]
+    term = env.command_manager.get_term(command_name)
+    cmd_x = env.command_manager.get_command(command_name)[:, 0]
+    since = getattr(term, "time_since_resample", None)
+    if since is None:
+        return torch.zeros_like(cmd_x)
+    e = torch.clamp((cmd_x - asset.data.root_link_lin_vel_b[:, 0]).abs(), max=max_err)
+    active = (since <= window_s) & (cmd_x.abs() >= min_cmd)
+    return e * active.float()
