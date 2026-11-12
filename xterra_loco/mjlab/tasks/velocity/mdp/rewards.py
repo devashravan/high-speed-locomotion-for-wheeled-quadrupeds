@@ -2979,12 +2979,19 @@ def track_vel_barrier(
     margin: float,
     delta: float,
     max_cost: float = 30.0,
+    speed_gain: float = 0.0,
+    speed_ref: float = 3.0,
 ) -> torch.Tensor:
     """Barrier cost on the lateral (``axis="y"``, body vy) or yaw-rate
     (``axis="yaw"``, body wz) tracking error, ``>= 0`` (use a negative weight):
     ``log(margin) - B(margin - |e|; delta)`` with :func:`relaxed_log_barrier`,
     clipped at ``max_cost``. Every env, every speed: a zero command charges
     drift, so a straight run is charged for wandering off its heading.
+
+    ``speed_gain`` scales the cost by ``1 + speed_gain * |cmd_x| / speed_ref``
+    (0 = off): the same heading error moves the robot off its line in
+    proportion to its speed (model_19000, 100 m dash: yaw-rate RMS 0.07 / 0.20
+    / 0.71 rad/s at 3 / 5 / 6 m/s).
 
     The exp kernels pay most of their reward far from the command (yaw:
     std 0.4 |cmd|, at least 0.1; lateral: std 0.5 on a 0.5 m/s range):
@@ -2999,7 +3006,10 @@ def track_vel_barrier(
     else:
         raise ValueError(f"axis must be 'y' or 'yaw', got {axis!r}")
     z = margin - e.abs()
-    return torch.clamp(math.log(margin) - relaxed_log_barrier(z, delta), min=0.0, max=max_cost)
+    cost = torch.clamp(math.log(margin) - relaxed_log_barrier(z, delta), min=0.0, max=max_cost)
+    if speed_gain:
+        cost = cost * (1.0 + speed_gain * cmd[:, 0].abs() / speed_ref)
+    return cost
 
 
 def wheel_air_time(
@@ -3018,3 +3028,91 @@ def wheel_air_time(
     air = sensor.data.current_air_time
     assert air is not None
     return speed_gate(env, command_name, v0, v1) * torch.clamp(air, max=max_air).mean(dim=1)
+
+
+def speed_gap_closing(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    max_rate: float = 10.0,
+) -> torch.Tensor:
+    """How fast the forward speed gap to the CURRENT command shrinks [m/s^2]:
+    ``(|cmd_x - v_x(t-1)| - |cmd_x - v_x(t)|) / dt``, clipped to ``+-max_rate``.
+
+    Both gaps use this step's command, so the sum over a command segment
+    telescopes to (gap at its start - gap at its end): overshooting and coming
+    back nets nothing, and the term cannot be farmed by oscillating. What it
+    adds is timing: with discounting, closing the gap in 1 s is worth more
+    than in 2 s. In the exam envs of SprintTrotExam (model_19000, cap 5) the
+    forward error was 1.30 m/s in the first second after a command change,
+    0.53 in the next and 0.32 once settled, and the speed-scaled exp kernels
+    (std 0.4 |cmd|, 2 m/s at 5 m/s) pay ~70 % of their reward at that 1.3 m/s
+    miss. Zero on an episode's first step (the previous speed is the last
+    episode's). State: ``env._xt_gap_prev_vx``."""
+    asset: Entity = env.scene["robot"]
+    vx = asset.data.root_link_lin_vel_b[:, 0]
+    cmd_x = env.command_manager.get_command(command_name)[:, 0]
+    prev = getattr(env, "_xt_gap_prev_vx", None)
+    if prev is None or prev.shape != vx.shape:
+        prev = vx.clone()
+    rate = ((cmd_x - prev).abs() - (cmd_x - vx).abs()) / env.step_dt
+    rate = torch.where(env.episode_length_buf <= 1, torch.zeros_like(rate), rate)
+    env._xt_gap_prev_vx = vx.clone()
+    return torch.clamp(rate, -max_rate, max_rate)
+
+
+def push_recovery_lateral(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    event_name: str = "push_force",
+    window_s: float = 1.0,
+    max_err: float = 3.0,
+) -> torch.Tensor:
+    """``(v_y - cmd_y)^2`` (body frame) while a push acts and for ``window_s``
+    after it ends, else 0 (use a negative weight).
+
+    A blind policy cannot see how far a push moved it, only the sideways
+    velocity it left; the sooner that is cancelled the smaller the drift.
+    model_19000 at 4 m/s on the course: 250 N for 0.1 s moved it 2.0 m
+    sideways (0.4 m at 1-2 m/s), 0.2 s up to 4.8 m, with the heading
+    recovered in ~0.45 s. The always-on lateral barrier (-0.05) is linear far
+    from the command, so it barely grows with the push."""
+    from .domain_randomization import time_since_push  # noqa: PLC0415 (no cycle at import)
+
+    t = time_since_push(env, event_name)
+    asset: Entity = env.scene["robot"]
+    cmd_y = env.command_manager.get_command(command_name)[:, 1]
+    e = torch.clamp((asset.data.root_link_lin_vel_b[:, 1] - cmd_y).abs(), max=max_err)
+    if t is None:
+        return torch.zeros_like(e)
+    return torch.where(t <= window_s, e * e, torch.zeros_like(e))
+
+
+_LEG_JOINTS_CFG = SceneEntityCfg("robot", joint_names=(".*_hip_joint", ".*_thigh_joint", ".*_calf_joint"))
+
+
+def leg_power_low_speed(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    mass_kg: float = 22.9,
+    min_speed: float = 0.5,
+    asset_cfg: SceneEntityCfg = _LEG_JOINTS_CFG,
+) -> torch.Tensor:
+    """Leg (hip, thigh, calf) mechanical power as a cost of transport,
+    ``sum |tau qdot| / (m g max(|cmd_xy|, min_speed))``, times
+    ``1 - speed_gate(v0, v1)``: full below ``v0``, gone above ``v1``, where the
+    legs are needed to go faster than the wheels can (use a negative weight).
+
+    At the same speed model_19000 spends 5 % more than model_16200 (CoT 0.585
+    vs 0.556 at 4.4 m/s), all of it in the thighs and calves; at a 3 m/s
+    command its legs already take 0.081 of a 0.464 CoT against 0.019 for
+    16200, which rolls. ``energy_eff`` (all 16 joints, inside an exp) moves by
+    ~0.03 /s for that difference."""
+    asset: Entity = env.scene[asset_cfg.name]
+    tau = asset.data.qfrc_actuator[:, asset_cfg.joint_ids]
+    w = asset.data.joint_vel[:, asset_cfg.joint_ids]
+    power = torch.abs(tau * w).sum(dim=1)
+    v_cmd = torch.norm(env.command_manager.get_command(command_name)[:, :2], dim=1)
+    cot = power / (mass_kg * 9.81 * torch.clamp(v_cmd, min=min_speed))
+    return cot * (1.0 - speed_gate(env, command_name, v0, v1))

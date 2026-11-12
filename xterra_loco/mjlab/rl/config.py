@@ -96,3 +96,6 @@ class MoePpoCfg(RslRlPpoAlgorithmCfg):
     """With project_std: also clamp the wheel dims (wheel_action_ids) to this cap."""
     leg_std_max: float | None = None
     """With project_std: also clamp the other (leg) dims to this cap."""
+    moe_gate_entropy_coef: float = 0.0
+    """Weight of the mean per-state gate entropy in the loss (0 = off): makes
+    each routing decision confident while ``moe_aux_coef`` keeps usage balanced."""

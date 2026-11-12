@@ -234,7 +234,15 @@ class horizontal_push_impulse(_apply_body_impulse):
     every force COMPONENT from one range (z included), so this subclass draws
     a magnitude and a horizontal heading instead; timers, reset and debug
     arrows are inherited. Use with ``mode="step"``.
+
+    ``time_since_push`` [num_envs]: seconds since this env's last push ended,
+    0 while one is acting (large before the first); read through
+    :func:`time_since_push` by the push-recovery reward and the speed exam.
     """
+
+    def __init__(self, cfg, env: "ManagerBasedRlEnv"):
+        super().__init__(cfg, env)
+        self.time_since_push = torch.full((env.num_envs,), 1.0e3, device=env.device)
 
     def __call__(
         self,
@@ -247,6 +255,11 @@ class horizontal_push_impulse(_apply_body_impulse):
     ) -> None:
         del env, env_ids, asset_cfg, cooldown_s  # cooldown is captured at init
         dt = self._step_dt
+        # Before the timers move: a push acting during the step just simulated
+        # reads 0, its first step after expiry reads dt.
+        self.time_since_push = torch.where(
+            self._active, torch.zeros_like(self.time_since_push), self.time_since_push + dt
+        )
         self._time_remaining[self._active] -= dt
         expired = self._active & (self._time_remaining <= 0)
         if expired.any():
@@ -275,6 +288,17 @@ class horizontal_push_impulse(_apply_body_impulse):
         self._time_remaining[ids] = d_lo + torch.rand(n, device=self._device) * (d_hi - d_lo)
         self._active[ids] = True
         self._interval_time_left[ids] = self._sample_cooldown(n)
+        self.time_since_push[ids] = 0.0  # the rewards after the next physics step see it
+
+
+def time_since_push(env: "ManagerBasedRlEnv", event_name: str = "push_force") -> torch.Tensor | None:
+    """``[num_envs]`` seconds since each env's last :class:`horizontal_push_impulse`
+    ended (0 while one acts); None when ``event_name`` is not such a term."""
+    try:
+        func = env.event_manager.get_term_cfg(event_name).func
+    except (KeyError, ValueError, AttributeError):
+        return None
+    return getattr(func, "time_since_push", None)
 
 
 class constant_yaw_moment:

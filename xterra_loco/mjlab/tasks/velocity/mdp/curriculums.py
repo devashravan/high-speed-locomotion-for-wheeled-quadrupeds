@@ -153,6 +153,9 @@ def speed_from_tracking(
     max_abs_err_down_frac: float | None = None,
     max_drop_below_best: float | None = None,
     exam_env_frac: float | None = None,
+    min_accel_frac: float | None = None,
+    accel_ref_windows: int = 3,
+    accel_min_count: int = 50,
 ) -> dict[str, torch.Tensor]:
     """Fleet-wide forward speed cap gated on tracking AT the cap.
 
@@ -206,12 +209,38 @@ def speed_from_tracking(
     error held 0.49-0.68 m/s while the mean policy (model_19000, sim2sim)
     tracked 5.0 m/s within 0.06: the exam measured the exploration noise.
 
-    State lives on ``env._xt_speed_*`` so the runner checkpoints it.
+    ``min_accel_frac`` (None = off) also blocks a raise while the exam envs'
+    mean acceleration after a command step (the twist term's ``rise_*``
+    metrics: sum of starting gaps / sum of times to reach the command) is
+    below this fraction of a reference, the mean of the first
+    ``accel_ref_windows`` windows with at least ``accel_min_count`` timed
+    steps (``_xt_speed_accel_ref``, kept across resumes). With
+    ``band_settle_s`` the error bars score only settled tracking; this keeps
+    the cap from rising on a policy that got there by reacting more slowly.
+    The reference is a floor against regression, not a target: the
+    reachable acceleration falls as the cap nears the actuator limits.
+
+    State lives on ``env._xt_speed_*`` so the runner checkpoints it. The exam
+    env mask is one of those; a mask restored from a run with another terrain
+    layout (or never matching ``exam_terrains``) is rebuilt on first use.
     """
     term = env.command_manager.get_term(command_name)
     assert term is not None
-    if exam_env_frac is not None and getattr(env, "_xt_speed_exam_env", None) is None:
-        env._xt_speed_exam_env = _exam_env_mask(env, exam_env_frac, exam_terrains)
+    # Checked once per mask OBJECT: the env's first reset (inside its
+    # constructor) builds one, then a resume replaces it with the checkpoint's,
+    # which is checked again. ``_xt_exam_mask_seen`` is not ``_xt_speed_*``,
+    # so it is never saved.
+    if exam_env_frac is not None and (
+        getattr(env, "_xt_speed_exam_env", None) is None
+        or getattr(env, "_xt_exam_mask_seen", None) is not env._xt_speed_exam_env
+    ):
+        mask = getattr(env, "_xt_speed_exam_env", None)
+        if mask is None or not _exam_mask_valid(env, mask, exam_terrains):
+            if mask is not None:
+                print("[INFO] speed exam: restored exam-env mask has envs off the exam terrain "
+                      "(terrain layout changed); rebuilt")
+            env._xt_speed_exam_env = _exam_env_mask(env, exam_env_frac, exam_terrains)
+        env._xt_exam_mask_seen = env._xt_speed_exam_env
     if exam_env_frac is not None and env_ids.numel() > 0:
         env_ids = env_ids[env._xt_speed_exam_env[env_ids]]
     if exam_terrains and env_ids.numel() > 0:
@@ -251,6 +280,9 @@ def speed_from_tracking(
         sprint = getattr(term, "is_sprint_env", None)
         sprint_fell = fell & sprint[env_ids] if sprint is not None else torch.zeros_like(fell)
         fell = fell & ~sprint_fell
+        zero = cnt.sum() * 0.0
+        rise = [term.metrics[k][env_ids].sum() if k in term.metrics else zero
+                for k in ("rise_gap", "rise_time", "rise_seg", "rise_cnt")]
         # One host sync per curriculum call, not per term.
         sums = torch.stack((
             term.metrics["band_x_err"][env_ids].sum(),
@@ -259,6 +291,7 @@ def speed_from_tracking(
             in_band.float().sum(),
             fell.float().sum(),
             sprint_fell.float().sum(),
+            *rise,
         )).tolist()
         env._xt_speed_win_err += sums[0]
         env._xt_speed_win_mag += sums[1]
@@ -267,6 +300,9 @@ def speed_from_tracking(
         env._xt_speed_win_falls += sums[4]
         # getattr: speed state restored from a checkpoint saved before this key.
         env._xt_speed_win_sprint_falls = getattr(env, "_xt_speed_win_sprint_falls", 0.0) + sums[5]
+        for k, v in zip(("gap", "time", "seg", "cnt"), sums[6:10]):
+            name = f"_xt_speed_win_rise_{k}"
+            setattr(env, name, getattr(env, name, 0.0) + v)
 
     # Before the exam: a cap restored from a checkpoint saved without this key
     # counts as reached.
@@ -284,6 +320,7 @@ def speed_from_tracking(
         env._xt_speed_win_err = env._xt_speed_win_mag = env._xt_speed_win_cnt = 0.0
         env._xt_speed_win_eps = env._xt_speed_win_falls = 0.0
         env._xt_speed_win_sprint_falls = 0.0
+        accel_ok = _judge_accel(env, min_accel_frac, accel_ref_windows, accel_min_count)
         if env.common_step_counter - env._xt_speed_last_change >= cooldown_steps:
             cap = env._xt_speed_cap_x
             err_ok = rel_err < promote_err or abs_err < promote_abs_err
@@ -299,7 +336,7 @@ def speed_from_tracking(
                 err_ok = False
             if down_bar is not None and abs_err > down_bar:
                 err_bad = True
-            if err_ok and fall_frac < max_fall_frac_up:
+            if err_ok and accel_ok and fall_frac < max_fall_frac_up:
                 cap += step
             elif err_bad or fall_frac > min_fall_frac_down:
                 cap -= step
@@ -321,7 +358,51 @@ def speed_from_tracking(
         "atcap_abs_err": torch.tensor(getattr(env, "_xt_speed_abs_err", float("nan"))),
         "atcap_fall_frac": torch.tensor(env._xt_speed_fall_frac),
         "atcap_sprint_fall_frac": torch.tensor(getattr(env, "_xt_speed_sprint_fall_frac", float("nan"))),
+        "atcap_accel": torch.tensor(getattr(env, "_xt_speed_accel", float("nan"))),
+        "atcap_accel_ref": torch.tensor(getattr(env, "_xt_speed_accel_ref", float("nan"))),
+        "atcap_rise_reach_frac": torch.tensor(getattr(env, "_xt_speed_rise_reach_frac", float("nan"))),
     }
+
+
+def _judge_accel(env, min_frac: float | None, ref_windows: int, min_count: int) -> bool:
+    """Close the window's rise sums: log the mean acceleration and reach
+    fraction, build the reference, and say whether a raise is allowed."""
+    g = getattr(env, "_xt_speed_win_rise_gap", 0.0)
+    t = getattr(env, "_xt_speed_win_rise_time", 0.0)
+    seg = getattr(env, "_xt_speed_win_rise_seg", 0.0)
+    cnt = getattr(env, "_xt_speed_win_rise_cnt", 0.0)
+    for k in ("gap", "time", "seg", "cnt"):
+        setattr(env, f"_xt_speed_win_rise_{k}", 0.0)
+    if cnt < min_count or t <= 0.0:
+        return True  # too few timed steps to judge: do not block
+    accel = g / t
+    env._xt_speed_accel = accel
+    env._xt_speed_rise_reach_frac = cnt / max(seg, 1.0)
+    if not hasattr(env, "_xt_speed_accel_ref"):
+        env._xt_speed_accel_ref_sum = getattr(env, "_xt_speed_accel_ref_sum", 0.0) + accel
+        env._xt_speed_accel_ref_n = getattr(env, "_xt_speed_accel_ref_n", 0) + 1
+        if env._xt_speed_accel_ref_n >= ref_windows:
+            env._xt_speed_accel_ref = env._xt_speed_accel_ref_sum / env._xt_speed_accel_ref_n
+        return True  # no reference yet
+    if min_frac is None:
+        return True
+    return accel >= min_frac * env._xt_speed_accel_ref
+
+
+def _exam_mask_valid(env: "ManagerBasedRlEnv", mask: torch.Tensor, exam_terrains: tuple[str, ...] | None) -> bool:
+    """One entry per env and every selected env on ``exam_terrains`` (any
+    env when there is no curriculum terrain or no restriction)."""
+    if mask.shape != (env.num_envs,):
+        return False
+    terrain = getattr(getattr(env, "scene", None), "terrain", None)
+    gen = terrain.cfg.terrain_generator if terrain is not None else None
+    if not exam_terrains or gen is None or getattr(terrain, "terrain_types", None) is None:
+        return True
+    names = list(gen.sub_terrains.keys())
+    ok = torch.zeros(env.num_envs, dtype=torch.bool, device=terrain.terrain_types.device)
+    for k in [names.index(t) for t in exam_terrains if t in names]:
+        ok |= terrain.terrain_types == k
+    return not bool((mask.to(ok.device) & ~ok).any())
 
 
 def _exam_env_mask(env: "ManagerBasedRlEnv", frac: float, exam_terrains: tuple[str, ...] | None) -> torch.Tensor:

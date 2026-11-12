@@ -49,6 +49,17 @@ exploration noise. Their transitions get a zero advantage after
 normalisation, so they add nothing to the surrogate loss (the behaviour policy
 was not the stochastic one); value, entropy and estimator losses keep them.
 
+``moe_gate_entropy_coef`` (0 = off) adds ``c_ent * mean_s H(g(s))``, the
+per-state gate entropy (:func:`gate_entropy_loss`). ``L_aux`` asks only that
+experts be used equally ON AVERAGE, which a gate saying 50/50 for every state
+already satisfies: in SprintTrotExam the mean per-state gate entropy sat at
+0.691 of a 0.693 maximum, 22-35 % of the rollout changed expert within one
+update, and those states' KL was ~11.7 against 0.013 for the rest. With both
+terms the minimum is a confident gate (H = 0) with balanced use (L_aux at
+-ln N); a collapse onto one expert is not a minimum (L_aux is higher there).
+Top-1 routing reads only the argmax, so sharpening a gate does not change any
+state's action until its argmax would have flipped anyway.
+
 Unsupported here (raises): recurrent actor/critic, RND, symmetry.
 """
 
@@ -65,6 +76,12 @@ from .moe import MoeActor, moe_aux_loss
 
 
 _ROLLOUT_EXPERT_KEY = "_moe_rollout_expert"
+
+
+def gate_entropy_loss(probs: torch.Tensor) -> torch.Tensor:
+    """Mean per-state gate entropy ``-sum_i g_i ln g_i`` of ``probs`` [B, N];
+    0 for a one-hot gate, ``ln N`` for a uniform one."""
+    return -(probs * torch.log(probs.clamp_min(1e-12))).sum(dim=-1).mean()
 
 
 class MoePPO(PPO):
@@ -84,6 +101,7 @@ class MoePPO(PPO):
         project_std: bool = False,
         wheel_std_max: float | None = None,
         leg_std_max: float | None = None,
+        moe_gate_entropy_coef: float = 0.0,
         **kwargs,
     ) -> None:
         super().__init__(actor, critic, storage, **kwargs)
@@ -96,6 +114,9 @@ class MoePPO(PPO):
         if moe_aux_coef < 0:
             raise ValueError("moe_aux_coef must be >= 0")
         self.moe_aux_coef = float(moe_aux_coef)
+        if moe_gate_entropy_coef < 0:
+            raise ValueError("moe_gate_entropy_coef must be >= 0")
+        self.moe_gate_entropy_coef = float(moe_gate_entropy_coef)
         self.moe_dead_frac = float(moe_dead_frac)
         self.wheel_action_ids = tuple(int(i) for i in wheel_action_ids)
         self.speed_band_edges = tuple(float(e) for e in speed_band_edges)
@@ -170,6 +191,7 @@ class MoePPO(PPO):
         mean_surrogate_loss = 0.0
         mean_entropy = 0.0
         mean_aux_loss = 0.0
+        mean_gate_entropy = 0.0
         mean_kl_all = mean_kl_kept = mean_kept = 0.0
 
         generator = self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
@@ -233,11 +255,16 @@ class MoePPO(PPO):
             loss = surrogate_loss + self.value_loss_coef * value_loss - self.entropy_coef * entropy.mean()
 
             # Eq. 7-8: load balancing on this minibatch's mean gate probabilities
-            # (still computed for the log when c_moe = 0, without a graph).
-            with torch.set_grad_enabled(self.moe_aux_coef > 0.0):
-                aux_loss = moe_aux_loss(self._raw_actor.gate_probs(batch.observations).mean(dim=0))
+            # (still computed for the log when c_moe = 0, without a graph), plus
+            # the optional per-state gate entropy (``moe_gate_entropy_coef``).
+            with torch.set_grad_enabled(self.moe_aux_coef > 0.0 or self.moe_gate_entropy_coef > 0.0):
+                probs = self._raw_actor.gate_probs(batch.observations)
+                aux_loss = moe_aux_loss(probs.mean(dim=0))
+                gate_entropy = gate_entropy_loss(probs)
             if self.moe_aux_coef > 0.0:
                 loss = loss + self.moe_aux_coef * aux_loss
+            if self.moe_gate_entropy_coef > 0.0:
+                loss = loss + self.moe_gate_entropy_coef * gate_entropy
 
             self.optimizer.zero_grad()
             loss.backward()
@@ -253,6 +280,7 @@ class MoePPO(PPO):
             mean_surrogate_loss += surrogate_loss.item()
             mean_entropy += entropy.mean().item()
             mean_aux_loss += aux_loss.item()
+            mean_gate_entropy += gate_entropy.item()
 
         num_updates = self.num_learning_epochs * self.num_mini_batches
         est_loss = self._update_estimator()
@@ -268,6 +296,8 @@ class MoePPO(PPO):
             "moe/aux": mean_aux_loss / num_updates,
             "moe/rerouted_frac": rerouted,
         }
+        if self.moe_gate_entropy_coef > 0.0:
+            loss_dict["moe/gate_entropy_loss"] = mean_gate_entropy / num_updates
         if est_loss is not None:
             loss_dict["estimator"] = est_loss
         if self.desired_kl is not None and self.schedule == "adaptive":

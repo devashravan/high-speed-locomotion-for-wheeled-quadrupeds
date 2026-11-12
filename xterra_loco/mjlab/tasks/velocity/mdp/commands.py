@@ -213,6 +213,14 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         # accumulators skip the first ``band_settle_s`` of every segment, so the
         # speed gate scores steady-state tracking, not the catch-up transient.
         self.time_since_resample = torch.zeros(self.num_envs, device=self.device)
+        # Rise timing (``rise_min_gap``): a new segment is opened one step after
+        # its resample, when the speed it starts from is in the sim state.
+        self._rise_new = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        self._rise_active = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        self._rise_gap0 = z()
+        self._rise_t = z()
+        for _k in ("rise_gap", "rise_time", "rise_seg", "rise_cnt"):
+            self.metrics[_k] = z()
         if float(getattr(cfg, "rel_probe_envs", 0.0)) > 0.0 and cfg.init_velocity_prob:
             # Desync: the probe (and the per-env rescale) rewrite vel_command_b
             # after super()._resample_command seeded the root velocity in sim.
@@ -346,6 +354,8 @@ class XTerraVelocityCommand(UniformVelocityCommand):
     def _resample_lanes(self, env_ids: torch.Tensor) -> None:
         super()._resample_command(env_ids)
         self.time_since_resample[env_ids] = 0.0
+        self._rise_new[env_ids] = True
+        self._rise_active[env_ids] = False
         if env_ids.numel() == 0:
             return
         caps = self._axis_caps()
@@ -527,6 +537,15 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self.time_since_resample += dt
         settle = float(getattr(self.cfg, "band_settle_s", 0.0))
         certifies = ~self.is_probe_env & ~self.is_sprint_env & (self.time_since_resample >= settle)
+        push_skip = getattr(self.cfg, "band_push_skip_s", None)
+        if push_skip is not None:
+            from .domain_randomization import time_since_push  # noqa: PLC0415
+
+            t_push = time_since_push(self._env)
+            if t_push is not None:
+                certifies = certifies & (t_push > float(push_skip))
+        if getattr(self.cfg, "rise_min_gap", None) is not None:
+            self._update_rise(self.vel_command_b[:, 0], v_xy[:, 0], cap_x, dt)
         for name, cmd_a, v_a, cap_a, ok in (
             ("x", self.vel_command_b[:, 0], v_xy[:, 0], cap_x, certifies),
             ("y", self.vel_command_b[:, 1], v_xy[:, 1], cap_y, certifies),
@@ -565,6 +584,31 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 self.metrics[f"{tag}_{name}_err"] += torch.where(sel, err_a, zero)
                 self.metrics[f"{tag}_{name}_mag"] += torch.where(sel, mag_a, zero)
                 self.metrics[f"{tag}_{name}_cnt"] += sel.float()
+
+    def _update_rise(self, cmd_x: torch.Tensor, v_x: torch.Tensor, cap_x: torch.Tensor, dt: float) -> None:
+        """Rise timing per command segment (see ``rise_min_gap``). Per episode,
+        ``rise_seg`` counts timed segments, ``rise_cnt`` those that reached the
+        command, ``rise_gap`` / ``rise_time`` sum their starting gap [m/s] and
+        time to reach [s]; the exam's mean acceleration is the ratio of sums."""
+        gap = (cmd_x - v_x).abs()
+        mag = cmd_x.abs()
+        thr = torch.minimum(torch.clamp(0.75 * cap_x, min=0.5), 0.9 * cap_x)
+        # torch.where throughout, no .any(): no host sync on the step path.
+        new = self._rise_new
+        open_ = new & (mag > thr) & (gap >= float(self.cfg.rise_min_gap)) & ~self.is_probe_env & ~self.is_sprint_env
+        self._rise_active = torch.where(new, open_, self._rise_active)
+        self._rise_gap0 = torch.where(open_, gap, self._rise_gap0)
+        self._rise_t = torch.where(open_, torch.zeros_like(gap), self._rise_t)
+        self.metrics["rise_seg"] += open_.float()
+        self._rise_new = torch.zeros_like(new)
+        act = self._rise_active
+        self._rise_t = torch.where(act, self._rise_t + dt, self._rise_t)
+        tol = torch.clamp(float(self.cfg.rise_tol_frac) * mag, min=float(self.cfg.rise_tol_abs))
+        done = act & (gap <= tol)
+        self.metrics["rise_gap"] += torch.where(done, self._rise_gap0, torch.zeros_like(gap))
+        self.metrics["rise_time"] += torch.where(done, self._rise_t, torch.zeros_like(gap))
+        self.metrics["rise_cnt"] += done.float()
+        self._rise_active = act & ~done
 
 
 @dataclass(kw_only=True)
@@ -613,6 +657,19 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     """Seconds after each twist resample that the band/lo accumulators ignore,
     so the speed gate scores steady-state tracking rather than the transient
     of chasing a new command. 0.0 (phase1) scores every step."""
+    band_push_skip_s: float | None = None
+    """Seconds after a ``push_force`` push ends (and while it acts) that the
+    band/lo accumulators ignore, so the speed exam does not score the push
+    response (pushes are random in heading, forward ones included). None
+    (default) = pushes are scored."""
+    rise_min_gap: float | None = None
+    """Rise metrics (``rise_gap`` / ``rise_time`` / ``rise_seg`` / ``rise_cnt``,
+    read by the speed exam): a segment whose forward command is in the high
+    band and is at least this far [m/s] from the speed one step after the
+    resample is timed until ``|cmd_x - v_x| <= max(rise_tol_frac |cmd_x|,
+    rise_tol_abs)``. Probe and sprint envs are not timed. None (default) = off."""
+    rise_tol_frac: float = 0.1
+    rise_tol_abs: float = 0.2
 
     rel_axis_only_envs: float = 0.0
     """Fraction of non-standing, non-heading envs given a PURE lateral or PURE

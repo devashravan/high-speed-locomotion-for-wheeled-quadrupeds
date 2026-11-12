@@ -37,6 +37,7 @@ from .moe_sprint_std_proj_rl_cfg import dhav1w_moe_sprint_std_proj_ppo_runner_cf
 from .moe_sprint_trot_rl_cfg import dhav1w_moe_sprint_trot_ppo_runner_cfg
 from .moe_sprint_entropy_rl_cfg import dhav1w_moe_sprint_entropy_ppo_runner_cfg
 from .moe_sprint_leg_std_rl_cfg import dhav1w_moe_sprint_leg_std_ppo_runner_cfg
+from .moe_gate_sharp_rl_cfg import dhav1w_moe_gate_sharp_ppo_runner_cfg
 from .moe_sprint_wheel_std_rl_cfg import dhav1w_moe_sprint_wheel_std_ppo_runner_cfg
 from .sprint_env_cfg import dhav1w_sprint_env_cfg
 from .sprint5_env_cfg import dhav1w_sprint5_env_cfg
@@ -45,6 +46,7 @@ from .sprint_turn_env_cfg import dhav1w_sprint_turn_env_cfg
 from .sprint_trot_env_cfg import dhav1w_sprint_trot_env_cfg
 from .sprint_trot_barrier_env_cfg import dhav1w_sprint_trot_barrier_env_cfg
 from .sprint_trot_exam_env_cfg import dhav1w_sprint_trot_exam_env_cfg
+from .sprint_trot_steady_env_cfg import dhav1w_sprint_trot_steady_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
 from .vpies_env_cfg import dhav1w_vpies_env_cfg
@@ -281,5 +283,18 @@ register_mjlab_task(
     env_cfg=dhav1w_sprint_trot_exam_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_exam_env_cfg(play=True),
     rl_cfg=dhav1w_moe_sprint_leg_std_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeRunner,
+)
+
+# SprintTrotExam with the speed exam on settled, unpushed tracking and an
+# acceleration floor; 4-20 cm obstacles instead of stairs; 0.1-0.2 s pushes with
+# push recovery; speed-scaled yaw barrier; gap closing; low-speed leg power;
+# a per-state gate entropy loss so the experts specialise. Same network as
+# SprintTrotExam: its checkpoints resume onto it.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotSteadyXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_steady_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_steady_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_gate_sharp_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeRunner,
 )

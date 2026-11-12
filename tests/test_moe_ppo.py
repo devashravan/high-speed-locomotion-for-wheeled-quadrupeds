@@ -463,3 +463,55 @@ def test_no_mask_leaves_act_and_returns_stock():
     alg.set_mean_action_envs(lambda: None)
     _rollout(alg)
     assert (alg.storage.advantages != 0).all()
+
+
+# ------------------------------------------------------- gate entropy loss
+def test_gate_entropy_loss_is_zero_one_hot_and_ln_n_uniform():
+    from xterra_loco.mjlab.rl.moe_ppo import gate_entropy_loss
+
+    assert float(gate_entropy_loss(torch.tensor([[1.0, 0.0], [0.0, 1.0]]))) == pytest.approx(0.0, abs=1e-9)
+    assert float(gate_entropy_loss(torch.full((4, 2), 0.5))) == pytest.approx(math.log(2))
+
+
+def test_gate_entropy_coef_must_be_non_negative():
+    cfg = copy.deepcopy(_cfg())
+    cfg["algorithm"]["moe_gate_entropy_coef"] = -0.1
+    with pytest.raises(ValueError):
+        MoePPO.construct_algorithm(_obs(), _FakeEnv(), cfg, "cpu")
+
+
+def _gate_build(coef, seed=0):
+    torch.manual_seed(seed)
+    cfg = copy.deepcopy(_cfg(routing="sparse", aux=1.0, schedule="fixed"))
+    cfg["algorithm"]["moe_gate_entropy_coef"] = coef
+    return MoePPO.construct_algorithm(_obs(), _FakeEnv(), cfg, "cpu")
+
+
+def test_gate_entropy_loss_sharpens_the_gate_and_keeps_both_experts():
+    # sparse top-1: the PPO loss sends no gradient to the gate, so only the two
+    # gate losses move it. A gate at EXACTLY 50/50 is the entropy maximum, a
+    # stationary point; from the default init (near, not at, uniform) it moves.
+    out = {}
+    for coef in (0.0, 1.0):
+        alg = _gate_build(coef)
+        for s in range(1, 16):
+            torch.manual_seed(100 + s)
+            _rollout(alg, seed=s)
+            d = alg.update()
+        out[coef] = d
+    assert out[1.0]["moe/gate_entropy"] < out[0.0]["moe/gate_entropy"] - 0.05  # decisive per state
+    assert "moe/gate_entropy_loss" in out[1.0] and "moe/gate_entropy_loss" not in out[0.0]
+    for i in (0, 1):  # no collapse: both experts still carry real traffic
+        assert out[1.0][f"moe/route_frac_{i}"] > 0.2
+
+
+def test_gate_entropy_loss_off_is_the_stock_update():
+    a, b = _gate_build(0.0), _build(seed=0, routing="sparse", aux=1.0, schedule="fixed")
+    torch.manual_seed(7)
+    _rollout(a)
+    da = a.update()
+    torch.manual_seed(7)
+    _rollout(b)
+    db = b.update()
+    assert _same(_snap(a.actor), _snap(b.actor))
+    assert da["moe/aux"] == db["moe/aux"]
