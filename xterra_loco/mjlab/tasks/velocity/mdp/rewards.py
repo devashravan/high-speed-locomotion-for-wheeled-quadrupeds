@@ -2821,9 +2821,11 @@ def wheel_clearance(
     site_cfg: SceneEntityCfg,
     d_safe: float = 0.26,
     d_touch: float = 0.18,
+    pairs: tuple[tuple[int, int], ...] | None = None,
 ) -> torch.Tensor:
     """Wheels too close to each other: ``sum over the six wheel pairs of
     clamp((d_safe - d) / (d_safe - d_touch), 0, 1)``, ``d`` the distance between two axles [m].
+    ``pairs`` (indices into the site list) limits the sum to those pairs.
 
     Two wheels (radius 0.086 m, width 0.054 m) can touch once their axles are within 0.18 m.
     In the standing stance the closest pair is 0.395 m apart (left-right) and 0.54 m (front-rear),
@@ -2834,6 +2836,9 @@ def wheel_clearance(
     asset: Entity = env.scene[site_cfg.name]
     p = asset.data.site_pos_w[:, site_cfg.site_ids, :]            # [B, W, 3]
     d = torch.cdist(p, p)                                           # [B, W, W]
-    i, j = torch.triu_indices(p.shape[1], p.shape[1], offset=1)
+    if pairs is None:
+        i, j = torch.triu_indices(p.shape[1], p.shape[1], offset=1)
+    else:
+        i, j = [a for a, _ in pairs], [b for _, b in pairs]
     close = (d_safe - d[:, i, j]) / max(d_safe - d_touch, 1e-6)
     return torch.clamp(close, min=0.0, max=1.0).sum(dim=1)

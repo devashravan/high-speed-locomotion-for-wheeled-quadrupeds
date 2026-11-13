@@ -27,6 +27,7 @@ from .phase3_sprint2_rl_cfg import dhav1w_phase3_sprint2_ppo_runner_cfg
 from .phase3_sprint_env_cfg import dhav1w_phase3_sprint_env_cfg
 from .phase3_turn_env_cfg import dhav1w_phase3_turn_env_cfg
 from .phase4_track_env_cfg import dhav1w_phase4_track_env_cfg
+from .phase4_track2_env_cfg import dhav1w_phase4_track2_env_cfg
 from .rl_cfg import (
     Dhav1wVelocityRunner,
     dhav1w_phase1_ppo_runner_cfg,
@@ -149,6 +150,17 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Track",
     env_cfg=dhav1w_phase4_track_env_cfg(stage=_SPRINT_STAGE),
     play_env_cfg=dhav1w_phase4_track_env_cfg(play=True, stage=_SPRINT_STAGE),
+    rl_cfg=dhav1w_phase3_sprint2_ppo_runner_cfg(stage=_SPRINT_STAGE),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+# Phase4-Track2: Phase4-Track + leaving the world is a timeout and not a fall, the front and rear
+# wheel of one side are kept apart, obstacles 5-12 cm. Continue a Phase4-Track checkpoint in it
+# with --resume_from (terrain levels and speed caps are kept).
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Track2",
+    env_cfg=dhav1w_phase4_track2_env_cfg(stage=_SPRINT_STAGE),
+    play_env_cfg=dhav1w_phase4_track2_env_cfg(play=True, stage=_SPRINT_STAGE),
     rl_cfg=dhav1w_phase3_sprint2_ppo_runner_cfg(stage=_SPRINT_STAGE),
     runner_cls=Dhav1wVelocityRunner,
 )

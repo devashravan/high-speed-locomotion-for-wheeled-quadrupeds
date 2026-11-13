@@ -1270,3 +1270,80 @@ Before a checkpoint goes into `submission/`: set `deploy.yaml` `lin_vel_x` max t
 checkpoint reached (the writer puts the 9.0 ceiling); `top_speed.py` at every 0.5 m/s up to that
 cap (measured within 0.3 m/s of the command); the full `custom_eval_dhav1w.py` battery with no
 fall and no self-contact; the 100 m dash.
+
+### Phase4-Track result (run `2026-11-13_20-42-53_p4_track`, soup -> 3999)
+
+- Iterations 15-1000: the fast gait was lost (dash envs at 1.7-2.0 m/s for a 5.1-6 m/s command).
+  From 1070 to 1650 the leg sweep came back (`stance_retraction` 0.02 -> 0.2); from 1650 to 3999
+  nothing moved: dash 4.2-4.7 m/s, at-cap error 1.1-1.3 m/s, forward cap 6.0, terrain level 4.8 -> 6.0
+  of 19, obstacle target cap 4.0 (its ceiling), rough 4.5, action std 0.25.
+- `model_3000` on xTerra's evaluator driver (flat, 0 kg): it tracks the command, 1 -> 0.97,
+  2 -> 2.01, 3 -> 2.90, 3.5 -> 3.50, 4 -> 4.38, 5 -> 4.79, 6 -> 4.87 m/s (soup: 3.5 -> 5.27);
+  100 m in 21.7 s (soup 18.2 s). Gait at 4.89 m/s: 9.7 Hz, 0.50 m per stride, the knees do the
+  stroke (0.125 m), thighs at 3.4 of 19 rad/s and never torque-limited, mechanical CoT 0.42.
+- `custom_eval_dhav1w.py` (46 scenarios, vmax 5): no 70 deg fall (soup: 2); self-contact in
+  `payload_com_fr` and `steps_fast` (soup: 6 scenarios); the trunk touches the ground in
+  `steps_fast` and `mixed_payload`, which the soup passed.
+
+## Phase4-Track2: leaving the world is not a fall, same-side wheels kept apart, obstacles to 12 cm
+
+**Where Track's training endings come from** (`scripts/term_probe.py`, `model_3900`, deterministic,
+2048 robots x 30 s, spawn rows 0-12; the probe now splits each ending by where the root was and
+prints what the robot was doing):
+
+| Endings in 2048 episodes | Pushes + payload | Neither |
+|---|---|---|
+| Left the world (`fell_over` / `bad_root_state` past the apron) | 97 | 99 |
+| Self-contact | 98 | 65 |
+| Fell over on the terrain | 54 | 29 |
+| Trunk on the ground | 13 | 9 |
+| On the terrain, share of episodes | 8.1 % | 5.0 % |
+
+- **Leaving the world.** The terrain is 20 rows x 5 columns of 24 m (one column per sub-terrain,
+  flat = the outer column) with a 50 m apron and nothing beyond; the recipe has no
+  `out_of_terrain_bounds`; spawn yaw is random. From the flat column the edge is 62 m away, 13 s
+  at 4.9 m/s. All `bad_root_state` endings and 57-68 % of the `fell_over` endings are these. The
+  terrain-level, target-cap and forward-cap curricula read `termination_manager.terminated`, so
+  each one demoted the robot, counted against the 5 % fall gate of the forward cap and raised the
+  flat column's fall rate that the obstacle and rough caps are compared with.
+- **Self-contact.** 76 % (89 % without pushes and payload) with the front and rear axle of one
+  side closest, 0.19-0.22 m apart; 78 % more than 2 s after the last command change; command
+  5.0 m/s, speed 3.3-3.8 m/s; 61-74 % on the flat column (the only one with commands above
+  4.5 m/s). In the steady 4.9 m/s gait (evaluator trace, forward kinematics) those two axles
+  swing between 0.29 and 0.54 m every stride, 0.12 m between the wheels at the closest point;
+  left-right the axles stay at 0.26-0.32 m (standing 0.47 m). `wheel_clearance` starts at 0.26 m.
+- **Falls on the terrain.** Without pushes and payload 23 of 29 are roll-overs with 0.96 m/s of
+  sideways speed (forward body speed about 0); pushes and payload add 26 nose-down falls.
+- Action noise of 0.25 changes none of the counts. Per column (pushes + payload, on the terrain):
+  flat 11.7 %, rough 7.2 %, obstacles 3.9 % of episodes.
+
+**Task `…-Phase4-Track2`** (`phase4_track2_env_cfg.py`) = Phase4-Track with:
+
+| | Track | Track2 |
+|---|---|---|
+| Robot within 2 m of the apron's outer edge | runs off, ends as a fall | `out_of_bounds`: episode ends as a timeout (training only) |
+| Front and rear wheel of one side | `wheel_clearance` -1 from 0.26 m (all six pairs) | + `wheel_clearance_fore_aft` -2: per side, from 0.38 m between axles to 1 at 0.18 m |
+| Obstacle height, row 0 / 6 / 13 / 19 | 2.0 / 4.5 / 7.5 / 10 cm | 5.0 / 7.2 / 9.8 / 12 cm |
+
+Everything else is Track's (rewards and their weights, commands, curricula, pushes, payload, PPO
+cfg). The obstacle cap exam row stays 9, which is now 8.3 cm (was 5.8 cm).
+
+New code: `rewards.wheel_clearance(pairs=)` (default: all pairs, older tasks unchanged);
+`scripts/term_probe.py`: `off the world` / `on the terrain` split, `--init-level`, a detail line
+per termination.
+
+Tests: `tests/test_track2_task.py` (5), `tests/test_track2_env_runtime.py` (2),
+`tests/test_term_probe.py` (5).
+
+Run (Mars; `--resume_from` = weights, optimizer, iteration counter, forward cap, target caps and
+terrain levels of the Track run; `--max_iterations` is the number of further iterations):
+
+    R=logs/him_rsl_rl/mjlab/highspeed/highspeed/2026-11-13_20-42-53_p4_track
+    python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Track2 \
+        --num_envs 4096 --device cuda:0 --max_iterations 3000 --experiment_name mjlab/dhav1w/highspeed \
+        --run_name p4_track2 --logger tensorboard --headless \
+        --resume_from $R/model_3999.pt
+
+Watch: `Episode_Termination/out_of_bounds` (the former drive-offs), `fell_over` and
+`self_collision` (should fall), `Curriculum/terrain_levels/mean` (should climb past 6),
+`Curriculum/speed_levels/atcap_fall_frac` and `atcap_abs_err`, `Episode_Reward/wheel_clearance_fore_aft`.
