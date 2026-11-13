@@ -265,6 +265,11 @@ class MoePPO(PPO):
                 loss = loss + self.moe_aux_coef * aux_loss
             if self.moe_gate_entropy_coef > 0.0:
                 loss = loss + self.moe_gate_entropy_coef * gate_entropy
+            # Subclass terms on this minibatch (``moe_route_ppo.MoeRoutePPO``).
+            # Last use of the actor before the step: it may re-run the actor.
+            extra = self._extra_actor_loss(batch)
+            if extra is not None:
+                loss = loss + extra
 
             self.optimizer.zero_grad()
             loss.backward()
@@ -306,7 +311,16 @@ class MoePPO(PPO):
                 loss_dict["moe/kl_kept"] = mean_kl_kept / num_updates
                 loss_dict["moe/kept_frac"] = mean_kept / num_updates
         loss_dict.update(before["log"])
+        loss_dict.update(self._extra_logs(num_updates))
         return loss_dict
+
+    def _extra_actor_loss(self, batch) -> torch.Tensor | None:
+        """Extra loss on a PPO minibatch, added before the optimizer step (None = none)."""
+        return None
+
+    def _extra_logs(self, num_updates: int) -> dict[str, float]:
+        """Extra ``Loss/*`` entries for this update (called once, after the epochs)."""
+        return {}
 
     @torch.no_grad()
     def _project_std(self) -> None:

@@ -36,6 +36,7 @@ from .moe_sprint_rl_cfg import dhav1w_moe_sprint_ppo_runner_cfg
 from .moe_sprint_std_proj_rl_cfg import dhav1w_moe_sprint_std_proj_ppo_runner_cfg
 from .moe_sprint_trot_rl_cfg import dhav1w_moe_sprint_trot_ppo_runner_cfg
 from .moe_sprint_entropy_rl_cfg import dhav1w_moe_sprint_entropy_ppo_runner_cfg
+from .moe_route_rl_cfg import dhav1w_moe_route_ppo_runner_cfg
 from .moe_sprint_leg_std_rl_cfg import dhav1w_moe_sprint_leg_std_ppo_runner_cfg
 from .moe_gate_sharp_rl_cfg import dhav1w_moe_gate_sharp_ppo_runner_cfg
 from .moe_sprint_wheel_std_rl_cfg import dhav1w_moe_sprint_wheel_std_ppo_runner_cfg
@@ -49,6 +50,7 @@ from .sprint_trot_exam_env_cfg import dhav1w_sprint_trot_exam_env_cfg
 from .sprint_trot_steady_env_cfg import dhav1w_sprint_trot_steady_env_cfg
 from .sprint_trot_stable_env_cfg import dhav1w_sprint_trot_stable_env_cfg
 from .sprint_trot_stable_relax_env_cfg import dhav1w_sprint_trot_stable_relax_env_cfg
+from .sprint_trot_lean_env_cfg import dhav1w_sprint_trot_lean_env_cfg
 from .sprint_trot_straight_env_cfg import dhav1w_sprint_trot_straight_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
@@ -335,5 +337,19 @@ register_mjlab_task(
     env_cfg=dhav1w_sprint_trot_straight_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_straight_env_cfg(play=True),
     rl_cfg=dhav1w_moe_sprint_leg_std_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeRunner,
+)
+
+# SprintTrotStraight minus seven reward terms (four that never fire, one
+# duplicate, two left/right terms; sprint_trot_lean_env_cfg.py), trained with
+# MoeRoutePPO (moe_route_rl_cfg.py): expert 0 copied into expert 1 on the
+# first load, the gate supervised by measured speed (boundary 3.8 m/s), and
+# the left/right mirror loss on the mean action. Same network: SprintTrotStraight
+# checkpoints (model_27198) resume onto it.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotLeanXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_lean_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_lean_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_route_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeRunner,
 )

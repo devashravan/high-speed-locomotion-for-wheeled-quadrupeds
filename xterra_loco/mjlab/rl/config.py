@@ -99,3 +99,24 @@ class MoePpoCfg(RslRlPpoAlgorithmCfg):
     moe_gate_entropy_coef: float = 0.0
     """Weight of the mean per-state gate entropy in the loss (0 = off): makes
     each routing decision confident while ``moe_aux_coef`` keeps usage balanced."""
+
+
+# --- MoE with a speed-supervised gate (moe_route_ppo.py) -----------------------
+@dataclass
+class MoeRoutePpoCfg(MoePpoCfg):
+    class_name: str = "xterra_loco.mjlab.rl.moe_route_ppo:MoeRoutePPO"
+    route_v0: float = 3.8
+    """Measured |v_x| (m/s) at which the routing label is 0.5."""
+    route_width: float = 0.2
+    """Width (m/s) of the label's sigmoid."""
+    route_coef_start: float = 0.5
+    route_coef_end: float = 0.05
+    route_anneal_iters: int = 1500
+    """Routing-loss weight: cosine start -> end over this many updates, then end."""
+    route_high_expert: int = 1
+    """Expert that takes the high-speed side of the label."""
+    upcycle_from: int | None = 0
+    """One-shot, on loading a checkpoint from before this algorithm: copy this
+    expert into the others (None = off)."""
+    symmetry_coef: float = 0.0
+    """Weight of the left/right mirror loss on the mean action (0 = off)."""
