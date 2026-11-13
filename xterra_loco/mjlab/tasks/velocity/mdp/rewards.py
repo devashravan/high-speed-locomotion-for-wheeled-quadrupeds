@@ -3250,3 +3250,54 @@ def track_lin_vel_x_transient(
     e = torch.clamp((cmd_x - asset.data.root_link_lin_vel_b[:, 0]).abs(), max=max_err)
     active = (since <= window_s) & (cmd_x.abs() >= min_cmd)
     return e * active.float()
+
+
+def track_bias_avg(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    axis: str,
+    tau_s: float = 1.0,
+    dead_zone: float = 0.02,
+    warmup_s: float = 1.0,
+) -> torch.Tensor:
+    """Persistent yaw-rate (``axis="yaw"``, body wz, rad/s) or lateral
+    (``axis="y"``, body vy, m/s) tracking offset: an exponential mean (time
+    constant ``tau_s``) of ``v - cmd``, ``relu(|mean| - dead_zone)``, once
+    ``warmup_s`` has passed since the last twist resample; use a negative
+    weight. Every env and command, heading envs included.
+
+    model_25699 (SprintTrotStableRelax) in the training env, straight command,
+    flat, no pushes, mean policy: wz +0.106 / +0.066 / +0.028 rad/s and vy
+    -0.08 / -0.14 / -0.17 m/s at 3 / 4 / 5 m/s (model_21999: |wz|, |vy| <=
+    0.02); the same in sim2sim, where a 3 m/s run turns 76 deg in 12 s. A
+    constant offset of that size is nearly free for the per-step terms: the
+    yaw and lateral barriers start at 0.3 rad/s and 0.2 m/s; the exp kernels'
+    std grows with the command, and most commands are not straight; in heading
+    envs the heading controller commands the offset away. Averaged over ~1 s
+    the trot's per-stride yaw and sway cancel, so only the offset is charged.
+    State: ``env._xt_track_bias_ema[axis]`` [B], restarted at every resample
+    and episode start."""
+    asset: Entity = env.scene["robot"]
+    term = env.command_manager.get_term(command_name)
+    cmd = env.command_manager.get_command(command_name)
+    if axis == "y":
+        e = asset.data.root_link_lin_vel_b[:, 1] - cmd[:, 1]
+    elif axis == "yaw":
+        e = asset.data.root_link_ang_vel_b[:, 2] - cmd[:, 2]
+    else:
+        raise ValueError(f"axis must be 'y' or 'yaw', got {axis!r}")
+    store = getattr(env, "_xt_track_bias_ema", None)
+    if store is None:
+        store = env._xt_track_bias_ema = {}
+    ema = store.get(axis)
+    if ema is None or ema.shape != e.shape:
+        ema = e.clone()
+    since = getattr(term, "time_since_resample", None)
+    fresh = env.episode_length_buf <= 1
+    if since is not None:
+        fresh = fresh | (since <= env.step_dt * 0.5)
+    alpha = min(env.step_dt / max(tau_s, 1e-6), 1.0)
+    ema = torch.where(fresh, e, ema + alpha * (e - ema))
+    store[axis] = ema
+    active = since >= warmup_s if since is not None else torch.ones_like(fresh)
+    return torch.clamp(ema.abs() - dead_zone, min=0.0) * active.float()

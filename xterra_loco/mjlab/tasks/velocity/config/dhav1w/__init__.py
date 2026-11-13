@@ -49,6 +49,7 @@ from .sprint_trot_exam_env_cfg import dhav1w_sprint_trot_exam_env_cfg
 from .sprint_trot_steady_env_cfg import dhav1w_sprint_trot_steady_env_cfg
 from .sprint_trot_stable_env_cfg import dhav1w_sprint_trot_stable_env_cfg
 from .sprint_trot_stable_relax_env_cfg import dhav1w_sprint_trot_stable_relax_env_cfg
+from .sprint_trot_straight_env_cfg import dhav1w_sprint_trot_straight_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
 from .vpies_env_cfg import dhav1w_vpies_env_cfg
@@ -322,6 +323,17 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStableRelaxXml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint_trot_stable_relax_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_stable_relax_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_sprint_leg_std_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeRunner,
+)
+
+# SprintTrotStableRelax with the persistent (1 s mean) yaw-rate and lateral
+# tracking offsets charged (sprint_trot_straight_env_cfg.py). Same network and
+# rl cfg: SprintTrotStableRelax checkpoints (model_25699) resume onto it.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStraightXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_straight_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_straight_env_cfg(play=True),
     rl_cfg=dhav1w_moe_sprint_leg_std_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeRunner,
 )
