@@ -21,10 +21,12 @@ from .phase3_course_env_cfg import dhav1w_phase3_course_env_cfg
 from .phase3_env_cfg import dhav1w_phase3_env_cfg, phase3_stage
 from .phase3_eval_contact_env_cfg import dhav1w_phase3_eval_contact_env_cfg
 from .phase3_robust_env_cfg import dhav1w_phase3_robust_env_cfg
+from .phase3_safe_env_cfg import dhav1w_phase3_safe_env_cfg
 from .phase3_sprint2_env_cfg import dhav1w_phase3_sprint2_env_cfg
 from .phase3_sprint2_rl_cfg import dhav1w_phase3_sprint2_ppo_runner_cfg
 from .phase3_sprint_env_cfg import dhav1w_phase3_sprint_env_cfg
 from .phase3_turn_env_cfg import dhav1w_phase3_turn_env_cfg
+from .phase4_track_env_cfg import dhav1w_phase4_track_env_cfg
 from .rl_cfg import (
     Dhav1wVelocityRunner,
     dhav1w_phase1_ppo_runner_cfg,
@@ -125,6 +127,28 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Robust",
     env_cfg=dhav1w_phase3_robust_env_cfg(stage=_SPRINT_STAGE),
     play_env_cfg=dhav1w_phase3_robust_env_cfg(play=True, stage=_SPRINT_STAGE),
+    rl_cfg=dhav1w_phase3_sprint2_ppo_runner_cfg(stage=_SPRINT_STAGE),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+# Phase3-Safe: Robust + self-contact ends the episode, payload at the corners of the +-7 / +14 cm
+# COM envelope, xTerra's 2 m drop column. Resume the submitted soup into it.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Safe",
+    env_cfg=dhav1w_phase3_safe_env_cfg(stage=_SPRINT_STAGE),
+    play_env_cfg=dhav1w_phase3_safe_env_cfg(play=True, stage=_SPRINT_STAGE),
+    rl_cfg=dhav1w_phase3_sprint2_ppo_runner_cfg(stage=_SPRINT_STAGE),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+# Phase4-Track: one velocity tracker on the PS terrain (flat, rough and obstacles to 10 cm, slopes
+# to 15 deg). No sprint lane, no speed or flight bonus, no stairs / bars / drop; the forward cap
+# rises 6 -> 9 m/s while at-cap tracking and fall fraction stay low; wheels keep clear of each
+# other. Same obs / actions / actor: warm-start a lineage checkpoint into it (--warm_start).
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Track",
+    env_cfg=dhav1w_phase4_track_env_cfg(stage=_SPRINT_STAGE),
+    play_env_cfg=dhav1w_phase4_track_env_cfg(play=True, stage=_SPRINT_STAGE),
     rl_cfg=dhav1w_phase3_sprint2_ppo_runner_cfg(stage=_SPRINT_STAGE),
     runner_cls=Dhav1wVelocityRunner,
 )

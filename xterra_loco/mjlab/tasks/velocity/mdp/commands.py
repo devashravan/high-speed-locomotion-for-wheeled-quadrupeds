@@ -372,7 +372,20 @@ class XTerraVelocityCommand(UniformVelocityCommand):
 
     def _resample_command(self, env_ids: torch.Tensor) -> None:
         self._resample_lanes(env_ids)
+        self._straighten_fast(env_ids)
         self._apply_terrain_speed_caps(env_ids)
+
+    def _straighten_fast(self, env_ids: torch.Tensor) -> None:
+        """``straight_above_vx`` (Phase4-Track): a forward command at or above it carries no
+        lateral command. The PS asks for lateral tracking at low speed; fixed-axis wheels
+        cannot roll sideways, so a sidestep on top of a 5 m/s run is not a command an operator
+        gives. Yaw is untouched (it is bounded by ``turn_accel_budget``). 0 (default) = off."""
+        thr = float(getattr(self.cfg, "straight_above_vx", 0.0) or 0.0)
+        if thr <= 0.0 or env_ids.numel() == 0:
+            return
+        ids = env_ids[self.vel_command_b[env_ids, 0].abs() >= thr]
+        self.vel_command_b[ids, 1] = 0.0
+        self.vel_command_w[ids, 1] = 0.0
 
     def _terrain_cap_table(self) -> torch.Tensor | None:
         """Per-column ``||cmd_xy||`` cap (inf = none), or None when unused.
@@ -601,9 +614,17 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self.is_dash_env[env_ids] = hold | draw
         new = env_ids[draw]
         if new.numel() > 0:
-            lo, hi = (float(v) for v in self.cfg.dash_range)
+            band = float(getattr(self.cfg, "dash_cap_band", 0.0) or 0.0)
+            u = torch.rand(new.numel(), device=self.device)
             self._dash_cmd[new] = 0.0
-            self._dash_cmd[new, 0] = lo + torch.rand(new.numel(), device=self.device) * (hi - lo)
+            if band > 0.0:
+                # Phase4-Track: the top ``band`` of the CURRENT forward cap, so the dash follows
+                # the speed curriculum instead of a fixed range.
+                cap = self._axis_caps()[0][new]
+                self._dash_cmd[new, 0] = cap * (1.0 - band * u)
+            else:
+                lo, hi = (float(v) for v in self.cfg.dash_range)
+                self._dash_cmd[new, 0] = lo + u * (hi - lo)
             self.dash_time[new] = 0.0
         ids = env_ids[hold | draw]
         if ids.numel() == 0:
@@ -936,6 +957,12 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     """Sub-terrain names whose envs may be dash envs (curriculum mode)."""
     dash_window_s: float = 18.0
     """Seconds after the reset over which ``dash_v_sum`` / ``dash_cnt`` accumulate."""
+    dash_cap_band: float = 0.0
+    """> 0 (Phase4-Track): dash envs draw ``U((1 - band) * cap_x, cap_x)`` from the CURRENT
+    forward cap instead of ``dash_range``. 0 (default) = ``dash_range``."""
+    straight_above_vx: float = 0.0
+    """[m/s] A forward command at or above this carries no lateral command (Phase4-Track).
+    0 (default) = off."""
 
     def build(self, env: ManagerBasedRlEnv) -> XTerraVelocityCommand:
         return XTerraVelocityCommand(self, env)

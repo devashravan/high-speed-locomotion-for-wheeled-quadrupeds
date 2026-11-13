@@ -2684,9 +2684,15 @@ def stance_retraction(
     v1: float = 4.2,
     max_rate: float = 2.0,
     contact_force: float = 10.0,
+    need_floor: float | None = None,
 ) -> torch.Tensor:
     """Leg propulsion, paid in proportion to :func:`speed_gate`: how much faster
     the body moves than the axles of the wheels on the ground.
+
+    ``need_floor`` (m/s, None = off; Phase4-Track): pay at most the sweep the COMMAND needs,
+    ``clamp(|cmd_x| - need_floor, 0, max_rate)``, with ``need_floor`` the speed the wheels roll
+    at (3.3 m/s measured in stance). Without it a 3.5 m/s command is paid for a 2 m/s sweep,
+    i.e. for running 5.3 m/s.
 
     ``mean over contact wheels of clamp(v_base_x - v_axle_x, 0, max_rate)``,
     both along the base x axis. A non-slipping wheel pushes with only
@@ -2711,7 +2717,11 @@ def stance_retraction(
     v_base = asset.data.root_link_lin_vel_b[:, 0:1]
     retract = torch.clamp(v_base - v_b[..., 0], min=0.0, max=max_rate) * in_contact.float()
     n = in_contact.float().sum(dim=1).clamp(min=1.0)
-    return speed_gate(env, command_name, v0, v1) * retract.sum(dim=1) / n
+    sweep = retract.sum(dim=1) / n
+    if need_floor is not None:
+        cmd_x = env.command_manager.get_command(command_name)[:, 0].abs()
+        sweep = torch.minimum(sweep, torch.clamp(cmd_x - need_floor, min=0.0, max=max_rate))
+    return speed_gate(env, command_name, v0, v1) * sweep
 
 
 def wheel_air_time(
@@ -2804,3 +2814,26 @@ def sprint_speed(
         k = torch.exp(-(err / yaw_std) ** 2)
         pay = pay * torch.where(wz_cmd.abs() > 0.05, k, torch.ones_like(k))
     return pay
+
+
+def wheel_clearance(
+    env: "ManagerBasedRlEnv",
+    site_cfg: SceneEntityCfg,
+    d_safe: float = 0.26,
+    d_touch: float = 0.18,
+) -> torch.Tensor:
+    """Wheels too close to each other: ``sum over the six wheel pairs of
+    clamp((d_safe - d) / (d_safe - d_touch), 0, 1)``, ``d`` the distance between two axles [m].
+
+    Two wheels (radius 0.086 m, width 0.054 m) can touch once their axles are within 0.18 m.
+    In the standing stance the closest pair is 0.395 m apart (left-right) and 0.54 m (front-rear),
+    so the term is 0 there. At 6 m/s the hips swing 0.45-0.5 rad per stride and the track narrows
+    to 0.16 m: the rear wheels touch each other and a rear wheel meets the front one on its side
+    (the self-collisions of the 2026-11-13 leaderboard run). In [0, 6].
+    """
+    asset: Entity = env.scene[site_cfg.name]
+    p = asset.data.site_pos_w[:, site_cfg.site_ids, :]            # [B, W, 3]
+    d = torch.cdist(p, p)                                           # [B, W, W]
+    i, j = torch.triu_indices(p.shape[1], p.shape[1], offset=1)
+    close = (d_safe - d[:, i, j]) / max(d_safe - d_touch, 1e-6)
+    return torch.clamp(close, min=0.0, max=1.0).sum(dim=1)

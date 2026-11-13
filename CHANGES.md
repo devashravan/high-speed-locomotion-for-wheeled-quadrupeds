@@ -1122,7 +1122,9 @@ No soup keeps the corridor skill of 15800 or 17000: a soup has only what its par
 **13500 + 14799 + 17000** (`runs/p3_soup/soup_13500_14799_17000.pt`), in detail:
 - 100 m dash (video run, heading 0): 18.20 s = 5.49 m/s average, 5 m/s reached at 2.7 s, 5.95 m/s
   over 50-100 m, top 6.07 m/s. Command 5 / 5.5 / 6: 18.25 / 18.26 / 18.33 s (drift up to 18 m over
-  170 m at cmd 6): a command above 5 adds nothing, the leg-propelled gait is at its ceiling.
+  170 m at cmd 6): a command above 5 adds nothing. (Corrected 2026-11-13: that is the task's own
+  ceiling, not the gait's. The sprint lane, `sprint_speed` and `directional_progress` all stop at
+  6.0 m/s; see Phase4-Track.)
 - Suite: every flat, turn, push (250 N x 0.1 s, 0 and 10 kg), uneven 6 / 10 cm, step 10 cm,
   stairs 8 / 10 cm, drop 10 / 30 cm run passes; drop_2m fails (as every model).
 - Course (standard: blocks 10-20 cm, hurdles 12 cm), one run per command:
@@ -1148,3 +1150,123 @@ No soup keeps the corridor skill of 15800 or 17000: a soup has only what its par
   (TorchScript), `final_weights.pt` (the averaged checkpoint), `deploy.yaml`, `agent.yaml` and
   `MODEL_CARD.md`. Its `deploy.yaml` lowers the forward limit from the trained 6.0 to 5.0 m/s
   (cmd 6 vs 5: dash 18.33 vs 18.25 s, terrain sprint 20 vs 14 failures in 67 runs).
+
+## Phase3-Safe (Run 5): self-contact is a failure, payload at the envelope's corners, the 2 m drop
+
+**Scoreboard (2026-11-13).** The submitted soup was "Not ranked": fell and self-collided in at
+least one of xTerra's hidden scenarios, max vx 6.07 m/s (the soup's measured top speed).
+
+**Where it fails** (`custom_eval_dhav1w.py --suite full`, 54 scenarios, on `submission/`):
+
+- Falls: 10 kg with the COM at (+7, +7, +14) and (-7, +7, +14) cm, 4 m/s, yaw +1 then -1 rad/s:
+  the robot pitches past 70 deg at 10.5-10.8 s, during the yaw reversal. With the limit at 6 m/s
+  also (+7, -7, +14) cm and bumps + steps with 10 kg.
+- Self-contact, tiny but counted: thigh against the trunk during the 250 N push at 2 m/s (0.3 %
+  of the run), the two rear wheels on turns at 5 m/s, front and rear wheels on one side with a
+  20 ms delay, calf against hip under payload.
+- 14799, 13500, 17000 and the 13500 + 14799 soup each fall in at least one of these scenarios
+  and self-collide in others; all flip on the 2 m drop. xTerra's starter task calls that drop
+  "the graded article" (`phase1_env_cfg.py`), and its column left our terrain mix at Phase2.
+- The training penalty on self-contact (`self_collision`, -1 x `contact_count`) logged about
+  -0.004 per episode. The `self_contact` sensor itself sees every robot-robot contact: on 1500
+  random leg poses of the compiled training model it fires exactly when a contact exists
+  (`tests/test_safe_env_runtime.py`).
+
+**Task `…-Phase3-Safe`** (`phase3_safe_env_cfg.py`) = Phase3-Robust plus:
+
+- Any self-contact ends the episode (`terminations["self_collision"]`, `illegal_contact` on the
+  `self_contact` sensor), and the `self_collision` penalty is -10 (was -1).
+- 30 % of the payload envs carry 8-12 kg at a corner of the COM envelope: the trunk's
+  pseudo-inertia for a box payload at (+-7, +-7, +14) cm, alpha 0.344-0.455, |t1|, |t2|
+  0.035-0.042 m, t3 0.075-0.091 m, a quarter per corner (`corner_*` options of
+  `domain_randomization.pseudo_inertia_with_zero_frac`).
+- xTerra's `drop2m` column (`HfDropPlatformTerrainCfg`, 0.2 -> 2.0 m by row, 3 m pedestal),
+  spawn share 0.10; target cap 1.5 -> 3.0 m/s, exam rows >= 13 (>= 1.43 m). Shares: flat 0.25,
+  rough 0.15, slopes 0.025 + 0.025, obstacles 0.15, stairs 0.20, bars 0.10, drop 0.10.
+
+Tests: `tests/test_safe_task.py`, `tests/test_safe_env_runtime.py` (sensor coverage, a
+self-colliding pose ends the episode, corner payload masses and COM signs, drop column steps).
+A 2-iteration laptop start from the soup resumed with the curriculum state and wrote a
+deploy.yaml identical to the soup's training contract.
+
+Not trained. Whether xTerra's check includes the 2 m drop is unverified (one code comment against
+their contact's "PS specs" answer), and the task keeps the 6 m/s ceiling and the sprint mode of
+the lineage. Phase4-Track below builds on its self-contact termination and payload corners and
+drops the stairs, bars and drop columns.
+
+## Phase4-Track: one velocity tracker on the PS terrain, cap 6 -> 9 m/s earned
+
+Full analysis: `docs/rethink_2026-11-13.md` (PS, xTerra's README, their contact's Discord answers,
+our task's `env.yaml`, the Turn run's TensorBoard log, new measurements).
+
+**What the submitted soup does** (xTerra's evaluator driver, flat, 0 kg):
+
+- It does not track the command above 3 m/s (`scripts/top_speed.py`, 10 s per command):
+
+  | Command (m/s) | 2.0 | 3.0 | 3.5 | 4.0 | 4.5 | 5.0 | 6.0 | 7.0 | 8.0 |
+  |---|---|---|---|---|---|---|---|---|---|
+  | Measured (m/s) | 2.24 | 2.94 | 5.27 | 5.81 | 5.90 | 5.94 | 5.88 | 5.74 | 5.52 |
+
+  `sprint_speed` (weight 2.0) pays raw speed from 3.0 to 6.0 m/s for any command of 3.5 or more,
+  and the forward kernel's std is 0.4 |cmd|.
+- 6 m/s is our ceiling: sprint lane 3.5-6.0, `sprint_speed` v_ceiling 6.0, `directional_progress`
+  cap 6.0, speed exam at 3.6.
+- At 5.95 m/s (`scripts/gait_probe.py`): bound at 3.2 Hz, 1.86 m per stride, stance 120 ms, all
+  four wheels off the ground 32 % of the time. The axles move at 3.3 m/s over the ground (wheels
+  at 38 / 34 rad/s, limit 40) and the stance legs sweep them backward at 2.6 m/s: speed = rolling
+  + sweep. Front thighs on the torque-speed limit 51 % of stance; rear knees over their no-load
+  speed 23 % of stance; hips swing 0.45-0.5 rad per stride; peak wheel load 587 N; mechanical
+  CoT 0.58 (0.45 rolling at 3 m/s).
+- Estimate: 8 m/s needs a 4.6 m/s sweep = 13 rad/s of thigh at the present 0.35 m hip-to-axle
+  height, or 10 rad/s at 0.45 m (a straighter leg).
+- Training falls at the end of the Turn run: flat 9.7 %, rough 8.3 %, stairs 16 %, obstacles 18 %
+  of episodes; mean action std 0.30.
+- In the training sim, terminating on any self-contact (`scripts/term_probe.py`, deterministic
+  soup, 256 robots): 0.25 endings per 30 s episode with no pushes and no payload, 0.34 with both
+  and action noise 0.3; 87-95 % under a command of 3.5 m/s or more.
+
+**What xTerra's contact said** (Discord): the test is a sprint with a short uneven-ground section,
+no stairs; one fall or one self-collision fails the submission, and the same check gates the
+hardware run; the evaluator commands the `deploy.yaml` maximum.
+
+**Task `…-Phase4-Track`** (`phase4_track_env_cfg.py`) = Phase3-Safe with:
+
+| | Safe (lineage) | Track |
+|---|---|---|
+| Terrain | flat, rough, slopes to 27 deg, obstacles 2-20 cm, stairs, bars, drop | flat 0.40, rough to 10 cm 0.25, obstacles 2-10 cm 0.25, slopes to 15 deg 0.05 + 0.05 |
+| Fast commands | sprint lane 3.5-6.0 on 70 % of eligible envs, exam cap 3.6 | one lane, uniform up to the cap; cap 6.0 -> 9.0 |
+| Cap rises when | abs err < 0.50 m/s, falls < 15 % | at-cap err < 5 % and < 0.30 m/s, terminations < 5 % (drops at > 0.80 m/s or > 15 %) |
+| Forward tracking | std 0.4 |cmd|, linear term 0.3 over 5 m/s | std clip(0.2 |cmd|, 0.25, 1.8), linear term 1.0 over 9 m/s |
+| Speed / flight pay | `sprint_speed` 2.0, `wheel_air_time` 1.0 | removed |
+| `stance_retraction` | any sweep up to 2 m/s for a command >= 3.5 | at most the sweep the command needs, `|cmd| - 3.3`, up to 5.5 m/s |
+| Stair terms | `riser_lift`, `riser_push`, `pair_double_lift`, `terrain_rise` | removed |
+| Wheels near each other | - | `wheel_clearance` -1: per pair, from 0.26 m between axles (standing 0.395 / 0.54 m) |
+| Lateral command at speed | sampled with any forward command | none from 3.0 m/s forward |
+| Yaw budget on the target | 1.0 m/s^2 | 2.0 m/s^2 (6 m/s with 0.33 rad/s) |
+| Dash envs | 5-6 m/s | top 15 % of the current cap |
+
+Unchanged from Safe: self-contact ends the episode, 30 % of payload envs at the COM corners,
+150-250 N pushes, yaw moment, obs groups, actions, actor, PPO cfg.
+
+New code: `rewards.wheel_clearance`, `stance_retraction(need_floor=)`, command options
+`straight_above_vx` and `dash_cap_band` (both off by default, older tasks unchanged).
+
+Tests: `tests/test_track_task.py` (8), `tests/test_track_env_runtime.py` (4); whole suite 107
+passed. A 2-iteration laptop run with `--warm_start` loaded the soup's actor and critic, started
+the cap at 6.0 and wrote a `deploy.yaml` equal to the soup's except `lin_vel_x` [-1, 9].
+
+Run (Mars; `--warm_start` = weights only, fresh optimizer and curricula):
+
+    python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Track \
+        --num_envs 4096 --device cuda:0 --max_iterations 4000 --experiment_name mjlab/dhav1w/highspeed \
+        --run_name p4_track --logger tensorboard --headless \
+        --warm_start runs/p3_soup/soup_13500_14799_17000.pt
+
+Watch: `Curriculum/speed_levels/speed_cap_x` (6.0 until tracking and terminations at the cap
+pass), `atcap_abs_err`, `atcap_fall_frac`, `Episode_Termination/self_collision`,
+`Metrics/twist/dash_v_sum / dash_cnt`.
+
+Before a checkpoint goes into `submission/`: set `deploy.yaml` `lin_vel_x` max to the cap that
+checkpoint reached (the writer puts the 9.0 ceiling); `top_speed.py` at every 0.5 m/s up to that
+cap (measured within 0.3 m/s of the command); the full `custom_eval_dhav1w.py` battery with no
+fall and no self-contact; the 100 m dash.

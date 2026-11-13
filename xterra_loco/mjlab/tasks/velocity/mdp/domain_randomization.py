@@ -46,6 +46,10 @@ def pseudo_inertia_with_zero_frac(
     fixed_zero: bool = False,
     distribution: Distribution | str = "uniform",
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+    corner_frac: float = 0.0,
+    corner_alpha_range: tuple[float, float] = (0.0, 0.0),
+    corner_txy_range: tuple[float, float] = (0.0, 0.0),
+    corner_t3_range: tuple[float, float] = (0.0, 0.0),
 ) -> None:
     """``pseudo_inertia``, with ``zero_frac`` of ``env_ids`` pinned at nominal inertia.
 
@@ -61,6 +65,12 @@ def pseudo_inertia_with_zero_frac(
     ``round(n * zero_frac)`` of ``env_ids`` are the zero set — deterministic and
     stable across re-fires (the interval event always passes the full fleet in
     the same order), so those envs train nominal-only for the whole run.
+
+    ``corner_frac`` (default 0): that share of the payload envs is drawn near the corners of the
+    problem statement's envelope instead of the full box -- mass from ``corner_alpha_range``,
+    COM shift ``|t1|, |t2|`` from ``corner_txy_range`` with a sign per corner (the four corners
+    get a quarter each) and ``t3`` from ``corner_t3_range``. Independent uniform draws over the
+    box put a heavy payload far off-centre in a few percent of envs only.
     """
     if env_ids is None:
         env_ids = torch.arange(env.num_envs, device=env.device, dtype=torch.int)
@@ -84,6 +94,24 @@ def pseudo_inertia_with_zero_frac(
             distribution=distribution,
             asset_cfg=asset_cfg,
         )
+    n_corner = round(payload_ids.numel() * float(corner_frac))
+    if n_corner > 0:
+        corner_ids, payload_ids = payload_ids[:n_corner], payload_ids[n_corner:]
+        lo, hi = (float(v) for v in corner_txy_range)
+        for k, (sx, sy) in enumerate(((1, 1), (1, -1), (-1, 1), (-1, -1))):
+            ids = corner_ids[k::4]
+            if ids.numel() == 0:
+                continue
+            pseudo_inertia(
+                env,
+                ids,
+                alpha_range=corner_alpha_range,
+                t1_range=tuple(sorted((sx * lo, sx * hi))),
+                t2_range=tuple(sorted((sy * lo, sy * hi))),
+                t3_range=corner_t3_range,
+                distribution=distribution,
+                asset_cfg=asset_cfg,
+            )
     if payload_ids.numel() > 0:
         pseudo_inertia(
             env,
