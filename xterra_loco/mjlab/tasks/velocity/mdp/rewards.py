@@ -2688,20 +2688,38 @@ def trot_gait(
     v1: float = 4.2,
     std: float = 0.1,
     max_err: float = 0.2,
-    overlap_tol: float = 0.05,
+    min_air: float = 0.06,
 ) -> torch.Tensor:
     """Clock-free trot guidance, paid in proportion to :func:`speed_gate`.
 
-    :func:`bound_gait` on the diagonal pairing: FL-RR and FR-RL share their
-    air and contact times, times ``1 - overlap`` (all four down for longer
-    than ``overlap_tol`` pays 0, so rolling earns nothing). Each stance pair
-    has a wheel on each side and at each end, so the trunk neither yaws nor
-    pitches much, and two wheels keep rolling in diagonal support: the
+    Pays only in diagonal support: one diagonal pair (FL-RR or FR-RL) fully
+    down while the other is fully in the air, ramped by the airborne pair's
+    shorter air time up to ``min_air`` s, times how well each pair's two
+    wheels share their air and contact times. All four down, all four up (a
+    hop) or a single lifted wheel pays 0, so a whole-body bounce or a
+    millimetre wobble earns nothing. Each stance pair has a wheel on each side
+    and at each end, so the trunk neither yaws nor pitches much: the
     alternating skating stroke. In [0, 1].
     """
-    return speed_gate(env, command_name, v0, v1) * _pair_gait(
-        env, sensor_name, ((0, 3), (1, 2)), std, max_err, overlap_tol
-    )
+    contact: ContactSensor = env.scene[sensor_name]
+    air = contact.data.current_air_time
+    con = contact.data.current_contact_time
+    assert air is not None and con is not None
+    down = con > 0.0
+    m2 = max_err ** 2
+
+    def _sync(a, b):
+        e = (torch.clip(torch.square(air[:, a] - air[:, b]), max=m2)
+             + torch.clip(torch.square(con[:, a] - con[:, b]), max=m2))
+        return torch.exp(-e / std)
+
+    a_down, b_down = down[:, 0] & down[:, 3], down[:, 1] & down[:, 2]
+    a_air, b_air = ~down[:, 0] & ~down[:, 3], ~down[:, 1] & ~down[:, 2]
+    a_swing = torch.minimum(air[:, 0], air[:, 3])
+    b_swing = torch.minimum(air[:, 1], air[:, 2])
+    swing = torch.where(a_air & b_down, a_swing, torch.where(b_air & a_down, b_swing, 0.0))
+    ramp = torch.clamp(swing / min_air, max=1.0)
+    return speed_gate(env, command_name, v0, v1) * ramp * _sync(0, 3) * _sync(1, 2)
 
 
 def _pair_gait(
@@ -2820,16 +2838,21 @@ def wheel_air_time(
     command_name: str,
     v0: float = 3.2,
     v1: float = 4.2,
+    min_air: float = 0.08,
     max_air: float = 0.25,
 ) -> torch.Tensor:
-    """Mean wheel air time, clamped at ``max_air`` s, x :func:`speed_gate`
-    (soumil's Stage 5b): the swing half of a stride, the counterpart of
-    :func:`stance_retraction`. Bounded, so holding wheels up earns nothing
-    extra past ``max_air``. In [0, max_air]."""
+    """Swing time paid once per touchdown, x :func:`speed_gate`: sum over the
+    wheels landing this step of ``clamp(last_air_time - min_air, 0,
+    max_air - min_air)``. A lift shorter than ``min_air`` s (a wobble) pays
+    nothing; holding a wheel up past ``max_air`` earns nothing extra. The
+    swing half of a stride, the counterpart of :func:`stance_retraction`.
+    In [0, 4 (max_air - min_air)] on a touchdown step, else 0."""
     sensor: ContactSensor = env.scene[sensor_name]
-    air = sensor.data.current_air_time
-    assert air is not None
-    return speed_gate(env, command_name, v0, v1) * torch.clamp(air, max=max_air).mean(dim=1)
+    last_air = sensor.data.last_air_time
+    assert last_air is not None
+    landed = sensor.compute_first_contact(env.step_dt).float()
+    paid = torch.clamp(last_air - min_air, min=0.0, max=max_air - min_air) * landed
+    return speed_gate(env, command_name, v0, v1) * paid.sum(dim=1)
 
 
 def wheel_braking_slip(

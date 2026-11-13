@@ -55,9 +55,17 @@ Rewards: speed
 Rewards: stroke (all x g; weights doubled after the first run, still well
 below tracking's ~0.8 each)
   - ``stance_retraction`` +1.0: body faster than its grounded axles (soumil).
-  - ``wheel_air_time`` +0.6: mean swing time, clamped at 0.25 s (soumil).
-  - ``trot_gait`` +0.4: FL-RR and FR-RL share air / contact times, all four
-    down for > 0.05 s pays 0. A trot, not soumil's bound: each stance pair
+  - ``wheel_air_time`` +5.0, paid at each touchdown: swing time past
+    0.08 s, clamped at 0.25 s, summed over the landing wheels (~0.17/s at
+    10 touchdowns/s of 0.12 s swings). The second run paid the current air
+    time from the first millisecond, so micro-lifts collected it.
+  - ``trot_gait`` +0.4: pays only in diagonal support (one pair down, the
+    other up), ramped over the first 0.06 s of swing; FL-RR and FR-RL share
+    air / contact times. All four down, all four up (a hop) or one wheel
+    up pays 0. The second run's version (pairs in sync, all four down
+    > 0.05 s pays 0) paid a whole-body bounce in full, and the iteration
+    1100 checkpoint pushed with stance retraction but only wobbled its
+    wheels. A trot, not soumil's bound: each stance pair
     has a wheel on each side and at each end, so the trunk barely pitches
     (70 deg fall limit, pushes, payload) and two wheels keep rolling, the
     alternating skating stroke. His bound term gave a skating hop, not a
@@ -83,10 +91,14 @@ Rewards: relaxed at speed, x (1 - r g)
   - r 0.8: ``ang_vel_xy``.
   - r 1.0 (off): ``wheel_air_dwell``, ``wheel_contact_cycles``, ``energy_eff``
     (a strong energy term collapses top speed; AER).
+  - r 0.8: ``soft_landing`` (strict until the third run: at 0.002 per N of
+    peak touchdown force it logged -0.43 against ~+0.15 for every stroke
+    term together, so lifting cost more than it paid) and
+    ``ground_reaction_force_moving`` (0.5 before; up to ~1.8/s on running
+    touchdowns at full weight).
   - r 0.5: ``flat_orientation``, ``base_height``, ``action_rate``,
     ``smoothness``, ``wheel_action_rate``, ``wheel_action_smoothness``
-    (wheel targets change every stride), ``ground_reaction_force_moving``
-    (up to ~1.8/s on running touchdowns at full weight).
+    (wheel targets change every stride).
   - Strict: ``hip_pose``, ``hip_action_straight`` (the stroke is sagittal:
     the legs still may not spread), ``joint_pos_limits``, ``leg_contact``,
     ``self_collision``, ``heading_hold``, ``off_direction``, lateral
@@ -125,9 +137,11 @@ _PROBE_ABS = 1.0  # m/s; Phase 1: 0.5
 
 # ---- stroke rewards (all x speed gate) ----
 _STANCE_RETRACTION_WEIGHT = 1.0  # first run: 0.5
-_WHEEL_AIR_TIME_WEIGHT = 0.6  # first run: 0.3
+_WHEEL_AIR_TIME_WEIGHT = 5.0  # per s of swing past the floor, per touchdown
+_WHEEL_AIR_TIME_MIN = 0.08  # s, shorter lifts pay nothing
 _WHEEL_AIR_TIME_MAX = 0.25  # s
 _TROT_GAIT_WEIGHT = 0.4  # first run: 0.25
+_TROT_MIN_AIR = 0.06  # s of swing for full trot pay
 _BRAKING_SLIP_WEIGHT = -0.005  # per W
 _NEGATIVE_POWER_WEIGHT = -0.005  # per W
 _AXLE_OVERSPEED_WEIGHT = -1.0  # per m/s; first run: -0.5
@@ -153,7 +167,8 @@ _WRAPPED_RELAX = {
     "smoothness": 0.5,
     "wheel_action_rate": 0.5,
     "wheel_action_smoothness": 0.5,
-    "ground_reaction_force_moving": 0.5,
+    "ground_reaction_force_moving": 0.8,  # second run: 0.5
+    "soft_landing": 0.8,  # second run: strict
     "energy_eff": 1.0,
 }
 
@@ -204,12 +219,17 @@ def _phase3_wff_vpies_rewards() -> dict[str, RewardTermCfg]:
         "wheel_air_time": R(
             func=xr.wheel_air_time,
             weight=_WHEEL_AIR_TIME_WEIGHT,
-            params={"sensor_name": "wheels_ground_contact", "max_air": _WHEEL_AIR_TIME_MAX, **gate},
+            params={
+                "sensor_name": "wheels_ground_contact",
+                "min_air": _WHEEL_AIR_TIME_MIN,
+                "max_air": _WHEEL_AIR_TIME_MAX,
+                **gate,
+            },
         ),
         "trot_gait": R(
             func=xr.trot_gait,
             weight=_TROT_GAIT_WEIGHT,
-            params={"sensor_name": "wheels_ground_contact", **gate},
+            params={"sensor_name": "wheels_ground_contact", "min_air": _TROT_MIN_AIR, **gate},
         ),
         "wheel_braking_slip": R(
             func=xr.wheel_braking_slip,
