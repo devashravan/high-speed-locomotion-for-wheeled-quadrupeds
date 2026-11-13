@@ -195,6 +195,14 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self.is_lowspeed_env = torch.zeros(
             self.num_envs, dtype=torch.bool, device=self.device
         )
+        # SPRINT lane: envs commanded straight ahead from ``sprint_range``
+        # whatever their cap. Like probes they never certify; their achieved
+        # forward speed is logged (mean = sprint_v_sum / sprint_cnt).
+        self.is_sprint_env = torch.zeros(
+            self.num_envs, dtype=torch.bool, device=self.device
+        )
+        self.metrics["sprint_v_sum"] = z()
+        self.metrics["sprint_cnt"] = z()
         self.is_atcap_env = torch.zeros(
             self.num_envs, dtype=torch.bool, device=self.device
         )
@@ -218,6 +226,12 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             # after super()._resample_command seeded the root velocity in sim.
             raise ValueError(
                 "XTerraVelocityCommand: rel_probe_envs and init_velocity_prob "
+                "cannot both be enabled."
+            )
+        if getattr(cfg, "sprint_terrains", None) and cfg.init_velocity_prob:
+            # Same desync: the sprint lane rewrites vel_command_b after super().
+            raise ValueError(
+                "XTerraVelocityCommand: sprint_terrains and init_velocity_prob "
                 "cannot both be enabled."
             )
         if float(getattr(cfg, "rel_atcap_envs", 0.0)) > 0.0 and cfg.init_velocity_prob:
@@ -381,6 +395,31 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         if torch.isfinite(ycap).any():
             self.vel_command_b[:, 2] = torch.clamp(self.vel_command_b[:, 2], -ycap, ycap)
 
+    def _sprint_fracs(self, env_ids: torch.Tensor) -> torch.Tensor | None:
+        """``[len(env_ids)]`` sprint-lane probability from each env's terrain
+        column (``cfg.sprint_terrains``), or None when the lane is off.
+
+        Columns are the generator's sub-terrains in order (curriculum mode
+        only), so play/eval never sprints.
+        """
+        fracs = getattr(self.cfg, "sprint_terrains", None) or {}
+        if not fracs:
+            return None
+        if getattr(self, "_sprint_table", None) is None:
+            gen = getattr(getattr(self._env.cfg.scene, "terrain", None), "terrain_generator", None)
+            if gen is None or not gen.curriculum:
+                return None
+            names = list(gen.sub_terrains.keys())
+            unknown = sorted(set(fracs) - set(names))
+            if unknown:
+                raise ValueError(f"sprint_terrains {unknown} not in sub_terrains {names}")
+            table = torch.zeros(len(names), device=self.device)
+            for name, frac in fracs.items():
+                table[names.index(name)] = float(frac)
+            self._sprint_table = table
+        cols = self._env.scene.terrain.terrain_types[env_ids].long()
+        return self._sprint_table[cols]
+
     def _resample_lanes(self, env_ids: torch.Tensor) -> None:
         super()._resample_command(env_ids)
         self._resample_column_x(env_ids)
@@ -389,6 +428,27 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             return
         caps = self._axis_caps()
         n = env_ids.numel()
+
+        # ---- sprint lane ----
+        # The cap only rises as fast as the fleet tracks it, and rolling stops
+        # tracking near the rolling limit, so commands past it would otherwise
+        # come only from the probe lane. This lane commands a per-column share
+        # of envs straight ahead at a speed uniform on ``sprint_range``,
+        # independent of the cap. Disjoint from every other lane; never
+        # certifies.
+        self.is_sprint_env[env_ids] = False
+        sp_frac = self._sprint_fracs(env_ids)
+        if sp_frac is not None:
+            sel = torch.rand(n, device=self.device) < sp_frac
+            sel &= ~self.is_standing_env[env_ids] & ~self.is_heading_env[env_ids]
+            ids = env_ids[sel]
+            if ids.numel() > 0:
+                lo, hi = (float(v) for v in self.cfg.sprint_range)
+                cmd = torch.zeros(ids.numel(), 3, device=self.device)
+                cmd[:, 0] = lo + torch.rand(ids.numel(), device=self.device) * (hi - lo)
+                self.vel_command_b[ids] = cmd
+                self.vel_command_w[ids] = cmd
+                self.is_sprint_env[ids] = True
 
         # ---- at-cap lane ----
         # Uniform sampling on (-x_reverse_abs, +cap_x) barely reaches the forward
@@ -406,6 +466,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             sel = (
                 torch.rand(n, device=self.device) <= cap_frac
             ) & ~self.is_standing_env[env_ids]
+            sel &= ~self.is_sprint_env[env_ids]  # lanes are disjoint
             ids = env_ids[sel]
             if ids.numel() > 0:
                 cap_ids = caps[0][ids]
@@ -430,7 +491,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             sel = (torch.rand(n, device=self.device) <= lo_frac) & ~self.is_standing_env[
                 env_ids
             ]
-            sel &= ~self.is_atcap_env[env_ids]  # lanes are disjoint
+            sel &= ~self.is_atcap_env[env_ids] & ~self.is_sprint_env[env_ids]
             ids = env_ids[sel]
             if ids.numel() > 0:
                 xy = self.vel_command_b[ids, :2]
@@ -454,6 +515,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             sel &= ~self.is_standing_env[env_ids] & ~self.is_heading_env[env_ids]
             sel &= ~self.is_forward_env[env_ids]  # forward-only envs keep y = yaw = 0
             sel &= ~self.is_atcap_env[env_ids] & ~self.is_lowspeed_env[env_ids]
+            sel &= ~self.is_sprint_env[env_ids]
             ids = env_ids[sel]
             if ids.numel() > 0:
                 m = ids.numel()
@@ -479,6 +541,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         sel &= ~self.is_lowspeed_env[env_ids]   # every lane is disjoint
         sel &= ~self.is_atcap_env[env_ids]
         sel &= ~self.is_axis_only_env[env_ids]
+        sel &= ~self.is_sprint_env[env_ids]
         axis = torch.randint(0, 3, (n,), device=self.device)
         # Forward-only envs zero y and yaw, so only an x probe survives them.
         sel &= ~(self.is_forward_env[env_ids] & (axis != 0))
@@ -529,11 +592,14 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         cap_x, cap_y, cap_yaw = self._axis_caps()
         self.time_since_resample += dt
         settle = float(getattr(self.cfg, "band_settle_s", 0.0))
-        certifies = ~self.is_probe_env & (self.time_since_resample >= settle)
+        self.metrics["sprint_v_sum"] += torch.where(self.is_sprint_env, v_xy[:, 0], zero)
+        self.metrics["sprint_cnt"] += self.is_sprint_env.float()
+        off_cap = self.is_probe_env | self.is_sprint_env
+        certifies = ~off_cap & (self.time_since_resample >= settle)
         # ``band_*_seen`` ignores the settle; standing envs are excluded
         # explicitly because right after a reset their sampled command is
         # zeroed only by the next _update_command.
-        commanded = ~self.is_probe_env & ~self.is_standing_env
+        commanded = ~off_cap & ~self.is_standing_env
         for name, cmd_a, v_a, cap_a, ok in (
             ("x", self.vel_command_b[:, 0], v_xy[:, 0], cap_x, certifies),
             ("y", self.vel_command_b[:, 1], v_xy[:, 1], cap_y, certifies),
@@ -592,6 +658,14 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     probe_abs: float = 0.5
     """Absolute reach (m/s or rad/s) of a probe over the cap. The tighter of
     ``probe_gain*cap`` and ``cap+probe_abs`` wins, and the axis max clips both."""
+
+    sprint_terrains: dict[str, float] = field(default_factory=dict)
+    """``{sub_terrain name: fraction}`` of each column's non-standing,
+    non-heading envs commanded straight ahead (y = yaw = 0) at a speed uniform
+    on ``sprint_range``, whatever the cap. They train but never certify.
+    Curriculum mode only; empty (default) disables the lane."""
+    sprint_range: tuple[float, float] = (3.5, 5.5)
+    """Forward command range [m/s] of the sprint lane."""
 
     rel_atcap_envs: float = 0.0
     """Fraction of non-standing envs pinned to the TOP of the forward envelope

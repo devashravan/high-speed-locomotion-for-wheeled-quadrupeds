@@ -2909,3 +2909,21 @@ def grounded_axle_overspeed(
     in_contact, v_b = _grounded_axles(env, sensor_name, site_cfg, contact_force)
     over = torch.clamp(v_b[..., 0].abs() - limit, min=0.0) * in_contact.float()
     return speed_gate(env, command_name, v0, v1) * over.sum(dim=1)
+
+
+def sprint_speed(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    cmd_min: float = 3.5,
+    v_floor: float = 3.0,
+    v_ceiling: float = 5.5,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Forward speed above ``v_floor`` [m/s], clamped at ``v_ceiling``, on envs
+    commanded at least ``cmd_min`` (soumil). Linear, so every 0.1 m/s past the
+    rolling limit pays the same, unlike the tracking kernel, which still pays
+    a 3.5 m/s roll most of its value on a 5 m/s command."""
+    asset: Entity = env.scene[asset_cfg.name]
+    cmd = env.command_manager.get_command(command_name)[:, 0]
+    v = asset.data.root_link_lin_vel_b[:, 0]
+    return (cmd >= cmd_min).float() * torch.clamp(v - v_floor, min=0.0, max=v_ceiling - v_floor)
