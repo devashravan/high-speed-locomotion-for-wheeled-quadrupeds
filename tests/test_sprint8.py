@@ -177,7 +177,11 @@ def test_sprint8_cfgs():
     assert new.curriculum["speed_levels"].params["x_max"] == 6.6
     # everything sprint6 had stays (real calf stop, CaT group, wheel clearance)
     assert "cat" in new.observations and R1["wheel_clearance"].weight == -60.0
-    assert repr(new.scene.terrain) == repr(old.scene.terrain)
+    g0, g1 = old.scene.terrain.terrain_generator, new.scene.terrain.terrain_generator
+    assert set(g1.sub_terrains) == set(g0.sub_terrains)
+    for name, t in g0.sub_terrains.items():
+        assert vars(g1.sub_terrains[name]) == vars(t), name
+    assert new.scene.terrain.max_init_terrain_level == old.scene.terrain.max_init_terrain_level
     # schedule
     terms = new.curriculum["phase_b"].params["terms"]
     assert not terms["diag_touchdown_sync_rate"].get("always_on", False)
