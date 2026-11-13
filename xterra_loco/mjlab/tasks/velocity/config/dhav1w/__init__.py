@@ -53,6 +53,16 @@ from .highspeed_stride3_gait_sprint6_rl_cfg import (
 )
 from .highspeed_stride3_gait_sprint7_env_cfg import dhav1w_highspeed_stride3_gait_sprint7_env_cfg
 from .highspeed_stride3_gait_sprint7_rl_cfg import dhav1w_highspeed_stride3_gait_sprint7_ppo_runner_cfg
+from .highspeed_stride3_gait_sprint8_env_cfg import (
+    dhav1w_highspeed_stride3_gait_sprint8_env_cfg,
+    dhav1w_highspeed_stride3_gait_sprint8_hist12_env_cfg,
+)
+from .highspeed_stride3_gait_sprint8_rl_cfg import (
+    dhav1w_highspeed_stride3_gait_sprint8_hist12_polish_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint8_hist12_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint8_polish_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint8_ppo_runner_cfg,
+)
 from .highspeed_stride3_gait_sprint_rl_cfg import dhav1w_highspeed_stride3_gait_sprint_ppo_runner_cfg
 from .highspeed_stride3_gait_eval_rl_cfg import dhav1w_highspeed_stride3_gait_eval_ppo_runner_cfg
 from .highspeed_stride3_hist_env_cfg import dhav1w_highspeed_stride3_hist_env_cfg
@@ -340,5 +350,42 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride3_gait_sprint7_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride3_gait_sprint7_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride3_gait_sprint7_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# highspeed_stride3_gait_sprint8_*: gait_sprint6 with speed paid as tracking
+# inside a 6.6 m/s envelope, a per-second trot reward, stability kept at speed,
+# a faster launch, a fall penalty and a 55 deg tilt cut (project doc
+# sprint8-plan.md). Variant A (6-frame actor): --warm_start from sprint6
+# model_1999. Variant B (12-frame actor, ARCHITECTURE CHANGE): --warm_start
+# from that checkpoint extended with scripts/mjlab/extend_history.py --to 12.
+# Explore stage first, then the Polish task from the best explore checkpoint.
+# Train with --max_delay 8.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint8-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint8_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint8_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint8_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint8Polish-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint8_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint8_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint8_polish_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint8Hist12-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint8_hist12_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint8_hist12_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint8_hist12_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint8Hist12Polish-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint8_hist12_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint8_hist12_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint8_hist12_polish_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

@@ -736,7 +736,7 @@ CUDA_VISIBLE_DEVICES=3 python scripts/mjlab/train.py \
 
 Watch in TensorBoard: `Loss/cat_delta_mean` (stall if it stays > ~0.005 and the eval-dash speed falls), `Episode_Reward/diag_pair_state`, `stance_duration`, `Metrics/twist/evaldash_v_sum / evaldash_cnt` (kill if < 6.0 at iteration 400), `Metrics/twist/cruise_badness_worst`. Pick checkpoints by the eval v3 VERDICT line.
 
-## 19. `highspeed_stride3_gait_sprint7` (implemented 12 Nov, not trained yet: hardest terrain at a full stick, touchdown-synchrony trot, heading on slopes)
+## 19. `highspeed_stride3_gait_sprint7` (trained 12 Nov from S6 `model_1999`: ❌ no gain on hardest stairs / obstacles / slope, 10-15 sprint-test failures vs 7, 0.4-1 s slower; submission stays S6 `model_1999`; results docs/doc.md §29)
 
 Plan: project doc `claude/sprint7-plan.md` (variant A only). Evidence: doc.md §28 (sprint test: S6 1999 fails only on hardest stairs / obstacles / one steps run and leaves the strip on the hardest slope; training never had 15 cm risers or 18 cm blocks, capped the stairs command at 1 m/s and never dashed on stairs or slopes; across sprint6's checkpoints the trot faded as the calf margin was respected, corr -0.77).
 
@@ -752,7 +752,7 @@ Plan: project doc `claude/sprint7-plan.md` (variant A only). Evidence: doc.md §
 | S1 | `sprint_speed` 2.0 -> 2.6, `track_lin_vel_x` 1.0 -> 1.3 (both read `twist_target`). |
 | Kept | Everything from sprint6 (real calf stop, CaT on calf / hip tuck / tilt / wheel gap, calf target penalty, wheel clearance -60, cruise and stop lanes, overspeed -8). |
 | Schedule | New reward terms ramp over iterations 0-300; every term the donor trained with is `always_on`. 2000 iterations, CaT PPO, lr 1e-4. |
-| Tests | `tests/test_sprint7.py` (11): touchdown synchrony on trot / gallop / pace / bound / pronk, heading on columns, the cap curriculum (up, down, clamp, window reset), the cfg diff vs sprint6 (only `overspeed` reads the stick, observations / actions identical, terrain ranges / mix, lane, curricula, play). Full suite 71 passed. CPU smoke: 32 envs x 3 iterations, warm start, `twist_target` and `target_caps` logged, deploy `lin_vel_x` [-1, 7.5]. Live check (24 envs, S6 `model_1999`, 6 m/s stick): the column under the robot equals `terrain_types` at spawn; target vx 6.0 / 4.0 / 3.5 / 3.5 / 3.0 / 1.5 on flat / rough / slopes / obstacles / stairs; flat `diag_touchdown_sync` +0.47 / s, `sprint_speed` +4.5 / s. |
+| Tests | `tests/test_sprint7.py` (9: 6 parametrised cases + 3): touchdown synchrony on trot / gallop / pace / bound / pronk, heading on columns, the cap curriculum (up, down, clamp, window reset), the cfg diff vs sprint6 (only `overspeed` reads the stick, observations / actions identical, terrain ranges / mix, lane, curricula, play). Full suite 71 passed. CPU smoke: 32 envs x 3 iterations, warm start, `twist_target` and `target_caps` logged, deploy `lin_vel_x` [-1, 7.5]. Live check (24 envs, S6 `model_1999`, 6 m/s stick): the column under the robot equals `terrain_types` at spawn; target vx 6.0 / 4.0 / 3.5 / 3.5 / 3.0 / 1.5 on flat / rough / slopes / obstacles / stairs; flat `diag_touchdown_sync` +0.47 / s, `sprint_speed` +4.5 / s. |
 
 ```bash
 CUDA_VISIBLE_DEVICES=1 python scripts/mjlab/train.py \
@@ -763,3 +763,83 @@ CUDA_VISIBLE_DEVICES=1 python scripts/mjlab/train.py \
 ```
 
 Watch: `Curriculum/target_caps/cap/<column>` (stairs should climb from 1.5), `fall/<column>`, `Curriculum/terrain_levels/fall_frac/stairs`, `Loss/cat_delta_mean`, `Episode_Reward/diag_touchdown_sync`, eval-dash speed (kill < 6.0 at iteration 400). Not in this run: side-slope terrain (S6 1999 already passes it 3/3), variants B (default pose) and C (12-frame history).
+
+### 19.1 Results (eval v3 every 200 iterations; 70-run sprint test on 400 / 600 / 1200 / 1400 / 1999)
+
+| | S6 `model_1999` | Sprint7 |
+|---|---|---|
+| Gate / falls / series | 54/54, 0, 12/12 | 54/54, 0, 12/12 at every checkpoint |
+| Top / 100 m (eval v3) | 6.36 / 17.6 s | best 6.45 / 17.7 s (1200-1400); 6.23 / 18.7 s at 1999 |
+| Self-contact, 40 ms latency | 132 samples | `model_1400`: **none in any rollout** |
+| Sprint-test failures / 70 | **7** | 11 / 11 / 13 / 15 / 10 |
+| Hardest stairs / obstacles / slope | 0/3 / 0/3 / 0/3 | 0/3 / 0-1/3 / 0/3 (slope: falls at ~4 m for 400-1200) |
+| Medium stairs / obstacles | 3/3 / 2/3 | 0/3 from 1200 / 0/3 at 1400, 1999 |
+| Flat drift at 6 m/s (sprint test) | 6.2 m | **0.4-3.7 m** |
+| Diag corr at 5 m/s | 0.04 | 0.37 at 200, ~0 after 1600 |
+
+Training curricula: the stairs cap never left its 1.5 m/s floor (stairs fall share 0.23 -> 0.47; early speed / cap 1.2: no slowing down); slope and obstacle caps stayed at or near their floors (uphill pyramid 5.0).
+
+What worked: heading terms (flat drift), `diag_touchdown_sync` (the trot returned early), self-contact (`model_1400`). What failed: the full-stick lane with per-column caps did not teach the robot to slow down or climb. Likely causes: no termination penalty (a fall costs nothing when the per-step total is negative), a blind robot first feels a 15-17 cm riser at the stick's speed with ~6 cm of swing lift, and a 1.5 m/s floor too fast for those risers.
+
+Decision: submission stays S6 `model_1999`. If hard terrain stays a goal: fall penalty, stairs floor cap <= 0.8 m/s, a privileged swing-clearance target rising on stairs / obstacle columns, hard-terrain episodes starting right before the first riser.
+
+## 20. Team branches on 13 Nov (documentation only: no code change on `rith-run`)
+
+What Soumil, Arpit, Manit and Deva did and found, read from `git fetch origin` (commit messages, model cards, committed CSVs); details in docs/doc.md §30 and project doc `claude/team-status-13nov.md`.
+
+| Who / branch | What | Found |
+|---|---|---|
+| Soumil, `soumil_old` | Phase3 Sprint / Course (terrain-capped targets, obstacles to 20 cm) / Turn / Robust; checkpoint soups. **Submitted the soup 13500 + 14799 + 17000** (12 Nov, `deploy.yaml` forward limit 5.0) | 100 m 18.25 s at cmd 5 (his harness); sprint test 14 / 67 failures at 5 m/s, 20 / 67 at 6; suite 20/22; stairs at full speed, 18 cm blocks and 25 deg slope fail; no heading hold |
+| Arpit, `Arpit_MoE` | MoE actor study, then SprintTrot Xml / Wide / Barrier / Exam / Steady / Stable / StableRelax / Straight | caps stuck at 4.6-4.9 m/s; `model_12900` 100 m in 21.2 s; MoE gate not specialising; no results yet for the last three tasks; no submission |
+| Manit, `manit` | final models `p8_4400`, `p8_4400_mirror`, `p10_400` with 70-run sprint CSVs | 8 / 11 / 12 failures (trunk contacts counted); flat 100 m 21.4-22.5 s; mirror and p10 clear the hardest slope 3/3 |
+| Deva, `deva` | wheel feed-forward for VPIES (phases 1-2) | no results committed |
+
+Ours for comparison: S6 `model_1999`, 7 / 70 sprint-test failures at a 6 m/s stick, 100 m 17.6 s (eval v3). Next: run every candidate through eval v3, the 70-run sprint test at one stick, and Soumil's `sim_gap_sweep.py` dash before choosing the team submission.
+
+
+## 21. `highspeed_stride3_gait_sprint8` (implemented 13 Nov, not trained yet: speed as tracking in a 6.6 m/s envelope, per-second trot reward, launch, fall penalty; variant B = 12-frame actor)
+
+Plan: project docs `claude/sprint8-plan.md`, `claude/20-day-plan.md`. Built on **sprint6** (not sprint7). Nothing existing changes behaviour: three terms appended to `mdp/rewards.py`, new cfg files, four registrations.
+
+| Group | Change |
+|---|---|
+| E1 | Forward envelope 7.5 -> **6.6 m/s** everywhere: `dash_range` (4.5, 6.6), `evaldash_range` (6.0, 6.6), `cruise_range` (4.0, 6.6), `step_range_hi` (3.5, 6.6), speed exam `x_max` 6.6, `sprint_speed` `v_ceiling` 6.6, `directional_progress` rate 7.0; `deploy.yaml` `lin_vel_x` [-1, 6.6]. |
+| E2 | `track_lin_vel_x` kernel -> `rewards.track_lin_vel_x_fixed_exp` (k 0.15, std 0.2-1.0, no band-adaptive widening). |
+| E3 | `track_lin_vel_x` 1.0 -> 2.0, `sprint_speed` 2.0 -> 1.0, `overspeed` -8 -> -2. |
+| G1 | `trot_gait`, `diag_pair_state`, `diag_contact_mismatch`, `stance_duration` removed; new `diag_touchdown_sync_rate` (+0.6; the touchdown-synchrony score x the stride period, so ~+2.4 / s on a perfect trot at any cadence). |
+| G2 | `lin_vel_z` relax 0.9 -> 0.5, `ang_vel_xy` 0.8 -> 0.5, `flat_orientation` 0.5 -> 0.0; `base_motion_run` -1.5 -> -3.0. |
+| G3 | `touchdown_rim_match` -1.5 -> -3.0, `wheel_brake` -0.01 -> -0.02. |
+| L1 | `launch_accel` `a_ref` 2.0 -> 5.0 (it saturated at exactly the measured 2 m/s^2 launch), weight 1.0 -> 2.0. |
+| L2 | New `launch_transient` (-0.5): \|cmd - v\| over the first 3 s of a dash start. |
+| S1 | New `fall_penalty` (-1000 x dt = -20 per real termination, `go2_parity_rewards.is_terminated`). |
+| S2 | `fell_over` 70 -> 55 deg. |
+| S3 | `heading_hold` -0.5 -> -1.0. |
+| X | `highspeed_stride3_gait_sprint8_rl_cfg.py`: explore stage std cap 0.5, entropy 0.003, lr 3e-4, 1500 it; polish stage std cap 0.25, entropy 5e-4, lr 1e-4, 500 it. |
+| B | `...Sprint8Hist12...`: the same env with `actor.history_length` 12 (architecture change; `scripts/mjlab/extend_history.py --to 12` on S6 `model_1999.pt` gives an exact warm start). |
+| Tests | `tests/test_sprint8.py` (9): the three terms on synthetic data (8 passed in a torch-only container), the cfg diff vs sprint6 (needs mjlab: run on the cluster). |
+
+| Task | Donor | GPU |
+|---|---|---|
+| `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint8-Dhav1w-Phase3` (A) | S6 `model_1999.pt` | 1 |
+| `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint8Hist12-Dhav1w-Phase3` (B) | S6 `model_1999_h12.pt` | 2 |
+| `...Sprint8Polish...` / `...Sprint8Hist12Polish...` | best explore checkpoint | after |
+
+```bash
+python -m pytest tests/test_sprint8.py -q
+python scripts/mjlab/extend_history.py logs/him_rsl_rl/mjlab/dhav1w/highspeed_stride3_gait_sprint6/phase3/2026-11-11_23-00-56/model_1999.pt --to 12
+# A (GPU 1)
+CUDA_VISIBLE_DEVICES=1 python scripts/mjlab/train.py \
+    --task xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint8-Dhav1w-Phase3 \
+    --experiment_name mjlab/dhav1w_highspeed_stride3_gait_sprint8 \
+    --logger tensorboard --device cuda:0 --headless --max_delay 8 \
+    --warm_start logs/him_rsl_rl/mjlab/dhav1w/highspeed_stride3_gait_sprint6/phase3/2026-11-11_23-00-56/model_1999.pt 2>&1 | tee logs/console/sprint8_A.log
+# B (GPU 2)
+CUDA_VISIBLE_DEVICES=2 python scripts/mjlab/train.py \
+    --task xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint8Hist12-Dhav1w-Phase3 \
+    --experiment_name mjlab/dhav1w_highspeed_stride3_gait_sprint8_hist12 \
+    --logger tensorboard --device cuda:0 --headless --max_delay 8 \
+    --warm_start logs/him_rsl_rl/mjlab/dhav1w/highspeed_stride3_gait_sprint6/phase3/2026-11-11_23-00-56/model_1999_h12.pt 2>&1 | tee logs/console/sprint8_B.log
+# polish (from the best explore checkpoint, same flags, task ...Sprint8Polish... / ...Sprint8Hist12Polish...)
+```
+
+Watch: `Episode_Reward/diag_touchdown_sync_rate` (toward +2 / s), `Episode_Reward/fall_penalty` (near 0), `Episode_Termination/fell_over`, `Metrics/twist/evaldash_*` (kill if < 5.8 at iteration 400), `Loss/cat_delta_mean`, `Policy/std/dim_03/07/11/15`. Eval v3 with `--vmax 6.6` every 200 iterations; before trusting B, eval its `model_0_jit.pt` (must match S6 1999) and check `params/deploy.yaml` `history_size: 12`.

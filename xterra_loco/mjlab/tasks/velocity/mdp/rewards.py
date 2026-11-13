@@ -4053,3 +4053,94 @@ def heading_error_on_columns(
     err = torch.atan2(torch.sin(yaw - ref), torch.cos(yaw - ref)).abs()
     gate = speed_gate(env, command_name, v0, v1)
     return torch.clamp(err, max=max_err) * (wz.abs() <= max_yaw_cmd).float() * on.float() * gate
+
+
+# --------------------------------------------------------------------------- #
+# gait_sprint8: speed as tracking, a per-second trot reward, launch, falls     #
+# (project doc sprint8-plan.md)                                                #
+# --------------------------------------------------------------------------- #
+def track_lin_vel_x_fixed_exp(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    k: float = 0.15,
+    std_min: float = 0.2,
+    std_max: float = 1.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """``exp(-(cmd_x - v_x)^2 / std^2)``, ``std = clip(k |cmd_x|, std_min, std_max)``,
+    with a FIXED ``k``: unlike :func:`track_lin_vel_x_percmd_exp` it ignores the
+    band-adaptive coefficient the speed curriculum publishes, which widened the
+    kernel with the fleet's own error (sprint6: std 0.4 x cmd = 2.0 m/s at a
+    5 m/s command, so a 0.5 m/s miss cost 6 % of the term and 4.5 ran at 5.07,
+    5.0 at 5.53). At ``k`` 0.15 the same miss costs ~50 %. In [0, 1]."""
+    asset: Entity = env.scene[asset_cfg.name]
+    cmd = env.command_manager.get_command(command_name)[:, 0]
+    std = torch.clamp(k * cmd.abs(), std_min, std_max)
+    err = cmd - asset.data.root_link_lin_vel_b[:, 0]
+    return torch.exp(-torch.square(err / std))
+
+
+def diag_touchdown_sync_rate(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    tol: float = 0.015,
+    other_weight: float = 1.0,
+    min_air: float = 0.04,
+    max_period: float = 0.5,
+    v0: float = 3.5,
+    v1: float = 4.0,
+) -> torch.Tensor:
+    """:func:`diag_touchdown_sync` paid per SECOND of stride instead of per
+    landing: each touchdown's +1 / -1 score is multiplied by the stride period
+    that just ended (``last_air_time + last_contact_time``, clipped at
+    ``max_period``), so a perfect trot earns ~1 per wheel per second whatever
+    its cadence. The per-landing form paid more for more landings (4.3 Hz x
+    0.06 x 4 wheels), a cadence incentive that opposes longer strides. Air runs
+    shorter than ``min_air`` are contact flicker, not strides. Wheel order
+    FL, FR, RL, RR. Use with a positive weight (weight w pays ~4w / s on a
+    perfect trot)."""
+    sensor: ContactSensor = env.scene[sensor_name]
+    first = sensor.compute_first_contact(env.step_dt)
+    d = sensor.data
+    con = d.current_contact_time
+    assert con is not None and d.last_air_time is not None and d.last_contact_time is not None
+    down = con > 0.0
+
+    def sync(partner):
+        p = list(partner)
+        return down[:, p] & ((con - con[:, p]).abs() <= tol)
+
+    score = sync(_DIAG_PARTNER).float() - other_weight * (sync(_SIDE_PARTNER).float()
+                                                          + sync(_LAT_PARTNER).float())
+    period = torch.clamp(d.last_air_time + d.last_contact_time, min=0.0, max=max_period)
+    real = first & (d.last_air_time > min_air)
+    score = torch.where(real, score * period, torch.zeros_like(score))
+    return score.sum(dim=1) / env.step_dt * speed_gate(env, command_name, v0, v1)
+
+
+def launch_transient(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    window_s: float = 3.0,
+    cmd_min: float = 2.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """``|cmd_x - v_x|`` during the first ``window_s`` of an at-rest dash start
+    (the launch window ``XTerraStrideVelocityCommand`` opens, read like
+    :class:`launch_accel`), on forward commands of at least ``cmd_min``:
+    the shortfall itself while launching, so every 0.1 s spent below the
+    command costs (Arpit's ``track_lin_vel_x_transient``, SprintTrotStable).
+    :class:`launch_accel` saturates at ``a_ref``; this one keeps paying until
+    the command is reached. Zero outside the window and for command terms
+    without a launch window. Use with a negative weight."""
+    asset: Entity = env.scene[asset_cfg.name]
+    term = env.command_manager.get_term(command_name)
+    left = getattr(term, "launch_time_left", None)
+    if left is None:
+        return torch.zeros(env.num_envs, device=env.device)
+    total = float(getattr(term.cfg, "launch_window_s", 0.0))
+    cmd = env.command_manager.get_command(command_name)[:, 0]
+    active = (left > max(total - window_s, 0.0)) & (cmd >= cmd_min)
+    short = (cmd - asset.data.root_link_lin_vel_b[:, 0]).abs()
+    return short * active.float()

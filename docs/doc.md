@@ -1691,3 +1691,127 @@ Clean passes out of 3 (F = fell / trunk / stalled; "left" = finished off the ter
 - S4 `model_300` stays the fallback for a perfectly flat, groomed surface only.
 - **Still broken for every model:** hardest stairs (trunk at the first step), hardest obstacles, hardest slope (turns sideways, leaves the strip).
 - **Sprint7:** heading hold on rough ground and slopes; recover flat speed (~17 s) without losing robustness; a gait change needs stronger terms (or CaT style constraints) than sprint6's; hard stairs / obstacles need a longer history.
+
+## 29. `highspeed_stride3_gait_sprint7` (variant A): results (12 Nov): ❌ no gain on hard terrain, worse than S6 `model_1999`
+
+Run `highspeed_stride3_gait_sprint7/phase3/2026-11-12_11-50-06` (warm start S6 `model_1999`, `--max_delay 6`, 2000 iterations, 3 h 12 min). What changed: CHANGES §19; plan: project doc `claude/sprint7-plan.md`. Eval v3 (`--vmax 7.0`) every 200 iterations (`analysis/leaderboard/2026-11-12_11-50-06__model_*_jit/`), the 70-run sprint test on 400 / 600 / 1200 / 1400 / 1999 (`analysis/sprint_eval/s7_*`), training log `logs/console/sprint7_A.log`.
+
+### 29.1 Eval v3
+
+| it | top / 100 m | gate | latency-40 self samples | worst calf margin | past stop | roll sd 4/5/6/7 | diag corr 4/5/6/7 | leg sat 7 m/s | 4.5 / 5.0 cmd -> vx | field ladder |
+|---|---|---|---|---|---|---|---|---|---|---|
+| S6 1999 | 6.36 / 17.6 | 54 | 132 | -0.015 | 0 | 1.25/2.08/2.32/2.45 | .47/.04/.09/.14 | 0.34 | 5.07 / 5.53 | 5.92 |
+| 200 | 6.26 / 18.0 | 54 | 84 | -0.019 | 0.014 | 1.06/2.01/2.26/2.45 | .76/.37/.28/.20 | 0.27 | 4.44 / 5.04 | 5.79 |
+| 400 | 6.42 / 17.7 | 54 | 92 | -0.037 | 0.021 | 1.23/2.20/2.45/2.51 | .47/.22/.19/.18 | 0.30 | 4.77 / 5.26 | 5.99 |
+| 600 | 6.42 / 17.7 | 54 | 60 | -0.037 | 0.018 | 1.28/2.17/2.41/2.57 | .52/.32/.25/.21 | 0.30 | 4.72 / 5.23 | 5.92 |
+| 800 | 6.21 / 18.1 | 54 | 95 | -0.023 | 0 | 1.01/1.89/2.16/2.37 | .56/.34/.26/.17 | 0.25 | 4.57 / 5.10 | 5.73 |
+| 1000 | 6.32 / 18.0 | 54 | 701 | -0.039 | 0.020 | 1.01/1.99/2.15/2.41 | .48/.24/.22/.15 | 0.24 | 4.81 / 5.21 | 5.85 |
+| 1200 | 6.45 / 17.7 | 54 | 17 | -0.044 | 0.019 | 1.23/2.01/2.20/2.38 | .50/.23/.17/.15 | 0.26 | 4.82 / 5.22 | 5.99 |
+| 1400 | 6.44 / 17.7 | 54 | **0** | -0.037 | 0.018 | 1.10/1.90/2.21/2.45 | .47/.19/.14/.14 | 0.24 | 4.83 / 5.24 | 5.88 |
+| 1600 | 6.23 / 18.5 | 54 | 97 | -0.028 | 0.012 | 1.25/2.17/2.34/2.59 | .44/.02/.09/.10 | 0.21 | 5.04 / 5.33 | 5.85 |
+| 1800 | 6.22 / 18.6 | 54 | 173 | -0.012 | 0 | 1.26/2.10/2.41/2.66 | .41/-.01/.03/.06 | 0.20 | 4.94 / 5.26 | 5.75 |
+| 1999 | 6.23 / 18.7 | 54 | 1015 | -0.018 | 0 | 1.23/2.06/2.24/2.48 | .41/-.07/.04/.05 | 0.21 | 5.08 / 5.38 | 5.70 |
+
+54/54, no falls, 12/12 field series and READY at every checkpoint. `model_1400` is the first policy with no self-contact in any rollout, the 40 ms latency stress included. Eval v3 terrain checks are cleaner from 1200 (10 cm rough PASS, curbs PASS from 1400, 10 cm blocks without leg hits; S6 1999 had 14). The trot partly came back early (diag corr at 5 / 6 m/s 0.37 / 0.28 at 200, 0.34 / 0.26 at 800) and faded after ~1000. Speed fell to 6.2 m/s / 18.5-18.7 s late. Roll sd at 6-7 m/s, overspeed at 4.5-5 m/s and yaw at speed did not change. `model_0` (donor after one update with the std unfreeze) is not representative.
+
+### 29.2 100 m sprint test (70 runs)
+
+Clean = 100 m, no fall, no trunk contact, `on_terrain_frac` >= 0.8.
+
+| | S6 1999 | S7 400 | S7 600 | S7 1200 | S7 1400 | S7 1999 |
+|---|---|---|---|---|---|---|
+| Failures / 70 | **7** | 11 | 11 | 13 | 15 | 10 |
+| Clean terrain / 66 | **52** | 45 | 40 | 42 | 44 | 47 |
+| Roll / pitch >= 45 deg | **3** | 4 | 10 | 7 | 4 | 10 |
+| Flat 100 m at 6.5 stick | **18.4 s** | 18.4 | 18.6 | 18.8 | 18.8 | 19.4 |
+| Flat drift at 5 / 6 / 6.5 stick [m] | 8.1 / 6.2 / 1.8 | 5.4 / 3.7 / 0.1 | 2.1 / 0.4 / 3.3 | 2.5 / 0.4 / 2.0 | 3.0 / 2.8 / 0.4 | **0.7 / 1.2 / 0.6** |
+| stairs 0.5 | **3/3** | 3/3 | 2/3 | 0/3 (trunk) | 0/3 (trunk) | 0/3 (trunk) |
+| stairs 1.0 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| slope 0.5 | **3/3** | 0/3 (trunk) | 0/3 | 3/3 | 3/3 | 3/3 |
+| slope 1.0 | 0/3 (off strip) | 0/3 (fell at 3.8 m) | 0/3 (fell) | 0/3 (fell) | 0/3 (trunk) | 0/3 (off strip) |
+| obstacles 0.5 / 1.0 | **2/3** / 0/3 | 2/3 / 0/3 | 1/3 / 1/3 | 2/3 / 0/3 | 0/3 / 0/3 | 0/3 / 0/3 |
+| steps 1.0 | 1/3 | 0/3 | 1/3 | 1/3 | 0/3 | 1/3 |
+
+The other terrains (perlin, washboard, waves, ridges, rubble, side slope, random rough) are about the same for every model. Hardest stairs, obstacles and slope did not improve; medium stairs (from 1200) and medium obstacles (1400, 1999) got worse; only flat drift improved.
+
+### 29.3 Training curricula (`sprint7_A.log`)
+
+| it | cap stairs / obstacles / slope / slope_inv / rough [m/s] | stairs fall share | stairs speed / cap | slope fall | obstacle fall | terrain level mean |
+|---|---|---|---|---|---|---|
+| 100 | 1.5 / 3.25 / 3.5 / 3.76 / 4.0 | 0.23 | 1.20 | 0.14 | 0.04 | 5.5 |
+| 400 | 1.5 / 3.25 / 3.5 / 5.0 / 4.0 | 0.39 | 1.10 | 0.19 | 0.08 | 7.0 |
+| 1000 | 1.5 / 3.0 / 3.5 / 5.0 / 4.0 | 0.48 | 0.82 | 0.23 | 0.17 | 8.5 |
+| 1999 | 1.5 / 3.0 / 3.5 / 5.0 / 4.0 | 0.47 | 0.71 | 0.26 | 0.16 | 9.6 |
+
+The stairs cap never left its 1.5 m/s floor: about half of the episodes ending on the stairs column fell, all run long, and early on the robot ran faster than the cap (speed / cap 1.2), i.e. it did not slow down for the stairs. Slope and obstacle caps also stayed at or near their floors (the uphill pyramid rose to 5.0).
+
+### 29.4 Analysis and decision
+
+- Likely causes: (1) **no termination penalty** (CLAUDE.md trap): with a 1.5 m/s target the stairs column's per-step total is mostly penalties, so a fall costs nothing; (2) a blind robot meets a 15-17 cm riser at the stick's speed and feels it only at impact, with ~6 cm of swing lift; (3) the 1.5 m/s floor may itself be too fast for those risers.
+- Worked: heading terms (flat drift), the touchdown-synchrony reward (early trot), self-contact (`model_1400`: none anywhere).
+- **Decision: the submission stays S6 `model_1999`.** Sprint7 checkpoints have more sprint-test failures (10-15 vs 7) and are 0.4-1 s slower over 100 m.
+- If hard terrain stays a goal: a fall penalty large enough that a fall never pays; a stairs floor cap <= 0.8 m/s; a privileged swing-clearance target that rises on stairs / obstacle columns (>= 0.15 m); hard-terrain episodes that start right before the first riser. First confirm against the problem statement how much 15 cm stairs / 18 cm blocks at full stick matter: the real run is a football field.
+
+## 30. Team branches on 13 Nov: what the others did and found
+
+From `git fetch origin` on 13 Nov; their own commit messages, model cards and committed CSVs, not re-run here unless stated. Project doc `claude/team-status-13nov.md`.
+
+### 30.1 Soumil (`soumil_old`; `tg-teacher-wip` up to 9 Nov)
+
+- **What:** Phase3 stages after `model_9799`: Sprint / Sprint2 on the evaluator's wheel contact with a skidding-wheel penalty (-> 11800); **Course**, terrain-capped target speeds that rise as the fleet earns them, the cap taken from the tile under the robot, obstacles to 20 cm (-> 13500, 14799); **Turn**, turning sprints and side pushes (-> 17000); Robust (12-riser stairs, bars column, dash lane, 3x brake). Then checkpoint soups (`scripts/soup_checkpoints.py`).
+- **Submitted 12 Nov** (`e87fb74`, `f97068d`): the soup 13500 + 14799 + 17000 in `submission/` on `soumil_old` (`EstimatorMLPModel`, mirror, kp 40), `deploy.yaml` forward limit lowered 6.0 -> **5.0 m/s**.
+- **Found** (xTerra's MuJoCo driver):
+  - 100 m **18.25 +- 0.04 s** at cmd 5 (5.48 m/s average, top 6.07), 18.33 s at cmd 6; a soup beats every parent (19.44-19.58 s);
+  - the 11-terrain sprint test: **14 failures / 67 runs at a 5 m/s stick, 20 / 67 at 6**;
+  - suite 20/22 (both 2 m drops fall);
+  - 250 N side push at 5 m/s recovered 4/4;
+  - flat cmd 5 runs 5.73;
+  - self-collision 0.4 % of steps in the 0 kg push.
+- **His limits:** stairs at full speed fail every run (climbs 8-10 cm at 1 m/s); 18 cm blocks 3/3 fail at cmd 5; cannot climb a 25 deg slope; no heading hold (6-10 deg off after a push); a soup keeps only skills its parents share (the corridor skill of 15800 / 17000 is lost).
+
+### 30.2 Arpit (`Arpit_MoE`)
+
+- **What:** a Mixture-of-Experts actor (study M0-M4, then with the velocity estimator M0Est / M3Est / M3bEst; gate routing by speed band), 6 m/s curricula, then a chain of trot tasks resumed one from the next, 10-13 Nov:
+  - Xml: diagonal trot;
+  - Wide: wide symmetric stance, stance wheels paid for driving torque;
+  - Barrier: speed-error barrier;
+  - Exam: noise-free speed exam, yaw / lateral barriers;
+  - Steady: settled exam with an acceleration floor, 4-20 cm obstacles, push recovery, gate entropy loss;
+  - Stable: calf end-stop margin, wider stance, terrain-scaled yaw barrier;
+  - StableRelax;
+  - Straight: charges a persistent yaw-rate / lateral offset.
+- **Found** (commit messages):
+  - SprintTrotExam speed cap stuck at 4.9 m/s; the mean policy's at-cap error was 1.30 m/s in the first second after a command change and 0.32 once settled, hence the settled exam;
+  - SprintTrotWide cap 4.7 -> 3.7;
+  - `model_15800` bounds (three or four wheels up 72 % of the time above 4.2 m/s) and stalls at 4.6 m/s: its stance wheels turn at 33-35 rad/s, leaving 3.1-3.5 of 14 N m;
+  - `model_12900` runs 100 m in 21.2 s;
+  - the MoE gate entropy sat at 0.691 of 0.693 (no specialisation).
+  - No results yet for Steady / Stable / Straight, and no submission on the branch.
+
+### 30.3 Manit (`manit`)
+
+- **What:** final models with checkpoint, JIT, params, model card and a 70-run sprint CSV each (`e01e851`, 13 Nov): `p8_4400` (Phase 8, "most stable"), `p8_4400_mirror` (same weights, mirror-symmetric actor; flat heading change 0-1 deg, was 42-78), `p10_400` (fastest).
+- **Found** (his `tests/sprint_70.csv`, scored here with our rule: clean = 100 m, no fall, no trunk contact, on the strip):
+
+| | fails / 70 | clean terrain / 66 | flat 100 m at 6.5 stick (top) | terrain avg | hardest slope | hardest stairs / obstacles |
+|---|---|---|---|---|---|---|
+| `p8_4400_mirror` | 8 | 48 | 22.5 s (4.75) | 3.27 m/s | **3/3** | 0/3 / 0/3 |
+| `p10_400` | 11 | 38 | 21.4 s (4.97) | 3.52 | **3/3** | 0/3 / 0/3 |
+| `p8_4400` | 12 | 42 | 22.3 s (4.85) | 3.37 | 0/3 (fell) | 0/3 / 0/3 |
+
+Manit's own count of "0 falls" for the mirror model does not count trunk contacts; with them it is 8 / 70. His models are ~4 s slower over 100 m but the first to clear the hardest slope.
+
+### 30.4 Deva (`deva`)
+
+Wheel feed-forward for VPIES (an actor with a wheel feed-forward term, torque compensation, phases 1-2, smoothing over the observation history), 10-12 Nov; no results committed.
+
+### 30.5 Where this leaves the submission
+
+| | S6 `model_1999` (ours) | Soumil soup (submitted) | Manit `p8_4400_mirror` |
+|---|---|---|---|
+| Sprint-test failures | **7 / 70** (6 m/s stick) | 14 / 67 (5), 20 / 67 (6) | 8 / 70 |
+| 100 m | 17.6 s (eval v3); 18.4 s (sprint test, 6.5 stick) | 18.25 s (his harness, cmd 5) | 22.5 s (sprint test, 6.5 stick) |
+| Hardest slope | 0/3 (off the strip) | fails | **3/3** |
+| Self-contact | none in the gate, 12/12 field dashes | 0.4 % of push steps | not reported |
+
+The 100 m times come from different harnesses. Before the team picks one submission, run all candidates through the same three tests: eval v3, the 70-run sprint test at the same stick, and Soumil's `sim_gap_sweep.py` dash. No one has the hardest stairs or obstacles at full stick.
