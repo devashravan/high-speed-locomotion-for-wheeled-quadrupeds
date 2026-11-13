@@ -2675,6 +2675,45 @@ def bound_gait(
     Nothing here says how often to stride: tracking and the actuators decide.
     Wheel order in the contact sensor: FL, FR, RL, RR. In [0, 1].
     """
+    return speed_gate(env, command_name, v0, v1) * _pair_gait(
+        env, sensor_name, ((0, 1), (2, 3)), std, max_err, overlap_tol
+    )
+
+
+def trot_gait(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    std: float = 0.1,
+    max_err: float = 0.2,
+    overlap_tol: float = 0.05,
+) -> torch.Tensor:
+    """Clock-free trot guidance, paid in proportion to :func:`speed_gate`.
+
+    :func:`bound_gait` on the diagonal pairing: FL-RR and FR-RL share their
+    air and contact times, times ``1 - overlap`` (all four down for longer
+    than ``overlap_tol`` pays 0, so rolling earns nothing). Each stance pair
+    has a wheel on each side and at each end, so the trunk neither yaws nor
+    pitches much, and two wheels keep rolling in diagonal support: the
+    alternating skating stroke. In [0, 1].
+    """
+    return speed_gate(env, command_name, v0, v1) * _pair_gait(
+        env, sensor_name, ((0, 3), (1, 2)), std, max_err, overlap_tol
+    )
+
+
+def _pair_gait(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    pairs: tuple[tuple[int, int], tuple[int, int]],
+    std: float,
+    max_err: float,
+    overlap_tol: float,
+) -> torch.Tensor:
+    """``sync(pair 0) * sync(pair 1) * (1 - overlap)`` for :func:`bound_gait` and
+    :func:`trot_gait`; wheel order in the contact sensor: FL, FR, RL, RR."""
     contact: ContactSensor = env.scene[sensor_name]
     air = contact.data.current_air_time
     con = contact.data.current_contact_time
@@ -2686,11 +2725,11 @@ def bound_gait(
              + torch.clip(torch.square(con[:, a] - con[:, b]), max=m2))
         return torch.exp(-e / std)
 
-    sync = _sync(0, 1) * _sync(2, 3)
+    sync = _sync(*pairs[0]) * _sync(*pairs[1])
     both_down = torch.minimum(torch.minimum(con[:, 0], con[:, 1]),
                               torch.minimum(con[:, 2], con[:, 3]))
     overlap = torch.clamp(both_down / overlap_tol, max=1.0)
-    return speed_gate(env, command_name, v0, v1) * sync * (1.0 - overlap)
+    return sync * (1.0 - overlap)
 
 
 def wheel_overspeed(
@@ -2710,3 +2749,163 @@ def wheel_overspeed(
     asset: Entity = env.scene[asset_cfg.name]
     w = asset.data.joint_vel[:, asset_cfg.joint_ids].abs()
     return torch.clamp(w - limit, min=0.0).sum(dim=1)
+
+
+# --------------------------------------------------------------------------- #
+# Past the rolling limit: leg-assisted skating stroke                          #
+# --------------------------------------------------------------------------- #
+# A non-slipping wheel pushes the robot with only tau / R, and its motor's
+# torque ceiling 14 (1 - w / 45) N m runs out near the rolling top speed (and
+# turns into braking past 45 rad/s). Faster than that, a stance leg has to
+# sweep its axle BACKWARD so the wheel rolls slower than the body, where the
+# motor still has torque, then lift for the forward swing. All terms below are
+# paid in proportion to :func:`speed_gate` (on the command), so they are 0
+# below its ``v0``. Site, wheel-joint and contact-sensor orders must all be
+# FL, FR, RL, RR; wheel speed is positive rolling forward (as in wheel_slip).
+
+
+def _grounded_axles(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    contact_force: float,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """``(in_contact [B, W] bool, axle velocity in the base frame [B, W, 3])``;
+    a wheel is in contact if its force exceeded ``contact_force`` at any
+    substep of the sensor history."""
+    from mjlab.utils.lab_api.math import quat_apply_inverse
+
+    asset: Entity = env.scene[site_cfg.name]
+    sensor: ContactSensor = env.scene[sensor_name]
+    fh = sensor.data.force_history
+    assert fh is not None
+    in_contact = torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > contact_force
+    v_w = asset.data.site_lin_vel_w[:, site_cfg.site_ids, :]
+    B, W, _ = v_w.shape
+    quat = asset.data.root_link_quat_w.unsqueeze(1).expand(B, W, 4)
+    v_b = quat_apply_inverse(quat.reshape(-1, 4), v_w.reshape(-1, 3)).view(B, W, 3)
+    return in_contact, v_b
+
+
+def stance_retraction(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    max_rate: float = 2.0,
+    contact_force: float = 10.0,
+) -> torch.Tensor:
+    """Leg propulsion (soumil's Stage 5b): how much faster the body moves than
+    the axles of its grounded wheels, x :func:`speed_gate`.
+
+    ``mean over contact wheels of clamp(v_base_x - v_axle_x, 0, max_rate)``,
+    both along base x. Pure rolling scores 0; a stance leg sweeping its axle
+    backward scores its sweep speed. A leg that swings forward on the ground
+    has to over-spin its wheel, which brakes, so the gradient leads to lifting
+    it for the forward swing: a stride, with no clock.
+    """
+    asset: Entity = env.scene[site_cfg.name]
+    in_contact, v_b = _grounded_axles(env, sensor_name, site_cfg, contact_force)
+    v_base = asset.data.root_link_lin_vel_b[:, 0:1]
+    retract = torch.clamp(v_base - v_b[..., 0], min=0.0, max=max_rate) * in_contact.float()
+    n = in_contact.float().sum(dim=1).clamp(min=1.0)
+    return speed_gate(env, command_name, v0, v1) * retract.sum(dim=1) / n
+
+
+def wheel_air_time(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    max_air: float = 0.25,
+) -> torch.Tensor:
+    """Mean wheel air time, clamped at ``max_air`` s, x :func:`speed_gate`
+    (soumil's Stage 5b): the swing half of a stride, the counterpart of
+    :func:`stance_retraction`. Bounded, so holding wheels up earns nothing
+    extra past ``max_air``. In [0, max_air]."""
+    sensor: ContactSensor = env.scene[sensor_name]
+    air = sensor.data.current_air_time
+    assert air is not None
+    return speed_gate(env, command_name, v0, v1) * torch.clamp(air, max=max_air).mean(dim=1)
+
+
+def wheel_braking_slip(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    wheel_cfg: SceneEntityCfg,
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    wheel_radius: float = 0.086,
+    contact_force: float = 10.0,
+    max_slip: float = 5.0,
+) -> torch.Tensor:
+    """Power lost to braking skid [W], x :func:`speed_gate`.
+
+    ``sum over contact wheels of F_n * max(0, s * sign(v_fwd))``, with
+    ``s = v_fwd - omega R`` the contact patch's speed along base x and
+    ``F_n`` the wheel's vertical contact force. Only the patch sliding in the
+    direction of travel counts (the ground drags the wheel: a wheel landing
+    too slow, or locked); wheel spin (patch sliding backward) still pushes the
+    robot and is not charged here. ``s`` is clamped at ``max_slip``.
+    """
+    asset: Entity = env.scene[site_cfg.name]
+    sensor: ContactSensor = env.scene[sensor_name]
+    force = sensor.data.force
+    assert force is not None
+    in_contact, v_b = _grounded_axles(env, sensor_name, site_cfg, contact_force)
+    v_fwd = v_b[..., 0]
+    omega = asset.data.joint_vel[:, wheel_cfg.joint_ids]
+    slip = torch.clamp((v_fwd - omega * wheel_radius) * torch.sign(v_fwd), min=0.0, max=max_slip)
+    f_n = torch.abs(force[..., 2])
+    return speed_gate(env, command_name, v0, v1) * torch.sum(f_n * slip * in_contact.float(), dim=1)
+
+
+def wheel_negative_power(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    wheel_cfg: SceneEntityCfg,
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    contact_force: float = 10.0,
+) -> torch.Tensor:
+    """Braking power of the grounded wheels' motors [W], x :func:`speed_gate`:
+    ``sum over contact wheels of max(0, -tau * omega)``.
+
+    Charges a grounded wheel dragged faster than its motor can drive (past
+    45 rad/s the motor can only brake) and a wheel held still or
+    counter-rotating in stance (the running stance that uses the wheel as a
+    foot), leaving the rolling stroke, where the wheel drives forward. Wheels
+    in the air are free, so slowing a swinging wheel down for its touchdown
+    costs nothing here.
+    """
+    asset: Entity = env.scene[wheel_cfg.name]
+    in_contact, _ = _grounded_axles(env, sensor_name, site_cfg, contact_force)
+    tau = asset.data.qfrc_actuator[:, wheel_cfg.joint_ids]
+    omega = asset.data.joint_vel[:, wheel_cfg.joint_ids]
+    braking = torch.clamp(-tau * omega, min=0.0) * in_contact.float()
+    return speed_gate(env, command_name, v0, v1) * braking.sum(dim=1)
+
+
+def grounded_axle_overspeed(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    limit: float = 3.07,
+    contact_force: float = 10.0,
+) -> torch.Tensor:
+    """``sum over contact wheels of max(0, |v_axle_x| - limit)`` [m/s], x
+    :func:`speed_gate`. A grounded axle that fast is past where its wheel can
+    still push, so it should be swept back (slower than the body) or lifted."""
+    in_contact, v_b = _grounded_axles(env, sensor_name, site_cfg, contact_force)
+    over = torch.clamp(v_b[..., 0].abs() - limit, min=0.0) * in_contact.float()
+    return speed_gate(env, command_name, v0, v1) * over.sum(dim=1)

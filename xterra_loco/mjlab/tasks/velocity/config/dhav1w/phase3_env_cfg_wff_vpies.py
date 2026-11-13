@@ -1,0 +1,262 @@
+"""dhav1w wheel feed-forward VPIES ladder, Phase 3: past the rolling limit with
+a leg-assisted skating stroke (wheels keep rolling, legs add the rest).
+
+Builds on :func:`.phase2_env_cfg_wff_vpies.dhav1w_phase2_wff_vpies_env_cfg`
+(randomisation, pushes, blocks and riser stepping stay on). Actor, critic and
+label groups are untouched, so this phase warm-starts from a Phase 2
+checkpoint. Standalone: nothing is imported from the 4389 ladder. Recipe:
+soumil's Stage 5 / 5b speed set (CHANGES.md), with a trot instead of his
+bound, our three grounded-wheel terms, and no sprint lane (see Commands).
+
+Why legs. A non-slipping wheel pushes the robot with only tau / R, and the
+motor's ceiling 14 (1 - w / 45) N m meets the rolling losses at 38.4 rad/s
+(~3.3 m/s; ~3.0-3.1 m/s measured over ground, where the Phase 2 run topped
+out). Past 45 rad/s (3.87 m/s) a grounded wheel can only brake. Faster than
+that, a stance leg sweeps its axle backward, so its wheel rolls slower than
+the body, where the motor still has torque, and the leg makes up the rest;
+then it lifts for the forward swing. The feed-forward (target ~44 rad/s at
+these commands) suits the stroke: a stance wheel rolling slower than its
+target gets nearly the motor's whole torque; a swinging wheel spins up to the
+target and must be slowed by the head before touchdown.
+
+Speed gate g = clip((|vx_cmd| - 3.0) / 1.0, 0, 1), on the COMMAND, so the
+policy sees the regime it is paid for. Below 3.0 m/s commanded everything is
+Phase 2; g only scales the terms below. 3.0 rather than soumil's 3.2: rolling
+tops out at ~3.0-3.1 m/s, so with 3.2 the commands rolling cannot reach would
+get neither the stroke terms nor the relaxed pose, and the cap would stall
+there.
+
+Commands
+  - Flat ceiling 5.5 m/s, uneven 0.8 x that (4.4), blocks 2.0 m/s (and max
+    ||cmd_xy|| 2.0 on blocks). 5.5 rather than 6: a 10 s episode at 6 m/s
+    leaves the 100 m tile from its centre.
+  - No sprint lane (soumil's 5b): the cap-following curriculum stalls where
+    rolling stops tracking (~3.4 m/s: raising needs |err| < 0.35 at the cap),
+    so commands past it come from a wider probe lane instead: 20 % of envs
+    (from 10 %), up to min(1.35 x cap, cap + 1.0) (from 1.2 x / +0.5), i.e.
+    ~4.4 m/s at a 3.4 m/s cap. Probes train but never certify. A probe picks
+    one axis, so about a third of them (plus the forward-only lane's) probe
+    x. If the flat cap sits at ~3.4 m/s and stance_retraction does not grow,
+    port soumil's sprint lane next.
+  - vy stays 0; yaw +-2 rad/s with |vx * wz| <= 3 m/s^2 (<= 0.6 rad/s at 5).
+Curriculum
+  - Target 5.5. Uneven and blocks rows promote once their cap reaches its
+    Phase 2 ceiling (2.64 / 1.2 m/s; ``row_promote_cap_by_column``) instead
+    of the new 4.4 / 2.0 ceiling, which the rough rows may never be tracked
+    at: rows would otherwise freeze at row 0 (the warm start resets them),
+    as Phase 2's first run froze its blocks rows at a 2.0 m/s ceiling.
+  - Fall gate (0.06 / 0.15) and blocks promotion (65 %) as Phase 2.
+Rewards: stroke (all x g)
+  - ``stance_retraction`` +0.5: body faster than its grounded axles (soumil).
+  - ``wheel_air_time`` +0.3: mean swing time, clamped at 0.25 s (soumil).
+  - ``trot_gait`` +0.25: FL-RR and FR-RL share air / contact times, all four
+    down for > 0.05 s pays 0. A trot, not soumil's bound: each stance pair
+    has a wheel on each side and at each end, so the trunk barely pitches
+    (70 deg fall limit, pushes, payload) and two wheels keep rolling, the
+    alternating skating stroke. His bound term gave a skating hop, not a
+    bound. The mirror actor reaches a bound more easily; this term is what
+    pulls it to the trot.
+  - ``wheel_braking_slip`` -0.005 per W: sum over grounded wheels of
+    F_n * max(0, (v_axle - wR) * sign(v_axle)), the power lost to the
+    ground dragging a wheel (56 N at 0.7 m/s ~ 40 W -> -0.2/s per wheel).
+  - ``wheel_negative_power`` -0.005 per W: sum over grounded wheels of
+    max(0, -tau * w), the motor braking (a wheel dragged to 49 rad/s:
+    ~61 W -> -0.3/s; a wheel held as a foot, -11 rad/s x 14 N m: ~154 W ->
+    -0.77/s). Airborne wheels are free, so slowing a swinging wheel for its
+    touchdown costs nothing.
+  - ``grounded_axle_overspeed`` -0.5 per m/s: sum over grounded wheels of
+    max(0, |v_axle| - 3.07): a grounded axle that fast should be swept back
+    or lifted.
+  - ``directional_progress`` cap 3.3 -> 5.5 (with_speed_target).
+  - ``wheel_overspeed`` (-0.005, > 44 rad/s) stays from Phase 1.
+Rewards: relaxed at speed, x (1 - r g)
+  - r 0.9: ``joint_pos_penalty``, ``front_leg_pose``, ``rear_leg_pose``
+    (on top of Phase 2's stuck-wheel relaxation), ``lin_vel_z``.
+  - r 0.8: ``ang_vel_xy``.
+  - r 1.0 (off): ``wheel_air_dwell``, ``wheel_contact_cycles``, ``energy_eff``
+    (a strong energy term collapses top speed; AER).
+  - r 0.5: ``flat_orientation``, ``base_height``, ``action_rate``,
+    ``smoothness``, ``wheel_action_rate``, ``wheel_action_smoothness``
+    (wheel targets change every stride), ``ground_reaction_force_moving``
+    (up to ~1.8/s on running touchdowns at full weight).
+  - Strict: ``hip_pose``, ``hip_action_straight`` (the stroke is sagittal:
+    the legs still may not spread), ``joint_pos_limits``, ``leg_contact``,
+    ``self_collision``, ``heading_hold``, ``off_direction``, lateral
+    ``wheel_slip`` and every Phase 2 stepping term.
+"""
+
+from mjlab.envs import ManagerBasedRlEnvCfg
+from mjlab.managers.reward_manager import RewardTermCfg
+from mjlab.managers.scene_entity_config import SceneEntityCfg
+
+from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
+from xterra_loco.mjlab.tasks.velocity.mdp.commands import XTerraVelocityCommandCfg
+
+from .base_env_cfg_wff_vpies import with_speed_target
+from .env_cfgs import AXLE_SITES, LEG_ORDER
+from .phase2_env_cfg_wff_vpies import dhav1w_phase2_wff_vpies_env_cfg
+
+# ---- speed ----
+_TARGET = 5.5  # m/s flat ceiling (Phase 2: 3.3)
+_X_REVERSE = 1.0  # m/s, the base's reverse limit
+_GATE = (3.0, 4.0)  # m/s commanded: speed gate 0 -> 1
+_COLUMN_FRACS = {"uneven": 0.8}  # x target; blocks is set in m/s below
+_BLOCKS_SPEED_CAP = 2.0  # m/s forward ceiling and max ||cmd_xy|| on blocks (Phase 2: 1.2)
+
+# ---- probe lane: commands past the cap ----
+_PROBE_ENVS = 0.20  # Phase 1: 0.10
+_PROBE_GAIN = 1.35  # Phase 1: 1.2
+_PROBE_ABS = 1.0  # m/s; Phase 1: 0.5
+
+# ---- stroke rewards (all x speed gate) ----
+_STANCE_RETRACTION_WEIGHT = 0.5
+_WHEEL_AIR_TIME_WEIGHT = 0.3
+_WHEEL_AIR_TIME_MAX = 0.25  # s
+_TROT_GAIT_WEIGHT = 0.25
+_BRAKING_SLIP_WEIGHT = -0.005  # per W
+_NEGATIVE_POWER_WEIGHT = -0.005  # per W
+_AXLE_OVERSPEED_WEIGHT = -0.5  # per m/s
+_AXLE_SPEED_LIMIT = 3.07  # m/s, grounded axle
+_CONTACT_FORCE = 10.0  # N, a wheel counts as grounded
+
+# ---- relaxed at speed: term -> r, scaled by (1 - r g) ----
+# Terms with a native ``speed_relax`` parameter.
+_NATIVE_RELAX = {
+    "joint_pos_penalty": 0.9,
+    "front_leg_pose": 0.9,
+    "rear_leg_pose": 0.9,
+    "wheel_air_dwell": 1.0,
+    "wheel_contact_cycles": 1.0,
+}
+# Terms wrapped in ``rewards.speed_relaxed``.
+_WRAPPED_RELAX = {
+    "lin_vel_z": 0.9,
+    "ang_vel_xy": 0.8,
+    "flat_orientation": 0.5,
+    "base_height": 0.5,
+    "action_rate": 0.5,
+    "smoothness": 0.5,
+    "wheel_action_rate": 0.5,
+    "wheel_action_smoothness": 0.5,
+    "ground_reaction_force_moving": 0.5,
+    "energy_eff": 1.0,
+}
+
+
+def _speed_relaxed(term: RewardTermCfg, relax: float) -> None:
+    """Wrap ``term`` in :func:`rewards.speed_relaxed` in place: its value is
+    scaled by ``1 - relax * g``; its own params pass through untouched."""
+    term.params = {
+        "_inner": f"{term.func.__module__}.{term.func.__name__}",
+        "_cmd": "twist",
+        "_v0": _GATE[0],
+        "_v1": _GATE[1],
+        "_relax": relax,
+        **term.params,
+    }
+    term.func = xr.speed_relaxed
+
+
+def _phase3_wff_vpies_rewards() -> dict[str, RewardTermCfg]:
+    """The stroke terms, each paid in proportion to the speed gate."""
+    R = RewardTermCfg
+    axles = SceneEntityCfg("robot", site_names=AXLE_SITES, preserve_order=True)
+    wheels = SceneEntityCfg(
+        "robot", joint_names=tuple(f"{leg}_wheel_joint" for leg in LEG_ORDER), preserve_order=True
+    )
+    gate = {"command_name": "twist", "v0": _GATE[0], "v1": _GATE[1]}
+    grounded = {
+        "sensor_name": "wheels_ground_contact",
+        "site_cfg": axles,
+        "contact_force": _CONTACT_FORCE,
+        **gate,
+    }
+    return {
+        "stance_retraction": R(
+            func=xr.stance_retraction, weight=_STANCE_RETRACTION_WEIGHT, params=dict(grounded)
+        ),
+        "wheel_air_time": R(
+            func=xr.wheel_air_time,
+            weight=_WHEEL_AIR_TIME_WEIGHT,
+            params={"sensor_name": "wheels_ground_contact", "max_air": _WHEEL_AIR_TIME_MAX, **gate},
+        ),
+        "trot_gait": R(
+            func=xr.trot_gait,
+            weight=_TROT_GAIT_WEIGHT,
+            params={"sensor_name": "wheels_ground_contact", **gate},
+        ),
+        "wheel_braking_slip": R(
+            func=xr.wheel_braking_slip,
+            weight=_BRAKING_SLIP_WEIGHT,
+            params={**grounded, "wheel_cfg": wheels},
+        ),
+        "wheel_negative_power": R(
+            func=xr.wheel_negative_power,
+            weight=_NEGATIVE_POWER_WEIGHT,
+            params={**grounded, "wheel_cfg": wheels},
+        ),
+        "grounded_axle_overspeed": R(
+            func=xr.grounded_axle_overspeed,
+            weight=_AXLE_OVERSPEED_WEIGHT,
+            params={**grounded, "limit": _AXLE_SPEED_LIMIT},
+        ),
+    }
+
+
+def dhav1w_phase3_wff_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+    cfg = dhav1w_phase2_wff_vpies_env_cfg(play=play)
+
+    # Phase 2's ceilings, before the new target replaces them: the rough
+    # columns' rows keep promoting at the speeds they were trained at.
+    prev = cfg.curriculum["speed_terrain_levels"].params if not play else None
+    prev_ceilings = (
+        {name: float(prev["target"]) * float(frac) for name, frac in prev["column_fracs"].items()}
+        if prev is not None
+        else {}
+    )
+
+    # ================= speed target =================
+    # Curriculum ceiling, x / averaged-xy kernel widths, progress cap.
+    with_speed_target(cfg, _TARGET)
+    energy = cfg.rewards["energy_eff"]
+    energy.params = {**energy.params, "std_max": cfg.rewards["track_lin_vel_x"].params["std_max"]}
+
+    # ================= rewards =================
+    cfg.rewards.update(_phase3_wff_vpies_rewards())
+    for name, relax in _NATIVE_RELAX.items():
+        term = cfg.rewards[name]
+        term.params = {
+            **term.params,
+            "command_name": "twist",  # wheel_contact_cycles has none before this
+            "speed_relax": relax,
+            "speed_v0": _GATE[0],
+            "speed_v1": _GATE[1],
+        }
+    for name, relax in _WRAPPED_RELAX.items():
+        _speed_relaxed(cfg.rewards[name], relax)
+
+    twist = cfg.commands["twist"]
+    assert isinstance(twist, XTerraVelocityCommandCfg)
+    if play:
+        # The trained envelope (the viser joystick sizes its sliders from it).
+        twist.ranges.lin_vel_x = (-_X_REVERSE, _TARGET)
+        return cfg
+
+    # ================= commands: twist (training) =================
+    twist.terrain_speed_caps = {**twist.terrain_speed_caps, "blocks": _BLOCKS_SPEED_CAP}
+    twist.rel_probe_envs = _PROBE_ENVS
+    twist.probe_gain = _PROBE_GAIN
+    twist.probe_abs = _PROBE_ABS
+
+    # ================= curriculum =================
+    params = cfg.curriculum["speed_terrain_levels"].params
+    params["column_fracs"] = {
+        **params["column_fracs"],
+        **_COLUMN_FRACS,
+        "blocks": _BLOCKS_SPEED_CAP / _TARGET,
+    }
+    params["row_promote_cap_by_column"] = {
+        name: prev_ceilings[name] for name in ("uneven", "blocks")
+    }
+
+    return cfg

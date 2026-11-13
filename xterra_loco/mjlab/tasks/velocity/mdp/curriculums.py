@@ -291,6 +291,7 @@ def column_speed_and_terrain_levels(
     promote_ratio_by_column: dict[str, float] | None = None,
     max_abs_err_up: float | None = None,
     max_abs_err_down: float | None = None,
+    row_promote_cap_by_column: dict[str, float] | None = None,
 ) -> dict[str, torch.Tensor]:
     """One forward speed cap per terrain column; rows promote once it is reached.
 
@@ -338,7 +339,11 @@ def column_speed_and_terrain_levels(
 
     ``promote_ratio_by_column`` overrides ``promote_ratio`` per column name,
     for columns where every obstacle costs a stall and a step, so 90 % of the
-    commanded run is out of reach (e.g. box blocks). Passing the top row sends the env to a random row (mjlab). Envs on
+    commanded run is out of reach (e.g. box blocks).
+    ``row_promote_cap_by_column`` (``{column name: m/s}``) lets that column's
+    rows promote once its cap reaches the given speed instead of its ceiling
+    (the lower of the two wins), so the cap can keep climbing to a ceiling the
+    harder rows may never be trained at without freezing the rows below it. Passing the top row sends the env to a random row (mjlab). Envs on
     ``fixed_columns`` (flat: every row is the same) never move.
 
     State lives on ``env._xt_speed_col_*`` (plain lists) so the runner
@@ -361,6 +366,11 @@ def column_speed_and_terrain_levels(
     promote_at = torch.tensor(
         [float(by_col.get(n, promote_ratio)) for n in names], device=env_ids.device
     )
+    row_cap = row_promote_cap_by_column or {}
+    unknown = sorted(set(row_cap) - set(names))
+    if unknown:
+        raise ValueError(f"row_promote_cap_by_column names {unknown} not in sub_terrains {names}")
+    row_bar = [min(c, float(row_cap.get(n, c))) for n, c in zip(names, ceil)]
     floor = [min(float(x_min), c) for c in ceil]
     cooldown = env.max_episode_length if cooldown_steps is None else int(cooldown_steps)
 
@@ -389,7 +399,7 @@ def column_speed_and_terrain_levels(
     ratio = (actual * expected).sum(dim=1) / exp_norm.clamp(min=1e-6) ** 2
     tested = exp_norm >= min_expected_m
     at_ceil = torch.tensor(
-        [env._xt_speed_col_cap[i] >= ceil[i] - 1e-6 for i in range(ncol)],
+        [env._xt_speed_col_cap[i] >= row_bar[i] - 1e-6 for i in range(ncol)],
         device=env_ids.device,
     )
     movable = torch.ones(ncol, dtype=torch.bool, device=env_ids.device)

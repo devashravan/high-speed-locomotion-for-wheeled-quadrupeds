@@ -33,6 +33,7 @@ from .velocity_estimator_rl_cfg import (
 )
 from .phase1_env_cfg_wff_vpies import dhav1w_phase1_wff_vpies_env_cfg
 from .phase2_env_cfg_wff_vpies import dhav1w_phase2_wff_vpies_env_cfg
+from .phase3_env_cfg_wff_vpies import dhav1w_phase3_wff_vpies_env_cfg
 from .wheel_ff_vpies_rl_cfg import dhav1w_wheel_ff_vpies_ppo_runner_cfg
 
 register_mjlab_task(
@@ -141,6 +142,16 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedWffVpies-Dhav1w-Phase2",
     env_cfg=dhav1w_phase2_wff_vpies_env_cfg(),
     play_env_cfg=dhav1w_phase2_wff_vpies_env_cfg(play=True),
+    rl_cfg=dhav1w_wheel_ff_vpies_ppo_runner_cfg(**_WFF_VPIES_WARM_PPO),
+    runner_cls=Dhav1wVpiesRunner,
+)
+
+# Phase 3: Phase 2 + the leg-assisted skating stroke past the rolling limit;
+# warm-start from a Phase 2 run.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedWffVpies-Dhav1w-Phase3",
+    env_cfg=dhav1w_phase3_wff_vpies_env_cfg(),
+    play_env_cfg=dhav1w_phase3_wff_vpies_env_cfg(play=True),
     rl_cfg=dhav1w_wheel_ff_vpies_ppo_runner_cfg(**_WFF_VPIES_WARM_PPO),
     runner_cls=Dhav1wVpiesRunner,
 )
