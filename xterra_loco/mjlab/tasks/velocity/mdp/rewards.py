@@ -3009,11 +3009,14 @@ def sprint_speed(
     v_ceiling: float = 5.5,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
-    """Forward speed above ``v_floor`` [m/s], clamped at ``v_ceiling``, on envs
-    commanded at least ``cmd_min`` (soumil). Linear, so every 0.1 m/s past the
-    rolling limit pays the same, unlike the tracking kernel, which still pays
-    a 3.5 m/s roll most of its value on a 5 m/s command."""
+    """Forward speed above ``v_floor`` [m/s], capped at the command and at
+    ``v_ceiling``, on envs commanded at least ``cmd_min`` (soumil). Linear, so
+    every 0.1 m/s past the rolling limit pays the same, unlike the tracking
+    kernel, which still pays a 3.5 m/s roll most of its value on a 5 m/s
+    command. Capped at the command: uncapped, the third Phase 3 run's
+    model_1600 ran 4.58 m/s on a 4 m/s command (paid 1.6 vs 1.0 for tracking,
+    while the 1.6 m/s-wide x kernel lost only ~13 %)."""
     asset: Entity = env.scene[asset_cfg.name]
     cmd = env.command_manager.get_command(command_name)[:, 0]
-    v = asset.data.root_link_lin_vel_b[:, 0]
+    v = torch.minimum(asset.data.root_link_lin_vel_b[:, 0], cmd)
     return (cmd >= cmd_min).float() * torch.clamp(v - v_floor, min=0.0, max=v_ceiling - v_floor)

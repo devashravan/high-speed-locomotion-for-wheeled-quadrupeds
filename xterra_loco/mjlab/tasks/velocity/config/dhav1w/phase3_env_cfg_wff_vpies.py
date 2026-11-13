@@ -49,8 +49,9 @@ Curriculum
     as Phase 2's first run froze its blocks rows at a 2.0 m/s ceiling.
   - Fall gate (0.06 / 0.15) and blocks promotion (65 %) as Phase 2.
 Rewards: speed
-  - ``sprint_speed`` +1.0 per m/s above 3.0 (clamped at 5.5) on commands
-    >= 3.5 m/s (soumil). The x kernel (std 0.4 x cmd) still pays a 3.5 m/s
+  - ``sprint_speed`` +1.0 per m/s above 3.0 (capped at the command and at
+    5.5) on commands >= 3.5 m/s (soumil). The cap at the command is new: the
+    third run's model_1600 overshot a 4 m/s command at 4.58 m/s. The x kernel (std 0.4 x cmd) still pays a 3.5 m/s
     roll 0.57 on a 5 m/s command, so tracking alone barely pays the stroke.
 Rewards: stroke (all x g; weights doubled after the first run, still well
 below tracking's ~0.8 each)
