@@ -2855,6 +2855,73 @@ def wheel_air_time(
     return speed_gate(env, command_name, v0, v1) * paid.sum(dim=1)
 
 
+
+def swing_clearance(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    height_sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    wheel_radius: float = 0.086,
+    max_height: float = 0.06,
+) -> torch.Tensor:
+    """Peak swing height paid once per touchdown, x :func:`speed_gate`.
+
+    Lift = the axle's clearance above the terrain under it (centre ray of
+    ``height_sensor_name``, one frame per axle site) minus ``wheel_radius``.
+    Each wheel's peak lift over its current swing is kept on the env; on the
+    step it lands, ``clamp(peak, 0, max_height)`` is paid and the peak resets.
+    Higher steps pay up to ``max_height`` m; holding a wheel up longer pays
+    nothing extra (:func:`wheel_air_time` covers swing time). In
+    [0, 4 max_height] on a touchdown step, else 0."""
+    contact: ContactSensor = env.scene[sensor_name]
+    air = contact.data.current_air_time
+    assert air is not None
+    height_sensor = env.scene[height_sensor_name]
+    heights = height_sensor.data.heights  # [B, F, P] clearance
+    heights = heights.view(heights.shape[0], len(site_cfg.site_ids), -1)
+    centre = heights[:, :, heights.shape[-1] // 2]
+    miss = (height_sensor.data.distances < 0).view_as(heights)[:, :, heights.shape[-1] // 2]
+    lift = torch.where(miss, 0.0, centre - wheel_radius)
+
+    peak = getattr(env, "_xt_swing_peak", None)
+    if peak is None or peak.shape != lift.shape:
+        peak = torch.zeros_like(lift)
+    swinging = air > 0.0
+    peak = torch.where(swinging, torch.maximum(peak, lift), peak)
+    landed = contact.compute_first_contact(env.step_dt)
+    paid = torch.clamp(peak, min=0.0, max=max_height) * landed.float()
+    # Reset on touchdown, on stance and on episode reset.
+    keep = swinging & (env.episode_length_buf > 0).unsqueeze(1)
+    env._xt_swing_peak = torch.where(keep, peak, torch.zeros_like(peak))
+    return speed_gate(env, command_name, v0, v1) * paid.sum(dim=1)
+
+
+def axle_under_hip(
+    env: "ManagerBasedRlEnv",
+    site_cfg: SceneEntityCfg,
+    nominal_x: tuple[float, ...],
+    band: float = 0.06,
+) -> torch.Tensor:
+    """Wheels kept under their hips: sum over legs of
+    ``clamp(|x_axle - nominal_x| - band, 0)`` [m], with ``x_axle`` the axle
+    site's x in the base frame and ``nominal_x`` its value at the default pose
+    (FL, FR, RL, RR). A stroke within +-``band`` of the nominal stance is free;
+    a leg whose wheel drifts further (front legs tucked in, rear legs swept
+    back) pays linearly. Use with a negative weight. Not speed-gated."""
+    from mjlab.utils.lab_api.math import quat_apply_inverse
+
+    asset: Entity = env.scene[site_cfg.name]
+    rel_w = asset.data.site_pos_w[:, site_cfg.site_ids, :] - asset.data.root_link_pos_w.unsqueeze(1)
+    B, W, _ = rel_w.shape
+    quat = asset.data.root_link_quat_w.unsqueeze(1).expand(B, W, 4)
+    rel_b = quat_apply_inverse(quat.reshape(-1, 4), rel_w.reshape(-1, 3)).view(B, W, 3)
+    nominal = torch.tensor(nominal_x, device=rel_b.device, dtype=rel_b.dtype)
+    drift = torch.clamp(torch.abs(rel_b[..., 0] - nominal) - band, min=0.0)
+    return drift.sum(dim=1)
+
 def wheel_braking_slip(
     env: "ManagerBasedRlEnv",
     sensor_name: str,

@@ -54,13 +54,23 @@ Rewards: speed
     roll 0.57 on a 5 m/s command, so tracking alone barely pays the stroke.
 Rewards: stroke (all x g; weights doubled after the first run, still well
 below tracking's ~0.8 each)
-  - ``stance_retraction`` +1.0: body faster than its grounded axles (soumil).
+  - ``stance_retraction`` +0.5: body faster than its grounded axles (soumil).
+    The third run's +1.0 tucked the front legs in and pitched the nose up
+    at speed (model_800 eval: pitch -0.072 rad at 4 m/s vs -0.014 at 3):
+    a grounded sweep back paid, a sweep forward cost axle overspeed, so the
+    legs ratcheted backward. ``axle_under_hip`` now holds the stance.
+  - ``axle_under_hip`` -2.0, not relaxed: per m that an axle's base-frame x
+    leaves its default-pose value by more than 6 cm. A stroke within the
+    band is free; a drifted stance pays.
+  - ``swing_clearance`` +10.0, paid at each touchdown: the swing's peak
+    lift above the terrain (``foot_terrain_patch``), clamped at 6 cm. The
+    third run trotted with tiny, low steps.
   - ``wheel_air_time`` +5.0, paid at each touchdown: swing time past
-    0.08 s, clamped at 0.25 s, summed over the landing wheels (~0.17/s at
+    0.12 s (third run: 0.08), clamped at 0.30 s (0.25), summed over the landing wheels (~0.17/s at
     10 touchdowns/s of 0.12 s swings). The second run paid the current air
     time from the first millisecond, so micro-lifts collected it.
   - ``trot_gait`` +0.4: pays only in diagonal support (one pair down, the
-    other up), ramped over the first 0.06 s of swing; FL-RR and FR-RL share
+    other up), ramped over the first 0.10 s of swing (third run: 0.06); FL-RR and FR-RL share
     air / contact times. All four down, all four up (a hop) or one wheel
     up pays 0. The second run's version (pairs in sync, all four down
     > 0.05 s pays 0) paid a whole-body bounce in full, and the iteration
@@ -96,7 +106,8 @@ Rewards: relaxed at speed, x (1 - r g)
     term together, so lifting cost more than it paid) and
     ``ground_reaction_force_moving`` (0.5 before; up to ~1.8/s on running
     touchdowns at full weight).
-  - r 0.5: ``flat_orientation``, ``base_height``, ``action_rate``,
+  - r 0.2: ``flat_orientation``, ``base_height`` (third run: 0.5).
+  - r 0.5: ``action_rate``,
     ``smoothness``, ``wheel_action_rate``, ``wheel_action_smoothness``
     (wheel targets change every stride).
   - Strict: ``hip_pose``, ``hip_action_straight`` (the stroke is sagittal:
@@ -136,12 +147,19 @@ _PROBE_GAIN = 1.35  # Phase 1: 1.2
 _PROBE_ABS = 1.0  # m/s; Phase 1: 0.5
 
 # ---- stroke rewards (all x speed gate) ----
-_STANCE_RETRACTION_WEIGHT = 1.0  # first run: 0.5
+_STANCE_RETRACTION_WEIGHT = 0.5  # third run: 1.0 (tucked the front legs)
 _WHEEL_AIR_TIME_WEIGHT = 5.0  # per s of swing past the floor, per touchdown
-_WHEEL_AIR_TIME_MIN = 0.08  # s, shorter lifts pay nothing
-_WHEEL_AIR_TIME_MAX = 0.25  # s
+_WHEEL_AIR_TIME_MIN = 0.12  # s, shorter lifts pay nothing; third run: 0.08
+_WHEEL_AIR_TIME_MAX = 0.30  # s; third run: 0.25
 _TROT_GAIT_WEIGHT = 0.4  # first run: 0.25
-_TROT_MIN_AIR = 0.06  # s of swing for full trot pay
+_TROT_MIN_AIR = 0.10  # s of swing for full trot pay; third run: 0.06
+_SWING_CLEARANCE_WEIGHT = 10.0  # per m of peak swing lift, per touchdown
+_SWING_CLEARANCE_MAX = 0.06  # m, higher steps earn nothing extra
+# Wheels under the hips: axle x in the base frame at the default pose
+# (FK of INIT_STATE), and the free band around it.
+_AXLE_NOMINAL_X = (0.2291, 0.2291, -0.3077, -0.3077)  # m, FL FR RL RR
+_AXLE_UNDER_HIP_BAND = 0.06  # m
+_AXLE_UNDER_HIP_WEIGHT = -2.0  # per m of drift past the band, not relaxed
 _BRAKING_SLIP_WEIGHT = -0.005  # per W
 _NEGATIVE_POWER_WEIGHT = -0.005  # per W
 _AXLE_OVERSPEED_WEIGHT = -1.0  # per m/s; first run: -0.5
@@ -161,8 +179,8 @@ _NATIVE_RELAX = {
 _WRAPPED_RELAX = {
     "lin_vel_z": 0.9,
     "ang_vel_xy": 0.8,
-    "flat_orientation": 0.5,
-    "base_height": 0.5,
+    "flat_orientation": 0.2,  # third run: 0.5 (pitched nose-up at speed)
+    "base_height": 0.2,  # third run: 0.5
     "action_rate": 0.5,
     "smoothness": 0.5,
     "wheel_action_rate": 0.5,
@@ -230,6 +248,26 @@ def _phase3_wff_vpies_rewards() -> dict[str, RewardTermCfg]:
             func=xr.trot_gait,
             weight=_TROT_GAIT_WEIGHT,
             params={"sensor_name": "wheels_ground_contact", "min_air": _TROT_MIN_AIR, **gate},
+        ),
+        "swing_clearance": R(
+            func=xr.swing_clearance,
+            weight=_SWING_CLEARANCE_WEIGHT,
+            params={
+                "sensor_name": "wheels_ground_contact",
+                "height_sensor_name": "foot_terrain_patch",
+                "site_cfg": axles,
+                "max_height": _SWING_CLEARANCE_MAX,
+                **gate,
+            },
+        ),
+        "axle_under_hip": R(
+            func=xr.axle_under_hip,
+            weight=_AXLE_UNDER_HIP_WEIGHT,
+            params={
+                "site_cfg": axles,
+                "nominal_x": _AXLE_NOMINAL_X,
+                "band": _AXLE_UNDER_HIP_BAND,
+            },
         ),
         "wheel_braking_slip": R(
             func=xr.wheel_braking_slip,
