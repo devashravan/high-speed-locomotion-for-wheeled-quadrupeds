@@ -1006,3 +1006,24 @@ At 6.0 m/s, Sprint9 `model_2700` fails 10 / 42, with 0 falls and a 17.8 s slam.
 - Sprint10 / Gap / Spread (§24);
 - speed probe Sprint10Speed (§25);
 - candidate for `final.pt` meanwhile: Sprint9 `model_2700` / `model_2999` at a 5.5 m/s limit.
+
+## 27. Speed3 `highspeed_stride3_gait_sprint10_speed3` and the motor-usage tool (15 Nov)
+
+Reasons and results: `docs/doc.md` §38.
+
+- `scripts/motor_usage_dhav1w.py` (new): per-motor speed, torque, on-curve share and power (stance / swing, steady / launch) in the leaderboard harness; `--v`, `--payload`.
+- `mdp/rewards.py`: new `airborne_share_excess` (EMA of the no-wheel-down share above `share_max`, speed-gated) and `stance_brake_power` (braking power of the grounded legs / `p_ref`).
+- `config/dhav1w/highspeed_stride3_gait_sprint10_speed3_env_cfg.py` (new), built on the Speed probe env:
+
+  | group | change |
+  |---|---|
+  | E | `speed_envelope_follow` (start 7.8, max 9.0, margin 0.5, every 100 iterations, fall gate 0.30, flat, ≤ 2 kg, mu ≥ 0.5) |
+  | S | `airborne_share_excess` −3 (40 %), `stance_brake_power` −0.5 (100 W), `soft_landing` −0.004 |
+  | P | payload 5-11 kg, `zero_frac` 0.30, COM box ×0.6, corners 0.3 |
+  | L | `launch_accel` a_ref 3, weight 4 |
+  | T | terrain 0.70 / 0.14 / 0.06 / 0.04 / 0.04 / 0.02 |
+
+- `highspeed_stride3_gait_sprint10_speed_rl_cfg.py`: `dhav1w_highspeed_stride3_gait_sprint10_speed3_ppo_runner_cfg` (2000 iterations, same PPO as the probe).
+- `__init__.py`: registers `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Speed3-Dhav1w-Phase3`.
+- `tests/test_sprint10.py`: `test_speed3_cfg`.
+- Speed2 was stopped at ~1130; its best checkpoint is `model_700`.

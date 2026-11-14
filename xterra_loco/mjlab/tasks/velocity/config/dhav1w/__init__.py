@@ -77,8 +77,10 @@ from .highspeed_stride3_gait_sprint10_speed_env_cfg import (
     dhav1w_highspeed_stride3_gait_sprint10_speed2_env_cfg,
     dhav1w_highspeed_stride3_gait_sprint10_speed_env_cfg,
 )
+from .highspeed_stride3_gait_sprint10_speed3_env_cfg import dhav1w_highspeed_stride3_gait_sprint10_speed3_env_cfg
 from .highspeed_stride3_gait_sprint10_speed_rl_cfg import (
     dhav1w_highspeed_stride3_gait_sprint10_speed2_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_speed3_ppo_runner_cfg,
     dhav1w_highspeed_stride3_gait_sprint10_speed_ppo_runner_cfg,
 )
 from .highspeed_stride3_gait_sprint9_env_cfg import (
@@ -480,5 +482,12 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed2_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed2_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed2_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Speed3-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed3_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed3_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed3_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

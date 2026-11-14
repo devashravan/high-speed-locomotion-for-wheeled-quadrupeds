@@ -142,3 +142,22 @@ def test_speed_probe_stage2():
     assert (p["start_hi"], p["fall_max"], p["max_hi"]) == (7.2, 0.30, 9.5)
     p1 = sp.dhav1w_highspeed_stride3_gait_sprint10_speed_env_cfg().curriculum["speed_envelope"].params
     assert (p1["start_hi"], p1["fall_max"]) == (6.8, 0.15)
+
+
+def test_speed3_cfg():
+    pytest.importorskip("mjlab")
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w import highspeed_stride3_gait_sprint10_speed3_env_cfg as s3
+    from xterra_loco.mjlab.tasks.velocity.mdp import curriculums as xc
+    c = s3.dhav1w_highspeed_stride3_gait_sprint10_speed3_env_cfg()
+    env = c.curriculum["speed_envelope"]
+    assert env.func is xc.speed_envelope_follow
+    assert (env.params["start_hi"], env.params["max_hi"], env.params["fall_max"]) == (7.8, 9.0, 0.30)
+    assert env.params["max_payload_kg"] == 2.0 and env.params["min_friction"] == 0.5
+    R = c.rewards
+    assert R["airborne_share_excess"].weight == -3.0 and R["stance_brake_power"].weight == -0.5
+    assert R["soft_landing"].weight == -0.004 and R["launch_accel"].params["a_ref"] == 3.0
+    pl = c.events["payload"].params
+    assert pl["mass_range"] == (5.0, 11.0) and pl["zero_frac"] == 0.30
+    assert abs(pl["shift_x"][1] - 0.042) < 1e-6 and abs(pl["shift_z"][1] - 0.084) < 1e-6
+    # unchanged: motor reserve, kp/kd live in the robot cfg
+    assert R["calf_speed_reserve"].params["u0"] == 0.9 and R["thigh_speed_reserve"].params["u0"] == 0.9

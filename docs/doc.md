@@ -2271,3 +2271,71 @@ The robot leans and turns toward the loaded side and ignores the driver's yaw co
 - Add hard randomisation in stages, each kept only if falls and the previous setting's speed hold (HORIZON gate).
 - Change one thing per run when the question is new. Tall was confounded with the full worst-case randomisation, so its failure says nothing about the pose alone.
 - Keep the 70 % progress rule out of the verdict for terrain where the robot is trained to slow down. Report it separately.
+
+## 38. Speed probe and Speed2 results, motor usage, and Speed3 (15 Nov)
+
+### 38.1 Probe stage 1 (`Sprint10Speed`) and stage 2 (`Sprint10Speed2`)
+
+- Probe `model_700` / `model_1000`: slam 16.0 s, holds 7.07-7.09 m/s at a 7 command, 7.11 at 7.5, 0 falls. The envelope sat at 7.0 from iteration 110 (at-cap fall share 0.15-0.23 against a 0.15 gate), so `model_1000` was no faster than `model_700`.
+- Speed2 (warm start from probe `model_1000`, envelope start 7.2, fall gate 0.30). Stand-in at an 8 m/s limit (10 seeds):
+
+  | checkpoint | slam mean | held at 8 cmd (nominal / worst) | roll sd at 8 | clean |
+  |---|---|---|---|---|
+  | 400 | 16.52 s | 7.18 / 6.93 | 2.18 | 10/10 |
+  | **700** | **16.13 s** (best 14.66) | **7.38 / 7.06** | **2.13** | 10/10 (9/10 at 8.5) |
+  | 800 | 16.41 | 7.31 / 7.05 | 2.55 | 9/10 |
+  | 900 | 16.69 | 7.10 / 6.93 | 3.49 | 10/10 |
+  | 1000 | 17.00 | 7.16 / 6.83 | 2.44 | 10/10 |
+  | 1100 | 17.67 | 6.75 / 6.43 | 2.52 | 10/10 |
+
+- **What failed:** the fixed schedule paused only on at-cap falls. It reached 8.4 at iteration 700 and 9.2 at 1130 while the robot held ~7.4. Most fast commands became unreachable, the tracking pay went flat, and the policy drifted to a slower, safer gait (model_1100: −6 % tracking at 7 m/s, slope d0.5 falls at 5 m instead of 54 m). Stopped at ~1130. **Best: `model_700`.**
+- Manit 70-run test at 6 m/s: probe `model_1000` 20 falls (slopes 6/6, stairs 6/6, waves d1 3/3, obstacles / steps d1), flat 5.68 / 6.14 m/s at 6 / 6.5 with < 2 m drift. Arpit `model_33196`: 11 falls, top 5.6 m/s, yaw bias −40 to −60 deg.
+
+### 38.2 Motor usage (`scripts/motor_usage_dhav1w.py`, new), Speed2 `model_700`, steady part of a 100 m dash
+
+| | v6 | v7 | v8 (7.36 held) | v8 + 10 kg (5.83 held) |
+|---|---|---|---|---|
+| total positive power | 659 W | 751 W | 793 W | 745 W |
+| wheel speed / on curve | 85 % / 99 % | 85 % / 100 % | 85 % / 100 % | 80 % / 95 % |
+| thigh on curve; swing torque p95 | 17 %; 89 % | 35 %; 100 % | 42 %; 100 % | 25 %; 97 % |
+| thigh stance power mean / p95 | 106 / 192 W | 100 / 194 W | 107 / 194 W | 117 / 192 W |
+| calf > 90 % speed | 0 % | 4 % | 7 % | 8 % |
+| calf stance torque p95; braking | 81 %; −43 W | 94 %; −13 W | 98 %; −6 W | 100 %; −104 W |
+| no wheel down / each wheel down | 64 % / 14 % | 62 % / 13 % | 62 % / 12 % | 63 % / 16 % |
+
+Reading:
+
+- The wheels are maxed (fixed constants).
+- The thigh is at peak torque in swing (reversing the leg, −71 to −78 W braking) and at peak power in stance. The calf is not the main limit without payload.
+- With 10 kg the knee is the wall: the calf sits at stall-level torque catching landings, and the speed stops at ~5.8 m/s whatever the command.
+- The gait is a bouncing run (62 % airborne).
+- Raising every motor's limit from 90 % to 98 % of no-load would add only ~0.1-0.2 m/s (~0.2-0.4 with 10 kg). Only the calf ever crosses 90 %, and it has 2-10 % torque left there.
+- Kinematic ceiling of this gait family: wheel 3.3 m/s + thigh sweep (≤ ~70 % of no-load under load, 13.3 rad/s × 0.358 m) + knee ≈ 8.1-8.6 m/s.
+- The speed levers were checked against the rules (project doc `claude/judge-rules.md`):
+  - stride shaping, knee fold, flight and the 90 → 95 % reserve are free;
+  - a new default pose conflicts with the README start in `INIT_STATE`;
+  - thigh kp is allowed by the judge but breaks our kp / kd = 40 / 1.0 rule.
+
+### 38.3 Speed3 (`HighSpeedStride3GaitSprint10Speed3`, implemented 15 Nov): stride + payload
+
+Warm start from Speed2 `model_700`. Changes (CHANGES.md §27):
+
+| group | change |
+|---|---|
+| E | envelope follows the measured at-cap speed (`speed_envelope_follow`, ≤ 2 kg, mu ≥ 0.5, margin 0.5, start 7.8, max 9.0, fall gate 0.30), so it can no longer run away |
+| S1 | new `airborne_share_excess` (−3): no-wheel-down share above 40 % |
+| S2 | new `stance_brake_power` (−0.5): landing braking of the grounded legs |
+| S3 | `soft_landing` ×2 |
+| P | payload 5-11 kg on 70 % of robots, whole-robot COM box ×0.6, corners 0.3 |
+| L | `launch_accel` a_ref 3, weight 4 |
+| T | terrain flat 0.70, slopes and obstacles back in the mix |
+
+Unchanged: network, observations, kp / kd, motor constants, 90 % reserve.
+
+Targets (stand-in + motor usage):
+
+- no-payload held speed ≥ 7.5 m/s;
+- 10 kg held speed ≥ 6.5 m/s;
+- airborne < 45 %;
+- calf stance torque p95 < 90 % with 10 kg;
+- 0 falls.

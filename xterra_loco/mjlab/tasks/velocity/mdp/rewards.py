@@ -3206,6 +3206,63 @@ def all_airborne_excess(
     return torch.clamp(air.min(dim=1).values - max_air_s, min=0.0) * all_air.float()
 
 
+def airborne_share_excess(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    share_max: float = 0.4,
+    tau_s: float = 0.5,
+    v0: float = 3.5,
+    v1: float = 4.0,
+) -> torch.Tensor:
+    """Running share of time with NO wheel on the ground, above ``share_max``.
+
+    Per env, an EMA (time constant ``tau_s``) of the all-wheels-airborne
+    indicator; returns ``clamp((ema - share_max) / (1 - share_max), 0, 1)`` times
+    :func:`speed_gate`. Speed2 ``model_700`` (motor_usage, 15 Nov) is airborne
+    62-68 % of the time at 6-8 m/s with each wheel down 12 % of the time: the
+    push is squeezed into short stances (thigh at peak torque and power) and
+    every landing after a long flight loads the knee (10 kg: calf stance torque
+    p95 100 %, -71 to -104 W braking). Charging the share past ``share_max``
+    asks for a flatter, longer-contact stride without fixing a gait. The EMA
+    restarts at ``share_max`` (neutral) on the first steps of an episode."""
+    contact: ContactSensor = env.scene[sensor_name]
+    con = contact.data.current_contact_time
+    assert con is not None
+    all_air = (con <= 0.0).all(dim=1).float()
+    ema = getattr(env, "_xt_air_share_ema", None)
+    if ema is None or ema.shape[0] != env.num_envs:
+        ema = torch.full((env.num_envs,), float(share_max), device=env.device)
+    ema = torch.where(env.episode_length_buf <= 1, torch.full_like(ema, float(share_max)), ema)
+    a = min(env.step_dt / max(tau_s, 1e-6), 1.0)
+    ema = (1.0 - a) * ema + a * all_air
+    env._xt_air_share_ema = ema
+    ex = torch.clamp((ema - share_max) / max(1.0 - share_max, 1e-6), min=0.0, max=1.0)
+    return ex * speed_gate(env, command_name, v0, v1)
+
+
+def stance_brake_power(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    asset_cfg: SceneEntityCfg,
+    p_ref: float = 100.0,
+    max_ratio: float = 3.0,
+) -> torch.Tensor:
+    """Braking (negative) mechanical power of the legs whose wheel is on the
+    ground: ``sum_legs stance * sum_{hip, thigh, calf} relu(-tau * qd) / p_ref``,
+    clamped at ``max_ratio``. The landing cost the knee pays: Speed2
+    ``model_700`` with 10 kg brakes -71 to -104 W per calf in stance (0 W of
+    that is useful work). ``asset_cfg.joint_ids`` lists the 12 leg joints in leg
+    order FL, FR, RL, RR (hip, thigh, calf each), as for
+    :func:`stance_leg_power`."""
+    asset: Entity = env.scene[asset_cfg.name]
+    jids = asset_cfg.joint_ids
+    p = asset.data.qfrc_actuator[:, jids] * asset.data.joint_vel[:, jids]
+    brake = torch.clamp(-p, min=0.0).view(env.num_envs, 4, -1).sum(dim=-1)   # [B, 4]
+    total = torch.sum(brake * _stance(env, sensor_name), dim=1) / max(p_ref, 1e-6)
+    return torch.clamp(total, max=max_ratio)
+
+
 def joint_end_stop(
     env: "ManagerBasedRlEnv",
     margin: float = 0.05,
