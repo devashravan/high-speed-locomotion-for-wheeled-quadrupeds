@@ -45,7 +45,12 @@ Observations
     label. Training only.
 Terminations (all of them, final for the ladder)
   - ``time_out``, ``base_contact`` (trunk touches the ground),
-    ``bad_root_state`` (20 rad/s, 12 m/s), ``fell_over`` (70 deg).
+    ``bad_root_state`` (20 rad/s, 12 m/s), ``fell_over`` (70 deg),
+    ``self_collision`` (a leg pressing on the trunk or another leg > 10 N at
+    any substep, the ``self_contact`` sensor: the problem statement rules
+    self collisions out like falls, and a penalty alone can be traded for
+    speed). All but ``time_out`` pay the -200 failure penalty; the
+    curriculum's ``fall_terms`` stay ``fell_over`` and ``base_contact``.
 Events
   - Resets only (``reset_base``, ``reset_robot_joints``). Phases add
     friction, encoder bias, payload, pushes.
@@ -140,6 +145,7 @@ _X_REVERSE = 1.0
 _COLUMN_FRACS = {"flat": 1.0, "uneven": 0.8}
 
 _FALL_ANGLE_DEG = 70.0
+_SELF_CONTACT_FORCE = 10.0  # N, as the self_collision penalty
 _OBS_CLIP = (-100.0, 100.0)  # repo-wide obs bound, see env_cfgs.py
 _LEGS = ("FL", "FR", "RL", "RR")
 
@@ -452,6 +458,10 @@ def dhav1w_base_wff_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     cfg.terminations["fell_over"] = TerminationTermCfg(
         func=envs_mdp.bad_orientation,
         params={"limit_angle": math.radians(_FALL_ANGLE_DEG)},
+    )
+    cfg.terminations["self_collision"] = TerminationTermCfg(
+        func=mjlab_mdp.illegal_contact,
+        params={"sensor_name": "self_contact", "force_threshold": _SELF_CONTACT_FORCE},
     )
 
     # ================= events: resets only =================
