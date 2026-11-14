@@ -54,6 +54,7 @@ from .sprint_trot_stable_env_cfg import dhav1w_sprint_trot_stable_env_cfg
 from .sprint_trot_stable_relax_env_cfg import dhav1w_sprint_trot_stable_relax_env_cfg
 from .sprint_trot_lean_env_cfg import dhav1w_sprint_trot_lean_env_cfg
 from .sprint_trot_sweep_env_cfg import dhav1w_sprint_trot_sweep_env_cfg
+from .sprint_trot_sweep_wide_env_cfg import dhav1w_sprint_trot_sweep_wide_env_cfg
 from .sprint_trot_straight_env_cfg import dhav1w_sprint_trot_straight_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
@@ -374,6 +375,25 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotSweepBlendXml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint_trot_sweep_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_sweep_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_blend_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeRunner,
+)
+
+# The same routing comparison with the stance-width penalty doubled
+# (sprint_trot_sweep_wide_env_cfg.py): top-1 (SprintTrotSweepWide) and dense
+# (SprintTrotSweepWideBlend). Same network: SprintTrotLean checkpoints
+# (model_30197) resume onto both.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotSweepWideXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_sweep_wide_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_sweep_wide_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_route_pin_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotSweepWideBlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_sweep_wide_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_sweep_wide_env_cfg(play=True),
     rl_cfg=dhav1w_moe_blend_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeRunner,
 )
