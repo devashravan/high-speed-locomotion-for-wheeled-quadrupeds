@@ -76,6 +76,7 @@ PUSH_DUR_S = 0.1         # ... and duration
 PAYLOAD_KG = 10.0        # minimum payload to carry
 COM_XY = 0.07            # payload COM band, +-7 cm in x and y
 COM_Z = 0.14             # ... and +14 cm in z
+WB_PAYLOAD_KG = 15.0     # whole-robot COM-shift scenarios: middle of the 10-20 kg band
 DASH_M = 100.0           # the hardware run
 G = 9.81
 
@@ -134,6 +135,10 @@ class Scenario:
     segments: list = field(default_factory=lambda: [(0.0, 0.0, 0.0, 0.0)])
     ramp_s: float = 0.0              # linear ramp into every segment (stick travel)
     payload: tuple | None = None     # (kg, com_x, com_y, com_z), base frame
+    # (kg, dx, dy, dz): payload placed so the WHOLE robot's COM moves by
+    # (dx, dy, dz) [m, base frame] from its default-pose position; overrides
+    # ``payload`` (see whole_body_payload)
+    payload_shift: tuple | None = None
     friction: float | None = None    # wheel sliding friction (MJCF: 0.8)
     # (t_start, force_N, (dir_x, dir_y) in the heading frame, duration_s)
     pushes: list = field(default_factory=list)
@@ -290,6 +295,28 @@ def build_scenarios(vmax: float, vymax: float, wzmax: float) -> list[Scenario]:
                                 (8.0, 0.0, 0.0, wzmax)], gate=True))
     S.append(Scenario("payload_15kg", "payload", f"15 kg stress case, {v_fast:g} m/s",
                       duration=14.0, payload=(15.0, 0.0, 0.0, COM_Z),
+                      segments=[(0.0, v_fast, 0.0, 0.0), (8.0, v_fast, 0.0, 0.5 * wzmax)]))
+    # The same band applied to the WHOLE robot's COM (the PS reading of the COM
+    # shift): 10 kg at (+7, +7, +14) cm of the base moves the 22.9 kg robot's
+    # COM by (3.1, 2.1, 6.9) cm; here the payload sits where the robot's COM
+    # moves the full 7 / 7 / 14 cm.
+    S.append(Scenario("payload_wb_dash", "payload",
+                      f"{WB_PAYLOAD_KG:g} kg, robot COM +{COM_Z * 100:.0f} cm z, 100 m dash",
+                      duration=dash_t, segments=[(0.0, vmax, 0.0, 0.0)],
+                      payload_shift=(WB_PAYLOAD_KG, 0.0, 0.0, COM_Z),
+                      stop_distance=DASH_M, heading_hold=True, grade="dash"))
+    for cx, cy in ((COM_XY, COM_XY), (COM_XY, -COM_XY), (-COM_XY, COM_XY), (-COM_XY, -COM_XY)):
+        tag = f"{'f' if cx > 0 else 'r'}{'l' if cy > 0 else 'r'}"
+        S.append(Scenario(f"payload_wb_com_{tag}", "payload",
+                          f"{WB_PAYLOAD_KG:g} kg, robot COM ({cx * 100:+.0f}, {cy * 100:+.0f}, "
+                          f"+{COM_Z * 100:.0f}) cm, {v_fast:g} m/s with turns",
+                          duration=14.0, ramp_s=0.5, payload_shift=(WB_PAYLOAD_KG, cx, cy, COM_Z),
+                          segments=[(0.0, v_fast, 0.0, 0.0), (5.0, v_fast, 0.0, wzmax),
+                                    (8.0, v_fast, 0.0, -wzmax), (11.0, v_fast, 0.0, 0.0)]))
+    S.append(Scenario("payload_wb_20kg", "payload",
+                      f"20 kg, robot COM ({COM_XY * 100:+.0f}, {-COM_XY * 100:+.0f}, +{COM_Z * 100:.0f}) cm, "
+                      f"{v_fast:g} m/s",
+                      duration=14.0, payload_shift=(20.0, COM_XY, -COM_XY, COM_Z),
                       segments=[(0.0, v_fast, 0.0, 0.0), (8.0, v_fast, 0.0, 0.5 * wzmax)]))
 
     # ---- terrain (blind) ----------------------------------------------------
@@ -561,6 +588,34 @@ def _run_job(job: dict, viewer: bool = False) -> dict:
     return res
 
 
+def whole_body_payload(scene_path: str, default_joint_pos, kg: float,
+                       dx: float, dy: float, dz: float) -> tuple[float, float, float, float]:
+    """``(kg, x, y, z)`` payload (base frame) that moves the WHOLE robot's COM by
+    ``(dx, dy, dz)`` from where it sits at the default pose:
+    ``p = c0 + d (M0 + kg) / kg``, with ``c0`` / ``M0`` the robot's COM (base
+    frame) and mass in this scene. Same placement as training's
+    ``domain_randomization.whole_body_payload``."""
+    import mujoco
+    import eval_policy_dhav1w as ev
+    from _scene_load import load_model
+
+    model = load_model(scene_path)
+    data = mujoco.MjData(model)
+    idx = ev.index_model(model)
+    mujoco.mj_resetData(model, data)
+    qa = idx.floating_base_qadr
+    data.qpos[qa:qa + 3] = 0.0
+    data.qpos[qa + 3:qa + 7] = (1.0, 0.0, 0.0, 0.0)
+    data.qpos[np.asarray(idx.qpos_idx, dtype=int)] = default_joint_pos
+    mujoco.mj_kinematics(model, data)
+    mujoco.mj_comPos(model, data)
+    b = idx.base_id
+    c0 = data.xmat[b].reshape(3, 3).T @ (data.subtree_com[b] - data.xpos[b])
+    m0 = float(model.body_subtreemass[b])
+    p = c0 + np.array([dx, dy, dz], dtype=np.float64) * (m0 + kg) / kg
+    return float(kg), float(p[0]), float(p[1]), float(p[2])
+
+
 def simulate(sc: Scenario, scene_path: str, rt, deploy_cfg: dict,
              sim_timestep: float | None, course, viewer_factory=None) -> dict:
     """Roll one scenario out. Mirrors eval_policy_dhav1w.rollout's policy I/O
@@ -575,6 +630,8 @@ def simulate(sc: Scenario, scene_path: str, rt, deploy_cfg: dict,
     from _scene_load import load_model
 
     pk = sc.payload or (0.0, 0.0, 0.0, 0.0)
+    if sc.payload_shift is not None:
+        pk = whole_body_payload(scene_path, rt.default_joint_pos, *sc.payload_shift)
     model = load_model(scene_path, payload_kg=pk[0], payload_com_z=pk[3],
                        payload_com_x=pk[1], payload_com_y=pk[2])
     if sim_timestep:

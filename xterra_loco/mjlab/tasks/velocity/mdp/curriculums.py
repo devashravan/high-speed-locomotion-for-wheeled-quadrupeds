@@ -469,3 +469,122 @@ def tracking_weight_from_speed_cap(
     for t, w in env._xt_trackw_base.items():
         rm.get_term_cfg(t).weight = w * scale
     return {"weight_scale": torch.tensor(scale)}
+
+
+def _fresh_tcap_state(start: float) -> dict[str, float]:
+    return {"cap": float(start), "last": 0.0, "err": 0.0, "mag": 0.0, "cnt": 0.0,
+            "eps": 0.0, "falls": 0.0, "rel_err": float("nan"), "fall_frac": float("nan")}
+
+
+def terrain_speed_caps_from_tracking(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    command_name: str,
+    caps: dict[str, tuple[float, float]],
+    floor: float = 2.0,
+    step: float = 0.25,
+    promote_err: float = 0.2,
+    demote_err: float = 0.35,
+    max_fall_frac_up: float = 0.1,
+    min_fall_frac_down: float = 0.25,
+    min_count: int = 20000,
+    min_episodes: int = 100,
+    cooldown_steps: int = 480,
+) -> dict[str, torch.Tensor]:
+    """Per-terrain ``||cmd_xy||`` cap, raised while the robot tracks it.
+
+    ``caps``: ``{sub-terrain name: (start, ceiling)}`` [m/s]. Each named column
+    runs its own exam on the twist term's terrain-cap band (``tcap_*``
+    metrics, ``terrain_cap_metrics=True``: steps commanded near that column's
+    cap, settled and unpushed, probe and sprint envs excluded). Finished
+    episodes on the column are pooled into a window; once it holds
+    ``min_count`` band steps and ``min_episodes`` episodes that reached the
+    band it is judged on
+
+        rel_err   = sum ||cmd_xy - v_xy|| / sum ||cmd_xy||
+        fall_frac = falls / episodes that reached the band (sprint-segment
+                    falls excluded, as in :func:`speed_from_tracking`)
+
+    The cap goes up by ``step`` if ``rel_err < promote_err`` and ``fall_frac <
+    max_fall_frac_up``, down if ``rel_err > demote_err`` or ``fall_frac >
+    min_fall_frac_down``, at most once per ``cooldown_steps`` env steps per
+    column, kept in ``[floor, ceiling]``. The fleet exam
+    (:func:`speed_from_tracking`) runs on flat ground only, so without this the
+    hard columns keep whatever fixed cap the config gave them: commands they
+    cannot follow, or a ceiling that never rises once they can.
+
+    Writes ``twist.cfg.terrain_speed_caps`` (other entries untouched) and drops
+    the term's cached cap table. State is ``env._xt_speed_tcap`` (a dict per
+    column), which the runner checkpoints with the speed state; a resume from
+    a checkpoint without it starts every column at ``start``.
+    """
+    term = env.command_manager.get_term(command_name)
+    assert term is not None
+    if "tcap_cnt" not in term.metrics:
+        raise ValueError(
+            "terrain_speed_caps_from_tracking needs terrain_cap_metrics=True on the "
+            f"'{command_name}' command"
+        )
+    terrain = env.scene.terrain
+    gen = terrain.cfg.terrain_generator if terrain is not None else None
+    if gen is None or not gen.curriculum or getattr(terrain, "terrain_types", None) is None:
+        return {}
+    names = list(gen.sub_terrains.keys())
+    unknown = sorted(set(caps) - set(names))
+    if unknown:
+        raise ValueError(f"terrain caps names {unknown} not in sub_terrains {names}")
+
+    state = {k: v for k, v in (getattr(env, "_xt_speed_tcap", None) or {}).items() if k in caps}
+    for name, (start, _ceil) in caps.items():
+        if name not in state:
+            state[name] = _fresh_tcap_state(start)
+    env._xt_speed_tcap = state
+
+    if env.common_step_counter > 0 and env_ids.numel() > 0:
+        types = terrain.terrain_types[env_ids].long()
+        cnt = term.metrics["tcap_cnt"][env_ids]
+        in_band = cnt > 0
+        fell = env.termination_manager.terminated[env_ids] & in_band
+        sprint = getattr(term, "is_sprint_env", None)
+        if sprint is not None:
+            fell = fell & ~sprint[env_ids]
+        vals = torch.stack((
+            term.metrics["tcap_err"][env_ids], term.metrics["tcap_mag"][env_ids],
+            cnt, in_band.float(), fell.float(),
+        ), dim=1)
+        sums = torch.zeros(len(names), 5, device=vals.device, dtype=vals.dtype)
+        sums = sums.index_add_(0, types, vals).tolist()  # one host sync
+        for name in caps:
+            s, st = sums[names.index(name)], state[name]
+            for k, v in zip(("err", "mag", "cnt", "eps", "falls"), s):
+                st[k] += v
+
+    out: dict[str, torch.Tensor] = {}
+    for name, (_start, ceil) in caps.items():
+        st = state[name]
+        if st["cnt"] >= min_count and st["eps"] >= min_episodes:
+            rel = st["err"] / max(st["mag"], 1e-6)
+            ff = st["falls"] / max(st["eps"], 1.0)
+            st["rel_err"], st["fall_frac"] = rel, ff
+            for k in ("err", "mag", "cnt", "eps", "falls"):
+                st[k] = 0.0
+            if env.common_step_counter - st["last"] >= cooldown_steps:
+                cap = st["cap"]
+                if rel < promote_err and ff < max_fall_frac_up:
+                    cap += step
+                elif rel > demote_err or ff > min_fall_frac_down:
+                    cap -= step
+                cap = min(max(cap, float(floor)), float(ceil))
+                if cap != st["cap"]:
+                    st["cap"] = cap
+                    st["last"] = float(env.common_step_counter)
+        out[f"cap/{name}"] = torch.tensor(st["cap"])
+        out[f"rel_err/{name}"] = torch.tensor(st["rel_err"])
+        out[f"fall_frac/{name}"] = torch.tensor(st["fall_frac"])
+
+    current = dict(term.cfg.terrain_speed_caps)
+    merged = {**current, **{name: state[name]["cap"] for name in caps}}
+    if merged != current:
+        term.cfg.terrain_speed_caps = merged
+        term._cap_table = None
+    return out

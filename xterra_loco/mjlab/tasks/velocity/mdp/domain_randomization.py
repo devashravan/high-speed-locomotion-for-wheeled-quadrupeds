@@ -13,11 +13,15 @@ iteration: every band applies in full from step 0.
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
+import mujoco
 import torch
 
 from mjlab.envs.mdp.dr import Distribution, pseudo_inertia
+from mjlab.envs.mdp.dr._core import _get_entity_indices, _select_default_values
+from mjlab.envs.mdp.dr.body import _decompose_pseudo_inertia_J, _reconstruct_pseudo_inertia_J
 from mjlab.managers.event_manager import RecomputeLevel, requires_model_fields
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 
@@ -252,7 +256,12 @@ class horizontal_push_impulse(_apply_body_impulse):
         duration_s: tuple[float, float],
         cooldown_s: tuple[float, float],
         asset_cfg: SceneEntityCfg,
+        lateral_frac: float = 0.0,
+        lateral_half_angle: float = math.pi / 6.0,
     ) -> None:
+        """``lateral_frac`` of the pushes are aimed within ``lateral_half_angle``
+        [rad] of the body's left or right (50/50); the rest keep a uniform
+        heading. 0 (default) = every heading uniform."""
         del env, env_ids, asset_cfg, cooldown_s  # cooldown is captured at init
         dt = self._step_dt
         # Before the timers move: a push acting during the step just simulated
@@ -279,6 +288,15 @@ class horizontal_push_impulse(_apply_body_impulse):
         lo, hi = force_magnitude
         mag = lo + torch.rand(n, device=self._device) * (hi - lo)
         heading = torch.rand(n, device=self._device) * (2.0 * torch.pi)
+        if lateral_frac > 0.0:
+            heading = torch.where(
+                torch.rand(n, device=self._device) < float(lateral_frac),
+                lateral_push_heading(
+                    self._asset.data.heading_w[ids], torch.rand(n, device=self._device),
+                    torch.rand(n, device=self._device), float(lateral_half_angle),
+                ),
+                heading,
+            )
         forces = torch.zeros((n, self._num_bodies, 3), device=self._device)
         forces[:, :, 0] = (mag * torch.cos(heading)).unsqueeze(1)
         forces[:, :, 1] = (mag * torch.sin(heading)).unsqueeze(1)
@@ -348,3 +366,219 @@ class constant_yaw_moment:
         torques[:, :, 2] = self._tz.unsqueeze(1)
         # forces=None: leave the push force alone, rewrite the torque only.
         self._asset.write_external_wrench_to_sim(None, torques, body_ids=self._body_ids)  # type: ignore[arg-type]
+
+
+def lateral_push_heading(
+    yaw: torch.Tensor, u_side: torch.Tensor, u_angle: torch.Tensor, half_angle: float
+) -> torch.Tensor:
+    """World heading [rad] of a push aimed at the body's left (``u_side < 0.5``)
+    or right side, spread uniformly over ``+-half_angle`` around it. ``u_*`` are
+    uniform [0, 1) draws, so the kernel is deterministic for tests."""
+    side = torch.where(u_side < 0.5, 0.5 * math.pi, -0.5 * math.pi)
+    return yaw + side + (2.0 * u_angle - 1.0) * float(half_angle)
+
+
+# --------------------------------------------------------------------------- payload
+def payload_position_for_com_shift(
+    c0: torch.Tensor, m0: float, m_p: torch.Tensor, delta: torch.Tensor
+) -> torch.Tensor:
+    """Payload COM ``p`` [n, 3] (frame of ``c0``) that moves the WHOLE robot's
+    COM by ``delta`` [n, 3]: ``(m0 c0 + m_p p) / (m0 + m_p) = c0 + delta`` gives
+    ``p = c0 + delta (m0 + m_p) / m_p``. ``m_p`` [n] must be > 0."""
+    return c0 + delta * ((m0 + m_p) / m_p).unsqueeze(-1)
+
+
+def add_box_payload(
+    mass: torch.Tensor,
+    ipos: torch.Tensor,
+    inertia: torch.Tensor,
+    iquat: torch.Tensor,
+    m_p: torch.Tensor,
+    p: torch.Tensor,
+    half_size: tuple[float, float, float],
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """A body's MuJoCo inertial fields after rigidly adding a solid box of mass
+    ``m_p`` [n] centred at ``p`` [n, 3] (body frame, axes aligned with it).
+
+    Pseudo-inertia matrices add (Wensing et al., IEEE RA-L 2018): ``J = [[S, h],
+    [h^T, m]]`` with ``S = int x x^T dm``, ``h = m c``. A box adds ``S = m_p (p
+    p^T + diag(a^2) / 3)`` (``a`` = half sides), ``h = m_p p``. The sum is split
+    back into mass, COM, principal moments and frame by mjlab's exact
+    eigendecomposition (the same path as ``pseudo_inertia``). ``m_p = 0`` gives
+    the inputs back up to round-off."""
+    J = _reconstruct_pseudo_inertia_J(mass, ipos, inertia, iquat)
+    a2 = torch.tensor([float(h) ** 2 for h in half_size], dtype=J.dtype, device=J.device)
+    m = m_p.to(J.dtype)
+    p = p.to(J.dtype)
+    S = m[:, None, None] * (p.unsqueeze(-1) * p.unsqueeze(-2) + torch.diag(a2) / 3.0)
+    Jp = torch.zeros_like(J)
+    Jp[:, :3, :3] = S
+    Jp[:, :3, 3] = m[:, None] * p
+    Jp[:, 3, :3] = m[:, None] * p
+    Jp[:, 3, 3] = m
+    return _decompose_pseudo_inertia_J(J + Jp)
+
+
+@requires_model_fields(
+    "body_mass",
+    "body_ipos",
+    "body_inertia",
+    "body_iquat",
+    recompute=RecomputeLevel.set_const,
+)
+class whole_body_payload:
+    """A payload rigidly on the base that moves the WHOLE robot's COM.
+
+    Per call (use ``mode="reset"``): ``zero_frac`` of ``env_ids`` carry nothing
+    (nominal base); the rest carry ``m_p ~ U(mass_range)`` placed so that the
+    robot's COM moves by ``delta ~ U(com_shift_x/y/z)`` [m, base frame] from its
+    nominal position ``c0`` (default joint pose):
+    ``p = c0 + delta (M0 + m_p) / m_p`` (:func:`payload_position_for_com_shift`).
+    The base's mass, COM and inertia become those of base + box
+    (:func:`add_box_payload`); ``half_size`` matches the eval payload box
+    (``scripts/_scene_load.py``).
+
+    ``pseudo_inertia`` with a COM shift ``t`` moves only the base's own COM: at
+    the problem statement's 7 cm on an 8 kg base the whole 22.9 kg robot moves
+    about 2.5 cm. Here ``delta`` IS the whole-robot shift.
+
+    ``exempt_speed_exam``: envs in the speed exam's mean-action group
+    (``env._xt_speed_exam_env``, see ``speed_from_tracking``) carry nothing, so
+    the fleet speed cap keeps measuring the nominal robot.
+
+    ``payload_kg`` / ``com_shift`` [num_envs, (3)]: the last draw per env.
+    """
+
+    def __init__(self, cfg, env: "ManagerBasedRlEnv"):
+        params = cfg.params
+        asset_cfg = params["asset_cfg"]
+        self._asset = env.scene[asset_cfg.name]
+        self._body = _get_entity_indices(self._asset.indexing, asset_cfg, "body", False)
+        if self._body.numel() != 1:
+            raise ValueError(f"whole_body_payload: select exactly one body, got {self._body.numel()}")
+        self._c0: torch.Tensor | None = None
+        self._m0: float | None = None
+        self.payload_kg = torch.zeros(env.num_envs, device=env.device)
+        self.com_shift = torch.zeros(env.num_envs, 3, device=env.device)
+
+    def nominal_com(self, env: "ManagerBasedRlEnv") -> tuple[torch.Tensor, float]:
+        """Robot COM in the base frame at the default joint pose, and the robot
+        mass, from the unrandomized CPU model (computed once)."""
+        if self._c0 is None:
+            m = env.sim.mj_model
+            d = mujoco.MjData(m)
+            mujoco.mj_resetData(m, d)
+            idx = self._asset.indexing
+            fq = idx.free_joint_q_adr.cpu().numpy()
+            if fq.size:
+                d.qpos[fq[:3]] = 0.0
+                d.qpos[fq[3:7]] = (1.0, 0.0, 0.0, 0.0)
+            d.qpos[idx.joint_q_adr.cpu().numpy()] = self._asset.data.default_joint_pos[0].cpu().numpy()
+            mujoco.mj_kinematics(m, d)
+            ids = idx.body_ids.cpu().numpy()
+            mass = m.body_mass[ids]
+            com_w = (mass[:, None] * d.xipos[ids]).sum(axis=0) / mass.sum()
+            b = int(self._body[0])
+            c0 = d.xmat[b].reshape(3, 3).T @ (com_w - d.xpos[b])
+            self._c0 = torch.tensor(c0, dtype=torch.float32, device=env.device)
+            self._m0 = float(mass.sum())
+        assert self._m0 is not None
+        return self._c0, self._m0
+
+    def __call__(
+        self,
+        env: "ManagerBasedRlEnv",
+        env_ids: torch.Tensor | None,
+        mass_range: tuple[float, float],
+        com_shift_x: tuple[float, float],
+        com_shift_y: tuple[float, float],
+        com_shift_z: tuple[float, float],
+        zero_frac: float = 0.0,
+        half_size: tuple[float, float, float] = (0.10, 0.08, 0.05),
+        exempt_speed_exam: bool = True,
+        asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+    ) -> None:
+        del asset_cfg  # resolved at init
+        if env_ids is None:
+            env_ids = torch.arange(env.num_envs, device=env.device, dtype=torch.int)
+        env_ids = env_ids.to(env.device, dtype=torch.long)
+        n = env_ids.numel()
+        if n == 0:
+            return
+        c0, m0 = self.nominal_com(env)
+        dev = env.device
+
+        def u(r: tuple[float, float]) -> torch.Tensor:
+            return float(r[0]) + torch.rand(n, device=dev) * (float(r[1]) - float(r[0]))
+
+        carry = torch.rand(n, device=dev) >= float(zero_frac)
+        exam = getattr(env, "_xt_speed_exam_env", None)
+        if exempt_speed_exam and exam is not None and exam.shape == (env.num_envs,):
+            carry &= ~exam.to(dev)[env_ids]
+        m_p = torch.where(carry, u(mass_range), torch.zeros(n, device=dev))
+        delta = torch.stack((u(com_shift_x), u(com_shift_y), u(com_shift_z)), dim=1)
+        delta = delta * carry.unsqueeze(1).float()
+        p = payload_position_for_com_shift(c0, m0, m_p.clamp_min(1e-6), delta)
+
+        body = self._body.to(dev, dtype=torch.long)
+        ids_i = env_ids.to(torch.int)
+        d_mass = _select_default_values(env, "body_mass", ids_i, body)[:, 0]
+        d_ipos = _select_default_values(env, "body_ipos", ids_i, body)[:, 0]
+        d_inertia = _select_default_values(env, "body_inertia", ids_i, body)[:, 0]
+        d_iquat = _select_default_values(env, "body_iquat", ids_i, body)[:, 0]
+        mass, ipos, inertia, iquat = add_box_payload(d_mass, d_ipos, d_inertia, d_iquat, m_p, p, half_size)
+        keep = carry.unsqueeze(1)
+        mass = torch.where(carry, mass, d_mass)
+        ipos = torch.where(keep, ipos, d_ipos)
+        inertia = torch.where(keep, inertia, d_inertia)
+        iquat = torch.where(keep, iquat, d_iquat)
+
+        b = int(body[0])
+        model = env.sim.model
+        model.body_mass[env_ids, b] = mass.to(model.body_mass.dtype)
+        model.body_ipos[env_ids, b] = ipos.to(model.body_ipos.dtype)
+        model.body_inertia[env_ids, b] = inertia.to(model.body_inertia.dtype)
+        model.body_iquat[env_ids, b] = iquat.to(model.body_iquat.dtype)
+        self.payload_kg[env_ids] = m_p
+        self.com_shift[env_ids] = delta
+
+
+# --------------------------------------------------------------------------- friction
+def friction_mix_values(
+    n: int, n_geoms: int, ranges: tuple[float, float], per_geom_frac: float, device
+) -> torch.Tensor:
+    """``[n, n_geoms]`` friction draws: one value shared by all geoms of an env,
+    except ``per_geom_frac`` of the envs where each geom draws its own (split
+    friction under the wheels)."""
+    lo, hi = float(ranges[0]), float(ranges[1])
+    shared = lo + torch.rand(n, 1, device=device) * (hi - lo)
+    own = lo + torch.rand(n, n_geoms, device=device) * (hi - lo)
+    split = torch.rand(n, 1, device=device) < float(per_geom_frac)
+    return torch.where(split, own, shared.expand(n, n_geoms))
+
+
+@requires_model_fields("geom_friction")
+def wheel_friction_mix(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    ranges: tuple[float, float],
+    per_geom_frac: float = 0.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> None:
+    """Sliding friction of the selected geoms (the wheels) set to
+    :func:`friction_mix_values`. As a ``reset`` term it re-draws the ground
+    each episode; as an ``interval`` term it changes it mid-run, so the policy
+    meets a slip and the speed loss that follows it. Axis 0 only (the wheels'
+    contacts are condim 3); the wheel geoms' priority makes their value the
+    contact's."""
+    asset = env.scene[asset_cfg.name]
+    if env_ids is None:
+        env_ids = torch.arange(env.num_envs, device=env.device, dtype=torch.int)
+    env_ids = env_ids.to(env.device, dtype=torch.long)
+    if env_ids.numel() == 0:
+        return
+    geoms = _get_entity_indices(asset.indexing, asset_cfg, "geom", False).to(env.device, dtype=torch.long)
+    vals = friction_mix_values(env_ids.numel(), geoms.numel(), ranges, per_geom_frac, env.device)
+    env_grid, geom_grid = torch.meshgrid(env_ids, geoms, indexing="ij")
+    field = env.sim.model.geom_friction
+    field[env_grid, geom_grid, 0] = vals.to(field.dtype)

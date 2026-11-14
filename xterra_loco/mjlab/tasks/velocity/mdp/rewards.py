@@ -2632,6 +2632,29 @@ def speed_relaxed(
     return fn(env, **inner_params) * (1.0 - _relax * speed_gate(env, _cmd, _v0, _v1))
 
 
+def speed_scaled(
+    env: "ManagerBasedRlEnv",
+    _inner: str,
+    _cmd: str = "twist",
+    _gain: float = 0.5,
+    **inner_params,
+) -> torch.Tensor:
+    """``inner(env, **inner_params) * (1 + _gain * |cmd_x|)``.
+
+    The opposite of :func:`speed_relaxed`: the term grows with the commanded
+    forward speed. A constant heading error moves the robot sideways at
+    ``v sin(err)``, so a fixed price on the error is a price per radian that
+    gets cheaper per metre of drift the faster it runs. ``_inner`` and the
+    pass-through params work as in :func:`speed_relaxed`."""
+    fn = _SPEED_RELAXED_INNER.get(_inner)
+    if fn is None:
+        mod, name = _inner.rsplit(".", 1)
+        fn = getattr(importlib.import_module(mod), name)
+        _SPEED_RELAXED_INNER[_inner] = fn
+    vx = env.command_manager.get_command(_cmd)[:, 0].abs()
+    return fn(env, **inner_params) * (1.0 + float(_gain) * vx)
+
+
 def bound_gait(
     env: "ManagerBasedRlEnv",
     sensor_name: str,

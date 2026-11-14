@@ -221,6 +221,12 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self._rise_t = z()
         for _k in ("rise_gap", "rise_time", "rise_seg", "rise_cnt"):
             self.metrics[_k] = z()
+        # Terrain-cap band (``terrain_cap_metrics``): steps whose ||cmd_xy|| is
+        # near the env's own terrain-column cap, read by
+        # mdp.curriculums.terrain_speed_caps_from_tracking.
+        if getattr(cfg, "terrain_cap_metrics", False):
+            for _k in ("tcap_err", "tcap_mag", "tcap_cnt"):
+                self.metrics[_k] = z()
         if float(getattr(cfg, "rel_probe_envs", 0.0)) > 0.0 and cfg.init_velocity_prob:
             # Desync: the probe (and the per-env rescale) rewrite vel_command_b
             # after super()._resample_command seeded the root velocity in sim.
@@ -546,6 +552,17 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 certifies = certifies & (t_push > float(push_skip))
         if getattr(self.cfg, "rise_min_gap", None) is not None:
             self._update_rise(self.vel_command_b[:, 0], v_xy[:, 0], cap_x, dt)
+        if "tcap_cnt" in self.metrics:
+            table = self._terrain_cap_table()
+            if table is not None:
+                tcap = table[self._env.scene.terrain.terrain_types.long(), 0]
+                cmd_n = torch.norm(cmd_xy, dim=1)
+                band = torch.isfinite(tcap) & certifies & (
+                    cmd_n > float(self.cfg.terrain_cap_band_frac) * torch.nan_to_num(tcap, posinf=0.0)
+                )
+                self.metrics["tcap_err"] += torch.where(band, err, zero)
+                self.metrics["tcap_mag"] += torch.where(band, cmd_n, zero)
+                self.metrics["tcap_cnt"] += band.float()
         for name, cmd_a, v_a, cap_a, ok in (
             ("x", self.vel_command_b[:, 0], v_xy[:, 0], cap_x, certifies),
             ("y", self.vel_command_b[:, 1], v_xy[:, 1], cap_y, certifies),
@@ -701,6 +718,14 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     """Max sideways acceleration |vx * wz| [m/s^2] of a sampled command: the
     yaw command is clipped to ``max_lat_acc / |vx|`` at every resample and
     step. None (default) = off."""
+    terrain_cap_metrics: bool = False
+    """Accumulate ``tcap_err`` / ``tcap_mag`` / ``tcap_cnt`` per episode: steps
+    on a column with a finite ``terrain_speed_caps`` entry whose
+    ``||cmd_xy||`` exceeds ``terrain_cap_band_frac`` times that cap (probe,
+    sprint, unsettled and just-pushed steps excluded, as in the speed band);
+    error is ``||cmd_xy - v_xy||``. Read by the per-terrain speed-cap
+    curriculum. False (default) = off."""
+    terrain_cap_band_frac: float = 0.75
 
     def build(self, env: ManagerBasedRlEnv) -> XTerraVelocityCommand:
         return XTerraVelocityCommand(self, env)
