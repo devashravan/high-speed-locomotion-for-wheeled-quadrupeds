@@ -1815,3 +1815,224 @@ Wheel feed-forward for VPIES (an actor with a wheel feed-forward term, torque co
 | Self-contact | none in the gate, 12/12 field dashes | 0.4 % of push steps | not reported |
 
 The 100 m times come from different harnesses. Before the team picks one submission, run all candidates through the same three tests: eval v3, the 70-run sprint test at the same stick, and Soumil's `sim_gap_sweep.py` dash. No one has the hardest stairs or obstacles at full stick.
+
+## 31. `highspeed_stride3_gait_sprint8` (A: 6 frames, B: 12 frames): results (14 Nov): ⚠️ trot back, launch and calf margin lost
+
+Runs `highspeed_stride3_gait_sprint8/phase3/2026-11-13_10-09-04` (A) and `highspeed_stride3_gait_sprint8_hist12/phase3/2026-11-13_10-09-55` (B, warm start through `scripts/mjlab/extend_history.py --to 12`, exact: max output difference 5.9e-6), 1500 iterations each, `--max_delay 8`. What changed: CHANGES §21; plan: project docs `claude/sprint8-plan.md`, `claude/sprint8-implemented.md`; results `claude/sprint8-results.md`. Eval v3 (`--vmax 6.6`) every 200 iterations: `analysis/leaderboard/sprint8_{A,B}__model_*_jit/`, `analysis/stride_diag/sprint8_*`, `analysis/course100/sprint8_*`, `analysis/progress_sprint8_{A,B}.txt`; logs `logs/console/sprint8_{A,B}.log`.
+
+### 31.1 Ladder (nominal; vx / diag corr / roll sd deg at the 4.0 … 6.5 commands)
+
+| ckpt | 4.0 | 4.5 | 5.0 | 5.5 | 6.0 | 6.5 | top / 100 m | t90 | gate | calf |
+|---|---|---|---|---|---|---|---|---|---|---|
+| S6 1999 | 4.22/.47/1.2 | 5.07/.11/2.1 | 5.53/.04/2.1 | 5.84/.05/2.2 | 6.06/.09/2.3 | 6.24/.12/2.4 | 6.36 / 17.6 | 3.8 | 54 | −0.015 |
+| A 800 | 4.11/.80/0.8 | 4.87/.65/1.0 | 5.53/.47/1.0 | 5.78/.42/1.1 | 5.71/.42/1.0 | 5.45/.40/1.0 | 5.47 / 20.3 | – | 54, gait gate PASS | −0.073 |
+| A 1200 | 4.15/.72/0.5 | 4.91/.45/1.1 | 5.49/.30/1.2 | 5.87/.22/1.4 | 6.10/.17/1.6 | 6.20/.13/1.6 | 6.24 / 18.0 | 3.9 | 54 | −0.071 |
+| A 1400 | 4.06/.81/0.9 | 4.76/.75/0.8 | 5.49/.52/1.2 | 5.91/.46/1.4 | 6.10/.44/1.4 | 6.10/.44/1.4 | 6.13 / 19.1 | 5.1 | 53 | −0.072 |
+| B 600 | 3.98/.75/0.9 | 4.81/.52/1.7 | 5.38/.40/1.8 | 5.82/.29/2.1 | 6.13/.23/2.3 | 6.32/.19/2.3 | 6.35 / 18.2 | – | 54 | −0.066 |
+| B 1000 | 4.18/.79/1.3 | 5.00/.66/1.6 | 5.54/.52/1.6 | 6.01/.40/1.7 | 6.27/.36/1.7 | 6.39/.36/1.7 | 6.44 / 18.5 | 5.4 | 54 | −0.070 |
+| B 1200 | 4.07/.84/1.1 | 4.89/.62/1.8 | 5.59/.47/1.9 | 5.80/.49/1.7 | 6.07/.47/1.7 | 6.18/.49/1.7 | 6.24 / 19.2 | 5.6 | 54 | −0.072 |
+| B 1400 | 4.06/.76/1.1 | 4.81/.65/1.3 | 5.20/.61/1.1 | 5.58/.53/1.2 | 5.80/.50/1.2 | 5.87/.52/1.1 | 5.96 / 20.5 | 6.9 | 53 | −0.070 |
+
+### 31.2 What worked
+
+- The per-second trot reward (`diag_touchdown_sync_rate`, +0.6) brought the diagonal correlation at 5-6.5 m/s from ~0.05 to 0.44-0.52 and the roll sd from 2.3 to 1.1-1.4 deg; the ladder reads "trot" at every rung from ~1000 iterations. Sprint5-7's gait terms never did this. B (12 frames) holds the trot ~0.1 higher and reaches it earlier (B 1000: 0.36 at the 6.5 command, 6.39 m/s top).
+- The fixed tracking kernel: 4-5.5 m/s commands within 10 % (S6 overshot 10-13 %).
+- Stand posture 0.05-0.07 rad, gate 54/54 to 1200 on both runs, no proxy falls, stress tests clean.
+
+### 31.3 What failed, and why
+
+1. **Launch.** t90 3.8 s (S6) -> 3.9 (A 1200) -> 5.1-6.9 s (A/B 1400); with 10 kg 5.2 -> 10-15.5 s (A 1400 payload dash 29.2 s). `launch_accel` with `a_ref` 5.0 pays 0.4 for the 2 m/s^2 launch where `a_ref` 2.0 paid 1.0: the change lowered the launch pay. `launch_transient` is −0.03 / s fleet-average, too small to matter. The 100 m loss (18.0-20.5 vs 17.6 s) is the launch, not the cruise.
+2. **Calf margin −0.07 rad** at every checkpoint of both runs (S6 −0.015), `calf_end_stop` cost −0.01 -> −0.06 / s over the run. The action std grew 0.24 -> 0.43 (entropy 0.003); the noisier policy presses into the stop. Visible at iteration 200, before the gait changed.
+3. **Learning rate.** The adaptive-KL schedule took the 3e-4 start to 1e-5 within the first iteration and held 2e-5..7.6e-5 all run (below the nominal 1e-4 of sprint5-7). The std did the exploring, not the learning rate.
+4. Late checkpoints lose payload robustness: A 1400 stalls at 3.0 m/s with the COM 7 cm back (gate FAIL), both 1400s DNF the rear-COM 10 kg dash. Yaw at 5.9 m/s 0.17-0.28 of the safe target (unchanged). Grass 100 m 22.5-24.6 s (S6 19.3). Blocks course: 4 of 14 checkpoints fell at the 6.6 stick. Training fall share 10-15 % of episodes with the fall penalty on (55 deg cut; terrain level mean 0 -> 3.5).
+
+### 31.4 Decision
+
+No submission from this round. Keep for sprint9: the trot reward, the fixed kernel, the fall penalty, the 55 deg cut, 12 frames, donor B 1200 (the trot is already there). Revert: `launch_accel` to `a_ref` 2.0 (weight 3.0), `launch_transient` −2.0, std cap 0.35, entropy 0.001, lr schedule fixed at 1e-4. Add: CaT calf margin 0.05 / p_max 0.05 on the calf only; a dash-start lane with 8-11 kg fixed for the episode.
+
+## 32. Path forward after the teammate review, the hidden check, and the actuator-constant question (14 Nov): no submission, option 2 chosen for planning
+
+Discussion-only entry: no code, config or checkpoint changed in this step. Source for the hidden-check facts: the contact's answers as quoted in Soumil's `docs/rethink_2026-11-13.md` (`origin/soumil_old`), not yet confirmed by the contact directly.
+
+### 32.1 What the hidden check is
+
+- A short sprint with an uneven-ground test: about five cases, following the problem-statement specs "extended to realistic situations". No stairs.
+- One fall or one self-collision in any case fails the whole submission. The same check gates the hardware run.
+- Max speed is measured at the `deploy.yaml` forward limit.
+- The leaderboard evaluator reads actuator values from `deploy.yaml`; the final evaluation uses the official constants. A participant asked on 10 Nov about editing them. Some leaderboard speeds, possibly the first team's 8.48 m/s, may come from edited constants and would not survive the final evaluation. The leaderboard only reports pass or fell.
+- The contact answers within hours and reviews policies on request. Our team has not yet sent the questions.
+
+### 32.2 Teammates (state 14 Nov)
+
+| Who | Since 13 Nov | State |
+|---|---|---|
+| Soumil | Measured the submitted soup on xTerra's driver: ignores commands above 3 m/s, self-collides 0.25 times per 30 s in training, runs a 3.2 Hz bound with 120 ms stances. New `Phase4-Track` (plain velocity tracker, self-collision ends the episode) lost the fast gait (4.87 m/s at a 6 command). `Track2` fixes running off the terrain counting as a fall. | Right diagnosis, no fast policy yet |
+| Arpit | Four more MoE SprintTrot variants (leg-sweep reward, stance-width penalty, gate routing). | No results posted |
+| Deva | Wheel feed-forward VPIES phase 3; self-collision as termination. | No results |
+| Manit, Umang | Nothing new since 13 Nov / 6 Nov. | Done |
+
+No one on the team has a policy above 6.4 m/s, and no one has a policy known to pass the hidden check.
+
+### 32.3 Why 6 m/s is our ceiling and what 8 m/s needs
+
+Speed is wheel rolling (pinned near 3.3 m/s) plus the stance legs sweeping backward (about 2.6 m/s). Sweep speed is thigh angular speed times hip-to-axle height. Both our policies crouch (0.30 to 0.35 m hip-to-axle) and drive the sweep partly with the knee, the slowest motor (9.5 rad/s). A straight leg gives 0.47 m. At 0.45 m, 8 m/s needs about 10 rad/s of thigh, which is within the thigh torque budget at the speeds we already reach. A taller, thigh-driven stance is therefore plausible, and the judge allows changing the default joint positions (clarification 3). The nominal height and every height reference then have to be recomputed (clarification 8). Our rewards have never asked for height at speed; `base_height` tracks the 0.44 m nominal.
+
+### 32.4 The three options and the decision
+
+Option 1 (speed first, stability after) is rejected. Sprint5 `model_1900` reached 6.68 m/s and 16.5 s and then self-collided; sprint6 only became safe at 6.36 m/s. Safety has to be learned inside the gait, not added later, and a fast policy that fails the gate scores nothing.
+
+Option 3 (stability first, speed after, sequentially) is rejected on time. A new gait regime takes about a week of staged runs, so it would reach the final with the 6 m/s model.
+
+Option 2 (stable and faster in parallel) is chosen for planning, with one rule: the stability line always owns the submission, and the speed line is trained with the gate's constraints from iteration 0 (self-contact termination, CaT on calf, hip, tilt and wheel gap, fall penalty, payload corners, pushes at speed). The speed line is promoted only when it passes everything the stability line passes.
+
+Planned runs, not started:
+- Stability line (GPU 1): start from sprint8 B 1200 (trot, gate 54/54), A 1400 (zero self-contact) and S6 1999. Run a harsher battery than eval v3 with the contact's rules: any self-contact is a fail. Add self-collision as a polish termination, payload at the COM corners, pushes at every speed, low-noise polish. Target: zero self-contact and zero falls over hundreds of randomised rollouts at the full deploy range.
+- Speed line (GPUs 2 and 3): warm start from B 1200 with 16 frames; envelope to 9 m/s; default pose raised so hip-to-axle goes from 0.35 to about 0.42 m (nominal recomputed); sweep and stride-length rewards replace cadence; trot reward fades above 6.5 m/s and a bound is allowed; all safety constraints on from iteration 0; kill at 600 iterations if speed has not passed 6.5 m/s.
+
+### 32.5 Editing actuator constants to reach 8.4 m/s
+
+Not an acceptable route, and not something to do. Editing the actuator values in `deploy.yaml` can move the leaderboard number, but the final evaluation uses the official constants, and the real robot's torque, velocity and PD values are fixed. A speed that depends on edited constants does not carry over to hardware or to the final evaluation. The judge's clarification 2 allows stricter or weaker limits only in training, with `deploy.yaml` keeping the real robot's values.
+
+### 32.6 Architecture preference
+
+Continue from the current models with targeted changes (default pose, sweep reward, stride reward, the existing warm start). The history change from 6 to 12 frames is an architecture change: it must be committed with the checkpoint it produces, and it is worth doing only if the speed line needs it. A full new architecture is held back until the warm-started speed run stalls, because it would relearn the safety from scratch.
+
+### 32.7 Open items
+
+- Send the contact the three questions: which case the soup fell and self-collided in; whether the ±7 / +14 cm COM shift is the payload's or the whole robot's; and whether max vx is measured at the `deploy.yaml` forward limit. Not yet sent.
+- Choose which line starts first (harsh battery about half a day, speed task about a day). Not yet chosen.
+- Nothing committed or pushed; no submission. Per the user: no submission now, and `deploy.yaml` and the submission are handled later.
+
+## 33. Judge's messages so far (xTerra, recorded 14 Nov) and what follows from them
+
+Discussion-only entry: no code, config or checkpoint changed. Messages as relayed by the user; item 2 is the 10 Nov message already summarised in §26.
+
+### 33.1 The messages
+
+1. **Actuator characterisation and final evaluation.** The leaderboard script currently reads the actuator values from `deploy.yaml` (known to xTerra). The final evaluation uses the correct configuration, the `dhav1w_constants` values, by default. A team is not disqualified for training with a different characterisation (torque-speed curve), but the evaluation uses xTerra's. That characterisation may not match the real hardware exactly; **the policy is expected to be robust to it**. The sim has a low weight: **focus on a good result on hardware.**
+2. **10 Nov, 13:11 (Aerofreak):**
+   - don't play with action scales unless the hardware effect is understood;
+   - no point changing joint limits, torques and velocities in `deploy.yaml`, since the real robot has fixed constants; anything goes in training;
+   - default joint positions may change;
+   - kp / kd may go up or down (kp 40 / kd 1.0 is the only tested set; check the equations for oscillation or slow motion); **never wheel kd > 1.5**;
+   - don't change observations;
+   - policy rate 50 Hz;
+   - history size / length is the team's choice;
+   - nominal height follows the default joint positions.
+3. The leaderboard has been updated.
+4. xTerra will review policies soon: stability analysis from behaviour in sim, in front of everybody, for teams that agree (react to the message). No discussion of architecture or training setup, only inference from behaviour.
+5. "Great to see our first 8 m/s mark." xTerra asks whether anyone has calculated the robot's actual speed limit ("would require some good mechanics").
+6. Teams whose submission has not been evaluated should tag xTerra in their private thread.
+7. Doubts are resolved in the second half.
+
+### 33.2 What we infer
+
+1. **The leaderboard number is not the score that counts.** Our final sim score uses xTerra's constants, whatever our `deploy.yaml` says. The hardware run (60 %) uses the real motors. A leaderboard speed that depends on edited actuator values (§32.1, §32.5) gains nothing at the final. The 8.48 m/s may or may not be such a case. Message 5 shows xTerra treats 8 m/s as a real mark, so we plan as if 8 is reachable, but we judge it only under the official constants.
+2. **Robustness to the motor model is now an explicit requirement.** xTerra says its curve is an approximation and expects the policy to cope. Do not tune to the linear droop. Randomise in training:
+   - stall torque and no-load speed per joint (about ×0.85–1.1);
+   - optionally a slightly curved droop (the BP2 paper's voltage-limited curve, ref #20 in `claude/sprint9-8ms-plan.md`).
+
+   Keep torque-speed headroom at the deploy command (the joint-utilisation constraint in the sprint9 plan). A policy that runs every motor at its limit in sim is the one that falls when the real curve is a little lower.
+3. **Hardware first, sim second.** This confirms the 20-day plan rule: stability beats 0.2 m/s. The stability line owns the submission. The deploy forward limit should be the speed that is clean on grass with 10 kg and 0–40 ms latency, not the sim top speed. The 8 m/s speed line is worth running only with every safety constraint from iteration 0, and it is promoted only if it is as clean as the stability line.
+4. **Kp / kd are a legitimate lever but a hardware risk.** At kp 40 the leg PD loop is soft: an estimated natural frequency of a few Hz against 4–5 Hz strides. Raising kp could help the fast thigh sweep, but it is untested on the robot. Try it only in a speed-line ablation, and say so in the model card. Wheel kd stays ≤ 1.5.
+5. **The behaviour review is a free stability audit.** xTerra will judge from sim behaviour: falls, wobble, chatter, self-contact, posture at zero command. That is what our eval v3 measures (roll sd, contact chatter, calf stop, stand posture). Opting in gives early feedback on what xTerra considers unstable. Opt in with the stability-line candidate, not an experimental fast checkpoint.
+6. **The speed-limit question is an opening for the report and novelty marks.** Our mechanics are already worked out: wheel ceiling 3.3 m/s under load, leg length capped at ~0.43 m by the calf stop, and 8 m/s needing the thigh at ~64 % of no-load with a 0.40 m leg (`claude/sprint9-8ms-plan.md` §1, `claude/theoretical-speed-limit.md`). A short write-up sent to xTerra shows the "good mechanics" they asked for.
+7. **Get our submission evaluated.** The submitted Soumil soup is the only one on record. Tag xTerra in the private thread when the new submission is in, and check the updated leaderboard for our current place.
+8. **Send our open questions now** so they are answered in the second half (§32.7):
+   - which hidden case the soup fell and self-collided in;
+   - whether the ±7 / +14 cm COM shift is the payload's or the whole robot's;
+   - whether max vx is measured at the `deploy.yaml` forward limit;
+   - whether a kp above 40 is acceptable on hardware.
+
+### 33.3 Our position (14 Nov) and the rule "no fallback"
+
+- **Facts.**
+  - The last submission is Soumil's 3-model soup. On the public scoreboard it reached about 6.1 m/s and **fell**. Its `deploy.yaml` forward limit is 5.0, so it overspeeds by about 20 % at the limit.
+  - We have no answers to the open questions (§32.7).
+  - The problem statement makes the sim safety test a **pre-deployment gate on the `final.pt` in the repo**. Failing it means no hardware run, which is 60 % of the score. The driver cannot switch policies.
+- **Rule from now on: there is no fallback policy.** One `final.pt` goes to the gate and to the field, so every pushed checkpoint must pass our worst-case gate. Speed work happens only inside a line that keeps the safety constraints on from iteration 0.
+- **Gap found while re-reading the PDF.** The PDF says the robot's COM "could easily vary with at least ±7 cm in x & y and +14 cm in z". Read as the whole robot's COM, this is far harsher than what we train or test:
+
+  | Setting | Whole-robot COM shift |
+  |---|---|
+  | Training (`pseudo_inertia`: trunk COM ±2.5 cm, z ±3 cm) | about ±1 cm |
+  | Eval v3 (10 kg at ±7 cm) | ±2.1 cm |
+  | PDF, whole-robot reading, 10 kg payload | needs the payload at ±23 cm x / y and +46 cm z |
+  | PDF, whole-robot reading, 15 kg payload | ±18 / +35 cm |
+
+  Until xTerra says otherwise, train and gate against the whole-robot reading.
+
+## 34. Sprint9 and the hidden-check stand-in (implemented 14 Nov, not trained yet): worst case, envelope to 9 m/s, tracking 1-8 m/s
+
+What changed: CHANGES.md §23. Plan: project doc `claude/sprint9-8ms-plan.md`. Every open question (§32.7) is taken at its worst:
+
+- the check runs at the `deploy.yaml` forward limit, rough ground included;
+- the COM shift is the whole robot's;
+- the 250 N push comes at full speed;
+- friction is 0.4-1.2;
+- a full-yaw turn comes at speed;
+- the stick is slammed;
+- latency is 0-40 ms;
+- kp / kd are unchanged.
+
+### 34.1 The stand-in (`scripts/hidden_gate_dhav1w.py`) on S6 `model_1999` at 6.0 m/s, 3 seeds per case
+
+Result folder: `analysis/hidden_gate/gait_sprint6__model_1999_jit/`. **NOT READY: 19 of 42 gate rollouts failed.**
+
+| case | pass | what failed |
+|---|---|---|
+| slam, rough, blocks, grass, push, push_mid, brake | 2 / 3 each | same-side wheels touching (FL-RL or FR-RR) at 22-38 ms latency; one blocks run also reached 58 deg |
+| turn, mu 0.4, mu 1.2 | 1 / 3 each | the same wheel-wheel contact |
+| payload 10 kg / 15 kg at a whole-robot-COM corner | **0 / 3 each** | rolls over (70-74 deg) within the first metres, any latency |
+| slalom, stand | 3 / 3 | |
+
+Tracking ladder: within 5 % at 1, 3 and 6 m/s. It overshoots by 8 % at 2 m/s, 5.5 % at 4 m/s and 10.7 % at 5 m/s on the nominal world.
+
+Reading:
+
+1. **Self-contact under latency** is the most common failure. Training had 5-20 ms of leg latency and none on the wheels. Eval v3's field worlds stopped at 20 ms, so the gate never saw it.
+2. **The whole-robot COM reading of the PDF** puts a 10 kg box 23 cm to the side and 46 cm above the COM. No policy of ours has trained with anything like it (training moved the whole COM by about 4 cm). If the hidden check means this, every current checkpoint fails it.
+3. Overshoot at mid speeds is what the submitted soup showed (6.1 m/s at a 5.0 limit).
+
+Sprint9 trains exactly these: W1 payload, W4 latency on every group, W5 self-contact termination, T1-T3 tracking.
+
+### 34.2 How to run (cluster, `dhav`)
+
+```bash
+# donor: sprint8 B model_1200 (12 frames), copied to the cluster run folder
+D=logs/him_rsl_rl/mjlab/dhav1w/highspeed_stride3_gait_sprint8_hist12/phase3/2026-11-13_10-09-55
+python -m pytest tests/test_sprint9.py -q
+# GPU 1: Sprint9 (12 frames)
+CUDA_VISIBLE_DEVICES=1 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint9-Dhav1w-Phase3 \
+  --experiment_name mjlab/dhav1w_highspeed_stride3_gait_sprint9 --logger tensorboard --device cuda:0 --headless \
+  --warm_start $D/model_1200.pt 2>&1 | tee logs/console/sprint9.log
+# GPU 2: Sprint9Tall (taller default pose, exact warm start)
+python scripts/mjlab/shift_default_pose.py $D/model_1200.pt --to tall          # -> model_1200_tall.pt
+CUDA_VISIBLE_DEVICES=2 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint9Tall-Dhav1w-Phase3 \
+  --experiment_name mjlab/dhav1w_highspeed_stride3_gait_sprint9_tall --logger tensorboard --device cuda:0 --headless \
+  --warm_start $D/model_1200_tall.pt 2>&1 | tee logs/console/sprint9_tall.log
+# GPU 3: Sprint9Hist16 (16 frames)
+python scripts/mjlab/extend_history.py $D/model_1200.pt --to 16                # -> model_1200_h16.pt
+CUDA_VISIBLE_DEVICES=3 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint9Hist16-Dhav1w-Phase3 \
+  --experiment_name mjlab/dhav1w_highspeed_stride3_gait_sprint9_hist16 --logger tensorboard --device cuda:0 --headless \
+  --warm_start $D/model_1200_h16.pt 2>&1 | tee logs/console/sprint9_hist16.log
+# every 200 iterations: the gate (quick), then the full gate at several limits on the best checkpoints
+python scripts/hidden_gate_dhav1w.py --policy <run>/model_N_jit.pt --vmax 6.5 --seeds 3 --workers 8
+python scripts/hidden_gate_dhav1w.py --policy <run>/model_N_jit.pt --vmax 6.5 7.0 7.5 8.0 8.5 --seeds 30 --workers 8
+```
+
+Do not pass `--max_delay`: the latency (0-40 ms, every group) is in the env cfg.
+
+**Watch** in TensorBoard:
+
+- `Curriculum/speed_envelope/envelope_hi` and `envelope_v_top`: the top should climb from 6.9;
+- `Curriculum/target_caps/cap/*`;
+- `Episode_Termination/self_contact`: it should fall toward 0;
+- `Episode_Termination/fell_over`;
+- `Episode_Reward/fall_penalty`;
+- `Metrics/twist/cruise_badness_worst`;
+- `Loss/cat_delta_mean`.
+
+**Kill** at iteration 600 if the stand-in at 6.5 m/s (3 seeds) is worse than S6, or if self-contact terminations are still > 2 % of episodes.
+
+**Submit** only a checkpoint that is `READY` at 30 seeds. Set `deploy.yaml` `lin_vel_x` max to the highest READY limit, not the trained 9.0 (`deploy.yaml` is written at training start with the envelope maximum).

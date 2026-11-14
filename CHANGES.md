@@ -843,3 +843,62 @@ CUDA_VISIBLE_DEVICES=2 python scripts/mjlab/train.py \
 ```
 
 Watch: `Episode_Reward/diag_touchdown_sync_rate` (toward +2 / s), `Episode_Reward/fall_penalty` (near 0), `Episode_Termination/fell_over`, `Metrics/twist/evaldash_*` (kill if < 5.8 at iteration 400), `Loss/cat_delta_mean`, `Policy/std/dim_03/07/11/15`. Eval v3 with `--vmax 6.6` every 200 iterations; before trusting B, eval its `model_0_jit.pt` (must match S6 1999) and check `params/deploy.yaml` `history_size: 12`.
+
+### 21.1 Results (14 Nov; eval v3 every 200 it on A and B, 1500 it each: ⚠️ trot recovered late (diag corr 0.44-0.52 at 5-6.5 m/s, roll sd 1.1-1.4 deg), but launch slower (t90 3.8 -> 5-7 s), calf margin -0.07, 100 m 18.0-20.5 s; nothing beats S6 `model_1999`; results docs/doc.md §31)
+
+| | S6 1999 | A 1200 | A 1400 | B 1000 | B 1200 | B 1400 |
+|---|---|---|---|---|---|---|
+| Top / 100 m | 6.36 / 17.6 s | 6.24 / 18.0 | 6.13 / 19.1 | 6.44 / 18.5 | 6.24 / 19.2 | 5.96 / 20.5 |
+| t90 nominal / 10 kg | 3.8 / 5.2 s | 3.9 / 6.0 | 5.1 / 15.5 | 5.4 / 8.7 | 5.6 / 10.0 | 6.9 / 14.4 |
+| Diag corr at 5 / 6 / 6.5 cmd | .04 / .09 / .12 | .30 / .17 / .13 | .52 / .44 / .44 | .52 / .36 / .36 | .47 / .47 / .49 | .61 / .50 / .52 |
+| Roll sd at 6 | 2.3 | 1.6 | 1.4 | 1.7 | 1.7 | 1.2 |
+| Gate | 54 | 54 | 53 (payload −x stall) | 54 | 54 | 53 (pl10 rear DNF) |
+| Calf margin | −0.015 | −0.071 | −0.072 | −0.070 | −0.072 | −0.070 |
+
+Worked: the per-second trot reward (the ladder reads "trot" at every rung from ~1000 it; 12 frames hold it ~0.1 higher and earlier); tracking 4-5.5 within 10 %. Failed: `launch_accel` `a_ref` 2 -> 5 cut the pay of the existing 2 m/s^2 launch from 1.0 to 0.4 (launch slower, the whole 100 m loss); std 0.24 -> 0.43 under entropy 0.003 pressed the calf into its stop (−0.07 from iteration 200 on); the adaptive-KL schedule collapsed lr 3e-4 -> 1e-5..8e-5 within one iteration; late checkpoints lose payload robustness. Yaw at speed unchanged. Decision: no submission from this round; the trot reward, fixed kernel, envelope, fall penalty and 12 frames stay for sprint9; launch terms, std cap (0.35), entropy (0.001) and the lr schedule revert.
+
+## 22. Path-forward discussion and documentation (14 Nov): documentation only, no code change
+
+Documentation of the 14 Nov discussion: the hidden-check facts (as relayed by the contact in Soumil's 13 Nov doc), the teammate review, the choice of option 2 (stability and speed in parallel, stability owns the submission), the answer on editing actuator constants (not acceptable; the final evaluation uses official constants and the real robot's values are fixed), and the architecture preference (continue from the current models; 6 to 12 frames only if needed). Results and decisions: docs/doc.md §32. No code, config, checkpoint or `deploy.yaml` changed. Not committed.
+
+## 23. `highspeed_stride3_gait_sprint9` + hidden-check stand-in (implemented 14 Nov, not trained yet): worst-case hidden check, envelope to 9 m/s, tracking 1-8 m/s, tall-pose variant
+
+Plan: project doc `claude/sprint9-8ms-plan.md`; reasons: docs/doc.md §32-34. Built on sprint8 (12-frame variant B); donor sprint8 B `model_1200`. Every unanswered question is assumed at its worst. Nothing existing changes behaviour: three functions appended to `mdp/domain_randomization.py`, one to `mdp/terminations.py`, one (plus a helper) to `mdp/curriculums.py`; new cfg files; five registrations; two new scripts.
+
+| Group | Change |
+|---|---|
+| W1 | `base_inertia` (trunk pseudo-inertia, about ±4 cm of whole-robot COM) -> new `domain_randomization.payload_whole_body_com`: a 0-15 kg box added to the trunk's pseudo-inertia matrix (exact mass / COM / inertia), placed so the **whole robot's** COM moves up to ±7 / ±7 / +14 cm. 30 % of payload envs sit at a corner of that box; 15 % carry nothing; the box ramps from half size over iterations 0-300; placement clipped to ±30 / ±25 / +55 cm around the COM. |
+| W2 | Pushes 150-280 N x 0.1 s every 4-8 s at **any** speed (`push_relax_start` 0.5 -> 0). |
+| W4 | Latency U[0, 8] physics steps = **0-40 ms on every actuator group, wheels included** (was legs 5-20 ms, wheels 0), set in the cfg (no `--max_delay` needed). CaT wheel-gap look-ahead 0.03 -> 0.04 s. |
+| W5 | New `terminations.self_contact`: any self-contact (> 1 N on any of the 4 physics substeps; `self_contact` sensor history 0 -> 4) **ends the episode**, so `fall_penalty` charges it. |
+| W6 | Beyond-envelope (full-stick) yaw share of dash segments 0.2 -> 0.3. |
+| W7 | Start ramp 0.5 -> 0.2 s (slammed stick); `launch_accel` `a_ref` 5.0 -> 2.0, weight 2.0 -> 3.0; `launch_transient` -0.5 -> -2.0 (sprint8 results). |
+| W8 | New `domain_randomization.motor_characterisation_scale`: stall torque x U(0.85, 1.1) **and no-load speed x U(0.9, 1.1)** per joint (xTerra 14 Nov: robust to its characterisation). |
+| W9 | Full stick on uneven ground: `random_rough` / `obstacles` dashes go to the envelope top; reward-side command `twist_target` (`TerrainTargetVelocityCommand`, read by no observation) caps the PAID speed per column, starting rough 5.0 / obstacles 4.5 m/s, raised by `terrain_target_speed_caps` while the column stays clean (max 9.0). All rewards and `terrain_levels` read `twist_target` except `overspeed`. |
+| W10 | kp 40 / kd 1.0 legs, wheel kd 0.5: asserted unchanged. |
+| S1 | New `curriculums.speed_envelope_follow`: envelope top starts at 6.9 and becomes `v_top + 0.6` (EMA of the straight-dash speed near the top, past the launch window) every 50 iterations while the at-cap fall share is < 12 %, never lowered, max 9.0; moves dash, eval-dash, step-high, cruise and rough-dash tops and resizes the cruise bin table. |
+| S2 | Speed exam `x_max` 6.6 -> 9.0, `sprint_speed` `v_ceiling` 6.6 -> 9.0, `directional_progress` rate 7.0 -> 9.5. `deploy.yaml` `lin_vel_x` [-1, 9.0] (set the submitted limit from the gate, see below). |
+| T1 | Cruise lane (adaptive command scheduling, worst-tracked 0.5 m/s bins drawn most) 4.0-6.6 -> **1.0-envelope top**, share of dashes 0.25 -> 0.4. |
+| T2 | `track_lin_vel_x` k 0.15 -> 0.12, std (0.2, 1.0) -> (0.15, 0.8). |
+| T3 | `overspeed` -2 -> -4. |
+| C | CaT calf-stop margin 0.02 -> 0.05 rad. |
+| RL | Std cap 0.35, entropy 0.001, lr 1e-4 **fixed schedule** (sprint8's adaptive KL collapsed it to 1e-5), 3000 iterations; polish: std 0.25, entropy 5e-4, lr 5e-5, 600 iterations. |
+| P | Tall variant: default pose FL/FR (0.5433, -1.20), RL/RR (0.7392, -1.1305): wheels at the same x, level, hip-to-axle 0.355 -> 0.389 m; `base_pose` `default_height` / nominal height 0.44049 -> 0.4749 (FK), spawn z 0.49. New `scripts/mjlab/shift_default_pose.py` moves a checkpoint to the new pose exactly (first-layer biases of actor, estimator and critic; output bias +beta; checked with the mirror on, max target difference ~1e-8). |
+
+Tasks (`highspeed_stride3_gait_sprint9_{env,rl}_cfg.py`): `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint9-Dhav1w-Phase3` (12 frames), `...Sprint9Hist16...` (16 frames, `extend_history.py --to 16`), `...Sprint9Tall...` (tall pose, `shift_default_pose.py --to tall`), `...Sprint9Polish...`, `...Sprint9Hist16Polish...`.
+
+New `scripts/hidden_gate_dhav1w.py`: worst-case stand-in for the hidden check on the eval v3 engine (imported, not edited). 14 cases, each on its own random worst-case world (friction 0.4-1.2, rolling, softness, motors x0.85-1.1, latency 0-40 ms, sensor noise / bias):
+
+- slam 100 m;
+- 10 cm rough and scattered blocks at the limit stick;
+- grass 100 m;
+- 10 / 15 kg whole-robot-COM corners;
+- 250 N at the limit and at half the limit;
+- full-yaw steps and slalom at the limit;
+- mu 0.4 / 1.2;
+- brake from the limit;
+- stand with a payload and a push.
+
+Each case runs with `--seeds` seeds. The tracking ladder covers 1, 2, ... up to the limit on a nominal and a worst world. `READY` only with zero failures; `--vmax a b c` picks the deploy limit.
+
+Tests: `tests/test_sprint9.py` (13). The payload formula, pseudo-inertia additivity, and gate / training payload agreement; self-contact termination; the envelope curriculum; the exact pose shift; cfg asserts; the tall-pose FK. Smoke-tested on CPU: 16 envs, 3 iterations of each of Sprint9 / Tall / Hist16, warm starts load; the deploy.yaml checks out.

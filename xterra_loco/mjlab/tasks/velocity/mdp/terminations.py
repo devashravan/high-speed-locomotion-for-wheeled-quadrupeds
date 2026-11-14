@@ -70,3 +70,32 @@ def bad_root_state(
     )
     bad |= ~state_finite
     return bad
+
+
+def self_contact(
+    env: ManagerBasedRlEnv,
+    sensor_name: str = "self_contact",
+    force_threshold: float = 0.0,
+) -> torch.Tensor:
+    """End the episode on any self-collision (one leg touching another leg or
+    the trunk). xTerra's hidden check (as relayed 13-14 Nov): one self-collision
+    in any case fails the whole submission, and the same check gates the
+    hardware run; a penalty alone (``self_collision`` -3 / contact) still let
+    40 ms-latency rollouts touch wheels. A real failure (``time_out=False``), so
+    ``fall_penalty`` (``go2_parity_rewards.is_terminated``) charges it.
+
+    Reads ``found`` (and ``force`` when ``force_threshold`` > 0) of a contact
+    sensor whose primaries are the four hip-link subtrees and whose secondary is
+    the base subtree (``new_env_cfg``'s ``self_contact``). With a sensor
+    ``history_length`` >= decimation the check covers every physics substep."""
+    from mjlab.sensor import ContactSensor
+
+    sensor: ContactSensor = env.scene[sensor_name]
+    data = sensor.data
+    if force_threshold > 0.0 and data.force is not None:
+        f = data.force_history if getattr(data, "force_history", None) is not None else data.force
+        mag = torch.linalg.norm(f, dim=-1)
+        return (mag > force_threshold).flatten(1).any(dim=1)
+    found = data.found
+    assert found is not None
+    return (found > 0).flatten(1).any(dim=1)

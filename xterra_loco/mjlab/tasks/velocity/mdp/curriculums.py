@@ -542,3 +542,106 @@ def _cap_curriculum_step(env, term, st, step, period_steps, min_steps, min_ends,
             out[f"fall/{name}"] = torch.tensor(st["fall"][name])
             out[f"ratio/{name}"] = torch.tensor(st["ratio"][name])
     return out
+
+
+def speed_envelope_follow(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    command_name: str = "twist",
+    target_name: str | None = None,
+    start_hi: float = 6.9,
+    max_hi: float = 9.0,
+    margin: float = 0.6,
+    evaldash_width: float = 0.6,
+    rough_columns: tuple[str, ...] = (),
+    ema: float = 0.05,
+    period_steps: int = 1200,
+    min_samples: int = 200,
+    fall_max: float = 0.12,
+    straight_wz: float = 0.05,
+) -> dict[str, torch.Tensor]:
+    """The forward envelope follows the speed the robot actually reaches:
+    adaptive command scheduling on the TOP of the envelope (literature review
+    #20, BP2: commands are drawn near the current velocity and the envelope
+    is widened in stages).
+
+    Every call, over the envs on a straight dash (``is_dash_episode``, |wz cmd|
+    < ``straight_wz``) past the launch window whose command is within 1 m/s
+    of the envelope top: their mean forward body speed updates an EMA
+    ``v_top``. Every ``period_steps`` env steps, if the speed exam's at-cap
+    fall share (``env._xt_speed_fall_frac``) is below ``fall_max`` (or not yet
+    measured), the envelope top becomes ``hi = clip(max(hi, v_top + margin),
+    start_hi, max_hi)`` (never lowered), and is written to
+
+    * ``dash_range[1]``, ``cruise_range[1]``, ``step_range_hi[1]``;
+    * ``evaldash_range = (hi - evaldash_width, hi)``;
+    * ``dash_terrain_ranges[c][1]`` for ``c`` in ``rough_columns`` (full stick on
+      rough ground; ``target_name``'s per-column reward caps keep the PAY at
+      what the terrain allows);
+    * the cruise lane's bin table is resized to the new range.
+
+    So the stick is never far above what the robot can do (sprint4-7: an
+    envelope 1+ m/s above the ceiling meant "flat out" for half the commands)
+    and never below it (sprint8: a 6.6 cap stopped the speed at 6.4).
+    Logged as ``envelope_hi`` and ``envelope_v_top``."""
+    term = env.command_manager.get_term(command_name)
+    cfg = term.cfg
+    st = getattr(env, "_xt_envelope", None)
+    if st is None:
+        st = {"hi": float(start_hi), "v_top": float("nan"), "last": int(env.common_step_counter), "n": 0}
+        env._xt_envelope = st
+        _set_envelope(term, st["hi"], evaldash_width, rough_columns)
+
+    hi = st["hi"]
+    dash = getattr(term, "is_dash_episode", None)
+    if dash is not None:
+        t = env.episode_length_buf.float() * env.step_dt
+        cmd = term.command
+        sel = dash & (cmd[:, 2].abs() < straight_wz) & (cmd[:, 0] >= hi - 1.0)
+        sel &= t > float(getattr(cfg, "launch_window_s", 0.0))
+        k = int(sel.sum())
+        if k > 0:
+            v = float(term.robot.data.root_link_lin_vel_b[sel, 0].mean())
+            st["v_top"] = v if st["v_top"] != st["v_top"] else (1.0 - ema) * st["v_top"] + ema * v
+            st["n"] += k
+
+    now = int(env.common_step_counter)
+    if now - st["last"] >= int(period_steps) and st["n"] >= int(min_samples) and st["v_top"] == st["v_top"]:
+        ff = getattr(env, "_xt_speed_fall_frac", float("nan"))
+        if not (ff == ff) or ff < fall_max:
+            new_hi = min(max(hi, st["v_top"] + margin), float(max_hi))
+            if new_hi > hi + 1e-6:
+                st["hi"] = new_hi
+                _set_envelope(term, new_hi, evaldash_width, rough_columns)
+        st["last"] = now
+        st["n"] = 0
+    dev = env.device
+    return {"envelope_hi": torch.tensor(st["hi"], device=dev),
+            "envelope_v_top": torch.tensor(st["v_top"] if st["v_top"] == st["v_top"] else 0.0, device=dev)}
+
+
+def _set_envelope(term, hi: float, evaldash_width: float, rough_columns: tuple[str, ...]) -> None:
+    """Write the envelope top ``hi`` into a sprint-6+ twist command's lanes."""
+    cfg = term.cfg
+    cfg.dash_range = (float(cfg.dash_range[0]), hi)
+    if getattr(cfg, "evaldash_range", None) is not None:
+        cfg.evaldash_range = (max(hi - evaldash_width, float(cfg.dash_range[0])), hi)
+    if getattr(cfg, "step_range_hi", None) is not None:
+        cfg.step_range_hi = (float(cfg.step_range_hi[0]), hi)
+    if getattr(cfg, "cruise_range", None) is not None:
+        lo = float(cfg.cruise_range[0])
+        cfg.cruise_range = (lo, hi)
+        n_bins = max(int(round((hi - lo) / float(cfg.cruise_bin))), 1)
+        old = getattr(term, "cruise_badness", None)
+        if old is not None and old.numel() != n_bins:
+            # New top bins start as "bad" (unseen): the bin weights favour them.
+            new = torch.ones(n_bins, device=old.device) * float(old.max())
+            new[: min(old.numel(), n_bins)] = old[: min(old.numel(), n_bins)]
+            term.cruise_badness = new
+            term.n_cruise_bins = n_bins
+    if rough_columns and getattr(cfg, "dash_terrain_ranges", None) is not None:
+        ranges = dict(cfg.dash_terrain_ranges)
+        for c in rough_columns:
+            if c in ranges:
+                ranges[c] = (float(ranges[c][0]), hi)
+        cfg.dash_terrain_ranges = ranges

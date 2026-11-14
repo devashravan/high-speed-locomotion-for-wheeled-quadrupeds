@@ -63,6 +63,18 @@ from .highspeed_stride3_gait_sprint8_rl_cfg import (
     dhav1w_highspeed_stride3_gait_sprint8_polish_ppo_runner_cfg,
     dhav1w_highspeed_stride3_gait_sprint8_ppo_runner_cfg,
 )
+from .highspeed_stride3_gait_sprint9_env_cfg import (
+    dhav1w_highspeed_stride3_gait_sprint9_env_cfg,
+    dhav1w_highspeed_stride3_gait_sprint9_hist16_env_cfg,
+    dhav1w_highspeed_stride3_gait_sprint9_tall_env_cfg,
+)
+from .highspeed_stride3_gait_sprint9_rl_cfg import (
+    dhav1w_highspeed_stride3_gait_sprint9_hist16_polish_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint9_hist16_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint9_polish_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint9_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint9_tall_ppo_runner_cfg,
+)
 from .highspeed_stride3_gait_sprint_rl_cfg import dhav1w_highspeed_stride3_gait_sprint_ppo_runner_cfg
 from .highspeed_stride3_gait_eval_rl_cfg import dhav1w_highspeed_stride3_gait_eval_ppo_runner_cfg
 from .highspeed_stride3_hist_env_cfg import dhav1w_highspeed_stride3_hist_env_cfg
@@ -389,3 +401,31 @@ register_mjlab_task(
     rl_cfg=dhav1w_highspeed_stride3_gait_sprint8_hist12_polish_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )
+
+# highspeed_stride3_gait_sprint9_*: sprint8 B trained for xTerra's hidden check
+# at its worst (whole-robot COM payload, full pushes at speed, 0-40 ms latency
+# on every group, self-contact termination, full stick on rough ground with
+# reward-side speed caps, motor characterisation DR) and an envelope that
+# follows the robot up to 9 m/s (doc.md section 34, project doc
+# sprint9-8ms-plan.md). Sprint9 (12 frames): --warm_start sprint8 B model_1200.
+# Sprint9Hist16: extend that checkpoint with extend_history.py --to 16 first.
+# Sprint9Tall: taller default pose; shift the donor with shift_default_pose.py.
+# Latency is in the env cfg: no --max_delay needed.
+for _tid, _env, _rl in (
+    ("Sprint9", dhav1w_highspeed_stride3_gait_sprint9_env_cfg, dhav1w_highspeed_stride3_gait_sprint9_ppo_runner_cfg),
+    ("Sprint9Polish", dhav1w_highspeed_stride3_gait_sprint9_env_cfg,
+     dhav1w_highspeed_stride3_gait_sprint9_polish_ppo_runner_cfg),
+    ("Sprint9Hist16", dhav1w_highspeed_stride3_gait_sprint9_hist16_env_cfg,
+     dhav1w_highspeed_stride3_gait_sprint9_hist16_ppo_runner_cfg),
+    ("Sprint9Hist16Polish", dhav1w_highspeed_stride3_gait_sprint9_hist16_env_cfg,
+     dhav1w_highspeed_stride3_gait_sprint9_hist16_polish_ppo_runner_cfg),
+    ("Sprint9Tall", dhav1w_highspeed_stride3_gait_sprint9_tall_env_cfg,
+     dhav1w_highspeed_stride3_gait_sprint9_tall_ppo_runner_cfg),
+):
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeedStride3Gait{_tid}-Dhav1w-Phase3",
+        env_cfg=_env(),
+        play_env_cfg=_env(play=True),
+        rl_cfg=_rl(),
+        runner_cls=Dhav1wVelocityEstimatorRunner,
+    )

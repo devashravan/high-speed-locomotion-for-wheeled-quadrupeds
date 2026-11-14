@@ -618,3 +618,168 @@ def scheduled_motor_strength_scale(
         env, env_ids,
         scale_range=_phase_lerp(env, scale_range, scale_range_end, start_step, ramp_steps),
         asset_cfg=asset_cfg)
+
+
+# --------------------------------------------------------------------------- #
+# Sprint9: worst-case payload and motor characterisation                      #
+# --------------------------------------------------------------------------- #
+# Whole-robot COM of the nominal DHAV-1W at its default stance, in the base
+# frame (MuJoCo, ``dhav1w.xml``): x -0.031, y 0, z -0.086 m; total mass 22.914 kg.
+DHAV1W_WHOLE_COM_B = (-0.0306, 0.0, -0.0862)
+DHAV1W_MASS_KG = 22.914
+
+
+def payload_target_position(
+    shift: torch.Tensor,
+    payload_kg: torch.Tensor,
+    whole_com_b: tuple[float, float, float] = DHAV1W_WHOLE_COM_B,
+    robot_mass_kg: float = DHAV1W_MASS_KG,
+    place_lo: tuple[float, float, float] = (-0.30, -0.25, 0.0),
+    place_hi: tuple[float, float, float] = (0.30, 0.25, 0.55),
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Where to put ``payload_kg`` [N] so the WHOLE robot's COM moves by
+    ``shift`` [N, 3] (base frame), and the shift actually obtained.
+
+    New COM = (M c0 + m p) / (M + m) = c0 + shift  =>  p = c0 + shift (M + m) / m.
+    ``p - c0`` is clipped to the placement box ``[place_lo, place_hi]`` (a payload
+    is bolted on the robot, not 1 m away), so a light payload reaches a
+    smaller shift than asked: the returned ``shift`` is the real one.
+    """
+    c0 = torch.tensor(whole_com_b, device=shift.device, dtype=shift.dtype)
+    lo = torch.tensor(place_lo, device=shift.device, dtype=shift.dtype)
+    hi = torch.tensor(place_hi, device=shift.device, dtype=shift.dtype)
+    m = payload_kg.clamp(min=1e-6).unsqueeze(-1)
+    rel = shift * (robot_mass_kg + m) / m
+    rel = torch.maximum(torch.minimum(rel, hi), lo)
+    p = c0 + rel
+    real = m * rel / (robot_mass_kg + m)
+    real = torch.where(payload_kg.unsqueeze(-1) > 1e-6, real, torch.zeros_like(real))
+    return p, real
+
+
+@requires_model_fields(
+    "body_mass",
+    "body_ipos",
+    "body_inertia",
+    "body_iquat",
+    recompute=RecomputeLevel.set_const,
+)
+def payload_whole_body_com(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    mass_range: tuple[float, float] = (0.0, 15.0),
+    shift_x: tuple[float, float] = (-0.07, 0.07),
+    shift_y: tuple[float, float] = (-0.07, 0.07),
+    shift_z: tuple[float, float] = (0.0, 0.14),
+    zero_frac: float = 0.15,
+    corner_frac: float = 0.3,
+    half_size: tuple[float, float, float] = (0.10, 0.08, 0.05),
+    severity_start: float = 1.0,
+    ramp_steps: int = 0,
+    whole_com_b: tuple[float, float, float] = DHAV1W_WHOLE_COM_B,
+    robot_mass_kg: float = DHAV1W_MASS_KG,
+    place_lo: tuple[float, float, float] = (-0.30, -0.25, 0.0),
+    place_hi: tuple[float, float, float] = (0.30, 0.25, 0.55),
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=("base",)),
+) -> None:
+    """A payload box rigidly added to the trunk such that the WHOLE robot's COM
+    moves by up to ``shift_*`` (problem statement: "the robot's COM could
+    easily vary with at least +-7 cm in x & y and +14 cm in z"), read at its
+    worst: the shift is the whole robot's, not the payload's.
+
+    Per env (``mode="reset"``): payload mass ``m ~ U(mass_range)`` (0 for
+    ``zero_frac`` of the envs); target shift uniform in the box, or (for
+    ``corner_frac`` of the payload envs) at one of its 8 corners; the box
+    position follows from :func:`payload_target_position`. The trunk's
+    pseudo-inertia matrix becomes ``J_trunk + J_box`` (pseudo-inertia is
+    additive in one frame, so mass, COM, inertia and principal axes stay
+    exactly consistent). ``severity`` scales the shift box from
+    ``severity_start`` to 1 over ``ramp_steps`` env steps.
+
+    Writes ``env._xt_payload_kg`` and ``env._xt_payload_shift`` (real whole-COM
+    shift, base frame) for logging and tests.
+    """
+    from mjlab.envs.mdp.dr._core import _get_entity_indices, _select_default_values
+    from mjlab.envs.mdp.dr.body import _decompose_pseudo_inertia_J, _reconstruct_pseudo_inertia_J
+
+    asset = env.scene[asset_cfg.name]
+    if env_ids is None:
+        env_ids = torch.arange(env.num_envs, device=env.device, dtype=torch.int)
+    else:
+        env_ids = env_ids.to(env.device, dtype=torch.int)
+    n = env_ids.numel()
+    if n == 0:
+        return
+    dev = env.device
+    entity_indices = _get_entity_indices(asset.indexing, asset_cfg, "body", False)
+    assert len(entity_indices) == 1, "payload_whole_body_com: select exactly one body (the trunk)"
+
+    r = 1.0
+    if ramp_steps > 0:
+        r = min(max(int(env.common_step_counter) / ramp_steps, 0.0), 1.0)
+    sev = float(severity_start) + r * (1.0 - float(severity_start))
+
+    lo = torch.tensor([shift_x[0], shift_y[0], shift_z[0]], device=dev) * sev
+    hi = torch.tensor([shift_x[1], shift_y[1], shift_z[1]], device=dev) * sev
+    u = torch.rand(n, 3, device=dev)
+    shift = lo + u * (hi - lo)
+    corner = torch.rand(n, device=dev) < float(corner_frac)
+    corners = torch.where(torch.rand(n, 3, device=dev) < 0.5, lo, hi)
+    shift = torch.where(corner.unsqueeze(-1), corners, shift)
+    mass = mass_range[0] + torch.rand(n, device=dev) * (mass_range[1] - mass_range[0])
+    mass = torch.where(torch.rand(n, device=dev) < float(zero_frac), torch.zeros_like(mass), mass)
+    pos, real = payload_target_position(shift, mass, whole_com_b, robot_mass_kg, place_lo, place_hi)
+
+    def_mass = _select_default_values(env, "body_mass", env_ids, entity_indices)      # [n, 1]
+    def_ipos = _select_default_values(env, "body_ipos", env_ids, entity_indices)      # [n, 1, 3]
+    def_inertia = _select_default_values(env, "body_inertia", env_ids, entity_indices)
+    def_iquat = _select_default_values(env, "body_iquat", env_ids, entity_indices)
+    J = _reconstruct_pseudo_inertia_J(def_mass, def_ipos, def_inertia, def_iquat)
+
+    a, b, c = (float(v) for v in half_size)
+    box_inertia = torch.tensor([b * b + c * c, a * a + c * c, a * a + b * b], device=dev) / 3.0
+    p_mass = mass.unsqueeze(-1)                                                     # [n, 1]
+    p_inertia = (p_mass.unsqueeze(-1) * box_inertia).expand(n, 1, 3)
+    p_quat = torch.tensor([1.0, 0.0, 0.0, 0.0], device=dev).expand(n, 1, 4)
+    J_box = _reconstruct_pseudo_inertia_J(p_mass, pos.unsqueeze(1), p_inertia, p_quat)
+    mass_new, ipos_new, inertia_new, iquat_new = _decompose_pseudo_inertia_J(J + J_box)
+
+    env_grid, entity_grid = torch.meshgrid(env_ids, entity_indices, indexing="ij")
+    env.sim.model.body_mass[env_grid, entity_grid] = mass_new
+    env.sim.model.body_ipos[env_grid, entity_grid] = ipos_new
+    env.sim.model.body_inertia[env_grid, entity_grid] = inertia_new
+    env.sim.model.body_iquat[env_grid, entity_grid] = iquat_new
+
+    if getattr(env, "_xt_payload_kg", None) is None:
+        env._xt_payload_kg = torch.zeros(env.num_envs, device=dev)
+        env._xt_payload_shift = torch.zeros(env.num_envs, 3, device=dev)
+    ids = env_ids.long()
+    env._xt_payload_kg[ids] = mass
+    env._xt_payload_shift[ids] = real
+
+
+def motor_characterisation_scale(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    torque_range: tuple[float, float] = (0.85, 1.1),
+    speed_range: tuple[float, float] = (0.9, 1.1),
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> None:
+    """Per env and joint, a different DC-motor characterisation than the
+    nominal one: stall torque and torque cap x ``U(torque_range)`` (as
+    :func:`motor_strength_scale`) AND no-load speed x ``U(speed_range)``. xTerra
+    (14 Nov): the final evaluation uses its own torque-speed characterisation,
+    "might not be perfect or depicting actual hw, but the policy is expected to
+    be robust". PD gains are untouched. Use with ``mode="reset"``."""
+    motor_strength_scale(env, env_ids, scale_range=torque_range, asset_cfg=asset_cfg)
+    asset = env.scene[asset_cfg.name]
+    if env_ids is None:
+        env_ids = torch.arange(env.num_envs, device=env.device)
+    env_ids = env_ids.to(env.device, dtype=torch.long)
+    lo, hi = speed_range
+    for a in asset.actuators:
+        v = getattr(a, "velocity_limit_motor", None)
+        if v is None:
+            continue
+        s = lo + torch.rand(env_ids.numel(), v.shape[1], device=env.device) * (hi - lo)
+        v[env_ids] = float(a.cfg.velocity_limit) * s
