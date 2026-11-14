@@ -60,9 +60,12 @@ below tracking's ~0.8 each)
     at speed (model_800 eval: pitch -0.072 rad at 4 m/s vs -0.014 at 3):
     a grounded sweep back paid, a sweep forward cost axle overspeed, so the
     legs ratcheted backward. ``axle_under_hip`` now holds the stance.
-  - ``axle_under_hip`` -2.0, not relaxed: per m that an axle's base-frame x
-    leaves its default-pose value by more than 6 cm. A stroke within the
-    band is free; a drifted stance pays.
+  - ``axle_under_hip`` -2.0, not relaxed: per m that an axle's base-frame x,
+    averaged over 0.4 s, leaves its default-pose value by more than 4 cm. A
+    stroke symmetric about the hip averages out; a drifted stance pays. The
+    fourth run banded the instant x at +-6 cm, narrower than a 4 m/s stroke
+    (13-20 cm per stance): the sprint lane fell from 3.3 to 3.0 m/s by
+    iteration 543 as the stroke was dropped.
   - ``swing_clearance`` +10.0, paid at each touchdown: the swing's peak
     lift above the terrain (``foot_terrain_patch``), clamped at 6 cm. The
     third run trotted with tiny, low steps.
@@ -159,7 +162,8 @@ _SWING_CLEARANCE_MAX = 0.06  # m, higher steps earn nothing extra
 # Wheels under the hips: axle x in the base frame at the default pose
 # (FK of INIT_STATE), and the free band around it.
 _AXLE_NOMINAL_X = (0.2291, 0.2291, -0.3077, -0.3077)  # m, FL FR RL RR
-_AXLE_UNDER_HIP_BAND = 0.06  # m
+_AXLE_UNDER_HIP_BAND = 0.04  # m, on the averaged x; fourth run: 0.06 on the instant x
+_AXLE_UNDER_HIP_TAU = 0.4  # s, averaging time constant (2-3 strides)
 _AXLE_UNDER_HIP_WEIGHT = -2.0  # per m of drift past the band, not relaxed
 _BRAKING_SLIP_WEIGHT = -0.005  # per W
 _NEGATIVE_POWER_WEIGHT = -0.005  # per W
@@ -268,6 +272,7 @@ def _phase3_wff_vpies_rewards() -> dict[str, RewardTermCfg]:
                 "site_cfg": axles,
                 "nominal_x": _AXLE_NOMINAL_X,
                 "band": _AXLE_UNDER_HIP_BAND,
+                "tau": _AXLE_UNDER_HIP_TAU,
             },
         ),
         "wheel_braking_slip": R(
