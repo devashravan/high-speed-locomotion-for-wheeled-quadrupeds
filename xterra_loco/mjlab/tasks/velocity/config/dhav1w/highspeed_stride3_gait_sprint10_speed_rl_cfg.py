@@ -1,0 +1,17 @@
+"""Runner cfg for ``highspeed_stride3_gait_sprint10_speed`` (the speed probe, see
+``highspeed_stride3_gait_sprint10_speed_env_cfg.py``): Sprint9's runner with a
+little more exploration so a faster stride can be found (std cap 0.35 -> 0.4,
+entropy 0.001 -> 0.002), lr 1e-4 fixed, 3000 iterations (the envelope reaches
+9.5 at about iteration 1400 and the rest is time to use it). Train with
+``--num_envs 8192`` on the 48 GB GPU if it fits (twice the batch per update).
+Register with ``Dhav1wVelocityEstimatorRunner``.
+"""
+
+from mjlab.rl import RslRlOnPolicyRunnerCfg
+
+from .highspeed_stride3_gait_sprint9_rl_cfg import _sprint9_runner_cfg
+
+
+def dhav1w_highspeed_stride3_gait_sprint10_speed_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    return _sprint9_runner_cfg("highspeed_stride3_gait_sprint10_speed", std_cap=0.4, entropy=0.002,
+                               learning_rate=1.0e-4, max_iterations=3_000)

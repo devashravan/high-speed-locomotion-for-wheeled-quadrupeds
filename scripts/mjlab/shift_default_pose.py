@@ -23,8 +23,9 @@ so the mirror-equivariant mean ``0.5 [f(s) + M_a f(M_s s)]`` moves by exactly
 the same joint targets as the old one (checked at the end, mirror included).
 No observation normaliser may be present (checked).
 
-Poses: ``nominal`` (xTerra's ``INIT_STATE``) and ``tall``
-(``highspeed_stride3_gait_sprint9_env_cfg.TALL_POSE``).
+Poses: ``nominal`` (xTerra's ``INIT_STATE``), ``tall``
+(``highspeed_stride3_gait_sprint9_env_cfg.TALL_POSE``) and ``spread``
+(``highspeed_stride3_gait_sprint10_env_cfg.SPREAD_POSE``).
 """
 
 from __future__ import annotations
@@ -62,7 +63,10 @@ def get_pose(name: str) -> dict:
     if name == "tall":
         from xterra_loco.mjlab.tasks.velocity.config.dhav1w.highspeed_stride3_gait_sprint9_env_cfg import TALL_POSE
         return dict(TALL_POSE)
-    raise SystemExit(f"unknown pose {name!r} (nominal | tall)")
+    if name == "spread":
+        from xterra_loco.mjlab.tasks.velocity.config.dhav1w.highspeed_stride3_gait_sprint10_env_cfg import SPREAD_POSE
+        return dict(SPREAD_POSE)
+    raise SystemExit(f"unknown pose {name!r} (nominal | tall | spread)")
 
 
 def shift_vectors(d_old: torch.Tensor, d_new: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -124,7 +128,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("checkpoint")
     ap.add_argument("--from", dest="src_pose", default="nominal", help="pose the checkpoint was trained with")
-    ap.add_argument("--to", dest="dst_pose", required=True, help="new default pose (nominal | tall)")
+    ap.add_argument("--to", dest="dst_pose", required=True, help="new default pose (nominal | tall | spread)")
     ap.add_argument("--out", default=None)
     args = ap.parse_args()
 

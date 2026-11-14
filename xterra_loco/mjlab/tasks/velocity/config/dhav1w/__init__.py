@@ -63,6 +63,18 @@ from .highspeed_stride3_gait_sprint8_rl_cfg import (
     dhav1w_highspeed_stride3_gait_sprint8_polish_ppo_runner_cfg,
     dhav1w_highspeed_stride3_gait_sprint8_ppo_runner_cfg,
 )
+from .highspeed_stride3_gait_sprint10_env_cfg import (
+    dhav1w_highspeed_stride3_gait_sprint10_env_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_gap_env_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_spread_env_cfg,
+)
+from .highspeed_stride3_gait_sprint10_rl_cfg import (
+    dhav1w_highspeed_stride3_gait_sprint10_gap_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_spread_ppo_runner_cfg,
+)
+from .highspeed_stride3_gait_sprint10_speed_env_cfg import dhav1w_highspeed_stride3_gait_sprint10_speed_env_cfg
+from .highspeed_stride3_gait_sprint10_speed_rl_cfg import dhav1w_highspeed_stride3_gait_sprint10_speed_ppo_runner_cfg
 from .highspeed_stride3_gait_sprint9_env_cfg import (
     dhav1w_highspeed_stride3_gait_sprint9_env_cfg,
     dhav1w_highspeed_stride3_gait_sprint9_hist16_env_cfg,
@@ -429,3 +441,31 @@ for _tid, _env, _rl in (
         rl_cfg=_rl(),
         runner_cls=Dhav1wVelocityEstimatorRunner,
     )
+
+# highspeed_stride3_gait_sprint10_*: Sprint9 + heading against an off-centre
+# payload, envelope measured on nominal robots (doc.md section 35). Warm start
+# from the best Sprint9 checkpoint; Spread through shift_default_pose.py --to spread.
+for _tid, _env, _rl in (
+    ("Sprint10", dhav1w_highspeed_stride3_gait_sprint10_env_cfg, dhav1w_highspeed_stride3_gait_sprint10_ppo_runner_cfg),
+    ("Sprint10Gap", dhav1w_highspeed_stride3_gait_sprint10_gap_env_cfg,
+     dhav1w_highspeed_stride3_gait_sprint10_gap_ppo_runner_cfg),
+    ("Sprint10Spread", dhav1w_highspeed_stride3_gait_sprint10_spread_env_cfg,
+     dhav1w_highspeed_stride3_gait_sprint10_spread_ppo_runner_cfg),
+):
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeedStride3Gait{_tid}-Dhav1w-Phase3",
+        env_cfg=_env(),
+        play_env_cfg=_env(play=True),
+        rl_cfg=_rl(),
+        runner_cls=Dhav1wVelocityEstimatorRunner,
+    )
+
+# Speed probe (doc.md section 36): can the official-constant robot run 8+ m/s?
+# Warm start Sprint9 model_2999; one run.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Speed-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)

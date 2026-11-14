@@ -909,3 +909,58 @@ Restart fixes (14 Nov, after ~310 iterations: eval-dash speed 1.9-3.9 m/s, envel
 - **Latency:** held for 1000 physics steps (5 s) instead of redrawn every 5 ms step (`delay_update_period` 1000).
 - **Payload:** the shift box ramps 0.25 -> 1.0 over 1000 iterations (was 0.5 -> 1.0 over 300).
 
+## 24. `highspeed_stride3_gait_sprint10` (implemented 15 Nov, not trained yet): heading against an off-centre payload, envelope on nominal robots, Gap and Spread variants
+
+Results that motivated it: docs/doc.md §35.1. All changes build on Sprint9 (12 frames).
+
+**Code changes:**
+
+- `curriculums.speed_envelope_follow` gains `min_friction`: it uses the speed exam's `_nominal_exam_mask` to select light, grippy robots.
+- New `config/dhav1w/highspeed_stride3_gait_sprint10_{env,rl}_cfg.py`, with three registered tasks.
+- `scripts/mjlab/shift_default_pose.py` gains the `spread` pose.
+- `tests/test_sprint10.py`: 3 tests.
+
+**Sprint10 base:**
+
+- Yaw disturbance ±4 N·m, zero share 0.2.
+- `heading_hold` -2.5; heading-hold dashes 0.45.
+- Payload corners 0.5; the COM box ramps 0.75 -> 1 over 300 iterations.
+- The envelope is measured on robots with <= 2 kg and friction >= 0.5; margin 0.5.
+
+**Gap variant:** CaT wheel gap 0.06 m, look-ahead 0.06 s; `self_collision` -10.
+
+**Spread variant:** front wheels +2 cm, rear wheels -4 cm, same nominal height.
+
+**RL:** 2000 iterations; lr 1e-4 fixed; std cap 0.35.
+
+**Verified:** CPU smoke of each task from a warm start, including the spread `deploy.yaml` (`default_joint_pos` updated, nominal height 0.44049).
+
+## 25. Speed probe `highspeed_stride3_gait_sprint10_speed` (implemented 15 Nov, not trained yet): one run to find the real top speed
+
+Design and reasons: docs/doc.md §36.
+
+**Code:**
+
+- New `curriculums.speed_envelope_schedule`: the envelope top rises on a fixed schedule, paused on falls.
+- New `config/dhav1w/highspeed_stride3_gait_sprint10_speed_{env,rl}_cfg.py`.
+- One registered task.
+- 2 tests in `tests/test_sprint10.py` (19 pass with test_sprint9).
+
+**Changes vs Sprint9:**
+
+- **Envelope:** 6.8 m/s, +0.2 every 100 iterations, up to 9.5.
+- **Command lanes:** dash 0.55, eval dash 0.30, standing 0.10, step 0.15.
+- **Pay:** `sprint_speed` 3 (ceiling 9.5); progress rate 10; `overspeed` -1.
+- **Motors:** calf and new thigh speed reserve at 90 % of no-load.
+- **Stroke and stride:** stroke cap 6 m/s; stride-frequency charge from 5 Hz.
+- **Gait:** base height free at speed; trot reward 0.2; `energy_eff_run` 0.5.
+- **World:**
+  - terrain mostly flat;
+  - payload 0-10 kg with the COM box x0.3;
+  - latency 0-20 ms;
+  - motors x0.95-1.05;
+  - friction 0.6-1.2;
+  - pushes 50-150 N;
+  - yaw moment ±1 N·m.
+- **RL:** std cap 0.4, entropy 0.002, lr 1e-4 fixed, 3000 iterations. `deploy.yaml` `lin_vel_x` [-1, 9.5].
+

@@ -561,6 +561,7 @@ def speed_envelope_follow(
     straight_wz: float = 0.05,
     columns: tuple[str, ...] = ("flat",),
     max_payload_kg: float = 10.0,
+    min_friction: float = 0.0,
 ) -> dict[str, torch.Tensor]:
     """The forward envelope follows the speed the robot actually reaches:
     adaptive command scheduling on the TOP of the envelope (literature review
@@ -571,8 +572,11 @@ def speed_envelope_follow(
     < ``straight_wz``) past the launch window whose command is within 1 m/s
     of the envelope top, on one of ``columns`` (flat: rough-column dashes are
     paid to slow down and would hold the top back) and carrying at most
-    ``max_payload_kg`` (``env._xt_payload_kg`` when present): their mean
-    forward body speed updates an EMA ``v_top``. Every ``period_steps`` env steps, if the speed exam's at-cap
+    ``max_payload_kg`` (``env._xt_payload_kg`` when present) and, when
+    ``min_friction`` > 0, on wheels with at least that sliding friction: their
+    mean forward body speed updates an EMA ``v_top``. (Sprint9 measured over
+    every robot up to 10 kg / friction 0.25 and read 4.1-4.7 m/s while the
+    nominal robot ran 6.1: the top never rose.) Every ``period_steps`` env steps, if the speed exam's at-cap
     fall share (``env._xt_speed_fall_frac``) is below ``fall_max`` (or not yet
     measured), the envelope top becomes ``hi = clip(max(hi, v_top + margin),
     start_hi, max_hi)`` (never lowered), and is written to
@@ -608,6 +612,12 @@ def speed_envelope_follow(
         pl = getattr(env, "_xt_payload_kg", None)
         if pl is not None:
             sel &= pl <= float(max_payload_kg)
+        if min_friction > 0.0:
+            ids_all = torch.arange(sel.numel(), device=sel.device)
+            keep, _pl, _mu = _nominal_exam_mask(
+                env, ids_all, float(min_friction), float(max_payload_kg), "base",
+                ("FL_wheel_collision", "FR_wheel_collision", "RL_wheel_collision", "RR_wheel_collision"))
+            sel &= keep
         k = int(sel.sum())
         if k > 0:
             v = float(term.robot.data.root_link_lin_vel_b[sel, 0].mean())
@@ -654,3 +664,41 @@ def _set_envelope(term, hi: float, evaldash_width: float, rough_columns: tuple[s
             if c in ranges:
                 ranges[c] = (float(ranges[c][0]), hi)
         cfg.dash_terrain_ranges = ranges
+
+
+def speed_envelope_schedule(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    command_name: str = "twist",
+    start_hi: float = 6.8,
+    max_hi: float = 9.5,
+    step: float = 0.2,
+    period_steps: int = 2400,
+    fall_max: float = 0.15,
+    evaldash_width: float = 0.6,
+    rough_columns: tuple[str, ...] = (),
+) -> dict[str, torch.Tensor]:
+    """The forward envelope top on a FIXED schedule: ``+step`` every
+    ``period_steps`` env steps, from ``start_hi`` to ``max_hi``, paused while
+    the speed exam's at-cap fall share (``env._xt_speed_fall_frac``) is at or
+    above ``fall_max``. Written to the same lanes as
+    :func:`speed_envelope_follow` (dash, eval dash, step-high, cruise, rough
+    dash). The speed probe uses it so the stick ALWAYS asks for more than the
+    robot can do, whatever the measured speed: the run then shows the policy's
+    real ceiling instead of a ceiling set by the curriculum. Logged as
+    ``envelope_hi``."""
+    term = env.command_manager.get_term(command_name)
+    st = getattr(env, "_xt_envelope", None)
+    if st is None:
+        st = {"hi": float(start_hi), "last": int(env.common_step_counter)}
+        env._xt_envelope = st
+        _set_envelope(term, st["hi"], evaldash_width, rough_columns)
+    now = int(env.common_step_counter)
+    if now - st["last"] >= int(period_steps):
+        st["last"] = now
+        ff = getattr(env, "_xt_speed_fall_frac", float("nan"))
+        if (not (ff == ff) or ff < fall_max) and st["hi"] < float(max_hi) - 1e-6:
+            st["hi"] = min(st["hi"] + float(step), float(max_hi))
+            _set_envelope(term, st["hi"], evaldash_width, rough_columns)
+    return {"envelope_hi": torch.tensor(st["hi"], device=env.device)}
+

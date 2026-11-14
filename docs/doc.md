@@ -2057,3 +2057,113 @@ For comparison, the donor's dash averages about 5.7 m/s.
 1. **Envelope measurement bug.** `speed_envelope_follow` averaged rough-column dashes, which are paid to slow down. Fixed: flat columns with payload <= 10 kg only (test added).
 2. **The latency jumped every 5 ms physics step.** mjlab redraws the lag each step when `delay_update_period` is 0, so 0-40 ms became out-of-order target replay. Now the lag is held for 1000 physics steps (5 s), staggered per env. This is closer to a real bus and to the stand-in, which holds one latency per run.
 3. **The whole-robot COM payload started too hard.** It now ramps from a quarter of the shift box to the full box over 1000 iterations (was half the box -> full over 300).
+
+## 35. Sprint9 results and Sprint10 (15 Nov)
+
+### 35.1 Sprint9 results
+
+Training: base and hist16 finished 3000 iterations; tall about 2800. Under the full training randomisation, the eval-dash speed and the envelope measure read low. The envelope top never left 6.9, because `v_top` (4.1-4.7) was sampled over robots with up to 10 kg and friction 0.25.
+
+**Hidden-check stand-in, 3 seeds per case, 42 gate rollouts per limit:**
+
+| model | limit | failed | falls | self-contact | did not finish | 100 m slam |
+|---|---|---|---|---|---|---|
+| sprint8 B `model_1200` (donor) | 5.5 | 18 | 5 | 15 | 1 | 19.2 s |
+| **Sprint9 `model_2700`** | 5.5 | **7** | **0** | 2 | 6 | **18.3 s** |
+| Sprint9 `model_2700` | 6.0 | 10 | 0 | 6 | 6 | 17.8 s |
+| Sprint9 hist16 `model_2400` | 5.5 | 11 | 0 | 3 | 6 | 20.0 s |
+
+Tall: eval-dash speed below zero (it went backwards or stalled), so the variant was dropped.
+
+**Sprint9 `model_2999`, 10 seeds per case at 5.5 m/s:**
+
+| result | cases |
+|---|---|
+| 10 / 10 | slam, brake, push, push_mid, turn, slalom, mu 0.4, mu 1.2, stand |
+| 7 / 10 | grass (3 self-contacts) |
+| 4 / 10 | rough (4 self-contacts, 1 fall, 2 below 70 % progress) |
+| 4 / 10 | blocks (4 self-contacts, 1 fall, 2 below 70 % progress) |
+| 0 / 20 | payload 10 / 15 kg at a whole-robot COM corner (7 falls, 13 did not finish) |
+
+- All the self-contacts are the same-side front and rear wheels (FL-RL, FR-RR).
+- The "below 70 % progress" runs are the trained rough-ground slowdown (about 3.7 m/s at a 5.5 stick). The stand-in fails them; as far as we know, the hidden check does not.
+
+**Payload diagnosis** (`model_2999`, payload10, three corners):
+
+- The robot rolls 6-14 deg toward the loaded side and yaws toward it at 0.2-0.3 rad/s against the driver's stick. One run commanded -0.51 rad/s and turned +0.20.
+- It curves: 360 deg in one run, with 11-33 m of lateral drift.
+- In 2 of 3 runs it then rolls over (72-73 deg).
+- The training yaw disturbance (±1.5 N·m) is below the estimated pull of a 7 cm lateral COM (2-3 N·m, from the uneven rolling drag).
+
+### 35.2 Sprint10 (implemented, CHANGES.md §24)
+
+Warm start from the best Sprint9 checkpoint (2700 or 2999, whichever has fewer non-payload falls at 10 seeds).
+
+| What | Change |
+|---|---|
+| H1 | Steady yaw disturbance ±1.5 -> ±4.0 N·m; zero share 0.3 -> 0.2. |
+| H2 | `heading_hold` -1.0 -> -2.5; heading-hold dashes 0.25 -> 0.45 of the dash episodes. |
+| H3 | Payload corners 0.3 -> 0.5 of the payload robots; the COM box starts at 0.75 of full size and reaches full size at iteration 300. |
+| S1 | Envelope top measured only on robots with <= 2 kg and friction >= 0.5; margin 0.6 -> 0.5. |
+| Gap variant | CaT wheel-gap margin 0.03 -> 0.06 m, look-ahead 0.04 -> 0.06 s; `self_collision` -3 -> -10. |
+| Spread variant | Default pose with the front wheels 2 cm forward and the rear wheels 4 cm back, same height: FL/FR (0.5912, -1.4343), RL/RR (0.9389, -1.2977). |
+
+More on the Spread variant:
+
+- Same-side wheel centres go from 0.537 to 0.597 m apart.
+- The rear lever arm to the COM goes from 0.277 to 0.317 m (Lan et al., Biomimetics 2026).
+- Nominal height unchanged; rear calf 0.36 rad from the training stop.
+- Exact warm start with `shift_default_pose.py --to spread` (target difference ~1e-9).
+
+Tasks: `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10{,Gap,Spread}-Dhav1w-Phase3`, 2000 iterations each, one per GPU.
+
+## 36. The speed probe (`Sprint10Speed`, implemented 15 Nov): can we reach 8+ m/s under the official constants?
+
+**Question.** Does our network and gait family run 8+ m/s with xTerra's motor constants? Our tops have stayed near 6.4 m/s since sprint4 (6.49, 6.68, 6.36, 6.44). Sprint9 never commanded more than 6.9.
+
+**Design.** One run: `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Speed-Dhav1w-Phase3`, warm start Sprint9 `model_2999`, 3000 iterations. It removes everything that held speed back and keeps everything that keeps the robot physical. Unchanged: motor constants, kp / kd, action scales, joint limits, observations.
+
+**Command envelope.**
+
+- Fixed schedule: 6.8 m/s, +0.2 every 100 iterations, up to 9.5 (paused while the at-cap fall share is >= 15 %). The stick always asks for more than the robot reaches.
+- More dash lanes:
+
+  | lane | old share | new share |
+  |---|---|---|
+  | dash episodes | 0.35 | 0.55 |
+  | eval dashes | 0.15 | 0.30 |
+  | standing | 0.2 | 0.1 |
+  | step starts | 0.25 | 0.15 |
+
+**Pay.**
+
+| term | change |
+|---|---|
+| `sprint_speed` | weight 1 -> 3, ceiling 9.5 |
+| `directional_progress` | rate 10 |
+| `overspeed` | -4 -> -1 |
+
+**Motors at 90 %.**
+
+- `calf_speed_reserve` u0 0.8 -> 0.9.
+- New `thigh_speed_reserve` (u0 0.9).
+- Leg-stroke pay cap 4.5 -> 6.0 m/s.
+- Stride-frequency charge 4.2 -> 5.0 Hz.
+
+**Gait freedom.**
+
+- `base_height` fully relaxed at speed, so the robot may run taller.
+- Trot reward 0.6 -> 0.2.
+- `energy_eff_run` 1.5 -> 0.5.
+
+**Mild world.**
+
+- Terrain: flat 0.78, rough (5 cm) 0.12, the rest 0.10.
+- Payload 0-10 kg; whole-robot COM shift x0.3 (the eval-v3 reading).
+- Latency 0-20 ms; motors x0.95-1.05; friction 0.6-1.2; pushes 50-150 N; yaw moment ±1 N·m.
+- Kept: fall penalty, 55 deg cut, self-contact termination, CaT.
+
+**Reading the result.** Tested with the stand-in (`--only slam`) and its tracking ladder up to the limit, at limits 7, 7.5, 8, 8.5 and 9:
+
+- If 100 m slams and ladder rungs reach >= 7.5 m/s without falls, the gait has room: bring robustness back stage by stage (HORIZON), keeping the speed.
+- If it plateaus near 6.5-7 m/s with the stick at 9 and both motors free to 90 %, the limit is the gait itself. The next step is a gait change (spread / tall pose trained long, or imitation-then-relaxation of a reference bound), not more fine-tuning.

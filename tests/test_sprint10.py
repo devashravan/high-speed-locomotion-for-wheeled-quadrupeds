@@ -1,0 +1,135 @@
+"""Checks for the highspeed_stride3_gait_sprint10 pieces (CPU only).
+
+    python -m pytest tests/test_sprint10.py -q
+
+* the three sprint10 cfgs against sprint9: heading weight, yaw disturbance,
+  heading-dash share, payload corners / ramp, envelope filters; Gap: CaT gap and
+  self-collision weight; Spread: default pose only, same nominal height;
+* the spread pose by FK: wheels 2 cm forward / 4 cm back, level, same height;
+* ``shift_default_pose.py --to spread`` keeps the joint targets.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+import torch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "mjlab"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+
+def test_sprint10_cfgs():
+    pytest.importorskip("mjlab")
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w import highspeed_stride3_gait_sprint9_env_cfg as s9
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w import highspeed_stride3_gait_sprint10_env_cfg as s10
+
+    base = s10.dhav1w_highspeed_stride3_gait_sprint10_env_cfg()
+    assert base.rewards["heading_hold"].weight == -2.5
+    assert tuple(base.events["yaw_moment"].params["torque_range"]) == (-4.0, 4.0)
+    assert base.commands["twist"].dash_heading_frac == 0.45
+    p = base.events["payload"].params
+    assert p["corner_frac"] == 0.5 and p["severity_start"] == 0.75 and p["ramp_steps"] == 300 * 24
+    e = base.curriculum["speed_envelope"].params
+    assert (e["max_payload_kg"], e["min_friction"], e["margin"]) == (2.0, 0.5, 0.5)
+    cat = base.observations["cat"].terms["cat_delta"].params
+    assert cat["wheel_gap_margin"] == 0.03 and base.rewards["self_collision"].weight == -3.0
+    assert base.scene.entities["robot"].init_state.joint_pos["FL_thigh_joint"] == 0.65
+
+    gap = s10.dhav1w_highspeed_stride3_gait_sprint10_gap_env_cfg()
+    gc = gap.observations["cat"].terms["cat_delta"].params
+    assert (gc["wheel_gap_margin"], gc["wheel_gap_lookahead"]) == (0.06, 0.06)
+    assert gap.rewards["self_collision"].weight == -10.0
+
+    spr = s10.dhav1w_highspeed_stride3_gait_sprint10_spread_env_cfg()
+    jp = spr.scene.entities["robot"].init_state.joint_pos
+    assert (jp["FL_thigh_joint"], jp["RR_calf_joint"]) == (0.5912, -1.2977)
+    assert spr.commands["base_pose"].default_height == pytest.approx(0.44049)
+    assert spr.scene.entities["robot"].init_state.pos == s9.dhav1w_highspeed_stride3_gait_sprint9_env_cfg().scene.entities["robot"].init_state.pos
+
+
+def test_spread_pose_fk():
+    mujoco = pytest.importorskip("mujoco")
+    pytest.importorskip("mjlab")
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w.highspeed_stride3_gait_sprint10_env_cfg import SPREAD_POSE
+    m = mujoco.MjModel.from_xml_path(str(ROOT / "xterra_loco/mjlab/assets/dhav1w/xmls/dhav1w.xml"))
+    d = mujoco.MjData(m)
+
+    def wheels(pose):
+        d.qpos[:] = 0
+        d.qpos[3:7] = [1, 0, 0, 0]
+        for leg, (t, c) in pose.items():
+            d.qpos[m.jnt_qposadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, f"{leg}_thigh_joint")]] = t
+            d.qpos[m.jnt_qposadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, f"{leg}_calf_joint")]] = c
+        mujoco.mj_forward(m, d)
+        b = d.xpos[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "base")]
+        return {leg: d.xpos[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"{leg}_wheel")] - b for leg in pose}
+
+    nom = wheels({"FL": (0.65, -1.44), "FR": (0.65, -1.44), "RL": (0.87, -1.37528), "RR": (0.87, -1.37528)})
+    spr = wheels(SPREAD_POSE)
+    for leg, dx in (("FL", 0.02), ("FR", 0.02), ("RL", -0.04), ("RR", -0.04)):
+        assert spr[leg][0] - nom[leg][0] == pytest.approx(dx, abs=2e-3), leg
+        assert spr[leg][2] == pytest.approx(nom[leg][2], abs=2e-3), leg
+
+
+def test_shift_to_spread_keeps_targets():
+    pytest.importorskip("mjlab")
+    sdp = pytest.importorskip("shift_default_pose")
+    from test_sprint9 import _random_actor
+    hist = 12
+    sd = _random_actor(hist)
+    old = {k: v.clone() for k, v in sd.items()}
+    d_old, d_new = sdp.pose_vector(sdp.get_pose("nominal")), sdp.pose_vector(sdp.get_pose("spread"))
+    dq, beta = sdp.shift_vectors(d_old, d_new)
+    s_a = sdp.frame_shift(dq, beta, hist, estimator=False)
+    sdp.shift_first_layer(sd, "mlp.0", s_a, extra=3)
+    sdp.shift_first_layer(sd, "estimator.0", sdp.frame_shift(dq, beta, hist, estimator=True))
+    sd["mlp.6.bias"] = (sd["mlp.6.bias"].double() + beta).float()
+    x = torch.randn(16, 60 * hist, dtype=torch.float64)
+    scale = torch.tensor(sdp.SCALE * 4, dtype=torch.float64)
+    t_old = d_old + scale * sdp._forward(old, x, hist, True)
+    t_new = d_new + scale * sdp._forward(sd, x + s_a, hist, True)
+    assert (t_old - t_new).abs().max() < 1e-4
+
+
+def test_speed_probe_cfg():
+    pytest.importorskip("mjlab")
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w import highspeed_stride3_gait_sprint10_speed_env_cfg as sp
+    from xterra_loco.mjlab.tasks.velocity.mdp import curriculums as xc
+    c = sp.dhav1w_highspeed_stride3_gait_sprint10_speed_env_cfg()
+    R = c.rewards
+    assert R["sprint_speed"].weight == 3.0 and R["sprint_speed"].params["v_ceiling"] == 9.5
+    assert R["calf_speed_reserve"].params["u0"] == 0.9 and R["thigh_speed_reserve"].params["u0"] == 0.9
+    assert tuple(R["thigh_speed_reserve"].params["asset_cfg"].joint_names) == (
+        "FL_thigh_joint", "FR_thigh_joint", "RL_thigh_joint", "RR_thigh_joint")
+    assert R["stance_stroke"].params["s_max"] == 6.0 and R["touchdown_cycle"].params["f_max"] == 5.0
+    assert R["base_height"].params["_relax"] == 1.0 and R["overspeed"].weight == -1.0
+    assert c.curriculum["speed_envelope"].func is xc.speed_envelope_schedule
+    assert c.curriculum["speed_levels"].params["x_max"] == 9.5
+    for a in c.scene.entities["robot"].articulation.actuators:
+        assert a.delay_max_lag == 4
+        assert (a.stiffness, a.damping) in ((40.0, 1.0), (0.0, 0.5))
+    assert c.commands["twist"].rel_dash_envs == 0.55
+    assert c.events["payload"].params["shift_z"] == pytest.approx((0.0, 0.042))
+
+
+def test_envelope_schedule_steps_and_pauses():
+    import types
+    from xterra_loco.mjlab.tasks.velocity.mdp import curriculums as xc
+    from test_sprint9 import _Twist
+    term = _Twist(8)
+    env = types.SimpleNamespace(command_manager=types.SimpleNamespace(get_term=lambda n: term),
+                                common_step_counter=0, device="cpu")
+    for _ in range(10):
+        env.common_step_counter += 2400
+        xc.speed_envelope_schedule(env, torch.arange(2), start_hi=6.8, max_hi=7.4, step=0.2, period_steps=2400)
+    assert env._xt_envelope["hi"] == pytest.approx(7.4) and term.cfg.dash_range[1] == pytest.approx(7.4)
+    env2 = types.SimpleNamespace(command_manager=types.SimpleNamespace(get_term=lambda n: _Twist(8)),
+                                 common_step_counter=0, device="cpu", _xt_speed_fall_frac=0.5)
+    for _ in range(5):
+        env2.common_step_counter += 2400
+        xc.speed_envelope_schedule(env2, torch.arange(2), start_hi=6.8, max_hi=9.5, period_steps=2400)
+    assert env2._xt_envelope["hi"] == pytest.approx(6.8)
