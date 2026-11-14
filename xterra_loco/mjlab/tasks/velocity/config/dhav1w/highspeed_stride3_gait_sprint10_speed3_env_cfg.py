@@ -72,7 +72,10 @@ _TERRAIN = {"flat": 0.70, "random_rough": 0.14, "obstacles": 0.06, "hf_pyramid_s
             "hf_pyramid_slope_inv": 0.04, "stairs": 0.02}
 
 
-def dhav1w_highspeed_stride3_gait_sprint10_speed3_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+def dhav1w_highspeed_stride3_gait_sprint10_speed3_env_cfg(
+        play: bool = False, payload_mass: tuple[float, float] = _PAYLOAD_MASS, com_scale: float = _COM_SCALE,
+        corner_frac: float = _PAYLOAD_CORNER_FRAC) -> ManagerBasedRlEnvCfg:
+    """``payload_mass`` / ``com_scale`` / ``corner_frac``: the payload profile (Speed3b: the probe's)."""
     cfg = dhav1w_highspeed_stride3_gait_sprint10_speed_env_cfg(play=play)
     R = cfg.rewards
 
@@ -109,12 +112,12 @@ def dhav1w_highspeed_stride3_gait_sprint10_speed3_env_cfg(play: bool = False) ->
 
     # ================= P: payload =================
     pl = cfg.events["payload"]
-    k = _COM_SCALE / 0.3                  # the parent already scaled the box by 0.3
-    pl.params = {**pl.params, "mass_range": _PAYLOAD_MASS, "zero_frac": _PAYLOAD_ZERO_FRAC,
+    k = com_scale / 0.3                   # the parent already scaled the box by 0.3
+    pl.params = {**pl.params, "mass_range": tuple(payload_mass), "zero_frac": _PAYLOAD_ZERO_FRAC,
                  "shift_x": tuple(k * v for v in pl.params["shift_x"]),
                  "shift_y": tuple(k * v for v in pl.params["shift_y"]),
                  "shift_z": tuple(k * v for v in pl.params["shift_z"]),
-                 "corner_frac": _PAYLOAD_CORNER_FRAC}
+                 "corner_frac": corner_frac}
 
     # ================= E: envelope follows the measured speed =================
     cfg.curriculum.pop("speed_envelope")
@@ -127,3 +130,13 @@ def dhav1w_highspeed_stride3_gait_sprint10_speed3_env_cfg(play: bool = False) ->
     sl = cfg.curriculum["speed_levels"]
     sl.params = {**sl.params, "x_max": _ENV_MAX}
     return cfg
+
+
+# Speed3b (15 Nov): the same stride / launch / envelope / terrain changes with
+# the probe's payload (0-10 kg, COM box x 0.3, corners 0.2; zero_frac 0.30).
+# Speed3's first 90 iterations: at-cap speed of the nominal robots 6.66 -> 6.07
+# and the landing penalties growing. Run side by side to tell the heavy
+# payload (5-11 kg on 70 %, COM x 0.6) apart from the stride terms.
+def dhav1w_highspeed_stride3_gait_sprint10_speed3b_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+    return dhav1w_highspeed_stride3_gait_sprint10_speed3_env_cfg(
+        play=play, payload_mass=(0.0, 10.0), com_scale=0.3, corner_frac=0.2)

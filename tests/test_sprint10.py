@@ -161,3 +161,40 @@ def test_speed3_cfg():
     assert abs(pl["shift_x"][1] - 0.042) < 1e-6 and abs(pl["shift_z"][1] - 0.084) < 1e-6
     # unchanged: motor reserve, kp/kd live in the robot cfg
     assert R["calf_speed_reserve"].params["u0"] == 0.9 and R["thigh_speed_reserve"].params["u0"] == 0.9
+
+
+def test_speed3b_cfg():
+    pytest.importorskip("mjlab")
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w import highspeed_stride3_gait_sprint10_speed3_env_cfg as s3
+    a = s3.dhav1w_highspeed_stride3_gait_sprint10_speed3_env_cfg()
+    b = s3.dhav1w_highspeed_stride3_gait_sprint10_speed3b_env_cfg()
+    pa, pb = a.events["payload"].params, b.events["payload"].params
+    assert pa["mass_range"] == (5.0, 11.0) and pb["mass_range"] == (0.0, 10.0)
+    assert abs(pb["shift_x"][1] - 0.021) < 1e-6 and pb["corner_frac"] == 0.2 and pb["zero_frac"] == 0.30
+    for k in ("airborne_share_excess", "stance_brake_power", "soft_landing", "launch_accel"):
+        assert a.rewards[k].weight == b.rewards[k].weight
+    assert a.curriculum["speed_envelope"].params == b.curriculum["speed_envelope"].params
+
+
+def test_speed4_cfg():
+    pytest.importorskip("mjlab")
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w import highspeed_stride3_gait_sprint10_speed4_env_cfg as s4
+    from xterra_loco.mjlab.tasks.velocity.mdp import curriculums as xc
+    c = s4.dhav1w_highspeed_stride3_gait_sprint10_speed4_env_cfg()
+    gen = c.scene.terrain.terrain_generator
+    assert {k: v.proportion for k, v in gen.sub_terrains.items()} == {"flat": 0.55, "random_rough": 0.38,
+                                                                     "obstacles": 0.07}
+    assert gen.sub_terrains["random_rough"].noise_range == (0.005, 0.06)
+    assert c.commands["twist_target"].caps == {"random_rough": (6.0, 9.0), "obstacles": (5.0, 9.0)}
+    R = c.rewards
+    assert "airborne_share_excess" not in R and R["stance_brake_power"].weight == -0.25
+    assert R["heading_hold"].weight == -2.5 and R["soft_landing"].weight == -0.004
+    pl = c.events["payload"].params
+    assert pl["mass_range"] == (0.0, 10.0) and pl["severity_start"] == 0.5 and pl["ramp_steps"] > 0
+    assert abs(pl["shift_x"][1] - 0.042) < 1e-6
+    assert c.events["push_force"].params["force_magnitude"] == (100.0, 250.0)
+    assert c.events["push_force"].params["push_relax"] == 0.0
+    assert c.events["yaw_moment"].params["torque_range"] == (-3.0, 3.0)
+    assert c.curriculum["speed_envelope"].func is xc.speed_envelope_follow
+    p = s4.dhav1w_highspeed_stride3_gait_sprint10_speed4_env_cfg(play=True)
+    assert set(p.scene.terrain.terrain_generator.sub_terrains) == {"flat", "random_rough", "obstacles"}

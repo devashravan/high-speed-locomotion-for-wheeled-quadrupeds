@@ -27,3 +27,15 @@ def dhav1w_highspeed_stride3_gait_sprint10_speed3_ppo_runner_cfg() -> RslRlOnPol
     """Speed3 (stride + payload, envelope follows the measured speed), 2000 iterations."""
     return _sprint9_runner_cfg("highspeed_stride3_gait_sprint10_speed3", std_cap=0.4, entropy=0.002,
                                learning_rate=1.0e-4, max_iterations=2_000)
+
+
+def dhav1w_highspeed_stride3_gait_sprint10_speed3b_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    """Speed3b (Speed3 with the probe's payload), 2000 iterations."""
+    return _sprint9_runner_cfg("highspeed_stride3_gait_sprint10_speed3b", std_cap=0.4, entropy=0.002,
+                               learning_rate=1.0e-4, max_iterations=2_000)
+
+
+def dhav1w_highspeed_stride3_gait_sprint10_speed4_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    """Speed4 (payload, push, random rough at model_700's speed), 2000 iterations."""
+    return _sprint9_runner_cfg("highspeed_stride3_gait_sprint10_speed4", std_cap=0.4, entropy=0.002,
+                               learning_rate=1.0e-4, max_iterations=2_000)
