@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 import torch
@@ -473,7 +474,27 @@ def tracking_weight_from_speed_cap(
 
 def _fresh_tcap_state(start: float) -> dict[str, float]:
     return {"cap": float(start), "last": 0.0, "err": 0.0, "mag": 0.0, "cnt": 0.0,
-            "eps": 0.0, "falls": 0.0, "rel_err": float("nan"), "fall_frac": float("nan")}
+            "eps": 0.0, "falls": 0.0, "rel_err": float("nan"), "fall_frac": float("nan"),
+            "fall_lo": float("nan"), "fall_hi": float("nan")}
+
+
+def wilson_bounds(k: float, n: float, z: float) -> tuple[float, float]:
+    """Wilson score bounds ``(lo, hi)`` on a binomial rate ``k / n``.
+
+    ``z`` is the normal quantile of each one-sided bound (1.645: each bound
+    holds with 95 %); ``z = 0`` returns the point estimate twice. Wilson rather
+    than the normal-approximation interval because the rates judged here are
+    near 0.1 with ~100-300 trials, where the normal interval's coverage is
+    poor (Brown, Cai & DasGupta 2001, Statist. Sci. 16(2)).
+    """
+    if n <= 0:
+        return 0.0, 1.0
+    p = k / n
+    z2 = z * z
+    denom = 1.0 + z2 / n
+    centre = (p + z2 / (2.0 * n)) / denom
+    half = z * math.sqrt(max(p * (1.0 - p) / n + z2 / (4.0 * n * n), 0.0)) / denom
+    return max(centre - half, 0.0), min(centre + half, 1.0)
 
 
 def terrain_speed_caps_from_tracking(
@@ -490,6 +511,7 @@ def terrain_speed_caps_from_tracking(
     min_count: int = 20000,
     min_episodes: int = 100,
     cooldown_steps: int = 480,
+    fall_conf_z: float = 0.0,
 ) -> dict[str, torch.Tensor]:
     """Per-terrain ``||cmd_xy||`` cap, raised while the robot tracks it.
 
@@ -505,10 +527,23 @@ def terrain_speed_caps_from_tracking(
         fall_frac = falls / episodes that reached the band (sprint-segment
                     falls excluded, as in :func:`speed_from_tracking`)
 
-    The cap goes up by ``step`` if ``rel_err < promote_err`` and ``fall_frac <
-    max_fall_frac_up``, down if ``rel_err > demote_err`` or ``fall_frac >
+    The cap goes up by ``step`` if ``rel_err < promote_err`` and ``fall_hi <
+    max_fall_frac_up``, down if ``rel_err > demote_err`` or ``fall_lo >
     min_fall_frac_down``, at most once per ``cooldown_steps`` env steps per
-    column, kept in ``[floor, ceiling]``. The fleet exam
+    column, kept in ``[floor, ceiling]``. ``fall_lo`` / ``fall_hi`` are the
+    one-sided Wilson bounds on ``fall_frac`` at ``fall_conf_z``
+    (:func:`wilson_bounds`); the default 0 judges the point estimate.
+
+    ``fall_conf_z``: one window holds ~100 episodes, so a column whose true
+    fall rate is 0.14 still shows < 0.10 in about 1 window in 11 (binomial
+    probability 0.09), while > 0.25 has probability 0.001, so with the bars at
+    0.10 / 0.25 a cap could only rise.
+    SprintTrotSpecBlend climbed every hard column from 3.0 to its 5.0 m/s
+    ceiling in ~780 iterations while the logged per-window fall rate averaged
+    0.13-0.14 on slopes, blocks and drop. With ``fall_conf_z > 0`` a raise
+    needs the window to show, at that confidence, a fall rate below
+    ``max_fall_frac_up``, and a cut needs it to show one above
+    ``min_fall_frac_down``. The fleet exam
     (:func:`speed_from_tracking`) runs on flat ground only, so without this the
     hard columns keep whatever fixed cap the config gave them: commands they
     cannot follow, or a ceiling that never rises once they can.
@@ -565,14 +600,15 @@ def terrain_speed_caps_from_tracking(
         if st["cnt"] >= min_count and st["eps"] >= min_episodes:
             rel = st["err"] / max(st["mag"], 1e-6)
             ff = st["falls"] / max(st["eps"], 1.0)
-            st["rel_err"], st["fall_frac"] = rel, ff
+            ff_lo, ff_hi = wilson_bounds(st["falls"], st["eps"], fall_conf_z)
+            st["rel_err"], st["fall_frac"], st["fall_lo"], st["fall_hi"] = rel, ff, ff_lo, ff_hi
             for k in ("err", "mag", "cnt", "eps", "falls"):
                 st[k] = 0.0
             if env.common_step_counter - st["last"] >= cooldown_steps:
                 cap = st["cap"]
-                if rel < promote_err and ff < max_fall_frac_up:
+                if rel < promote_err and ff_hi < max_fall_frac_up:
                     cap += step
-                elif rel > demote_err or ff > min_fall_frac_down:
+                elif rel > demote_err or ff_lo > min_fall_frac_down:
                     cap -= step
                 cap = min(max(cap, float(floor)), float(ceil))
                 if cap != st["cap"]:
@@ -581,6 +617,9 @@ def terrain_speed_caps_from_tracking(
         out[f"cap/{name}"] = torch.tensor(st["cap"])
         out[f"rel_err/{name}"] = torch.tensor(st["rel_err"])
         out[f"fall_frac/{name}"] = torch.tensor(st["fall_frac"])
+        # get: state restored from a checkpoint saved before these keys
+        out[f"fall_lo/{name}"] = torch.tensor(st.get("fall_lo", float("nan")))
+        out[f"fall_hi/{name}"] = torch.tensor(st.get("fall_hi", float("nan")))
 
     current = dict(term.cfg.terrain_speed_caps)
     merged = {**current, **{name: state[name]["cap"] for name in caps}}
