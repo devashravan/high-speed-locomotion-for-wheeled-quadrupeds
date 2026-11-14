@@ -37,6 +37,8 @@ from .moe_sprint_std_proj_rl_cfg import dhav1w_moe_sprint_std_proj_ppo_runner_cf
 from .moe_sprint_trot_rl_cfg import dhav1w_moe_sprint_trot_ppo_runner_cfg
 from .moe_sprint_entropy_rl_cfg import dhav1w_moe_sprint_entropy_ppo_runner_cfg
 from .moe_route_rl_cfg import dhav1w_moe_route_ppo_runner_cfg
+from .moe_route_pin_rl_cfg import dhav1w_moe_route_pin_ppo_runner_cfg
+from .moe_blend_rl_cfg import dhav1w_moe_blend_ppo_runner_cfg
 from .moe_sprint_leg_std_rl_cfg import dhav1w_moe_sprint_leg_std_ppo_runner_cfg
 from .moe_gate_sharp_rl_cfg import dhav1w_moe_gate_sharp_ppo_runner_cfg
 from .moe_sprint_wheel_std_rl_cfg import dhav1w_moe_sprint_wheel_std_ppo_runner_cfg
@@ -51,6 +53,7 @@ from .sprint_trot_steady_env_cfg import dhav1w_sprint_trot_steady_env_cfg
 from .sprint_trot_stable_env_cfg import dhav1w_sprint_trot_stable_env_cfg
 from .sprint_trot_stable_relax_env_cfg import dhav1w_sprint_trot_stable_relax_env_cfg
 from .sprint_trot_lean_env_cfg import dhav1w_sprint_trot_lean_env_cfg
+from .sprint_trot_sweep_env_cfg import dhav1w_sprint_trot_sweep_env_cfg
 from .sprint_trot_straight_env_cfg import dhav1w_sprint_trot_straight_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
@@ -351,5 +354,26 @@ register_mjlab_task(
     env_cfg=dhav1w_sprint_trot_lean_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_lean_env_cfg(play=True),
     rl_cfg=dhav1w_moe_route_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeRunner,
+)
+
+# Routing comparison on SprintTrotLean with the leg-sweep reward paid up to
+# 3.0 m/s (sprint_trot_sweep_env_cfg.py) and the routing loss held at 0.5
+# (moe_route_pin_rl_cfg.py). The two tasks differ only in the actor's routing:
+# top-1 (SprintTrotSweep) or the gate-weighted sum of both experts
+# (SprintTrotSweepBlend, moe_blend_rl_cfg.py). Same network: SprintTrotLean
+# checkpoints (model_30197) resume onto both.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotSweepXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_sweep_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_sweep_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_route_pin_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotSweepBlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_sweep_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_sweep_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_blend_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeRunner,
 )

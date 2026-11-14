@@ -155,7 +155,27 @@ def test_update_runs_and_logs_routing(routing):
     for i in range(2):
         assert f"moe/act_leg_abs_{i}" in d and f"moe/act_wheel_abs_{i}" in d
     assert -math.log(2) - 1e-6 <= d["moe/aux"] <= 0.25 + 1e-6
+    for k in ("moe/expert_gap_leg", "moe/expert_gap_wheel"):
+        assert math.isfinite(d[k]) and d[k] > 0.0, k  # fresh experts differ
+    for b in range(len(EDGES) + 1):
+        if d[f"moe/band{b}_share"] > 0:
+            assert sum(d[f"moe/band{b}_gate_mean_{i}"] for i in range(2)) == pytest.approx(1.0)
+            assert d[f"moe/band{b}_expert_gap_leg"] > 0.0 and d[f"moe/band{b}_expert_gap_wheel"] > 0.0
     assert alg.storage.step == 0  # cleared
+
+
+@pytest.mark.parametrize("routing", ["sparse_st", "dense"])
+def test_expert_gap_is_zero_for_identical_experts(routing):
+    # The routing stats are taken on the rollout before the update.
+    alg = _build(routing=routing)
+    with torch.no_grad():
+        alg.actor.mlp.experts[1].load_state_dict(alg.actor.mlp.experts[0].state_dict())
+    _rollout(alg)
+    d = alg.update()
+    assert d["moe/expert_gap_leg"] == 0.0 and d["moe/expert_gap_wheel"] == 0.0
+    for b in range(len(EDGES) + 1):
+        if d[f"moe/band{b}_share"] > 0:
+            assert d[f"moe/band{b}_expert_gap_leg"] == 0.0
 
 
 # ------------------------------------------------------ gate gradient sources

@@ -405,6 +405,17 @@ class MoePPO(PPO):
             if wheel.any():
                 log[f"moe/act_wheel_abs_{i}"] = mi[:, wheel].mean().item() if mi.shape[0] else 0.0
 
+        # Expert gap: mean |E_i - E_j| over expert pairs and action dims, per
+        # sample (legs / wheels). How distinct the experts' outputs are on the
+        # same states; it falling toward 0 means the experts merged.
+        pairs = [(i, j) for i in range(n) for j in range(i + 1, n)]
+        gap = torch.stack([(means[:, i] - means[:, j]).abs() for i, j in pairs]).mean(0)  # [B, A]
+        gap_leg = gap[:, ~wheel].mean(-1)
+        gap_wheel = gap[:, wheel].mean(-1) if wheel.any() else None
+        log["moe/expert_gap_leg"] = gap_leg.mean().item()
+        if gap_wheel is not None:
+            log["moe/expert_gap_wheel"] = gap_wheel.mean().item()
+
         # Routing per commanded forward-speed band (|vx_cmd| read from the obs).
         idx = self._raw_actor.speed_obs_index
         if idx is not None and self.speed_band_edges:
@@ -416,6 +427,10 @@ class MoePPO(PPO):
                 log[f"moe/band{b}_share"] = (cnt / band.numel()).item()
                 for i in range(n):
                     log[f"moe/band{b}_route_frac_{i}"] = (((sel == i) & mb).float().sum() / cnt.clamp_min(1.0)).item()
+                    log[f"moe/band{b}_gate_mean_{i}"] = probs[mb, i].mean().item() if mb.any() else 0.0
+                log[f"moe/band{b}_expert_gap_leg"] = gap_leg[mb].mean().item() if mb.any() else 0.0
+                if gap_wheel is not None:
+                    log[f"moe/band{b}_expert_gap_wheel"] = gap_wheel[mb].mean().item() if mb.any() else 0.0
 
         # Routing per terrain column. Rollout samples are [T, num_envs] flattened
         # step-major, so sample j belongs to env j % num_envs.
