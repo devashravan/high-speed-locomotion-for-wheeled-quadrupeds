@@ -1027,3 +1027,17 @@ Reasons and results: `docs/doc.md` §38.
 - `__init__.py`: registers `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Speed3-Dhav1w-Phase3`.
 - `tests/test_sprint10.py`: `test_speed3_cfg`.
 - Speed2 was stopped at ~1130; its best checkpoint is `model_700`.
+
+## 28. Speed2 `highspeed_stride3_gait_sprint10_speed2` (15 Nov, trained and stopped)
+
+Reasons and results: `docs/doc.md` §38.1 and §38.4.
+
+- `highspeed_stride3_gait_sprint10_speed_env_cfg.py`: `dhav1w_highspeed_stride3_gait_sprint10_speed_env_cfg(play, env_start, env_fall_max)` takes the envelope start and the at-cap fall gate as arguments. New `dhav1w_highspeed_stride3_gait_sprint10_speed2_env_cfg` (start 7.2, gate 0.30).
+- `highspeed_stride3_gait_sprint10_speed_rl_cfg.py`: `dhav1w_highspeed_stride3_gait_sprint10_speed2_ppo_runner_cfg` (2500 iterations).
+- `__init__.py`: registers `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Speed2-Dhav1w-Phase3`.
+- `tests/test_sprint10.py`: `test_speed_probe_stage2`.
+- Outcome:
+  - warm-started from probe `model_1000`;
+  - stopped at ~1130 after the envelope ran away (9.2 vs ~7.4 m/s reached);
+  - best checkpoint `model_700`: 16.13 s slam, 7.38 m/s held at an 8 command;
+  - the fixed-schedule envelope is retired in favour of `speed_envelope_follow` (§27).

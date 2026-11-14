@@ -2339,3 +2339,64 @@ Targets (stand-in + motor usage):
 - airborne < 45 %;
 - calf stance torque p95 < 90 % with 10 kg;
 - 0 falls.
+
+### 38.4 Full log for 15 Nov: what was run, what failed, what was corrected
+
+**Runs and checkpoints**
+
+| run | task | warm start | GPU / envs | iterations | outcome |
+|---|---|---|---|---|---|
+| Probe stage 1 | `...Sprint10Speed-...` | Sprint9 `model_2999` | 2 / 8192 | 0-~1000, stopped | envelope stuck at 7.0 from iteration 110; `model_700` ≈ `model_1000` |
+| Speed2 | `...Sprint10Speed2-...` | probe `model_1000` | 2 / 8192 | 0-~1130, stopped | best `model_700`, then slower |
+| Speed3 | `...Sprint10Speed3-...` | Speed2 `model_700` (copied to `~/best/` on the cluster) | 2 / 8192 | started | see §38.3 |
+
+**Results by evaluation** (all in the leaderboard harness)
+
+1. Stand-in, slam + tracking ladder (`hidden_gate_dhav1w.py --only slam`):
+
+   | policy | limit | slam mean | held at the limit (nominal / worst) | roll sd | clean |
+   |---|---|---|---|---|---|
+   | probe 700 | 7.0 / 7.5 | 16.05 / 16.01 s (3 seeds) | 7.065 / 6.78 at 7; 7.11 / 6.78 at 7.5 | 2.5-3.1 | 3/3 |
+   | probe 1000 | 7.0 | 16.92 s (10 seeds; 16.2 on seeds 0-2) | 7.09 / 6.81 | 2.7-2.9 | 10/10 |
+   | probe 1000 | 8.0 | 17.02 s | 7.14 / 6.79 | 2.9-3.1 | 10/10 |
+   | Speed2 400-1100 | 8.0 | see §38.1 | | | |
+   | Speed2 700 | 8.5 | 16.20 s | 7.39 / 7.06 | 2.2-2.5 | **9/10**: seed 6 trunk on the ground, FL calf / hip contact |
+   | Speed2 1100 | 9.0 | 17.57 s | 6.74 / 6.41 | 2.6-2.8 | 10/10 |
+
+   - Tracking ladder of Speed2 700 from 1 to 7 m/s: within 3 % at 3, 5, 6 and 7 m/s, +5-7 % over at 1, 2 and 4 m/s.
+   - The probe overshot +8 % at 6 m/s.
+
+2. Manit 70-run terrain test (`sprint_eval_dhav1w.py --vmax 6`):
+
+   | policy | falls (FELL + TRUNK) | flat avg at a 6 / 6.5 cmd | notes |
+   |---|---|---|---|
+   | Arpit `model_33196` | 11 | 5.04 / 4.80 | top 5.62 m/s; yaw bias −40 to −60 deg on almost every run (30-75 m drift); slope d0.5 falls at 21 m; stairs fail |
+   | probe `model_1000` | 20 | 5.68 / 6.14 (drift < 2 m) | slopes 6/6, stairs 6/6, waves d1 3/3, obstacles / steps d1; on rough ground drift 20-85 m (no heading hold) |
+   | Speed2 `model_1100` | ≥ 9 (output cut off) | – | slope d0.5 falls at 5 m, slope d1 at 3 m |
+
+3. Motor usage: §38.2. On the old S6 `model_1999` at 6 m/s:
+   - thigh 9 % of peak power;
+   - calf 34 %, on its curve 33 %;
+   - wheels on their curve 94 %;
+   - 639 W in total.
+
+**What failed, and the correction**
+
+| # | what failed | cause | correction |
+|---|---|---|---|
+| 1 | Probe envelope stuck at 7.0 for ~900 iterations | at-cap fall share 0.15-0.23 ≥ the 0.15 gate | Speed2: start 7.2, gate 0.30 |
+| 2 | Speed2 envelope ran away to 9.2 while the robot held ~7.4; the policy got slower after iteration 700 | the schedule only checked falls, never the reached speed | Speed3: `speed_envelope_follow` (top = measured at-cap speed + 0.5, never above what nominal robots reach) |
+| 3 | My earlier claim that the gait ceiling was ~5.1 m/s dash speed | read from the training dash metric (DR robots + launch) | stand-in: probe `model_700` holds 7.1 m/s, Speed2 `model_700` 7.38 |
+| 4 | My claim that the thigh has ~170 W spare (from S6) | S6 used 9 % of thigh power; Speed2 `model_700` already runs the thigh on its curve 42 % of the time, at peak in both stance and swing | measured per checkpoint with `motor_usage_dhav1w.py` before choosing levers |
+| 5 | My claim that the calf is the main wall | without payload the calf crosses 90 % only 7 % of the time; it is the wall only with 10 kg (landings) | Speed3 targets landings (S1-S3) and payload (P) |
+| 6 | Gate loop on `model_<N>.pt` produced empty folders | the gate loads only TorchScript for this non-MLP actor; the jobs were also killed silently | use `model_<N>_jit.pt`; run in tmux |
+| 7 | The comparison grep showed stale numbers | `probe_*` also matched the old `probe_now` folder; a single-`--vmax` run writes `gate.md` without a `v<v>/` subfolder | label runs per checkpoint; read `<label>/gate.md` or `<label>/v*/gate.md` |
+| 8 | Videos showed the robot in a black void | `--model .../xmls/dhav1w.xml` has no floor or lights (same trap as the 7 Nov invalid run) | `--model .../xmls/scene_flat.xml` (or `scene_uneven.xml`); `MUJOCO_GL=egl`, 640×368; one at a time (shared scene file) |
+| 9 | `scp` failed with "cluster-host: No such file" | a literal `<cluster-host>` placeholder | `scp '192.168.104.73:~/rith-hsl/videos/m1000/*.mp4' ...` |
+| 10 | WSL runs of Manit's test were killed | 7.4 GB WSL memory with many workers | `--jobs 4` on the PC, or run on the cluster (`--jobs 8`, 70 runs in ~2 min) |
+
+**What worked**
+
+- Freeing the speed: the probe (sprint_speed ×3, envelope to 9.5, base height free at speed, motors to a 90 % reserve, mild world) lifted the held speed from ~6.4 to 7.1 m/s, and Speed2 to 7.38 m/s. Best 100 m was 14.66 s, with 0 falls on the 8 m/s stand-in.
+- Speed2 kept getting steadier until iteration 700: roll sd at 7 m/s went 2.7 → 1.9 deg, and tracking at 7 m/s −0.2 %.
+- Testing each checkpoint (stand-in + Manit + motor usage) instead of trusting the training metrics. The training dash metric and the envelope both misled this session.
