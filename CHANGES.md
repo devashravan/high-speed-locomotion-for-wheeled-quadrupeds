@@ -1041,3 +1041,37 @@ Reasons and results: `docs/doc.md` §38.1 and §38.4.
   - stopped at ~1130 after the envelope ran away (9.2 vs ~7.4 m/s reached);
   - best checkpoint `model_700`: 16.13 s slam, 7.38 m/s held at an 8 command;
   - the fixed-schedule envelope is retired in favour of `speed_envelope_follow` (§27).
+
+## 29. Speed3b `highspeed_stride3_gait_sprint10_speed3b` (15 Nov): Speed3 with the probe's payload
+
+- Why: Speed3's first 90 iterations:
+  - at-cap speed of the nominal robots (`envelope_v_top`) fell 6.66 → 6.07;
+  - `airborne_share_excess` and `stance_brake_power` grew (−0.08 → −0.22, −0.07 → −0.20).
+- Suspect: the heavy payload (5-11 kg on 70 %, COM box ×0.6) makes the blind policy hedge on every robot.
+- Speed3b keeps every Speed3 change except the payload: 0-10 kg, COM ×0.3, corners 0.2 (the probe's), with `zero_frac` 0.30.
+- Run side by side with Speed3 to separate the payload from the stride terms.
+- `dhav1w_highspeed_stride3_gait_sprint10_speed3_env_cfg(play, payload_mass, com_scale, corner_frac)` takes the payload profile as arguments.
+- New: `..._speed3b_env_cfg`, `..._speed3b_ppo_runner_cfg`, task `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Speed3b-Dhav1w-Phase3`, `test_speed3b_cfg`.
+
+## 30. Speed4 `highspeed_stride3_gait_sprint10_speed4` (15 Nov)
+
+Reasons: `docs/doc.md` §39.
+
+- `config/dhav1w/highspeed_stride3_gait_sprint10_speed4_env_cfg.py` (new): built on Speed3 with the payload profile 0-10 kg / COM ×0.6 / corners 0.3. Changes:
+  - **Stride terms:** `airborne_share_excess` removed; `stance_brake_power` −0.25.
+  - **Heading:** `heading_hold` −2.5.
+  - **Terrain:** slopes and stairs popped from the generator, and from `twist.terrain_speed_caps` / `terrain_yaw_caps` and `terrain_levels.promote_ratio_by_terrain`; flat 0.55 / random rough 0.38 (noise 0.005-0.06) / obstacles 0.07; `twist_target.caps` rough (6.0, 9.0), obstacles (5.0, 9.0).
+  - **Payload:** `severity_start` 0.5, ramp 800 iterations.
+  - **Pushes:** 100-250 N, `push_relax` 0; yaw moment ±3.
+- `highspeed_stride3_gait_sprint10_speed_rl_cfg.py`: `dhav1w_highspeed_stride3_gait_sprint10_speed4_ppo_runner_cfg` (2000 iterations).
+- `__init__.py`: registers `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Speed4-Dhav1w-Phase3`.
+- `tests/test_sprint10.py`: `test_speed4_cfg`.
+
+## 31. Results and decisions, 15 Nov evening (documentation only, no code change)
+
+Details: `docs/doc.md` §40.
+
+- **Team decision:** remove slopes, stairs and obstacles above 13 cm from training and from what we score against. Speed4 already drops slopes and stairs; training obstacles are 2-10 cm.
+- **Speed3 `model_300`:** 7.44 m/s held without payload, 6.15 m/s with 10 kg (vs `model_700` 7.36 / 5.83). Speed3 keeps running; the "stop Speed3" call in §39.1 is withdrawn.
+- **Speed2 `model_700`, Manit test:** 22/70 falls. 7 of them are in scope (obstacles, steps, ridges d1), and uneven ground was 30/30. Drift of 25-78 m appears only at top speed on rough ground.
+- What worked and what failed so far: `docs/doc.md` §40.5-40.6.

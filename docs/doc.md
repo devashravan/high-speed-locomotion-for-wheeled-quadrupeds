@@ -2400,3 +2400,123 @@ Targets (stand-in + motor usage):
 - Freeing the speed: the probe (sprint_speed ×3, envelope to 9.5, base height free at speed, motors to a 90 % reserve, mild world) lifted the held speed from ~6.4 to 7.1 m/s, and Speed2 to 7.38 m/s. Best 100 m was 14.66 s, with 0 falls on the 8 m/s stand-in.
 - Speed2 kept getting steadier until iteration 700: roll sd at 7 m/s went 2.7 → 1.9 deg, and tracking at 7 m/s −0.2 %.
 - Testing each checkpoint (stand-in + Manit + motor usage) instead of trusting the training metrics. The training dash metric and the envelope both misled this session.
+
+## 39. Speed3 stalls; Speed4 (payload, push, random rough at `model_700`'s speed), 15 Nov
+
+### 39.1 Speed3, iterations 0-380
+
+- `envelope_v_top` (the at-cap dash speed of nominal robots in training) went 6.66 → 6.07 at iteration 89, then sat at 6.2-6.3 up to iteration 380. The envelope stayed at its 7.8 start.
+- `airborne_share_excess` (−0.23) and `stance_brake_power` (−0.19) never shrank. The gait did not flatten; the policy only paid the penalties and lost ~0.4 m/s.
+- Speed3b (same, with the probe's payload) was not started.
+- Before stopping Speed3, check its 10 kg speed (`motor_usage --payload 10` on `model_300`/`400`), since that was its goal. `v_top` measures only robots of ≤ 2 kg.
+
+### 39.2 Why `model_700` drifts sideways on rough ground
+
+- Manit's test (probe `model_1000`, same family) ran flat with < 2 m drift. On rough ground it drifted 20-85 m with a same-sign yaw (+20-36 deg on every random-rough run).
+- The actor is blind and has no absolute heading. It sees only the yaw rate (IMU), so a bump that turns it is never undone unless the policy learned to hold heading. The real driver can steer back; the 100 m test may not.
+- Training gave it little reason to hold heading:
+  - rough ground was 12 % of training;
+  - speed there was paid only up to 5.0 m/s (obstacles 4.5);
+  - `heading_hold` was −1;
+  - the yaw disturbance was ±1 N·m.
+- The hips, which counter sideways kicks, do 1-3 % of their power.
+
+### 39.3 Speed4 (`HighSpeedStride3GaitSprint10Speed4`), warm start Speed2 `model_700`
+
+Team request: keep this speed and optimise payload and push; no slopes or stairs; random rough 30-40 %.
+
+Built on Speed3, which keeps the measured-speed envelope (start 7.8, max 9.0) and the stronger launch:
+
+| group | change |
+|---|---|
+| S | `airborne_share_excess` removed; `stance_brake_power` −0.25; `soft_landing` −0.004 |
+| T | slopes and stairs removed (with their stick / yaw caps and promotion bar); flat 0.55, random rough 0.38 (0.5-6 cm), obstacles 0.07; reward speed caps start at rough 6.0, obstacles 5.0 |
+| P | 0-10 kg on 70 %, corners 0.3, whole-robot COM box ×0.6 ramped from 0.5 over 800 iterations |
+| D | pushes 100-250 N for 0.1 s with no relax at speed; yaw moment ±3 N·m; `heading_hold` −2.5 |
+
+Targets:
+
+- no-payload held speed ≥ 7.2 m/s;
+- 10 kg held speed ≥ 6.0 m/s;
+- random rough ≥ 5.5 m/s with drift < 10 m;
+- 250 N push at speed with 0 falls.
+
+## 40. Results 15 Nov (evening), team decision on terrain, and what worked / what failed so far
+
+### 40.1 Team decision: terrain scope
+
+**Remove slopes and stairs, and obstacles above 13 cm,** from training and from what we optimise and score against.
+
+- The problem statement asks for "flat + uneven terrain, up to ~10 cm obstacles". It does not mention slopes or stairs.
+- Speed4 already drops slopes and stairs.
+- Training obstacles are 2-10 cm (`obstacle_height_range` (0.02, 0.10)), already under 13 cm. Keep any future obstacle / step terrain at ≤ 13 cm.
+- In Manit's 70-run test, read the `slope_*`, `stairs_*` and steep `side_slope_d1_*` runs as out of scope. The obstacles and steps runs stay in scope.
+
+### 40.2 Speed3 `model_300`: the real test contradicts the training metric
+
+`motor_usage_dhav1w.py --v 8 --payload 10`:
+
+| | Speed2 `model_700` | Speed3 `model_300` |
+|---|---|---|
+| no payload, 8 m/s command, steady | 7.36 m/s, 793 W | **7.44 m/s**, 825 W |
+| 10 kg, 8 m/s command, steady | 5.83 m/s, 745 W | **6.15 m/s** (+0.32, +5.5 %), 776 W |
+| calf on its curve (no payload / 10 kg) | 38 % / 39 % | 46 % / 53 % |
+| wheel speed with 10 kg | 80 % | 75 % |
+
+- `envelope_v_top` in the log stayed at 6.15-6.40 from iteration 89 to 499. It measures in training (DR motors, latency, pushes; mixed commands; end of the launch), not steady-state running, so it read as a stall while the robot actually got faster with payload.
+- **Speed3 keeps running.** Next: test checkpoints 400 and 500 (stand-in + payload).
+- §39.1's "stop Speed3" is withdrawn.
+- Speed3b was never started.
+
+### 40.3 Speed2 `model_700`: Manit 70-run test at a 6 m/s command, 22 falls
+
+| group | result | notes |
+|---|---|---|
+| flat (4) | 4/4 | 5.68 m/s avg at a 6 command, 6.07 at 6.5; drift 1-5 m |
+| random rough, perlin, waves, washboard, rubble (30) | **30/30** | avg 3.6-5.1, top 5.0-6.3 m/s |
+| ridges (6) | 5/6 | d1 s1 trunk hit at 16 m |
+| side slope (6) | d0.5 3/3, d1 0/3 | d1 falls within 5 m (out of scope, 40.1) |
+| **obstacles (6)** | **2/6** | falls at 6-16 m (in scope) |
+| steps (6) | 4/6 | d1 s1 / s2 fall (in scope) |
+| slopes (6), stairs (6) | 0/6, 0/6 | fall within 3-8 m (out of scope) |
+
+- **In scope:** 7 falls in 46 runs, all on obstacles, steps and ridges d1.
+- **Drift comes with top speed, not with a fixed bias.** Runs that reach ~6.2 m/s drift 25-78 m (obstacles d0.5 s0 53 m, washboard d1 53 m, rubble d1 s1 78 m, steps d0.5 33-39 m, ridges d1 s2 51 m). Runs that stay at 5-5.5 m/s drift < 10 m. The yaw goes both ways (−64 to +54 deg): bumps at top speed knock the heading and nothing turns it back (blind actor, yaw rate only, weak `heading_hold`).
+- Same level as probe `model_1000` (20 falls).
+
+### 40.4 Architecture of the current line (unchanged since Sprint9)
+
+- **Inputs:** a 12-frame (240 ms) term-major history of gyro, gravity, joint positions and velocities, last action and the 6-D command.
+- **Velocity estimator:** MLP 256-128 ELU that estimates the base velocity, trained on the simulator's true velocity.
+- **Actor:** mirror-equivariant MLP 512-256-128 ELU (`VelocityEstimatorMLPModel`) on the history plus the estimate, 16 actions.
+- **Critic:** MLP 512-256-128 on privileged observations.
+- **Learning:** PPO with constraints-as-terminations (`CaTVelocityEstimatorPPO`); std cap 0.4, fixed lr 1e-4.
+- **No observation normaliser,** no RNN, CNN or attention.
+
+### 40.5 What worked so far
+
+| what | evidence |
+|---|---|
+| The speed probe's "free the speed" set: more stick (envelope to 9.5), motors to 90 % reserve, stroke pay to 6 m/s, stride to 5 Hz, base height free at speed, less CoT pay, `sprint_speed` ×3, mild world | held speed ~6.4 (sprint4-9) → 7.1 m/s (probe) |
+| Loosening the probe's envelope fall gate (Speed2) | 7.1 → **7.38 m/s** held at `model_700`, 100 m 16.13 s mean, 14.66 s best, 10/10 at 8 m/s |
+| Warm starts from the best checkpoint | every stage kept the previous gait |
+| The 12-frame history, velocity estimator, mirror actor and CaT (Sprint9 on) | 0 falls on flat in every stand-in since; tracking within 3 % at 3-7 m/s |
+| Training on payload (Speed3) | 10 kg speed 5.83 → **6.15 m/s** at `model_300`, no loss without payload |
+| Uneven ground | 30/30 on random rough, perlin, waves, washboard and rubble (`model_700`) |
+| Testing every checkpoint (stand-in, Manit, motor usage) | caught Speed2 getting slower after 700, and Speed3 being better than its log |
+| `motor_usage_dhav1w.py` | showed wheels maxed, thigh at peak, knee as the payload wall, 62 % airborne; levers chosen from data |
+
+### 40.6 What failed so far
+
+| what | why | what we do now |
+|---|---|---|
+| Probe envelope stuck at 7.0 | fall gate 0.15 | Speed2 gate 0.30 |
+| Speed2 after iteration 700 (7.38 → 6.75 m/s by 1100) | the fixed schedule ignored the reached speed and ran to 9.2 | the envelope follows the measured speed (Speed3/4) |
+| Speed3's `airborne_share_excess` | the share never dropped (penalty flat at −0.23); the gait did not flatten | removed in Speed4 |
+| Trusting training metrics (dash speed, `envelope_v_top`) | randomised robots, mixed commands, launch included | decide only on the stand-in, Manit test and motor usage |
+| Slopes and stairs | 0/12 (`model_700`), trained 2 % each | out of scope (40.1) |
+| Obstacles / steps | 2/6 obstacles, 4/6 steps; trained 4 %, paid ≤ 4.5 m/s | Speed4: more obstacles (proposed 12 %), cap 5.0 |
+| Heading on rough ground at top speed | 25-78 m drift | Speed4: `heading_hold` −2.5, yaw moment ±3 |
+| Payload with the earlier lines | S9 2999 0/20 payload cases; `model_700` 5.83 m/s with 10 kg | Speed3 / Speed4 train payload (ramped in Speed4) |
+| Pushes at speed | trained only 50-150 N, relaxed at speed | Speed4: 100-250 N, no relax |
+| Tall pose variant (Sprint9), my earlier claims (5.1 m/s ceiling, spare thigh power, calf as the main wall) | see §37, §38.4 | dropped / corrected with measurements |
