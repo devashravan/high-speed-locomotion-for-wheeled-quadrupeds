@@ -15,3 +15,9 @@ from .highspeed_stride3_gait_sprint9_rl_cfg import _sprint9_runner_cfg
 def dhav1w_highspeed_stride3_gait_sprint10_speed_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
     return _sprint9_runner_cfg("highspeed_stride3_gait_sprint10_speed", std_cap=0.4, entropy=0.002,
                                learning_rate=1.0e-4, max_iterations=3_000)
+
+
+def dhav1w_highspeed_stride3_gait_sprint10_speed2_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    """Stage 2 (envelope 7.2 -> 9.5, pause above 30 % falls), 2500 iterations."""
+    return _sprint9_runner_cfg("highspeed_stride3_gait_sprint10_speed2", std_cap=0.4, entropy=0.002,
+                               learning_rate=1.0e-4, max_iterations=2_500)

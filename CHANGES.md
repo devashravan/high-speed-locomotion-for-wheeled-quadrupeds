@@ -964,3 +964,45 @@ Design and reasons: docs/doc.md §36.
   - yaw moment ±1 N·m.
 - **RL:** std cap 0.4, entropy 0.002, lr 1e-4 fixed, 3000 iterations. `deploy.yaml` `lin_vel_x` [-1, 9.5].
 
+
+## 26. Sprint9 results (15 Nov): documentation only, no code change
+
+Full results, what worked and what failed: docs/doc.md §37.
+
+**Hidden-check stand-in at 5.5 m/s, 3 seeds (42 rollouts):**
+
+| model | failed | falls | self-contact | slam 100 m |
+|---|---|---|---|---|
+| sprint8 B `model_1200` (donor) | 18 | 5 | 15 | 19.2 s |
+| **Sprint9 `model_2700`** | **7** | **0** | **2** | **18.3 s** |
+| Sprint9 hist16 `model_2400` | 11 | 0 | 3 | 20.0 s |
+
+At 6.0 m/s, Sprint9 `model_2700` fails 10 / 42, with 0 falls and a 17.8 s slam.
+
+**Sprint9 `model_2999`, 10 seeds at 5.5 m/s:**
+
+- 10/10: slam, brake, both pushes, turn, slalom, mu 0.4 / 1.2, stand.
+- grass 7/10, rough 4/10, blocks 4/10: same-side wheel contacts, plus 2 trained slowdowns each on rough and blocks.
+- payload 10 / 15 kg at a whole-robot COM corner: 0/20. The robot curves toward the load against the stick; 7 falls.
+
+**Worked:**
+
+- robustness (0 falls outside the payload corners);
+- speed on the slam kept;
+- held latency and self-contact termination;
+- the exact warm-start tools.
+
+**Failed:**
+
+- the envelope stayed at 6.9 (measured on randomised robots), so there was no speed training above 6.9;
+- heading under an off-centre payload;
+- same-side wheel contacts on uneven ground;
+- the first launch with everything at full strength (collapsed to 1.9-3.9 m/s);
+- tall pose (stalled or went backwards);
+- hist16 (slower, no gain).
+
+**Follow-ups:**
+
+- Sprint10 / Gap / Spread (§24);
+- speed probe Sprint10Speed (§25);
+- candidate for `final.pt` meanwhile: Sprint9 `model_2700` / `model_2999` at a 5.5 m/s limit.

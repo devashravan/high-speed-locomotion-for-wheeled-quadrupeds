@@ -94,9 +94,11 @@ _PUSH = (50.0, 150.0)
 _YAW_MOMENT = (-1.0, 1.0)
 
 
-def dhav1w_highspeed_stride3_gait_sprint10_speed_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+def dhav1w_highspeed_stride3_gait_sprint10_speed_env_cfg(play: bool = False, env_start: float = _ENV_START,
+                                                        env_fall_max: float = _ENV_FALL_MAX) -> ManagerBasedRlEnvCfg:
     """Sprint9 (12 frames) + V (velocity) + M (motors to 90 %) + G (gait freedom)
-    + D (mild world)."""
+    + D (mild world). ``env_start`` / ``env_fall_max``: envelope start and the
+    at-cap fall share that pauses it (stage 2: 7.2 / 0.30)."""
     cfg = dhav1w_highspeed_stride3_gait_sprint9_env_cfg(play=play)
     R = cfg.rewards
 
@@ -172,10 +174,25 @@ def dhav1w_highspeed_stride3_gait_sprint10_speed_env_cfg(play: bool = False) -> 
     cfg.curriculum.pop("speed_envelope")
     cfg.curriculum["speed_envelope"] = CurriculumTermCfg(
         func=xc.speed_envelope_schedule,
-        params={"command_name": "twist", "start_hi": _ENV_START, "max_hi": _ENV_MAX, "step": _ENV_STEP,
-                "period_steps": _ENV_PERIOD_IT * _STEPS_PER_IT, "fall_max": _ENV_FALL_MAX,
+        params={"command_name": "twist", "start_hi": env_start, "max_hi": _ENV_MAX, "step": _ENV_STEP,
+                "period_steps": _ENV_PERIOD_IT * _STEPS_PER_IT, "fall_max": env_fall_max,
                 "rough_columns": ("random_rough", "obstacles")},
     )
     sl = cfg.curriculum["speed_levels"]
     sl.params = {**sl.params, "x_max": _ENV_MAX}
     return cfg
+
+
+# Stage 2 of the probe (15 Nov). Stage 1 model_700: 100 m slam 16.0 s, holds
+# 7.07 m/s at a 7.0 command and 7.11 at 7.5, 0 falls (stand-in, worst worlds),
+# but the envelope sat at 7.0 from iteration 110: the at-cap fall share
+# (0.15-0.23 at every step check) paused it. Warm start from stage 1's latest
+# checkpoint; the envelope starts where the robot already is and pauses only
+# above 30 % at-cap falls.
+_STAGE2_START = 7.2
+_STAGE2_FALL_MAX = 0.30
+
+
+def dhav1w_highspeed_stride3_gait_sprint10_speed2_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+    return dhav1w_highspeed_stride3_gait_sprint10_speed_env_cfg(
+        play=play, env_start=_STAGE2_START, env_fall_max=_STAGE2_FALL_MAX)

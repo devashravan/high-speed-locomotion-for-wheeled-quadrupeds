@@ -133,3 +133,12 @@ def test_envelope_schedule_steps_and_pauses():
         env2.common_step_counter += 2400
         xc.speed_envelope_schedule(env2, torch.arange(2), start_hi=6.8, max_hi=9.5, period_steps=2400)
     assert env2._xt_envelope["hi"] == pytest.approx(6.8)
+
+
+def test_speed_probe_stage2():
+    pytest.importorskip("mjlab")
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w import highspeed_stride3_gait_sprint10_speed_env_cfg as sp
+    p = sp.dhav1w_highspeed_stride3_gait_sprint10_speed2_env_cfg().curriculum["speed_envelope"].params
+    assert (p["start_hi"], p["fall_max"], p["max_hi"]) == (7.2, 0.30, 9.5)
+    p1 = sp.dhav1w_highspeed_stride3_gait_sprint10_speed_env_cfg().curriculum["speed_envelope"].params
+    assert (p1["start_hi"], p1["fall_max"]) == (6.8, 0.15)
