@@ -22,13 +22,17 @@ W1. Payload: ``base_inertia`` (trunk pseudo-inertia, about +-4 cm of whole-robot
     COM) -> :func:`domain_randomization.payload_whole_body_com`: 0-15 kg box
     on the trunk placed so the WHOLE robot's COM moves up to +-7 / +-7 / +14 cm
     (30 % of payload envs at a corner of that box); 15 % no payload; shift box
-    ramps 0.5 -> 1.0 over iterations 0-300.
+    ramps 0.25 -> 1.0 over iterations 0-1000 (restart of 14 Nov: at full size from
+    iteration 0 the dash speed fell from ~6 to ~4 m/s and flat falls rose to 30 %).
 W2. Pushes: 150-280 N x 0.1 s every 4-8 s at ANY speed (``push_relax_start``
     0.5 -> 0: no smaller pushes while running).
 W3. Friction: wheels 0.25-1.5 (unchanged; covers 0.4-1.2).
 W4. Latency: every actuator group, wheels included, delayed U[0, 8] physics
-    steps = 0-40 ms (was legs 5-20 ms, wheels 0). CaT wheel-gap look-ahead
-    0.03 -> 0.04 s.
+    steps = 0-40 ms (was legs 5-20 ms, wheels 0), HELD for 1000 physics steps
+    (5 s, staggered per env) instead of redrawn every 5 ms step: a lag that
+    jumps between 0 and 40 ms every step replays stale and fresh targets out of
+    order, which no real bus does (and the stand-in holds one latency per run).
+    CaT wheel-gap look-ahead 0.03 -> 0.04 s.
 W5. Self-contact ENDS the episode (``terminations.self_contact``, sensor history
     4 substeps, > 1 N), so ``fall_penalty`` (-20) charges it; the -3 / contact
     penalty stays.
@@ -111,12 +115,14 @@ _PAYLOAD_MASS = (0.0, 15.0)             # [kg]
 _COM_SHIFT = ((-0.07, 0.07), (-0.07, 0.07), (0.0, 0.14))   # [m] whole robot
 _PAYLOAD_ZERO_FRAC = 0.15
 _PAYLOAD_CORNER_FRAC = 0.3
-_PAYLOAD_RAMP = 300 * _STEPS_PER_IT
+_PAYLOAD_RAMP = 1000 * _STEPS_PER_IT
+_PAYLOAD_SEVERITY_START = 0.25
 # W2
 _PUSH_FORCE = (150.0, 280.0)            # [N]
 _PUSH_COOLDOWN = (4.0, 8.0)             # [s]
 # W4
 _MAX_LAG = 8                            # physics steps of 5 ms = 40 ms
+_LAG_HOLD_STEPS = 1000                  # physics steps (5 s) between lag redraws
 _WHEEL_GAP_LOOKAHEAD = 0.04             # [s]
 # W5
 _SELF_CONTACT_HISTORY = 4               # = decimation
@@ -189,7 +195,8 @@ def dhav1w_highspeed_stride3_gait_sprint9_env_cfg(play: bool = False, history: i
 
     # ================= W4: latency 0-40 ms, every group =================
     art = cfg.scene.entities["robot"].articulation
-    art.actuators = tuple(dataclasses.replace(a, delay_min_lag=0, delay_max_lag=_MAX_LAG) for a in art.actuators)
+    art.actuators = tuple(dataclasses.replace(
+        a, delay_min_lag=0, delay_max_lag=_MAX_LAG, delay_update_period=_LAG_HOLD_STEPS, delay_per_env_phase=True) for a in art.actuators)
     cat = cfg.observations["cat"].terms["cat_delta"]
     assert cat.params["wheel_gap_lookahead"] == 0.03, cat.params
     assert cat.params["calf_stop_margin"] == 0.02, cat.params
@@ -243,7 +250,7 @@ def dhav1w_highspeed_stride3_gait_sprint9_env_cfg(play: bool = False, history: i
         func=xdr.payload_whole_body_com, mode="reset",
         params={"mass_range": _PAYLOAD_MASS, "shift_x": _COM_SHIFT[0], "shift_y": _COM_SHIFT[1],
                 "shift_z": _COM_SHIFT[2], "zero_frac": _PAYLOAD_ZERO_FRAC,
-                "corner_frac": _PAYLOAD_CORNER_FRAC, "severity_start": 0.5, "ramp_steps": _PAYLOAD_RAMP,
+                "corner_frac": _PAYLOAD_CORNER_FRAC, "severity_start": _PAYLOAD_SEVERITY_START, "ramp_steps": _PAYLOAD_RAMP,
                 "asset_cfg": SceneEntityCfg("robot", body_names=("base",))},
     )
 

@@ -2036,3 +2036,24 @@ Do not pass `--max_delay`: the latency (0-40 ms, every group) is in the env cfg.
 **Kill** at iteration 600 if the stand-in at 6.5 m/s (3 seeds) is worse than S6, or if self-contact terminations are still > 2 % of episodes.
 
 **Submit** only a checkpoint that is `READY` at 30 seeds. Set `deploy.yaml` `lin_vel_x` max to the highest READY limit, not the trained 9.0 (`deploy.yaml` is written at training start with the envelope maximum).
+
+### 34.3 First launch (14 Nov, ~310 iterations): stopped and restarted
+
+The runs at iteration ~310 were all three on commit `190927b`.
+
+**Speed collapsed:**
+
+| | sprint9 | tall | hist16 |
+|---|---|---|---|
+| eval-dash mean speed, first 18 s from standing at a 6.3-6.9 command | 3.9 | 1.9 | 2.8 |
+| share of episodes on flat ground that fell | 0.34 | 0.28 | 0.24 |
+
+For comparison, the donor's dash averages about 5.7 m/s.
+
+**Envelope stuck:** the envelope top stayed at 6.9 (`envelope_v_top` 3.9-4.6).
+
+**Causes:**
+
+1. **Envelope measurement bug.** `speed_envelope_follow` averaged rough-column dashes, which are paid to slow down. Fixed: flat columns with payload <= 10 kg only (test added).
+2. **The latency jumped every 5 ms physics step.** mjlab redraws the lag each step when `delay_update_period` is 0, so 0-40 ms became out-of-order target replay. Now the lag is held for 1000 physics steps (5 s), staggered per env. This is closer to a real bus and to the stand-in, which holds one latency per run.
+3. **The whole-robot COM payload started too hard.** It now ramps from a quarter of the shift box to the full box over 1000 iterations (was half the box -> full over 300).

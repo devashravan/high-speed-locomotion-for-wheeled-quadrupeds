@@ -161,6 +161,23 @@ def test_envelope_never_falls_and_caps_at_max():
     assert float(out["envelope_hi"]) == 9.0
 
 
+def test_envelope_ignores_rough_columns_and_heavy_payloads():
+    env, term = _env_env()
+    flat = torch.zeros(64, dtype=torch.bool)
+    flat[:32] = True
+    term._column_mask = lambda ids, names: flat[ids]
+    env._xt_payload_kg = torch.zeros(64)
+    env._xt_payload_kg[16:32] = 14.0
+    for _ in range(40):
+        env.common_step_counter += 24
+        term._cmd[:, 0] = 6.9
+        v = torch.full((64,), 4.5)
+        v[:16] = 6.8                     # flat, light: the only ones that count
+        term.robot.data.root_link_lin_vel_b = torch.stack([v, torch.zeros(64), torch.zeros(64)], dim=1)
+        xc.speed_envelope_follow(env, torch.arange(4), period_steps=240, min_samples=10, ema=0.5)
+    assert abs(env._xt_envelope["hi"] - 7.4) < 1e-3, env._xt_envelope
+
+
 def test_envelope_holds_while_the_fleet_falls():
     env, term = _env_env()
     env._xt_speed_fall_frac = 0.3
@@ -213,7 +230,7 @@ def test_sprint9_cfgs():
 
     cfg = s9.dhav1w_highspeed_stride3_gait_sprint9_env_cfg()
     for a in cfg.scene.entities["robot"].articulation.actuators:
-        assert (a.delay_min_lag, a.delay_max_lag) == (0, 8)
+        assert (a.delay_min_lag, a.delay_max_lag, a.delay_update_period) == (0, 8, 1000)
         if "wheel" in " ".join(a.target_names_expr):
             assert a.stiffness == 0.0 and a.damping == 0.5
         else:

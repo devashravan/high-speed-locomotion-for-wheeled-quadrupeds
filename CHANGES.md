@@ -902,3 +902,10 @@ New `scripts/hidden_gate_dhav1w.py`: worst-case stand-in for the hidden check on
 Each case runs with `--seeds` seeds. The tracking ladder covers 1, 2, ... up to the limit on a nominal and a worst world. `READY` only with zero failures; `--vmax a b c` picks the deploy limit.
 
 Tests: `tests/test_sprint9.py` (13). The payload formula, pseudo-inertia additivity, and gate / training payload agreement; self-contact termination; the envelope curriculum; the exact pose shift; cfg asserts; the tall-pose FK. Smoke-tested on CPU: 16 envs, 3 iterations of each of Sprint9 / Tall / Hist16, warm starts load; the deploy.yaml checks out.
+
+Restart fixes (14 Nov, after ~310 iterations: eval-dash speed 1.9-3.9 m/s, envelope stuck at 6.9; docs/doc.md §34.3):
+
+- **Envelope measurement:** `speed_envelope_follow` counts flat-column dashes with payload <= 10 kg only.
+- **Latency:** held for 1000 physics steps (5 s) instead of redrawn every 5 ms step (`delay_update_period` 1000).
+- **Payload:** the shift box ramps 0.25 -> 1.0 over 1000 iterations (was 0.5 -> 1.0 over 300).
+

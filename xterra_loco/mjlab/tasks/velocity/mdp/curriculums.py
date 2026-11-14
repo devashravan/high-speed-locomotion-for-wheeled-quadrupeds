@@ -559,6 +559,8 @@ def speed_envelope_follow(
     min_samples: int = 200,
     fall_max: float = 0.12,
     straight_wz: float = 0.05,
+    columns: tuple[str, ...] = ("flat",),
+    max_payload_kg: float = 10.0,
 ) -> dict[str, torch.Tensor]:
     """The forward envelope follows the speed the robot actually reaches:
     adaptive command scheduling on the TOP of the envelope (literature review
@@ -567,8 +569,10 @@ def speed_envelope_follow(
 
     Every call, over the envs on a straight dash (``is_dash_episode``, |wz cmd|
     < ``straight_wz``) past the launch window whose command is within 1 m/s
-    of the envelope top: their mean forward body speed updates an EMA
-    ``v_top``. Every ``period_steps`` env steps, if the speed exam's at-cap
+    of the envelope top, on one of ``columns`` (flat: rough-column dashes are
+    paid to slow down and would hold the top back) and carrying at most
+    ``max_payload_kg`` (``env._xt_payload_kg`` when present): their mean
+    forward body speed updates an EMA ``v_top``. Every ``period_steps`` env steps, if the speed exam's at-cap
     fall share (``env._xt_speed_fall_frac``) is below ``fall_max`` (or not yet
     measured), the envelope top becomes ``hi = clip(max(hi, v_top + margin),
     start_hi, max_hi)`` (never lowered), and is written to
@@ -599,6 +603,11 @@ def speed_envelope_follow(
         cmd = term.command
         sel = dash & (cmd[:, 2].abs() < straight_wz) & (cmd[:, 0] >= hi - 1.0)
         sel &= t > float(getattr(cfg, "launch_window_s", 0.0))
+        if columns and hasattr(term, "_column_mask"):
+            sel &= term._column_mask(torch.arange(sel.numel(), device=sel.device), tuple(columns))
+        pl = getattr(env, "_xt_payload_kg", None)
+        if pl is not None:
+            sel &= pl <= float(max_payload_kg)
         k = int(sel.sum())
         if k > 0:
             v = float(term.robot.data.root_link_lin_vel_b[sel, 0].mean())
