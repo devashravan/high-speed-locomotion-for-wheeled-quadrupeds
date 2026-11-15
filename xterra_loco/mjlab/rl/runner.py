@@ -24,6 +24,7 @@ Only three things are added on top of the stock runner:
 from __future__ import annotations
 
 import os
+import tempfile
 
 import torch
 from rsl_rl.env import VecEnv
@@ -530,6 +531,64 @@ class XTerraMoeRunner(TerrainCurriculumMixin, XTerraOnPolicyRunner):
         if load_cfg is None or load_cfg.get("iteration", True):  # a resume, not a warm start
             self._load_terrain(path)
         return infos
+
+
+class XTerraMoeHistoryRunner(XTerraMoeRunner):
+    """:class:`XTerraMoeRunner` that also loads a checkpoint trained with a
+    SHORTER actor history, so ``--resume`` (or ``--warm_start``) can move a run
+    from ``widen_from`` to this task's frame count without restarting.
+
+    The checkpoint is widened by :func:`.history_widen.widen_moe_checkpoint`:
+    the policy is exactly the donor's at load, and the optimizer moments,
+    iteration, curriculum, terrain and route state carry over as in any
+    resume. Opt-in: ``widen_from`` (set by the robot runner) is the one donor
+    history accepted; any other width mismatch fails as the strict load does.
+    The widened file is written to this run's folder as
+    ``widened_<stem>_h<N>.pt`` (not matched by the ``model_*.pt`` resume
+    pattern) and loaded from there.
+    """
+
+    widen_from: int | None = None
+
+    def load(self, path: str, load_cfg: dict | None = None, strict: bool = True,
+             map_location: str | None = None) -> dict:
+        from xterra_loco.mjlab.rl.history_widen import checkpoint_history, widen_moe_checkpoint
+        from xterra_loco.mjlab.rl.velocity_estimator import ONE_STEP_WIDTH
+
+        actor = self.alg._raw_actor
+        new_hist = actor.obs_dim // ONE_STEP_WIDTH
+        ckpt = torch.load(path, map_location="cpu", weights_only=False)
+        old_hist = checkpoint_history(ckpt["actor_state_dict"])
+        if old_hist == new_hist:
+            return super().load(path, load_cfg, strict, map_location)
+        if self.widen_from is None or old_hist != self.widen_from:
+            raise SystemExit(
+                f"[ERROR] {os.path.basename(path)} has a {old_hist}-frame actor; this task's actor has "
+                f"{new_hist} frames and widens only from {self.widen_from}"
+            )
+        names = {id(p): n for n, p in actor.named_parameters()}
+
+        def params(opt):
+            return [(names.get(id(p)), tuple(p.shape)) for g in opt.param_groups for p in g["params"]]
+
+        est_opt = getattr(self.alg, "estimator_optimizer", None)
+        try:
+            widened = widen_moe_checkpoint(
+                ckpt, new_hist, {k: tuple(v.shape) for k, v in actor.state_dict().items()},
+                params(self.alg.optimizer), params(est_opt) if est_opt is not None else None,
+            )
+        except (KeyError, ValueError) as e:
+            raise SystemExit(f"[ERROR] cannot widen {path} to {new_hist} frames: {e}") from e
+        out_dir = self.logger.log_dir or tempfile.mkdtemp(prefix="xt_widen_")
+        os.makedirs(out_dir, exist_ok=True)
+        stem = os.path.splitext(os.path.basename(path))[0]
+        out = os.path.join(out_dir, f"widened_{stem}_h{new_hist}.pt")
+        torch.save(widened, out)
+        print(f"[INFO] actor history {old_hist} -> {new_hist} frames: widened "
+              f"{', '.join(widened['xt_history_widened']['keys'])} (added frames start at zero weight, Adam second moments copied; "
+              f"policy unchanged at load) -> {out}")
+        return super().load(out, load_cfg, strict, map_location)
+
 
 class XTerraVelocityEstimatorRunner(TerrainCurriculumMixin, XTerraOnPolicyRunner):
     """XTerra runner for the velocity-estimator actor (``rl/velocity_estimator.py``).

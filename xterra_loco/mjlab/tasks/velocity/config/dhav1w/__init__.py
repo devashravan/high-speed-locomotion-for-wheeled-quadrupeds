@@ -40,6 +40,7 @@ from .moe_route_rl_cfg import dhav1w_moe_route_ppo_runner_cfg
 from .moe_route_pin_rl_cfg import dhav1w_moe_route_pin_ppo_runner_cfg
 from .moe_blend_rl_cfg import dhav1w_moe_blend_ppo_runner_cfg
 from .moe_blend_sym_rl_cfg import dhav1w_moe_blend_sym_ppo_runner_cfg
+from .moe_blend_sym_h12_rl_cfg import Dhav1wMoeHistoryRunner, dhav1w_moe_blend_sym_h12_ppo_runner_cfg
 from .moe_sprint_leg_std_rl_cfg import dhav1w_moe_sprint_leg_std_ppo_runner_cfg
 from .moe_gate_sharp_rl_cfg import dhav1w_moe_gate_sharp_ppo_runner_cfg
 from .moe_sprint_wheel_std_rl_cfg import dhav1w_moe_sprint_wheel_std_ppo_runner_cfg
@@ -58,6 +59,7 @@ from .sprint_trot_sweep_env_cfg import dhav1w_sprint_trot_sweep_env_cfg
 from .sprint_trot_sweep_wide_env_cfg import dhav1w_sprint_trot_sweep_wide_env_cfg
 from .sprint_trot_spec_env_cfg import dhav1w_sprint_trot_spec_env_cfg
 from .sprint_trot_spec_no_slope_env_cfg import dhav1w_sprint_trot_spec_no_slope_env_cfg
+from .sprint_trot_spec_no_slope_h12_env_cfg import dhav1w_sprint_trot_spec_no_slope_h12_env_cfg
 from .sprint_trot_straight_env_cfg import dhav1w_sprint_trot_straight_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
@@ -424,4 +426,17 @@ register_mjlab_task(
     play_env_cfg=dhav1w_sprint_trot_spec_no_slope_env_cfg(play=True),
     rl_cfg=dhav1w_moe_blend_sym_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeRunner,
+)
+
+# SprintTrotSpecNoSlopeBlend with a 12-frame actor history
+# (sprint_trot_spec_no_slope_h12_env_cfg.py, moe_blend_sym_h12_rl_cfg.py). The
+# input grows 360 -> 720; Dhav1wMoeHistoryRunner widens a 6-frame
+# SprintTrotSpecNoSlopeBlend checkpoint at load with the policy unchanged, so
+# it resumes onto this task.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotSpecNoSlopeH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_spec_no_slope_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_spec_no_slope_h12_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_blend_sym_h12_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeHistoryRunner,
 )
