@@ -48,6 +48,11 @@ Curriculum
     at: rows would otherwise freeze at row 0 (the warm start resets them),
     as Phase 2's first run froze its blocks rows at a 2.0 m/s ceiling.
   - Fall gate (0.06 / 0.15) and blocks promotion (65 %) as Phase 2.
+  - Every cap starts at its Phase 2 ceiling (3.3 / 2.64 / 1.2 m/s;
+    ``start_cap_by_column``) instead of 0.5 m/s. A warm start resets the caps,
+    and at one 0.1 m/s step per episode the fifth and sixth runs each took
+    ~650 iterations to climb back to 3.3 m/s at 6-9 % error, with only the
+    sprint lane on stroke commands until then.
 Rewards: speed
   - ``sprint_speed`` +1.0 per m/s above 3.0 (capped at the command and at
     5.5) on commands >= 3.5 m/s (soumil). The cap at the command is new: the
@@ -372,5 +377,7 @@ def dhav1w_phase3_wff_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     params["row_promote_cap_by_column"] = {
         name: prev_ceilings[name] for name in ("uneven", "blocks")
     }
+    # The donor was certified at Phase 2's ceilings: start there, not at x_min.
+    params["start_cap_by_column"] = dict(prev_ceilings)
 
     return cfg

@@ -292,6 +292,7 @@ def column_speed_and_terrain_levels(
     max_abs_err_up: float | None = None,
     max_abs_err_down: float | None = None,
     row_promote_cap_by_column: dict[str, float] | None = None,
+    start_cap_by_column: dict[str, float] | None = None,
 ) -> dict[str, torch.Tensor]:
     """One forward speed cap per terrain column; rows promote once it is reached.
 
@@ -327,7 +328,11 @@ def column_speed_and_terrain_levels(
         ceiling = target * column_fracs[column]
 
     (a phase raises ``target`` to raise every column at once). Reverse is
-    limited to ``min(x_reverse, cap)``.
+    limited to ``min(x_reverse, cap)``. A new run starts every cap at
+    ``x_min``, or at ``start_cap_by_column[column]`` (m/s, kept within
+    ``[x_min, ceiling]``) for the columns it names: a warm start from a policy
+    already certified at a speed need not climb back to it at one ``step`` per
+    episode. A resume restores the saved caps instead.
 
     Terrain rows (per env, at episode end, except ``fixed_columns``). With
     ``r`` = the fraction of the commanded displacement covered (as in
@@ -372,10 +377,16 @@ def column_speed_and_terrain_levels(
         raise ValueError(f"row_promote_cap_by_column names {unknown} not in sub_terrains {names}")
     row_bar = [min(c, float(row_cap.get(n, c))) for n, c in zip(names, ceil)]
     floor = [min(float(x_min), c) for c in ceil]
+    start_cap = start_cap_by_column or {}
+    unknown = sorted(set(start_cap) - set(names))
+    if unknown:
+        raise ValueError(f"start_cap_by_column names {unknown} not in sub_terrains {names}")
     cooldown = env.max_episode_length if cooldown_steps is None else int(cooldown_steps)
 
     if not hasattr(env, "_xt_speed_col_cap"):
-        env._xt_speed_col_cap = list(floor)
+        env._xt_speed_col_cap = [
+            min(max(float(start_cap.get(n, f)), f), c) for n, f, c in zip(names, floor, ceil)
+        ]
         env._xt_speed_col_last_change = [0] * ncol
         env._xt_speed_col_win = [[0.0] * 5 for _ in range(ncol)]
         env._xt_speed_col_stats = [[float("nan")] * 3 for _ in range(ncol)]
