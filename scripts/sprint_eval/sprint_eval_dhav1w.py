@@ -212,6 +212,8 @@ class _Recorder:
         self.cam.distance, self.cam.elevation, self.cam.azimuth = 3.0, -18.0, 120.0
         self.w = imageio.get_writer(path, fps=25, codec="libx264", quality=6, macro_block_size=8)
         self.n, self.p0, self.prev, self.top = 0, data.xpos[self.base][:2].copy(), None, 0.0
+        self.t0 = None                       # first frame: the go signal of the dash
+        self.hist: list[tuple[float, np.ndarray]] = []
         try:
             from PIL import ImageFont
             self.font = ImageFont.load_default(size=22)
@@ -228,15 +230,37 @@ class _Recorder:
         self.r.update_scene(self.data, self.cam)
         img = self.r.render()
         p = self.data.xpos[self.base][:2].copy()
-        v = 0.0 if self.prev is None else float(np.linalg.norm(p - self.prev[0]) / max(self.data.time - self.prev[1], 1e-6))
-        self.prev = (p, float(self.data.time))
-        self.top = max(self.top, v)
+        t = float(self.data.time)
+        if self.t0 is None:
+            self.t0 = t
+        v = 0.0 if self.prev is None else float(np.linalg.norm(p - self.prev[0]) / max(t - self.prev[1], 1e-6))
+        self.prev = (p, t)
+        # forward speed from the trunk's own velocity (body x), instantaneous
+        vx = v
+        try:
+            import mujoco
+            v6 = np.zeros(6)
+            mujoco.mj_objectVelocity(self.model, self.data, mujoco.mjtObj.mjOBJ_BODY, self.base, v6, 1)
+            vx = float(v6[3])                # local frame: x = forward
+        except Exception:
+            pass
+        # 1 s average from positions (what the leaderboard's top_speed_1s measures)
+        self.hist.append((t, p))
+        while self.hist and t - self.hist[0][0] > 1.0 + 1e-6:
+            self.hist.pop(0)
+        v1 = (float(np.linalg.norm(p - self.hist[0][1]) / (t - self.hist[0][0]))
+              if t - self.hist[0][0] > 0.95 else float("nan"))
+        if np.isfinite(v1):
+            self.top = max(self.top, v1)
+        dist = float(np.linalg.norm(p - self.p0))
+        avg = dist / max(t - self.t0, 1e-6)
         if self.font is not None:
             from PIL import Image, ImageDraw
             im = Image.fromarray(img)
             ImageDraw.Draw(im).text(
-                (14, 10), f"{self.title}\nt {self.data.time:5.1f} s   dist {np.linalg.norm(p - self.p0):5.1f} m   "
-                          f"speed {v:4.2f} m/s", fill=(255, 255, 255), font=self.font,
+                (14, 10), f"{self.title}\nt {t - self.t0:5.2f} s   dist {dist:6.2f} m\n"
+                          f"vx now {vx:5.2f} m/s   1 s avg {v1:5.2f}   best 1 s {self.top:5.2f}\n"
+                          f"average so far (dist / t) {avg:5.2f} m/s", fill=(255, 255, 255), font=self.font,
                 stroke_width=2, stroke_fill=(0, 0, 0))
             img = np.asarray(im)
         self.w.append_data(img)
