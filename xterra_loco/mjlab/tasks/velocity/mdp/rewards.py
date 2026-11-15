@@ -2895,6 +2895,49 @@ def stance_retraction_per_wheel(
     return speed_gate(env, command_name, v0, v1) * room * paid
 
 
+def stance_thigh_power(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    joint_cfg: SceneEntityCfg,
+    command_name: str,
+    wheels: tuple[int, ...] = (0, 1),
+    v0: float = 3.2,
+    v1: float = 4.2,
+    max_power: float = 150.0,
+    contact_force: float = 10.0,
+    margin: float = 0.2,
+) -> torch.Tensor:
+    """Thigh motors driving the stance sweep [W]: ``sum over the legs in
+    ``wheels`` of contact x clamp(tau_thigh * w_thigh, -max_power, max_power)``,
+    x :func:`speed_gate`, x :func:`stance_retraction_to_command`'s fade past
+    the command. ``joint_cfg`` holds the four thigh joints in wheel order
+    (``preserve_order``); ``wheels`` indexes both them and the contact sensor.
+
+    Signed: a thigh that resists its own sweep (the ground drags the leg back
+    and the motor holds against it) is charged, so a tucked, dragged leg earns
+    nothing. Phase 3's run-7 model_600 at 4.93 m/s held its front thighs at
+    -5..-10 N m through a 4.6 rad/s stance sweep (-12.8 W, time-averaged over
+    both front legs) while its rear thighs drove theirs (+17 W). With a fixed
+    torque added to the front thighs in stance (plain MuJoCo, 5.5 m/s
+    command): -10 N m 4.67 m/s (-17 W), +10 N m 5.15 m/s (-5 W), +20 N m
+    5.34 m/s (+11 W); +10 N m on the rear thighs changed nothing.
+    """
+    asset: Entity = env.scene[joint_cfg.name]
+    sensor: ContactSensor = env.scene[sensor_name]
+    fh = sensor.data.force_history
+    assert fh is not None
+    idx = list(wheels)
+    in_contact = (torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > contact_force)[:, idx]
+    joint_ids = joint_cfg.joint_ids
+    tau = asset.data.qfrc_actuator[:, joint_ids][:, idx]
+    omega = asset.data.joint_vel[:, joint_ids][:, idx]
+    power = torch.clamp(tau * omega, min=-max_power, max=max_power) * in_contact.float()
+    cmd = env.command_manager.get_command(command_name)[:, 0]
+    vx = asset.data.root_link_lin_vel_b[:, 0]
+    room = torch.clamp((cmd + margin - vx) / (2.0 * margin), min=0.0, max=1.0)
+    return speed_gate(env, command_name, v0, v1) * room * power.sum(dim=1)
+
+
 def wheel_air_time(
     env: "ManagerBasedRlEnv",
     sensor_name: str,
