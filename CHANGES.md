@@ -1223,3 +1223,18 @@ Reasons: `docs/doc.md` §49; project doc `claude/robust-at-7p7-plan.md`. Warm st
 - `__init__.py`: registers `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Robust-Dhav1w-Phase3` and `...Sprint10RobustNoAnchor...`.
 - `tests/test_sprint10_robust.py` (new): lane shares and spread, severity lerp and latency cap, `robust_lanes`, `stall`, `lane_scaled`, the anchor mixin (KL 0 → > 0 → pulled back, mask, teacher frozen, resume vs warm start), the cfg; `XT_SLOW=1` adds a 40-env CPU env (lanes get their worlds at severity 1, speed lane unchanged, latency caps 4 / 8).
 - Checked in a cloud CPU container (mjlab 1.5.3, torch 2.13, rsl-rl 5.4.0): `pytest tests -q` 115 passed (2 skipped); `XT_SLOW=1` env test passed; `train.py` 1-3 iterations on 32-64 CPU envs for both tasks; warm start from a Speed6 checkpoint (strict) works; `--resume` restores the teacher (`anchor_kl` > 0 at the first resumed update); `deploy.yaml` identical to Speed6's.
+
+## 40. Four questions on four GPUs: `scripts/four_questions.py` and two structural speed probes (16 Nov, not trained)
+
+Reasons: `docs/doc.md` §50.
+
+- `config/dhav1w/highspeed_stride3_gait_sprint10_structure_env_cfg.py` (new), each built on Speed6 with ONE change:
+  - `..._speed6_knee70_env_cfg`: calf actuator kp / kd 40 / 1.0 → 70 / 2.0 (hip, thigh, wheels unchanged; `deploy.yaml` carries the new calf gains);
+  - `..._speed6_tall_env_cfg`: Sprint9's `TALL_POSE` default, nominal height 0.4749 m, spawn 0.49 m, `stance_leg_height` 0.36-0.41 → 0.38-0.42 m (`deploy.yaml` carries the new default pose and nominal height).
+- `config/dhav1w/highspeed_stride3_gait_sprint10_structure_rl_cfg.py` (new): Speed6's runner, 1000 iterations, own experiment folders.
+- `__init__.py`: registers `...Sprint10Speed6Knee70...` and `...Sprint10Speed6Tall...`.
+- `scripts/four_questions.py` (new):
+  - `train --s6 <model_1000.pt>`: shifts S6 1000 to the tall pose (`shift_default_pose.py --to tall`), checks the GPUs are free, and starts tmux session `four` with q1 Robust (GPU 0), q2 RobustNoAnchor (1), q3 Knee70 (2), q4 Tall (3), all warm-started from S6 1000, plus a CPU window that evaluates the baseline (motor usage, proxy, stand-in);
+  - `eval [--final]`: runs `motor_usage --v 8.5` on every 100th checkpoint of the four runs on the CPU, skipping finished ones; `--final` adds the proxy to each run's best checkpoint and the stand-in to Q1 / Q2's;
+  - `report`: per-run tables and the four answers by fixed rules, written to `analysis/four_questions/report.md`.
+- Checked in the cloud CPU container: both new tasks warm-start (Tall from a shifted checkpoint, max joint-target difference 9e-9) and train 1 iteration; the `deploy.yaml` diffs against Speed6 are only the calf gains (Knee70), or the default pose, spawn and nominal height (Tall); `train --dry-run`, `eval` (motor usage on four runs) and `report` (with proxy and stand-in results) run end to end on smoke checkpoints.

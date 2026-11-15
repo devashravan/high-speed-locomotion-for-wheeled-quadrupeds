@@ -3283,3 +3283,27 @@ Before training: the baseline of S6 1000 on the full stand-in (`hidden_gate_dhav
 4. Kill rule: nominal held < 7.55 m/s at iteration 300 with the anchor on.
 
 The NoAnchor run measures what the anchor buys (for the report).
+
+## 50. Four GPUs, four questions from S6 1000 (implemented 16 Nov, not trained)
+
+One command starts four runs, each answering one question, all warm-started from Speed6 `model_1000` and judged by the same tools against the same baseline.
+
+| GPU | run | question | answer rule |
+|---|---|---|---|
+| 0 | Q1 `Sprint10Robust` (§49: lanes, feasible-speed pay, curbs, teacher anchor) | Can S6 1000 pass the gate and the stand-in without losing its speed? | YES if a checkpoint holds ≥ 7.65 m/s, passes every proxy gate case and fails fewer stand-in rollouts than S6 1000 |
+| 1 | Q2 `Sprint10RobustNoAnchor` (same env, plain CaT PPO) | Is the teacher anchor what keeps the speed? | NEEDED if Q1 holds ≥ 0.10 m/s more at equal or better stand-in results; NOT NEEDED if within 0.10 |
+| 2 | Q3 `Sprint10Speed6Knee70` (Speed6, calf kp / kd 70 / 2) | Is the plateau set by the knee's PD stiffness? | YES if ≥ +0.15 m/s over S6 1000; NO if ≤ +0.10 |
+| 3 | Q4 `Sprint10Speed6Tall` (Speed6, tall default pose) | Is the plateau set by the leg geometry? | same as Q3 |
+
+Why these two structural probes: the stance lasts 37 ms (under two policy steps), so the leg PD is the stance controller, and the stance leg has stayed at 0.38 m through two height rewards. Q3 and Q4 separate a controller limit from a geometry limit. Both change hardware-coupled values: calf gains, untested by xTerra, and a default pose that differs from the README start in `INIT_STATE`. A YES is a lead for the team and xTerra, not a submission. The run-to-run spread of held speed in the Speed line is about ±0.1 m/s, hence the 0.15 threshold.
+
+```bash
+cd ~/rith-hsl; eval "$(conda shell.bash hook)"; conda activate dhav
+git pull --ff-only origin rith-run
+PYTHONPATH=$PWD python scripts/four_questions.py train --s6 <Speed6 run 2026-11-15_18-48-29>/model_1000.pt
+PYTHONPATH=$PWD python scripts/four_questions.py eval            # every few hours; skips finished checkpoints
+PYTHONPATH=$PWD python scripts/four_questions.py eval --final    # after training: proxy + stand-in on the best
+PYTHONPATH=$PWD python scripts/four_questions.py report
+```
+
+Outputs: `analysis/four_questions/{usage,proxy,gate}/<label>/`, `report.md`, logs `logs/console/four_q{1..4}.log`.

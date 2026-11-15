@@ -561,3 +561,31 @@ register_mjlab_task(
     rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust_noanchor_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )
+
+# Structural speed probes (16 Nov, docs/doc.md section 50): Speed6's world and
+# rewards with ONE change each, warm start Speed6 model_1000. Knee70: calf
+# kp / kd 40 / 1 -> 70 / 2 (declared ablation, untested on hardware). Tall:
+# Sprint9's TALL_POSE default (warm start from shift_default_pose.py --to tall).
+from .highspeed_stride3_gait_sprint10_structure_env_cfg import (  # noqa: E402
+    dhav1w_highspeed_stride3_gait_sprint10_speed6_knee70_env_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_speed6_tall_env_cfg,
+)
+from .highspeed_stride3_gait_sprint10_structure_rl_cfg import (  # noqa: E402
+    dhav1w_highspeed_stride3_gait_sprint10_speed6_knee70_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_speed6_tall_ppo_runner_cfg,
+)
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Speed6Knee70-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed6_knee70_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed6_knee70_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed6_knee70_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Speed6Tall-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed6_tall_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed6_tall_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed6_tall_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
