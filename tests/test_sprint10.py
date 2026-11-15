@@ -195,6 +195,39 @@ def test_speed4_cfg():
     assert c.events["push_force"].params["force_magnitude"] == (100.0, 250.0)
     assert c.events["push_force"].params["push_relax"] == 0.0
     assert c.events["yaw_moment"].params["torque_range"] == (-3.0, 3.0)
-    assert c.curriculum["speed_envelope"].func is xc.speed_envelope_follow
+    env = c.curriculum["speed_envelope"]
+    assert env.func is xc.speed_envelope_ratio
+    assert (env.params["start_hi"], env.params["max_hi"], env.params["ratio_up"]) == (7.8, 9.5, 0.80)
     p = s4.dhav1w_highspeed_stride3_gait_sprint10_speed4_env_cfg(play=True)
     assert set(p.scene.terrain.terrain_generator.sub_terrains) == {"flat", "random_rough", "obstacles"}
+
+
+class _Robot:
+    def __init__(self, vx):
+        import torch
+        self.data = type("D", (), {})()
+        self.data.root_link_lin_vel_b = torch.stack([vx, torch.zeros_like(vx), torch.zeros_like(vx)], 1)
+
+
+def test_envelope_ratio_rises_and_holds():
+    torch = pytest.importorskip("torch")
+    from types import SimpleNamespace
+    from xterra_loco.mjlab.tasks.velocity.mdp import curriculums as xc
+    n = 8
+    cfg = SimpleNamespace(dash_range=(4.5, 7.8), evaldash_range=None, step_range_hi=None, cruise_range=None,
+                          launch_window_s=0.0, dash_terrain_ranges={})
+    term = SimpleNamespace(cfg=cfg, is_dash_episode=torch.ones(n, dtype=torch.bool),
+                           command=torch.tensor([[7.6, 0.0, 0.0]] * n), robot=_Robot(torch.full((n,), 6.4)))
+    env = SimpleNamespace(command_manager=SimpleNamespace(get_term=lambda name: term), device="cpu",
+                          episode_length_buf=torch.full((n,), 400), step_dt=0.02, common_step_counter=0)
+    kw = dict(period_steps=10, min_samples=1, min_friction=0.0, columns=(), max_payload_kg=99.0)
+    xc.speed_envelope_ratio(env, None, **kw)
+    env.common_step_counter = 10
+    out = xc.speed_envelope_ratio(env, None, **kw)          # 6.4 / 7.6 = 0.84 >= 0.83 -> +0.2
+    assert abs(float(out["envelope_hi"]) - 8.0) < 1e-6 and cfg.dash_range[1] == pytest.approx(8.0)
+    term.command = torch.tensor([[8.0, 0.0, 0.0]] * n)      # commands now at the new top
+    term.robot = _Robot(torch.full((n,), 5.0))              # robot stops following: ratio falls, top holds
+    for k in range(20, 400, 10):
+        env.common_step_counter = k
+        out = xc.speed_envelope_ratio(env, None, **kw)
+    assert float(out["envelope_ratio"]) < 0.83 and float(out["envelope_hi"]) < 8.3

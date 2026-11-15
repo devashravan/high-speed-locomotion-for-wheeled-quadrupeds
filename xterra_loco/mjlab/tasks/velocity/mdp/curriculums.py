@@ -639,6 +639,104 @@ def speed_envelope_follow(
             "envelope_v_top": torch.tensor(st["v_top"] if st["v_top"] == st["v_top"] else 0.0, device=dev)}
 
 
+def speed_envelope_ratio(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    command_name: str = "twist",
+    start_hi: float = 7.8,
+    max_hi: float = 9.5,
+    step: float = 0.2,
+    ratio_up: float = 0.83,
+    band: float = 0.5,
+    evaldash_width: float = 0.6,
+    rough_columns: tuple[str, ...] = (),
+    ema: float = 0.05,
+    period_steps: int = 2400,
+    min_samples: int = 200,
+    fall_max: float = 0.30,
+    straight_wz: float = 0.05,
+    columns: tuple[str, ...] = ("flat",),
+    max_payload_kg: float = 2.0,
+    min_friction: float = 0.5,
+) -> dict[str, torch.Tensor]:
+    """The forward envelope rises while the robot keeps up with it, judged as a
+    RATIO measured in the training world.
+
+    :func:`speed_envelope_follow` compared an absolute training speed with the
+    envelope: in training (pushes, latency, motor and friction DR, mixed
+    commands, overspeed charged above 1.02 x command) the at-cap speed reads
+    ~1.3 m/s below the clean stand-in (Speed3: ``envelope_v_top`` 6.2 while
+    ``model_500`` holds 7.6 m/s at an 8 command), so ``v_top + margin`` never
+    reached the 7.8 start and the envelope froze.
+
+    Here the same samples give both sides, so the DR offset cancels. Every
+    call, over the envs on a straight dash (``is_dash_episode``, |wz cmd| <
+    ``straight_wz``) past the launch window whose command is within ``band``
+    of the envelope top, on ``columns``, with at most ``max_payload_kg`` and
+    wheel friction >= ``min_friction``: EMA of ``r = mean(v_x) / mean(cmd_x)``.
+    Every ``period_steps`` env steps, if ``r >= ratio_up`` and the at-cap fall
+    share (``env._xt_speed_fall_frac``) is below ``fall_max`` (or not yet
+    measured), the top rises by ``step`` (to ``max_hi``) through
+    :func:`_set_envelope`; otherwise it holds. Never lowered; a runaway like
+    Speed2's (envelope 9.2 vs 7.4 reached) cannot happen because the ratio
+    drops as soon as the robot stops following. Logged as ``envelope_hi``,
+    ``envelope_ratio``, ``envelope_v``, ``envelope_cmd``."""
+    term = env.command_manager.get_term(command_name)
+    cfg = term.cfg
+    st = getattr(env, "_xt_envelope", None)
+    if st is None:
+        st = {"hi": float(start_hi), "r": float("nan"), "v": float("nan"), "c": float("nan"),
+              "last": int(env.common_step_counter), "n": 0}
+        env._xt_envelope = st
+        _set_envelope(term, st["hi"], evaldash_width, rough_columns)
+
+    hi = st["hi"]
+    dash = getattr(term, "is_dash_episode", None)
+    if dash is not None:
+        t = env.episode_length_buf.float() * env.step_dt
+        cmd = term.command
+        sel = dash & (cmd[:, 2].abs() < straight_wz) & (cmd[:, 0] >= hi - band)
+        sel &= t > float(getattr(cfg, "launch_window_s", 0.0))
+        if columns and hasattr(term, "_column_mask"):
+            sel &= term._column_mask(torch.arange(sel.numel(), device=sel.device), tuple(columns))
+        pl = getattr(env, "_xt_payload_kg", None)
+        if pl is not None:
+            sel &= pl <= float(max_payload_kg)
+        if min_friction > 0.0:
+            ids_all = torch.arange(sel.numel(), device=sel.device)
+            keep, _pl, _mu = _nominal_exam_mask(
+                env, ids_all, float(min_friction), float(max_payload_kg), "base",
+                ("FL_wheel_collision", "FR_wheel_collision", "RL_wheel_collision", "RR_wheel_collision"))
+            sel &= keep
+        k = int(sel.sum())
+        if k > 0:
+            v = float(term.robot.data.root_link_lin_vel_b[sel, 0].mean())
+            c = float(cmd[sel, 0].mean())
+            r = v / max(c, 1e-3)
+            if st["r"] != st["r"]:
+                st["r"], st["v"], st["c"] = r, v, c
+            else:
+                st["r"] = (1.0 - ema) * st["r"] + ema * r
+                st["v"] = (1.0 - ema) * st["v"] + ema * v
+                st["c"] = (1.0 - ema) * st["c"] + ema * c
+            st["n"] += k
+
+    now = int(env.common_step_counter)
+    if now - st["last"] >= int(period_steps) and st["n"] >= int(min_samples) and st["r"] == st["r"]:
+        ff = getattr(env, "_xt_speed_fall_frac", float("nan"))
+        if (not (ff == ff) or ff < fall_max) and st["r"] >= ratio_up:
+            new_hi = min(hi + float(step), float(max_hi))
+            if new_hi > hi + 1e-6:
+                st["hi"] = new_hi
+                _set_envelope(term, new_hi, evaldash_width, rough_columns)
+        st["last"] = now
+        st["n"] = 0
+    dev = env.device
+    z = lambda x: torch.tensor(x if x == x else 0.0, device=dev)  # noqa: E731
+    return {"envelope_hi": torch.tensor(st["hi"], device=dev), "envelope_ratio": z(st["r"]),
+            "envelope_v": z(st["v"]), "envelope_cmd": z(st["c"])}
+
+
 def _set_envelope(term, hi: float, evaldash_width: float, rough_columns: tuple[str, ...]) -> None:
     """Write the envelope top ``hi`` into a sprint-6+ twist command's lanes."""
     cfg = term.cfg

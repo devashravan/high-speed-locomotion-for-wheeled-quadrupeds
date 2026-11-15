@@ -1075,3 +1075,11 @@ Details: `docs/doc.md` §40.
 - **Speed3 `model_300`:** 7.44 m/s held without payload, 6.15 m/s with 10 kg (vs `model_700` 7.36 / 5.83). Speed3 keeps running; the "stop Speed3" call in §39.1 is withdrawn.
 - **Speed2 `model_700`, Manit test:** 22/70 falls. 7 of them are in scope (obstacles, steps, ridges d1), and uneven ground was 30/30. Drift of 25-78 m appears only at top speed on rough ground.
 - What worked and what failed so far: `docs/doc.md` §40.5-40.6.
+
+## 32. `speed_envelope_ratio`; Speed4 uses it (15 Nov)
+
+Reasons: `docs/doc.md` §41.
+
+- `mdp/curriculums.py`: new `speed_envelope_ratio`. The top rises by `step` every `period_steps` while the EMA of `v_x / cmd_x` over nominal at-cap dash samples is ≥ `ratio_up` and at-cap falls are < `fall_max`. It is never lowered. It logs `envelope_hi` / `envelope_ratio` / `envelope_v` / `envelope_cmd`.
+- `highspeed_stride3_gait_sprint10_speed4_env_cfg.py` (E): `speed_envelope` → `speed_envelope_ratio` (start 7.8, max 9.5, step 0.2 every 100 iterations, `ratio_up` 0.80, band 0.5, fall gate 0.30, flat, ≤ 2 kg, mu ≥ 0.5); `speed_levels.x_max` 9.5.
+- `tests/test_sprint10.py`: `test_speed4_cfg` checks the ratio envelope; new `test_envelope_ratio_rises_and_holds`.

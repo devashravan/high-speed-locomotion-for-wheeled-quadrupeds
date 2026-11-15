@@ -2520,3 +2520,14 @@ Targets:
 | Payload with the earlier lines | S9 2999 0/20 payload cases; `model_700` 5.83 m/s with 10 kg | Speed3 / Speed4 train payload (ramped in Speed4) |
 | Pushes at speed | trained only 50-150 N, relaxed at speed | Speed4: 100-250 N, no relax |
 | Tall pose variant (Sprint9), my earlier claims (5.1 m/s ceiling, spare thigh power, calf as the main wall) | see §37, §38.4 | dropped / corrected with measurements |
+
+## 41. Why Speed3's envelope froze at 7.8, and the ratio envelope for Speed4 (15 Nov)
+
+- **What happened:** Speed3's `envelope_v_top` stayed at 6.1-6.4 for 750 iterations, so the envelope never left its 7.8 start. Meanwhile the stand-in showed the robot improving: `model_500` holds 7.61 m/s at an 8 command.
+- **Cause:** `speed_envelope_follow` compares an absolute training speed with the envelope. In training, the at-cap robots are still pushed (50-150 N every 4-8 s), yawed, delayed (0-20 ms) and motor-randomised. They are commanded 6.8-7.8 m/s and charged for running above 1.02 × command. So the training speed reads ~1.3 m/s under the clean stand-in, and `v_top + 0.5` (6.7) never reached 7.8.
+- **Consequence:** Speed3 cannot train above 7.8 m/s. It keeps polishing payload and steadiness, but it cannot push to 8+. Speed4 had the same rule.
+- **Fix:** `speed_envelope_ratio` (new, `mdp/curriculums.py`). It uses the same nominal at-cap samples (flat, ≤ 2 kg, mu ≥ 0.5, straight dash past the launch window, command within 0.5 of the top). It keeps an EMA of `mean(v_x) / mean(cmd_x)`, so the DR offset cancels. Every 100 iterations the top rises by 0.2 if the ratio is ≥ 0.80 and at-cap falls are < 30 %; otherwise it holds, and it is never lowered.
+  - It cannot run away like Speed2: as soon as the robot stops following, the ratio drops.
+  - It logs `envelope_ratio`, `envelope_v` and `envelope_cmd`.
+- **Speed4** switches to it (start 7.8, max 9.5) and restarts from S3 `model_500`.
+- **Calibration:** 0.80 is a first guess. Speed3 at the 7.8 top reads ~6.2 / ~7.3 ≈ 0.85 over its 6.8-7.8 band, and the narrower 0.5 band sits closer to the top. If `envelope_ratio` hovers just under 0.80 while the stand-in keeps improving, lower it to ~0.77.

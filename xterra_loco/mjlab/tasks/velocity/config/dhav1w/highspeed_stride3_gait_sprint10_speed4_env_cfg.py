@@ -36,9 +36,19 @@ D. PUSH AND HEADING
 D1. Pushes 100-250 N for 0.1 s (problem statement: 250 N), no relax at speed.
 D2. Yaw moment +-1 -> +-3 N.m.
 D3. ``heading_hold`` -1 -> -2.5 (the Sprint10 H2 value).
+E. ENVELOPE BY RATIO (replaces Speed3's ``speed_envelope_follow``)
+E1. :func:`curriculums.speed_envelope_ratio`: +0.2 m/s every 100 iterations
+    while the nominal at-cap robots (<= 2 kg, mu >= 0.5, flat, command within
+    0.5 of the top) reach >= 80 % of their command in training and at-cap
+    falls stay < 30 %; start 7.8, max 9.5. Speed3's absolute rule froze at
+    7.8: its training speed reads ~1.3 m/s under the stand-in (6.2 vs 7.6),
+    so ``v_top + 0.5`` never passed the start.
 """
 
 from mjlab.envs import ManagerBasedRlEnvCfg
+from mjlab.managers.curriculum_manager import CurriculumTermCfg
+
+from xterra_loco.mjlab.tasks.velocity.mdp import curriculums as xc
 
 from .highspeed_stride3_gait_sprint4_env_cfg import _STEPS_PER_IT
 from .highspeed_stride3_gait_sprint10_speed3_env_cfg import dhav1w_highspeed_stride3_gait_sprint10_speed3_env_cfg
@@ -54,6 +64,9 @@ _PAYLOAD_MASS = (0.0, 10.0)
 _COM_SCALE = 0.6
 _PAYLOAD_CORNER_FRAC = 0.3
 _PAYLOAD_SEVERITY_START, _PAYLOAD_RAMP_IT = 0.5, 800
+# E
+_ENV_START, _ENV_MAX, _ENV_STEP, _ENV_PERIOD_IT = 7.8, 9.5, 0.2, 100
+_ENV_RATIO_UP, _ENV_BAND, _ENV_FALL_MAX = 0.80, 0.5, 0.30
 # D
 _PUSH = (100.0, 250.0)
 _YAW_MOMENT = (-3.0, 3.0)
@@ -111,4 +124,16 @@ def dhav1w_highspeed_stride3_gait_sprint10_speed4_env_cfg(play: bool = False) ->
     push.params = {**push.params, "force_magnitude": _PUSH, "push_relax": 0.0}
     ym = cfg.events["yaw_moment"]
     ym.params = {**ym.params, "torque_range": _YAW_MOMENT}
+
+    # ================= E: envelope by ratio =================
+    cfg.curriculum.pop("speed_envelope")
+    cfg.curriculum["speed_envelope"] = CurriculumTermCfg(
+        func=xc.speed_envelope_ratio,
+        params={"command_name": "twist", "start_hi": _ENV_START, "max_hi": _ENV_MAX, "step": _ENV_STEP,
+                "ratio_up": _ENV_RATIO_UP, "band": _ENV_BAND,
+                "period_steps": _ENV_PERIOD_IT * _STEPS_PER_IT, "fall_max": _ENV_FALL_MAX,
+                "rough_columns": ("random_rough", "obstacles"), "columns": ("flat",),
+                "max_payload_kg": 2.0, "min_friction": 0.5})
+    sl = cfg.curriculum["speed_levels"]
+    sl.params = {**sl.params, "x_max": _ENV_MAX}
     return cfg
