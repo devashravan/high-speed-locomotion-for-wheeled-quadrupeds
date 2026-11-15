@@ -2531,3 +2531,106 @@ Targets:
   - It logs `envelope_ratio`, `envelope_v` and `envelope_cmd`.
 - **Speed4** switches to it (start 7.8, max 9.5) and restarts from S3 `model_500`.
 - **Calibration:** 0.80 is a first guess. Speed3 at the 7.8 top reads ~6.2 / ~7.3 ≈ 0.85 over its 6.8-7.8 band, and the narrower 0.5 band sits closer to the top. If `envelope_ratio` hovers just under 0.80 while the stand-in keeps improving, lower it to ~0.77.
+
+## 42. Speed3 and Speed4 full results; what is good and bad so far (16 Nov)
+
+### 42.1 Speed3 (envelope stuck at 7.8)
+
+Stand-in slam at 8 m/s + motor usage at an 8 command:
+
+| checkpoint | held at 8 (nominal / worst) | steady at 8 | 10 kg | slam | roll sd | clean |
+|---|---|---|---|---|---|---|
+| S2 700 (start) | 7.38 / 7.06 | 7.36 | 5.83 | 16.13 s | 2.13 | 10/10 |
+| S3 300 | – | 7.44 | **6.15** | – | – | – |
+| S3 400 | – | **7.71** | 5.88 | – | – | – |
+| **S3 500** | **7.61 / 7.28** | 7.59 | 6.08 | **15.91 s** | 2.02 | 10/10 |
+| S3 800 | 7.60 / 7.33 | 7.57 | 6.09 | 16.40 s | 2.46 | 10/10 |
+
+- Speed3 was stopped after 800, since 500 → 800 brought nothing. Its envelope never left 7.8 (§41).
+- Manit 70-run test at 6 m/s, S3 500:
+  - 17 falls (S2 700: 22);
+  - **in scope (no slopes, stairs or side slope d1): 6** (S2 700: 7), all on obstacles and steps;
+  - uneven terrains 39/39;
+  - passing runs: 53 vs 48, average 4.48 vs 4.55 m/s, drift 22.0 vs 18.4 m, |yaw| 21 vs 18 deg.
+
+### 42.2 Speed4 (warm start S3 500; payload / push / random rough / heading; ratio envelope)
+
+- The ratio envelope stepped 7.8 → 8.0 → 8.2 → 8.4 (the last step at ~1810), then held: the ratio was 0.77-0.80 against 0.80.
+- The training speed (`envelope_v`) stayed at 6.2-6.5 m/s the whole run while the command rose to ~8.15.
+
+Every checkpoint, stand-in slam at 8 m/s + motor usage (`air` = share of time with no wheel down):
+
+| it | clean | slam s | held at 8 | worst at 8 | roll | steady 8 | 10 kg | air |
+|---|---|---|---|---|---|---|---|---|
+| 100 | 10/10 | 16.29 | **7.66** | **7.34** | 1.38 | **7.64** | 6.11 | 0.59 |
+| 200 | 10/10 | 16.17 | 7.65 | 7.30 | 1.90 | 7.63 | **6.15** | 0.61 |
+| 300 | 10/10 | 16.88 | 7.50 | 7.27 | 2.04 | 7.46 | 6.02 | 0.60 |
+| 400 | 10/10 | 17.02 | 7.46 | 7.15 | 1.94 | 7.44 | 5.90 | 0.65 |
+| 500 | 10/10 | 17.82 | 7.50 | 7.25 | 2.07 | 7.49 | 5.51 | 0.61 |
+| 600 | 10/10 | 16.87 | 7.53 | 7.19 | 2.00 | 7.50 | 5.74 | 0.68 |
+| 700 | 10/10 | 17.17 | 7.53 | 7.19 | 1.79 | 7.50 | 5.66 | 0.68 |
+| 800 | 10/10 | 16.66 | 7.34 | 7.06 | 2.12 | 7.33 | 5.54 | 0.62 |
+| 900 | 10/10 | 17.05 | 7.59 | 7.20 | 1.81 | 7.58 | 5.51 | 0.63 |
+| 1000 | 10/10 | 16.31 | 7.32 | 7.11 | 1.98 | 7.30 | 5.64 | 0.58 |
+| 1100 | 10/10 | 16.66 | 7.44 | 7.11 | 1.70 | 7.45 | 5.75 | 0.62 |
+| 1200 | **9/10** | 16.53 | 7.11 | 7.00 | 2.68 | 7.16 | 5.64 | 0.59 |
+| 1300 | 10/10 | 16.70 | 7.24 | 6.97 | 2.06 | 7.25 | 5.65 | 0.57 |
+| 1400 | 10/10 | 17.12 | 7.21 | 6.96 | 1.64 | 7.20 | 5.67 | 0.58 |
+| 1500 | 10/10 | 16.61 | 7.28 | 7.01 | 1.72 | 7.27 | 5.70 | 0.55 |
+| 1600 | 10/10 | 16.60 | 7.58 | 7.19 | 1.60 | 7.55 | 5.69 | 0.63 |
+| 1700 | **9/10** | 16.05 | 7.26 | 7.13 | 1.64 | 7.29 | 5.66 | 0.58 |
+| 1800 | **9/10** | 15.98 | 7.41 | 7.21 | 1.62 | 7.40 | 5.66 | 0.60 |
+| **1900** | 10/10 | **15.80** | 7.55 | 7.29 | **1.36** | 7.53 | 5.68 | 0.60 |
+| 1999 | 10/10 | 16.19 | 7.36 | 7.15 | 1.75 | 7.36 | 5.70 | 0.57 |
+
+Reading:
+
+- **No speed gain.** The best held speed is at iterations 100-200 (7.66), essentially S3 500 (7.61). Later checkpoints wander between 7.1 and 7.6. The envelope at 8.4 kept the stick ~0.8 m/s above what the robot holds, so the ratio rule was too loose for this world.
+- **10 kg regressed** from 6.1-6.15 (it 100-300) to 5.5-5.75 once the harder world took hold. That world had:
+  - the COM ×0.6 ramp;
+  - 100-250 N pushes at speed;
+  - ±3 N·m yaw;
+  - 38 % rough ground.
+
+  The policy learned a more cautious gait, and our 10 kg test (centred load) does not reward that.
+- **Steadiness improved.** Roll sd 1.36-1.75 late, against 2.0 for S3 500.
+- **The launch improved late.** The slam at 1700-1900 is 15.80-16.05 s with ~7.4-7.55 held, so the faster times come from the start (stronger `launch_accel`). **S4 1900 has the best slam so far (15.80 s)** and the lowest roll (1.36).
+- **New failures:** 9/10 at 1200, 1700 and 1800 (one slam run each).
+- The airborne share stayed 0.55-0.68: no flattening without a dedicated term, as expected.
+- The robustness Speed4 was built for (pushes, drift, obstacles) is **not measured yet**. The full worst-case stand-in and Manit's test are pending on S4 200, S4 1900 and S3 500.
+
+### 42.3 Candidates for `final.pt` (pending robustness tests)
+
+| candidate | strength | weakness |
+|---|---|---|
+| **S3 500** | fast (7.61), 15.91 s, 10 kg 6.08; Manit in-scope falls 6 | roll 2.02; drift 22 m on rough |
+| **S4 200** | fastest held (7.65) and best 10 kg (6.15) | robustness unknown |
+| **S4 1900** | best slam 15.80 s, steadiest (roll 1.36) | 10 kg only 5.68; 1700 / 1800 neighbours had 9/10 |
+
+Saved on the cluster in `~/best/` (`s3_model_500`, `model_200`, `model_1600`; copy `model_1900` too).
+
+### 42.4 What is good so far
+
+- **Speed:** 6.4 (sprint4-9) → 7.38 (S2 700) → **7.6-7.7 m/s held** (S3 400 / 500, S4 100 / 200).
+- **100 m from standing:** 16.13 → 15.91 → **15.80 s** (S4 1900). Best single run 14.66 s (S2 700).
+- **10 kg:** 5.83 → **6.1-6.15 m/s** (S3 300 / 500, S4 100-200).
+- **Stability:** every slam check 10/10 apart from 4 checkpoints at 9/10. Roll sd fell from 2.1 to 1.4.
+- **Tracking:** within 5 % at 3-8 m/s from S3 500 on (at 8 m/s: −4.9 %).
+- **Uneven ground** (random rough, perlin, waves, washboard, rubble, ridges d0.5, side slope d0.5): 39/39 for S3 500.
+- **Process:** testing every checkpoint with three independent tests caught Speed2's regression after 700, Speed3 being better than its training log, and Speed4's 10 kg regression.
+
+### 42.5 What is bad so far
+
+- **Held speed has plateaued at ~7.6-7.7.** The gait family's ceiling is ~8.1-8.6. Wheels are maxed, the thigh is at peak, the knee is on its curve ~50 % of the time. 7.9+ needs a better stride, not more of the same training.
+- **Envelope rules:** schedule (ran away) → absolute follow (froze at 7.8) → ratio 0.80 (stick 0.8 m/s above the robot). None of them tracked the real capability well. The training speed reads ~1.3 m/s low under DR.
+- **A harder world costs payload speed:** Speed4's 10 kg speed fell by 0.4-0.6 m/s (the README's "too much DR … means slow").
+- **Obstacles and steps:** 6 in-scope falls in Manit's test (S3 500). They need ~10 cm and are required by the problem statement.
+- **Heading on rough ground at top speed:** ~20 m drift per 100 m. Speed4's heading terms are untested.
+- **Flattening the stride by penalty** (`airborne_share_excess`) did not work. The airborne share stays ~0.6.
+- **Training metrics are unreliable** (dash speed, `v_top`, `envelope_v`). Every decision needs the stand-in, Manit and motor usage.
+
+### 42.6 Next
+
+1. Run the robustness tests on S4 200, S4 1900 and S3 500: full stand-in at 7.5 m/s (pushes, payload corners, latency, friction, turn) and Manit at 6 m/s (in-scope falls, drift). Pick `final.pt` from these, plus the slam / 10 kg table.
+2. Set the `deploy.yaml` forward limit to ~7.8-8.0. Above 8 m/s no model gains speed (S2 700: 7.38 at 8, 7.39 at 8.5), and the motors would run with no reserve.
+3. For the next run, keep the world closer to Speed3's (payload at the probe's COM ×0.3, pushes ≤ 250 N only after the payload is learned), and take the heading and obstacle levers one at a time.

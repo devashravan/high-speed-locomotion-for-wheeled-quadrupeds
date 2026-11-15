@@ -1083,3 +1083,17 @@ Reasons: `docs/doc.md` §41.
 - `mdp/curriculums.py`: new `speed_envelope_ratio`. The top rises by `step` every `period_steps` while the EMA of `v_x / cmd_x` over nominal at-cap dash samples is ≥ `ratio_up` and at-cap falls are < `fall_max`. It is never lowered. It logs `envelope_hi` / `envelope_ratio` / `envelope_v` / `envelope_cmd`.
 - `highspeed_stride3_gait_sprint10_speed4_env_cfg.py` (E): `speed_envelope` → `speed_envelope_ratio` (start 7.8, max 9.5, step 0.2 every 100 iterations, `ratio_up` 0.80, band 0.5, fall gate 0.30, flat, ≤ 2 kg, mu ≥ 0.5); `speed_levels.x_max` 9.5.
 - `tests/test_sprint10.py`: `test_speed4_cfg` checks the ratio envelope; new `test_envelope_ratio_rises_and_holds`.
+
+## 33. Speed3 / Speed4 evaluation results (16 Nov, documentation only)
+
+Details: `docs/doc.md` §42.
+
+- **Speed3:** stopped after `model_800`. Best checkpoint `model_500`: 7.61 m/s held, 15.91 s slam, 6.08 m/s with 10 kg; Manit in-scope falls 6.
+- **Speed4:** completed 2000 iterations; every checkpoint was evaluated.
+  - The envelope reached 8.4.
+  - No held-speed gain: best 7.66 at iteration 100.
+  - The 10 kg speed regressed from 6.15 (it 200) to ~5.7 (it 400+).
+  - Roll sd improved to 1.36. The best slam so far is 15.80 s (`model_1900`).
+  - 9/10 slam at 1200, 1700 and 1800.
+- **Candidates:** S3 500, S4 200, S4 1900. Full stand-in and Manit robustness tests are pending.
+- What is good / bad so far: `docs/doc.md` §42.4-42.5.
