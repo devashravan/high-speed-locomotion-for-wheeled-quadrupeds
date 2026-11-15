@@ -2832,6 +2832,35 @@ def stance_retraction(
     return speed_gate(env, command_name, v0, v1) * retract.sum(dim=1) / n
 
 
+def stance_retraction_to_command(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    max_rate: float = 2.0,
+    contact_force: float = 10.0,
+    margin: float = 0.2,
+) -> torch.Tensor:
+    """:func:`stance_retraction` that stops paying past the command: x
+    ``clamp((vx_cmd + margin - vx) / (2 margin), 0, 1)``, so full pay up to
+    ``margin`` m/s below the commanded vx, half at the command, none from
+    ``margin`` above it.
+
+    The plain term pays leg push whatever the command is, so with the gate
+    fully on a hard stroke earns the same on a 4 m/s command as on a 5 m/s
+    one: the fifth run's model_1999 ran 4.57 m/s on a 4 m/s command.
+    """
+    asset: Entity = env.scene[site_cfg.name]
+    cmd = env.command_manager.get_command(command_name)[:, 0]
+    vx = asset.data.root_link_lin_vel_b[:, 0]
+    room = torch.clamp((cmd + margin - vx) / (2.0 * margin), min=0.0, max=1.0)
+    return room * stance_retraction(
+        env, sensor_name, site_cfg, command_name, v0, v1, max_rate, contact_force
+    )
+
+
 def wheel_air_time(
     env: "ManagerBasedRlEnv",
     sensor_name: str,

@@ -60,6 +60,11 @@ below tracking's ~0.8 each)
     at speed (model_800 eval: pitch -0.072 rad at 4 m/s vs -0.014 at 3):
     a grounded sweep back paid, a sweep forward cost axle overspeed, so the
     legs ratcheted backward. ``axle_under_hip`` now holds the stance.
+    Fades out across +-0.2 m/s around the command
+    (``stance_retraction_to_command``): the fifth run's model_1999 ran
+    4.57 m/s on a 4 m/s command, since the plain term paid a hard stroke
+    the same on every command with the gate fully on. Its top speed had
+    been flat at ~4.77 m/s since model_1700.
   - ``axle_under_hip`` -2.0, not relaxed: per m that an axle's base-frame x,
     averaged over 0.4 s, leaves its default-pose value by more than 4 cm. A
     stroke symmetric about the hip averages out; a drifted stance pays. The
@@ -152,6 +157,7 @@ _PROBE_ABS = 1.0  # m/s; Phase 1: 0.5
 
 # ---- stroke rewards (all x speed gate) ----
 _STANCE_RETRACTION_WEIGHT = 0.5  # third run: 1.0 (tucked the front legs)
+_STANCE_RETRACTION_MARGIN = 0.2  # m/s around the command over which it fades out
 _WHEEL_AIR_TIME_WEIGHT = 5.0  # per s of swing past the floor, per touchdown
 _WHEEL_AIR_TIME_MIN = 0.12  # s, shorter lifts pay nothing; third run: 0.08
 _WHEEL_AIR_TIME_MAX = 0.30  # s; third run: 0.25
@@ -237,7 +243,9 @@ def _phase3_wff_vpies_rewards() -> dict[str, RewardTermCfg]:
             },
         ),
         "stance_retraction": R(
-            func=xr.stance_retraction, weight=_STANCE_RETRACTION_WEIGHT, params=dict(grounded)
+            func=xr.stance_retraction_to_command,
+            weight=_STANCE_RETRACTION_WEIGHT,
+            params={**grounded, "margin": _STANCE_RETRACTION_MARGIN},
         ),
         "wheel_air_time": R(
             func=xr.wheel_air_time,
