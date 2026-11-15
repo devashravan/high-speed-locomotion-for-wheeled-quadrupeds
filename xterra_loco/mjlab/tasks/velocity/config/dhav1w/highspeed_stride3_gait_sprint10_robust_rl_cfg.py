@@ -1,0 +1,47 @@
+"""Runner cfgs for ``highspeed_stride3_gait_sprint10_robust`` (Robust7.7, see
+``highspeed_stride3_gait_sprint10_robust_env_cfg.py``): Speed6's runner
+(12-frame mirror velocity-estimator actor, CaT PPO, std cap 0.4, entropy
+0.002, lr 1e-4 fixed), 1500 iterations, warm start Speed6 ``model_1000``.
+
+* main: ``AnchoredCaTVelocityEstimatorPPO`` (``rl/anchor_ppo.py``): the
+  warm-start policy is frozen at the first update and the actor is pulled
+  toward it on the env's ``anchor`` mask (fast flat dash of the speed lane),
+  KL weight 1.0 -> 0.1 over 500 updates;
+* ``noanchor``: plain ``CaTVelocityEstimatorPPO`` on the same env (ablation:
+  what the anchor buys).
+
+Same network and observations as Speed6: ``--warm_start`` loads strictly.
+Register with ``Dhav1wVelocityEstimatorRunner``.
+"""
+
+import dataclasses
+
+from mjlab.rl import RslRlOnPolicyRunnerCfg
+
+from xterra_loco.mjlab.rl.config import AnchoredCaTVelocityEstimatorPpoCfg, CaTVelocityEstimatorPpoCfg
+
+from .highspeed_stride3_gait_sprint9_rl_cfg import _sprint9_runner_cfg
+from .highspeed_stride3_gait_sprint10_robust_env_cfg import ANCHOR_GROUP
+
+_MAX_ITERATIONS = 1_500
+_ANCHOR = {"anchor_beta": 1.0, "anchor_beta_min": 0.1, "anchor_decay_updates": 500}
+
+
+def _robust_runner_cfg(experiment: str) -> RslRlOnPolicyRunnerCfg:
+    return _sprint9_runner_cfg(experiment, std_cap=0.4, entropy=0.002, learning_rate=1.0e-4,
+                               max_iterations=_MAX_ITERATIONS)
+
+
+def dhav1w_highspeed_stride3_gait_sprint10_robust_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    cfg = _robust_runner_cfg("highspeed_stride3_gait_sprint10_robust")
+    base = cfg.algorithm
+    assert type(base) is CaTVelocityEstimatorPpoCfg, type(base)
+    cfg.algorithm = AnchoredCaTVelocityEstimatorPpoCfg(
+        **{f.name: getattr(base, f.name) for f in dataclasses.fields(base) if f.name != "class_name"},
+        anchor_group=ANCHOR_GROUP, **_ANCHOR)
+    return cfg
+
+
+def dhav1w_highspeed_stride3_gait_sprint10_robust_noanchor_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    """Ablation: the same env without the anchor (own experiment folder)."""
+    return _robust_runner_cfg("highspeed_stride3_gait_sprint10_robust_noanchor")

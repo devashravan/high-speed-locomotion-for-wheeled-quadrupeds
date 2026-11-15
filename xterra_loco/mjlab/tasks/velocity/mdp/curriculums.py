@@ -658,9 +658,15 @@ def speed_envelope_ratio(
     columns: tuple[str, ...] = ("flat",),
     max_payload_kg: float = 2.0,
     min_friction: float = 0.5,
+    lane_fracs: tuple[float, ...] | None = None,
+    lanes: tuple[int, ...] = (0,),
 ) -> dict[str, torch.Tensor]:
     """The forward envelope rises while the robot keeps up with it, judged as a
     RATIO measured in the training world.
+
+    With ``lane_fracs`` (Robust7.7), only envs of ``lanes``
+    (``domain_randomization.lane_index``) are measured, so the harder worlds
+    of the robustness lanes do not hold the envelope down.
 
     :func:`speed_envelope_follow` compared an absolute training speed with the
     envelope: in training (pushes, latency, motor and friction DR, mixed
@@ -702,6 +708,14 @@ def speed_envelope_ratio(
         pl = getattr(env, "_xt_payload_kg", None)
         if pl is not None:
             sel &= pl <= float(max_payload_kg)
+        if lane_fracs is not None:
+            from .domain_randomization import lane_index
+
+            lane = lane_index(env, tuple(lane_fracs))
+            in_lane = torch.zeros_like(sel)
+            for k in lanes:
+                in_lane |= lane == int(k)
+            sel &= in_lane
         if min_friction > 0.0:
             ids_all = torch.arange(sel.numel(), device=sel.device)
             keep, _pl, _mu = _nominal_exam_mask(
@@ -800,3 +814,109 @@ def speed_envelope_schedule(
             _set_envelope(term, st["hi"], evaldash_width, rough_columns)
     return {"envelope_hi": torch.tensor(st["hi"], device=env.device)}
 
+
+
+def robust_lanes(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    lane_fracs: tuple[float, ...],
+    lanes: tuple[int, ...],
+    lane_names: tuple[str, ...],
+    command_name: str = "twist_target",
+    period_steps: int = 1200,
+    min_ends: int = 50,
+    sev_start: float = 0.0,
+    sev_step: float = 0.1,
+    sev_fall_up: float = 0.08,
+    sev_fall_down: float = 0.20,
+    cap_step: float = 0.25,
+    cap_min_steps: int = 2000,
+    cap_ratio_up: float = 0.85,
+    cap_fall_up: float = 0.05,
+    cap_fall_down: float = 0.15,
+) -> dict[str, torch.Tensor]:
+    """Robust7.7: severity and reward-side speed cap of each robustness lane.
+
+    Every call (before the reset of ``env_ids``) counts, per lane, the episodes
+    ending now and those that fell (``termination_manager.terminated``: not a
+    time-out). Every ``period_steps`` env steps, for each lane in ``lanes``
+    with at least ``min_ends`` episode ends in the window, ``fall`` = falls /
+    ends and:
+
+    * severity (``env._xt_lane_sev``, read by the lane events in
+      ``domain_randomization``) ``+= sev_step`` when ``fall <= sev_fall_up``,
+      ``-= sev_step`` when ``fall > sev_fall_down``, kept in [0, 1]: each
+      lane's world gets harder only while that lane stays on its feet
+      (success-gated, one axis per lane);
+    * the lane's speed cap on the ``LaneTargetVelocityCommand``
+      (``command_name``), when it has one: ``+= cap_step`` when the lane keeps
+      up with it (``ratio >= cap_ratio_up`` over ``cap_min_steps`` clipped
+      steps) and ``fall <= cap_fall_up``, ``-= cap_step`` when
+      ``fall > cap_fall_down``, kept in the cfg's ``[start, max]``.
+
+    Logged as ``sev/<name>``, ``fall/<name>``, ``cap/<name>``, ``ratio/<name>``."""
+    from .domain_randomization import lane_index, lane_severity
+
+    n = len(lane_fracs)
+    lane = lane_index(env, tuple(lane_fracs))
+    sev = lane_severity(env, n)
+    term = env.command_manager.get_term(command_name)
+    caps_cfg = {int(k): v for k, v in (getattr(term.cfg, "lane_caps", {}) or {}).items()}
+    st = getattr(env, "_xt_robust_lanes", None)
+    if st is None:
+        for k in lanes:
+            sev[int(k)] = float(sev_start)
+        st = {"ends": torch.zeros(n, device=env.device), "falls": torch.zeros(n, device=env.device),
+              "last": int(env.common_step_counter), "fall": {}, "ratio": {}}
+        env._xt_robust_lanes = st
+    if env_ids is not None and env_ids.numel() > 0 and env.common_step_counter > 0:
+        ln = lane[env_ids]
+        fell = env.termination_manager.terminated[env_ids].float()
+        st["ends"].index_add_(0, ln, torch.ones_like(fell))
+        st["falls"].index_add_(0, ln, fell)
+    now = int(env.common_step_counter)
+    if now - st["last"] >= int(period_steps):
+        st["last"] = now
+        for k in lanes:
+            k = int(k)
+            ends = float(st["ends"][k])
+            if ends < min_ends:
+                continue
+            fall = float(st["falls"][k]) / ends
+            st["fall"][k] = fall
+            s = float(sev[k])
+            if fall <= sev_fall_up:
+                s += sev_step
+            elif fall > sev_fall_down:
+                s -= sev_step
+            sev[k] = min(max(s, 0.0), 1.0)
+            if k in caps_cfg and hasattr(term, "lane_caps"):
+                lo, hi = caps_cfg[k]
+                steps = float(term.lane_stat_steps[k])
+                cap = float(term.lane_caps[k])
+                if steps >= cap_min_steps:
+                    ratio = float(term.lane_stat_ratio[k]) / steps
+                    st["ratio"][k] = ratio
+                    if fall <= cap_fall_up and ratio >= cap_ratio_up:
+                        cap += cap_step
+                    elif fall > cap_fall_down:
+                        cap -= cap_step
+                elif fall > cap_fall_down:
+                    cap -= cap_step
+                term.lane_caps[k] = min(max(cap, float(lo)), float(hi))
+                term.lane_stat_steps[k] = 0.0
+                term.lane_stat_ratio[k] = 0.0
+            st["ends"][k] = 0.0
+            st["falls"][k] = 0.0
+    out: dict[str, torch.Tensor] = {}
+    for k in lanes:
+        k = int(k)
+        name = lane_names[k]
+        out[f"sev/{name}"] = sev[k].detach().clone()
+        if k in st["fall"]:
+            out[f"fall/{name}"] = torch.tensor(st["fall"][k])
+        if k in caps_cfg and hasattr(term, "lane_caps"):
+            out[f"cap/{name}"] = term.lane_caps[k].detach().clone()
+            if k in st["ratio"]:
+                out[f"ratio/{name}"] = torch.tensor(st["ratio"][k])
+    return out

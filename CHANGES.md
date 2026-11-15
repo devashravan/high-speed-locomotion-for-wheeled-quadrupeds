@@ -1171,3 +1171,55 @@ Reasons: `docs/doc.md` §45-47.
 - `tests/test_sprint10.py`: `test_speed6_cfg`, `test_touchdown_ahead_and_pitch_up_terms`.
 - Not run here (no torch / mjlab on the PC bridge): syntax-checked only. Run `python -m pytest tests/test_sprint10.py -q` on the cluster before training.
 - Documentation: `docs/doc.md` §46 (per-wheel budget, levers, 8.5+ and the leaderboard) and §47.
+
+## 38. Speed6 results (16 Nov, documentation only, no code change)
+
+Details: `docs/doc.md` §48.
+
+- **Speed6 trained 1500 iterations** (run `2026-11-15_18-48-29`).
+- **Best checkpoints:**
+  - **S6 1000:** 100 m 14.60 s, 7.76 m/s held, best 1 s 7.81 m/s (proxy), field 6.63 m/s, series 12/12;
+  - S6 1100: 14.58 s, 7.74.
+  - S5 1499 was 15.04 s, 7.58 / 7.64, field 6.43.
+- **Worked:** one-sided `touchdown_rim_match`. Front wheels land at 35.7 rad/s (S5: 22.4), rear at 39.7.
+- **Partly worked:** front landing +5.8 → +4.1 cm ahead of the hip.
+- **Did not work:**
+  - front-stance pitch loss unchanged (−1.30 m/s);
+  - `front_stance_pitch_up` too weak (−0.05);
+  - leg height unchanged (0.38 m);
+  - roll sd 0.94 → 1.22 deg (gait gate FAIL);
+  - proxy gate FAIL 56/57: `terrain_curbs_v1` cleared 5 of 6 curbs at 1 m/s (stall, no fall). S5's blocks fall is gone.
+- **Distance to 8.5:** 0.69 m/s on the leaderboard measure, about +0.1 m/s per run so far. Leg power has stayed at 820-890 W since Speed3. More speed needs a structural change (kp, default pose, gait); robustness (gate, yaw at speed, field world, calf stop) is where the points are now.
+
+## 39. Robust7.7 `highspeed_stride3_gait_sprint10_robust`: lanes, feasible-speed pay, curbs, teacher anchor (16 Nov, not trained)
+
+Reasons: `docs/doc.md` §49; project doc `claude/robust-at-7p7-plan.md`. Warm start Speed6 `model_1000`. No change to the network, actor observations, kp / kd, motor constants, action scales or `deploy.yaml` (byte-identical to Speed6's).
+
+- `mdp/domain_randomization.py` (new section "Robust7.7"):
+  - `lane_index(env, lane_fracs)`: fixed lane per env from a golden-ratio sequence, cached as `env._xt_lane` (every lane gets its share of every terrain column);
+  - `lane_severity(env, n)`: `env._xt_lane_sev`, one value in [0, 1] per lane;
+  - reset events on the envs of given lanes, ranges moved from the base range to `*_hard` by the lane severity: `lane_motor_characterisation`, `lane_ground_contact` (wheel friction axis 0, contact time constant, rolling), `lane_payload` (mass, share of the full COM box, corner and zero shares);
+  - step events: `lane_push_impulse` (push band per lane), `lane_yaw_moment` (yaw-moment range per lane);
+  - startup event `lane_actuator_latency`: replaces each actuator delay buffer's lag draw with `floor(U × (cap + 1))`, cap `max_lag` outside the lanes and up to `max_lag_hard` inside (needs the actuator `delay_max_lag` ≥ `max_lag_hard`).
+- `mdp/commands.py`:
+  - `XTerraRobustVelocityCommand(Cfg)` (Sprint6 command + turn lane: dash segments of `turn_lanes` that are not eval / heading / cruise get `±U(turn_min_frac, 1) × min(lat_acc_max / vx, dash_wz_max)` yaw, sign redrawn per resample); `upgrade_to_robust_command_cfg`;
+  - `LaneTargetVelocityCommand(Cfg)`: the reward-side command also capped per lane (`lane_caps`), with per-lane clipped-step statistics. The stick is untouched.
+- `mdp/curriculums.py`:
+  - new `robust_lanes`: per lane and window, severity ±0.1 (up at fall share ≤ 8 %, down above 20 %) and lane cap ±0.25 (up at ratio ≥ 0.85 and falls ≤ 5 %, down above 15 %); logs `sev/`, `fall/`, `cap/`, `ratio/<lane>`;
+  - `speed_envelope_ratio`: optional `lane_fracs` / `lanes` (default off: existing tasks unchanged) to measure the envelope on the speed lane only.
+- `mdp/rewards.py`: new `lane_scaled` wrapper (`_linner`, `_lfracs`, `_llanes`, `_lscale`) and new `stall` (commanded ≥ `v_min`, speed along the command below `ratio` × command on a `tau_s` EMA, after `grace_s`).
+- `mdp/observations.py`: new `anchor_mask` (speed lane, spawned on `flat`, stick ≥ `v_min`).
+- `rl/anchor_ppo.py` (new): `_AnchorMixin`, `AnchoredCaTVelocityEstimatorPPO`. Teacher = copy of the actor at the first update (the warm-start policy), frozen, saved in checkpoints (`anchor_teacher_state_dict`, `anchor_teacher_sigma`) and restored on `--resume`. Before each PPO update, one pass of `beta × masked mean KL(student ‖ teacher at the teacher's std)` on the actor MLP with its own Adam at the PPO learning rate; `beta` 1.0 → 0.1 over 500 updates. Logs `anchor_kl`, `anchor_frac`, `anchor_beta`.
+- `rl/config.py`: `AnchoredCaTVelocityEstimatorPpoCfg`.
+- `config/dhav1w/highspeed_stride3_gait_sprint10_robust_env_cfg.py` (new), built on Speed6:
+  - lanes speed / grass / payload / push / turn = 0.40 / 0.15 × 4;
+  - lanes 1-4: motors torque ×0.85-1.10 / speed ×0.90-1.10, latency to 40 ms (actuator `delay_max_lag` 4 → 8; the speed lane keeps 0-20 ms), friction 0.5-1.2;
+  - grass: friction 0.4-0.6, rolling 0.015-0.025, time constant 0.03-0.04; payload: 0-15 kg, full COM box, corners 0.5, yaw moment ±4 N·m; push: 150-300 N; turn: turn dashes and `track_yaw_run` ×3;
+  - reward-side lane caps grass 6.0, payload 6.0, push 7.0 m/s (max 9.0);
+  - terrain columns `curbs` / `curbs_inv` (box pyramid stairs, 1.0 m treads, 4-12 cm risers, 5 % each; flat 0.78 → 0.68), stick cap 2.0 m/s there; `stall` −2.0;
+  - observation group `anchor`; curriculum `robust_lanes` (window 50 iterations); envelope on the speed lane;
+  - play cfg: Speed6's commands and latency (no lanes).
+- `config/dhav1w/highspeed_stride3_gait_sprint10_robust_rl_cfg.py` (new): Speed6's runner, 1500 iterations; main = anchored PPO, `noanchor` = plain CaT PPO (own experiment folder).
+- `__init__.py`: registers `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Robust-Dhav1w-Phase3` and `...Sprint10RobustNoAnchor...`.
+- `tests/test_sprint10_robust.py` (new): lane shares and spread, severity lerp and latency cap, `robust_lanes`, `stall`, `lane_scaled`, the anchor mixin (KL 0 → > 0 → pulled back, mask, teacher frozen, resume vs warm start), the cfg; `XT_SLOW=1` adds a 40-env CPU env (lanes get their worlds at severity 1, speed lane unchanged, latency caps 4 / 8).
+- Checked in a cloud CPU container (mjlab 1.5.3, torch 2.13, rsl-rl 5.4.0): `pytest tests -q` 115 passed (2 skipped); `XT_SLOW=1` env test passed; `train.py` 1-3 iterations on 32-64 CPU envs for both tasks; warm start from a Speed6 checkpoint (strict) works; `--resume` restores the teacher (`anchor_kl` > 0 at the first resumed update); `deploy.yaml` identical to Speed6's.

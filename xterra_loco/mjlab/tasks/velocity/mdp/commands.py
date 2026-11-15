@@ -1394,3 +1394,139 @@ def upgrade_twist_command_cfg(env_cfg) -> None:
     env_cfg.commands["twist"] = XTerraVelocityCommandCfg(
         **{f.name: getattr(old, f.name) for f in _dc.fields(old)}
     )
+
+
+# --------------------------------------------------------------------------- #
+# Robust7.7: the turn lane and per-lane reward-side speed caps                 #
+# --------------------------------------------------------------------------- #
+def _lane_index(env: ManagerBasedRlEnv, lane_fracs: tuple[float, ...]) -> torch.Tensor:
+    from .domain_randomization import lane_index
+
+    return lane_index(env, lane_fracs)
+
+
+class XTerraRobustVelocityCommand(XTerraSprint6VelocityCommand):
+    """:class:`XTerraSprint6VelocityCommand` plus a **turn lane**.
+
+    On the envs of ``turn_lanes`` (``domain_randomization.lane_index``), every
+    dash segment that is not an eval dash, a heading dash or a cruise
+    segment carries a yaw command of ``sign * U(turn_min_frac, 1) * envelope``,
+    ``envelope = min(lat_acc_max / vx, dash_wz_max)``: a turn at a safe lateral
+    acceleration whose sign is redrawn at every resample (yaw steps, the
+    stand-in's ``turn`` / ``slalom`` cases at the limit speed). The Speed line
+    tracks 4-12 % of a 0.5 rad/s step at top speed; its dashes are 15 %
+    straight and 30 % beyond the envelope, so a turn inside it is rare."""
+
+    cfg: "XTerraRobustVelocityCommandCfg"
+
+    def _apply_dash_lane(self, env_ids: torch.Tensor, start: torch.Tensor) -> None:
+        super()._apply_dash_lane(env_ids, start)
+        cfg = self.cfg
+        if not cfg.turn_lanes or env_ids.numel() == 0:
+            return
+        lane = _lane_index(self._env, tuple(cfg.lane_fracs))
+        in_lane = torch.zeros(env_ids.numel(), dtype=torch.bool, device=self.device)
+        for k in cfg.turn_lanes:
+            in_lane |= lane[env_ids] == int(k)
+        sel = in_lane & self.is_dash_env[env_ids] & ~self.is_heading_dash[env_ids]
+        sel &= ~self.is_cruise_episode[env_ids] & ~self.is_evaldash_episode[env_ids]
+        ids = env_ids[sel]
+        n = ids.numel()
+        if n == 0:
+            return
+        vx = self.vel_command_b[ids, 0]
+        lim = torch.clamp(self.yaw_envelope(vx), max=float(cfg.dash_wz_max))
+        lo = float(cfg.turn_min_frac)
+        mag = (lo + torch.rand(n, device=self.device) * (1.0 - lo)) * lim
+        sign = torch.where(torch.rand(n, device=self.device) < 0.5, -1.0, 1.0)
+        self.vel_command_b[ids, 2] = sign * mag
+        self.vel_command_w[ids, 2] = self.vel_command_b[ids, 2]
+
+
+@dataclass(kw_only=True)
+class XTerraRobustVelocityCommandCfg(XTerraSprint6VelocityCommandCfg):
+    """``XTerraSprint6VelocityCommandCfg`` + the turn lane."""
+
+    lane_fracs: tuple[float, ...] = (1.0,)
+    """Lane shares (``domain_randomization.lane_index``); same tuple everywhere."""
+    turn_lanes: tuple[int, ...] = ()
+    """Lanes whose dash segments turn inside the yaw envelope."""
+    turn_min_frac: float = 0.4
+    """Smallest turn, as a share of the envelope."""
+
+    def build(self, env: ManagerBasedRlEnv) -> XTerraRobustVelocityCommand:
+        return XTerraRobustVelocityCommand(self, env)
+
+
+def upgrade_to_robust_command_cfg(env_cfg, **fields) -> None:
+    """Swap the ``twist`` term for :class:`XTerraRobustVelocityCommandCfg` IN
+    PLACE, keeping every configured field; ``fields`` set the new ones."""
+    import dataclasses as _dc
+
+    old = env_cfg.commands["twist"]
+    assert type(old) is XTerraSprint6VelocityCommandCfg, type(old)
+    env_cfg.commands["twist"] = XTerraRobustVelocityCommandCfg(
+        **{f.name: getattr(old, f.name) for f in _dc.fields(old)}, **fields)
+
+
+class LaneTargetVelocityCommand(TerrainTargetVelocityCommand):
+    """:class:`TerrainTargetVelocityCommand` with one more cap per LANE: the
+    reward-side command of a robustness-lane env is ``min(column cap, lane
+    cap)``. The stick (what the actor sees) is untouched, so a robot on grass
+    or with a corner payload still gets the full stick, as on the field, but is
+    paid only up to the speed its lane has shown it can hold without falling;
+    going faster there earns nothing, so the hard worlds do not pay for risk.
+    ``curriculums.robust_lanes`` moves the caps (``self.lane_caps``) from the
+    same statistics as the column caps (``lane_stat_steps`` / ``lane_stat_ratio``:
+    forward speed / capped target on the steps where the lane cap clips)."""
+
+    cfg: "LaneTargetVelocityCommandCfg"
+
+    def __init__(self, cfg: "LaneTargetVelocityCommandCfg", env: ManagerBasedRlEnv):
+        super().__init__(cfg, env)
+        n = len(cfg.lane_fracs)
+        self.lane_caps = torch.full((n,), float("inf"), device=self.device)
+        for k, (start, _hi) in cfg.lane_caps.items():
+            self.lane_caps[int(k)] = float(start)
+        self.lane_stat_steps = torch.zeros(n, device=self.device)
+        self.lane_stat_ratio = torch.zeros(n, device=self.device)
+
+    def env_caps(self) -> torch.Tensor:
+        cap = super().env_caps()
+        if not self.cfg.lane_caps or not self._env.cfg.scene.terrain or not self._lane_caps_active():
+            return cap
+        lane = _lane_index(self._env, tuple(self.cfg.lane_fracs))
+        return torch.minimum(cap, self.lane_caps[lane])
+
+    def _lane_caps_active(self) -> bool:
+        # Training only (curriculum grid): play / eval run uncapped, like the column caps.
+        self._resolve_grid()
+        return self._grid is not None
+
+    def _update_metrics(self) -> None:
+        super()._update_metrics()
+        if not self.cfg.lane_caps or not self._lane_caps_active():
+            return
+        lane = _lane_index(self._env, tuple(self.cfg.lane_fracs))
+        lane_cap = self.lane_caps[lane]
+        src = torch.linalg.norm(self.source_term.command[:, :2], dim=1)
+        sel = src > lane_cap + 1e-3
+        if bool(sel.any()):
+            tgt = lane_cap[sel].clamp(min=0.1)
+            vx = self.robot.data.root_link_lin_vel_b[sel, 0]
+            ratio = torch.clamp(vx / tgt, min=0.0, max=1.5)
+            self.lane_stat_steps.index_add_(0, lane[sel], torch.ones_like(ratio))
+            self.lane_stat_ratio.index_add_(0, lane[sel], ratio)
+
+
+@dataclass(kw_only=True)
+class LaneTargetVelocityCommandCfg(TerrainTargetVelocityCommandCfg):
+    """Config of :class:`LaneTargetVelocityCommand`."""
+
+    lane_fracs: tuple[float, ...] = (1.0,)
+    """Lane shares (``domain_randomization.lane_index``); same tuple everywhere."""
+    lane_caps: dict[int, tuple[float, float]] = field(default_factory=dict)
+    """``{lane: (start cap, max cap)}`` [m/s]; other lanes uncapped."""
+
+    def build(self, env: ManagerBasedRlEnv) -> LaneTargetVelocityCommand:
+        return LaneTargetVelocityCommand(self, env)

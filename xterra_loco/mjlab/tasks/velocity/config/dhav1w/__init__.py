@@ -84,6 +84,7 @@ from .highspeed_stride3_gait_sprint10_speed3_env_cfg import (
 from .highspeed_stride3_gait_sprint10_speed4_env_cfg import dhav1w_highspeed_stride3_gait_sprint10_speed4_env_cfg
 from .highspeed_stride3_gait_sprint10_speed5_env_cfg import dhav1w_highspeed_stride3_gait_sprint10_speed5_env_cfg
 from .highspeed_stride3_gait_sprint10_speed6_env_cfg import dhav1w_highspeed_stride3_gait_sprint10_speed6_env_cfg
+from .highspeed_stride3_gait_sprint10_robust_env_cfg import dhav1w_highspeed_stride3_gait_sprint10_robust_env_cfg
 from .highspeed_stride3_gait_sprint10_speed_rl_cfg import (
     dhav1w_highspeed_stride3_gait_sprint10_speed2_ppo_runner_cfg,
     dhav1w_highspeed_stride3_gait_sprint10_speed3_ppo_runner_cfg,
@@ -534,5 +535,29 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed6_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed6_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed6_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+# Robust7.7 (16 Nov, docs/doc.md section 49): Speed6 + per-env lanes (speed /
+# grass / payload / push / turn) whose randomisation hardens with their own
+# fall share, per-lane reward-side speed caps, low-speed curb columns + stall
+# penalty, and a frozen-teacher anchor on the speed lane's fast flat dash.
+# Warm start Speed6 model_1000. NoAnchor: the same env with plain CaT PPO.
+from .highspeed_stride3_gait_sprint10_robust_rl_cfg import (  # noqa: E402
+    dhav1w_highspeed_stride3_gait_sprint10_robust_noanchor_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_robust_ppo_runner_cfg,
+)
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Robust-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10RobustNoAnchor-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust_noanchor_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

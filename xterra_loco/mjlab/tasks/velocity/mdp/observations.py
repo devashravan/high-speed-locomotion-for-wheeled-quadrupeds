@@ -365,3 +365,33 @@ def cat_constraint_delta(
         c.append(((lim - d_pred) / wheel_gap_margin).max(dim=1).values)
     viol = torch.stack(c, dim=1).max(dim=1).values
     return (p_max * torch.clamp(viol, min=0.0, max=1.0)).unsqueeze(1)
+
+
+def anchor_mask(
+    env: "ManagerBasedRlEnv",
+    lane_fracs: tuple[float, ...],
+    lanes: tuple[int, ...] = (0,),
+    command_name: str = "twist",
+    v_min: float = 4.0,
+    columns: tuple[str, ...] = ("flat",),
+) -> torch.Tensor:
+    """``[B, 1]`` 1.0 where the Robust7.7 anchor applies (``rl/anchor_ppo.py``):
+    an env of the speed lane(s) (``domain_randomization.lane_index``), spawned
+    on one of ``columns``, with a forward STICK of at least ``v_min``: the fast
+    flat dash the warm-start policy already does well. Read by no network."""
+    from .domain_randomization import lane_index
+
+    lane = lane_index(env, lane_fracs)
+    m = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    for k in lanes:
+        m |= lane == int(k)
+    m &= env.command_manager.get_command(command_name)[:, 0] >= float(v_min)
+    terrain = getattr(env.scene, "terrain", None)
+    gen = getattr(getattr(env.cfg.scene, "terrain", None), "terrain_generator", None)
+    if columns and terrain is not None and gen is not None and gen.curriculum:
+        names = list(gen.sub_terrains.keys())
+        col = torch.zeros_like(m)
+        for c in columns:
+            col |= terrain.terrain_types == names.index(c)
+        m &= col
+    return m.float().unsqueeze(-1)

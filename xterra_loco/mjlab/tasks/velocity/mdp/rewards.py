@@ -4386,3 +4386,67 @@ def launch_transient(
     active = (left > max(total - window_s, 0.0)) & (cmd >= cmd_min)
     short = (cmd - asset.data.root_link_lin_vel_b[:, 0]).abs()
     return short * active.float()
+
+
+# --------------------------------------------------------------------------- #
+# Robust7.7                                                                    #
+# --------------------------------------------------------------------------- #
+def lane_scaled(
+    env: "ManagerBasedRlEnv",
+    _linner: str,
+    _lfracs: tuple[float, ...],
+    _llanes: tuple[int, ...],
+    _lscale: float,
+    **inner_params,
+) -> torch.Tensor:
+    """``inner(env, **inner_params)`` times ``_lscale`` on the envs of the
+    lanes ``_llanes`` (``domain_randomization.lane_index``), 1 elsewhere.
+    Same ``_inner`` convention and resolver cache as :func:`speed_relaxed`
+    (the ``_l`` prefix lets it wrap a term that is already wrapped)."""
+    from .domain_randomization import lane_index
+
+    fn = _SPEED_RELAXED_INNER.get(_linner)
+    if fn is None:
+        mod, name = _linner.rsplit(".", 1)
+        fn = getattr(importlib.import_module(mod), name)
+        _SPEED_RELAXED_INNER[_linner] = fn
+    lane = lane_index(env, tuple(_lfracs))
+    m = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    for k in _llanes:
+        m |= lane == int(k)
+    scale = torch.where(m, torch.full((env.num_envs,), float(_lscale), device=env.device),
+                        torch.ones(env.num_envs, device=env.device))
+    return fn(env, **inner_params) * scale
+
+
+def stall(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    v_min: float = 0.5,
+    ratio: float = 0.3,
+    tau_s: float = 1.0,
+    grace_s: float = 2.0,
+) -> torch.Tensor:
+    """1 while the robot is STUCK: commanded ``|v_xy| >= v_min``, more than
+    ``grace_s`` into the episode, and the EMA (time constant ``tau_s``) of the
+    body speed along the command below ``ratio`` x the commanded speed. The
+    stall penalty of Chamorro et al. (ICRA 2024, blind stair climbing with
+    wheeled-legged robots). The Speed6 checkpoint failed the gate's curb course
+    at 1 m/s by stopping 0.4 m past one curb: no fall, so no term charged it.
+    State: ``env._xt_stall_ema`` (reset with the episode)."""
+    cmd = env.command_manager.get_command(command_name)[:, :2]
+    cmd_n = torch.linalg.norm(cmd, dim=1)
+    asset: Entity = env.scene["robot"]
+    v = asset.data.root_link_lin_vel_b[:, :2]
+    along = (v * cmd).sum(dim=1) / cmd_n.clamp(min=1e-3)
+    ema = getattr(env, "_xt_stall_ema", None)
+    if ema is None or ema.shape[0] != env.num_envs:
+        ema = cmd_n.clone()
+        env._xt_stall_ema = ema
+    fresh = env.episode_length_buf <= 1
+    a = min(env.step_dt / max(tau_s, 1e-3), 1.0)
+    new = torch.where(fresh, cmd_n, (1.0 - a) * ema + a * along)
+    env._xt_stall_ema = new
+    t = env.episode_length_buf.float() * env.step_dt
+    stuck = (cmd_n >= v_min) & (t > grace_s) & (new < ratio * cmd_n)
+    return stuck.float()

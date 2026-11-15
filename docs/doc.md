@@ -3095,3 +3095,191 @@ What to watch in TensorBoard (not the console log):
 Stop and inspect if the airborne share or braking power climbs and held speed falls. That would mean the front legs are unloading: landing far back and carrying less weight, so the rear does all the work.
 
 Per checkpoint: `motor_usage --v 8.5` sweep, then `stride_diag --vmax 8 --only dash` with the per-wheel table of §45.8 on the best two, then the leaderboard proxy (`top_speed_1s`) and Manit 70.
+
+## 48. Speed6 results: +0.15 m/s, fastest checkpoint so far; gate fails on a curb (16 Nov)
+
+Run: `highspeed_stride3_gait_sprint10_speed6/phase3/2026-11-15_18-48-29`, warm start S5 `model_1499`, 1500 iterations. Changes: §47.
+
+### 48.1 Flat 100 m from standing, 8.5 command (`motor_usage_dhav1w.py`, every checkpoint)
+
+| checkpoint | 100 m | steady vx | P+ / P− | no wheel down |
+|---|---|---|---|---|
+| S5 1499 (warm start) | 15.04 s | 7.58 | 850 / −454 W | 61 % |
+| S6 0 | 15.04 | 7.52 | 873 / −481 | 63 % |
+| S6 100 | 15.18 | 7.43 | 870 / −479 | 61 % |
+| S6 200 | 14.88 | 7.63 | 843 / −425 | 62 % |
+| S6 300 | 15.02 | 7.56 | 887 / −468 | 61 % |
+| S6 400 | 15.58 | 7.22 | 855 / −492 | 68 % |
+| S6 500 | 14.96 | 7.67 | 843 / −434 | 63 % |
+| S6 600 | 14.96 | 7.64 | 826 / −393 | 63 % |
+| S6 700 | 14.86 | 7.69 | 844 / −406 | 61 % |
+| S6 800 | 14.82 | 7.73 | 845 / −402 | 60 % |
+| S6 900 | 14.80 | 7.64 | 866 / −412 | 56 % |
+| **S6 1000** | **14.60** | **7.76** | 865 / −400 | 56 % |
+| **S6 1100** | **14.58** | 7.74 | 832 / −381 | 58 % |
+| S6 1200 | 14.74 | 7.71 | 855 / −411 | 58 % |
+| S6 1300 | 15.06 | 7.67 | 847 / −413 | 62 % |
+| S6 1400 | 14.90 | 7.65 | 821 / −368 | 61 % |
+| S6 1499 | 14.80 | 7.61 | 835 / −411 | 66 % |
+
+- Best: **S6 1000 (14.60 s, 7.76 m/s)** and S6 1100 (14.58 s, 7.74). The fastest checkpoints of the Speed line (previous best: S5 500, 14.70 s, 7.66).
+- **The gain is a trend, not one checkpoint:** iterations 800-1200 all hold 7.71-7.76. After 1200 the speed falls back to 7.61-7.67.
+- Braking power −454 → −368 to −411 W; CoT 0.50 → 0.48-0.49.
+- **P+ stays at 820-890 W on every checkpoint since Speed3**, whatever the speed: the leg motors work at a fixed power budget.
+
+### 48.2 Per-wheel stance budget (`stride_diag --vmax 8 --only dash`)
+
+Front wheels (FL / FR, mean):
+
+| | S5 1499 | S6 800 | S6 1000 | S6 1100 | target (§47) |
+|---|---|---|---|---|---|
+| wheel joint speed at touchdown | 22.4 | 32.5 | **35.7** | 34.8 | ≥ 36 |
+| wheel motor | 2.09 | 2.40 | 2.45 | 2.52 | |
+| axle x from the hip at touchdown | +0.058 | +0.045 | **+0.041** | +0.044 | ≤ +0.03 |
+| **pitch residual** | **−1.35** | −1.30 | **−1.30** | −1.35 | ≥ −0.8 |
+| thigh term | 5.85 | 5.44 | 5.43 | 5.31 | |
+| knee term | 1.27 | 1.50 | 1.50 | 1.45 | |
+| slip | −0.31 | −0.35 | −0.39 | −0.35 | |
+| hip-to-axle height | 0.388 | 0.386 | 0.381 | 0.385 | |
+| body vx in front stance | 7.55 | 7.68 | 7.68 | 7.58 | |
+
+Rear wheels (RL / RR, mean):
+
+| | S5 1499 | S6 1000 |
+|---|---|---|
+| wheel joint speed at touchdown | 38.0 | **39.7** |
+| wheel motor | 2.51 | 2.68 |
+| pitch residual | −0.48 | −0.37 |
+| hip-to-axle height | 0.372 | 0.376 |
+| body vx in rear stance | 7.72 | **7.88** |
+
+Gait: roll sd 0.94 (S5 1499) → 1.21-1.26 deg. All three S6 checkpoints **fail the gait gate on roll sd only** (limit 1.2). Flight share 0.56-0.61.
+
+### 48.3 Leaderboard proxy, S6 1000 (`--vmax 8.5 --mc 8`)
+
+| | S5 1499 | **S6 1000** |
+|---|---|---|
+| top speed (best 1 s) | 7.64 m/s | **7.81 m/s** |
+| 100 m | 15.0 s | **14.6 s** |
+| nominal ladder: reaches / tracks to | 7.61 / 8.5 | **7.78** / 8.5 |
+| field ladder (mu 0.6, rolling 0.02, motors ×0.9, 10 ms): reaches / tracks to | 6.43 / 7.0 | **6.63** / 7.0 |
+| series (randomised 100 m dashes) | 11/12, P(fall) 0.08 | **12/12, P(fall) 0.00** |
+| gate | FAIL 56/57: `terrain_blocks_v1.5` fall | FAIL 56/57: **`terrain_curbs_v1`: cleared 5 of 6 curbs** |
+| clean to (nominal / field) | 3.5 / 0.0 | 3.0 / 2.5 |
+| sim score (our proxy) | 0.0 | 0.0 |
+
+- S6 1000 passes the blocks case that S5 1499 fell on, and has no fall anywhere.
+- It fails the curb course at 1 m/s: the base stopped 0.4 m past one curb instead of clearing all six (a stall, not a fall). One gate failure sets our proxy's sim score to 0 whatever the speed.
+
+### 48.4 What worked
+
+| what | evidence |
+|---|---|
+| One-sided `touchdown_rim_match` | front wheels land at 35.7 rad/s (S5: 22.4), rear 39.7 (38.0); wheel motor term +0.36 m/s front, +0.17 rear |
+| Speed | best 1 s 7.64 → **7.81 m/s**; held 7.58 → 7.76; 100 m 15.04 → **14.58-14.60 s**: best of the Speed line |
+| Field world | 6.43 → 6.63 m/s |
+| Reliability of the dash | series 12/12, no fall; blocks pass |
+| Efficiency | braking power −454 → −400 W, CoT 0.48-0.49 |
+| Front landing, partly | +5.8 → +4.1 cm ahead of the hip |
+
+### 48.5 What failed
+
+| what | evidence | why (best reading) |
+|---|---|---|
+| Front pitch loss | −1.35 → −1.30 m/s, unchanged | Landing 1.7 cm further back did not reduce it (this contradicts §46.2 point 3). Either the faster front wheels' extra traction (slip −0.31 → −0.39, a forward force below the COM) tips the nose up as much as the landing change saved, or the nose-up is the gallop's pitch cycle: the front stances must cancel the rear stances' nose-down impulse. Reward shaping cannot remove the second |
+| `front_stance_pitch_up` | logged −0.05, ten times under the estimate | too weak to steer anything |
+| Front landing target | +4.1 cm against ≤ +3 | −5 too weak, or held by the gait |
+| Leg height | 0.38 m, unchanged | the 0.36-0.41 ramp added nothing |
+| Trade-off again | front thigh term 5.85 → 5.43 as the front wheel term rose | the budget terms rearrange around the body speed (§46.2 point 5) |
+| Roll steadiness | 0.94 → 1.22 deg; gait gate FAIL | |
+| Gate | `terrain_curbs_v1`: 5 of 6 curbs at 1 m/s | low-speed curb climbing is barely trained in the Speed line (obstacles 8 %, at speed) |
+
+### 48.6 How far from 8.5+
+
+| measure | now (S6 1000) | gap to 8.5 | gap to the leader (8.43) |
+|---|---|---|---|
+| best 1 s (the leaderboard measure, our proxy) | 7.81 | **0.69 m/s (−8 %)** | 0.62 |
+| held (steady mean) | 7.76 | 0.74 | |
+| field world | 6.63 | 1.87 | |
+
+- Our proxy read ~3 % above the real leaderboard when last checked (Soumil 7299: 3.80 vs 3.7). If that still holds, the leaderboard would show ~7.6 and the real gap to 8.43 is ~0.8.
+- **Rate of progress:** Speed3 → Speed6 took the held speed 7.61 → 7.76: **~+0.1 m/s per run.** Every lever that moved was partly given back by another term. Total leg power has stayed at 820-890 W since Speed3: the gait is bounded by the legs' power (thigh at its torque limit in swing, at peak power in stance; calf near its speed limit in swing).
+- **Verdict:** 8.5 is not reachable by more reward shaping of this gait in the time left. The remaining routes are structural, and all need a team decision because none is tested on hardware:
+  - leg kp 40 → ~60 (judge item 4): faster tracking within the 37 ms stance and in swing;
+  - a taller default pose (judge item 3): longer lever and stroke; conflicts with the `INIT_STATE` start, and stalled in Sprint9;
+  - a different gait (longer stance, less flight).
+
+  Each is uncertain; none is a guaranteed +0.7.
+- **Where the points are:** the gate (one stall or fall zeroes the proxy's sim score), yaw at speed, field-world speed and the calf stop. They decide the sim gate and the 60 % hardware run more than +0.3 m/s of nominal speed does.
+
+### 48.7 Next
+
+1. **Speed candidate: S6 1000** (S6 1100 close).
+2. Check whether the curb stall is systematic: `--only terrain_curbs terrain_blocks terrain_rough --mc 0 --series 0` on S6 800 / 1000 / 1100 / 1200.
+3. Robustness run from S6 1000 (keep the Speed6 rewards):
+   - low-speed curbs and blocks with yaw;
+   - yaw at 6-7.5 m/s;
+   - field-world DR (rolling 0.02, motors ×0.9);
+   - calf margin.
+4. Optional speed probe, in parallel on another GPU, as a declared ablation: thigh / calf kp 60.
+
+## 49. Robust7.7: make S6 1000 robust without losing its speed (implemented 16 Nov, not trained)
+
+### 49.1 Why
+
+The problem statement scores the real 100 m on a football field at 60 %, and the robot runs only after the sim safety gate passes. So, in order: pass the gate, don't fall on grass, then speed. S6 1000 (7.76 m/s held, best 1 s 7.81) fails the proxy gate on `terrain_curbs_v1` (a stall at 1 m/s), and the Speed line trained a world milder than the hidden-gate stand-in on every axis:
+
+| axis | Speed6 training | stand-in / problem statement |
+|---|---|---|
+| push | 50-150 N | 250 N × 0.1 s at any speed |
+| payload | 5-11 kg, 0.6 of the COM box | 10 / 15 kg at the full ±7 / ±7 / +14 cm corners |
+| friction | 0.6-1.2 | 0.4-1.2 (grass 0.4-0.6, rolling 0.015-0.02) |
+| motors / latency | ×0.95-1.05 / 0-20 ms | ×0.85-1.10 / 0-40 ms |
+| curbs | obstacles only at speed | six 5-10 cm curbs at 1 m/s |
+| yaw at top speed | 4-12 % tracked | ±0.5 rad/s steps and slalom |
+
+Hardening the whole world slows the policy (README "too much DR … means slow"; Speed4 lost 0.4-0.6 m/s with 10 kg). Robust7.7 splits the world instead and protects the fast dash explicitly.
+
+### 49.2 What (details: `CHANGES.md` §39)
+
+- **Lanes.** Every env belongs to one lane for the run: speed 40 % (the Speed6 world, unchanged), grass, payload, push, turn (15 % each). Each robustness lane's randomisation moves from the Speed6 range (severity 0) to the stand-in range (severity 1). `robust_lanes` raises a lane's severity by 0.1 per 50-iteration window while its fall share is ≤ 8 % and lowers it above 20 %. Lanes 1-4 also get motors ×0.85-1.10 and latency to 40 ms.
+- **Feasible-speed pay.** The reward-side command caps the speed paid in the grass / payload / push lanes (start 6 / 6 / 7 m/s, up to 9), raised while the lane keeps up without falling. The stick is untouched, so the robot still sees a full stick on grass, as on the field, but is not paid to take risks there.
+- **Curbs at low speed.** Two pyramid-stair columns (1.0 m treads, 4-12 cm risers), stick capped at 2 m/s, and a `stall` penalty (−2.0).
+- **Turn lane.** Dash segments turn inside the yaw envelope (3.5 m/s² / v); yaw tracking pay ×3 there.
+- **Teacher anchor** (`rl/anchor_ppo.py`). The warm-start policy is frozen at the first update. Before each PPO update, the actor is pulled toward it with a KL term on the fast flat dash of the speed lane only (observation group `anchor`, ~15-20 % of samples), weight 1.0 → 0.1 over 500 updates. The envelope is measured on the speed lane only.
+- Not done: IMU mount tilt / gyro bias (needs a noise-model change in `deploy.yaml`); the stand-in measures it.
+
+### 49.3 Run (cluster, `dhav`)
+
+```bash
+S6=<Speed6 run 2026-11-15_18-48-29>/model_1000.pt
+python -m pytest tests/test_sprint10_robust.py -q && XT_SLOW=1 python -m pytest tests/test_sprint10_robust.py -q -k cpu
+CUDA_VISIBLE_DEVICES=1 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Robust-Dhav1w-Phase3 \
+  --experiment_name mjlab/dhav1w_highspeed_stride3_gait_sprint10_robust --logger tensorboard --device cuda:0 --headless \
+  --num_envs 8192 --warm_start $S6 2>&1 | tee logs/console/robust.log
+CUDA_VISIBLE_DEVICES=2 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10RobustNoAnchor-Dhav1w-Phase3 \
+  --experiment_name mjlab/dhav1w_highspeed_stride3_gait_sprint10_robust_noanchor --logger tensorboard --device cuda:0 --headless \
+  --num_envs 8192 --warm_start $S6 2>&1 | tee logs/console/robust_noanchor.log
+```
+
+Before training: the baseline of S6 1000 on the full stand-in (`hidden_gate_dhav1w.py --policy <S6 1000 _jit.pt> --vmax 7.5 --seeds 3`), the proxy (`leaderboard_eval_dhav1w.py --vmax 8.5 --mc 8`) and the field ladder. The failure list is what each lane should fix.
+
+### 49.4 What to watch (TensorBoard)
+
+| signal | healthy | act if |
+|---|---|---|
+| `Loss/anchor_kl` | small (< ~0.5) and flat | grows while the speed-lane dash slows: raise `anchor_beta_min` |
+| `Loss/anchor_frac` | 0.15-0.25 | ~0: the mask is not firing (stick / lane / column) |
+| `Curriculum/robust_lanes/sev/<lane>` | climbs 0 → 1 over ~500-800 iterations | stuck at 0: that lane falls > 8 %; look at its world |
+| `Curriculum/robust_lanes/cap/<lane>` | rises from 6-7 | falls to the floor: the lane cannot hold even 6 m/s |
+| `Curriculum/speed_envelope/envelope_ratio` | ≥ 0.80, like Speed6 | drops: the speed lane is slowing |
+| `Episode_Reward/stall` | → 0 | stays high: curbs too tall for the policy (row levels) |
+
+### 49.5 Per checkpoint (every 100 iterations) and acceptance
+
+1. `motor_usage_dhav1w.py --v 8.5` (100 m and held speed, nominal) — **held ≥ 7.65 m/s, 100 m ≤ 14.8 s**.
+2. Proxy `leaderboard_eval_dhav1w.py --vmax 8.5 --mc 8` — **gate 57/57**, field ladder ≥ 6.6 m/s.
+3. Stand-in `hidden_gate_dhav1w.py --vmax 7.5 --seeds 10` on the best two — **no fall or stall** in any of the 14 cases; yaw-at-speed score ≥ 0.6.
+4. Kill rule: nominal held < 7.55 m/s at iteration 300 with the anchor on.
+
+The NoAnchor run measures what the anchor buys (for the report).

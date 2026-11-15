@@ -93,3 +93,18 @@ class CaTVelocityEstimatorPpoCfg(VelocityEstimatorPpoCfg):
     cat_group: str = "cat"
     """Observation group holding the per-step termination probability."""
     class_name: str = "xterra_loco.mjlab.rl.cat_ppo:CaTVelocityEstimatorPPO"
+
+
+@dataclass
+class AnchoredCaTVelocityEstimatorPpoCfg(CaTVelocityEstimatorPpoCfg):
+    """PPO cfg for :class:`xterra_loco.mjlab.rl.anchor_ppo.AnchoredCaTVelocityEstimatorPPO`:
+    the CaT velocity-estimator PPO + a frozen-teacher anchor on the env's
+    ``anchor_group`` mask (Robust7.7)."""
+
+    anchor_group: str = "anchor"
+    """Observation group holding the per-step anchor mask."""
+    anchor_beta: float = 1.0
+    anchor_beta_min: float = 0.1
+    anchor_decay_updates: int = 500
+    anchor_std_floor: float = 0.05
+    class_name: str = "xterra_loco.mjlab.rl.anchor_ppo:AnchoredCaTVelocityEstimatorPPO"

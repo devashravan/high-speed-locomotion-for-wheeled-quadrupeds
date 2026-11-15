@@ -783,3 +783,285 @@ def motor_characterisation_scale(
             continue
         s = lo + torch.rand(env_ids.numel(), v.shape[1], device=env.device) * (hi - lo)
         v[env_ids] = float(a.cfg.velocity_limit) * s
+
+
+# --------------------------------------------------------------------------- #
+# Robust7.7: fixed per-env LANES with their own randomisation and severity     #
+# --------------------------------------------------------------------------- #
+# Every env belongs to one lane for the whole run. Lane 0 is the SPEED lane:
+# the Speed6 world, unchanged (the anchor in ``rl/anchor_ppo.py`` keeps the
+# policy there close to its warm start). Lanes 1.. are ROBUSTNESS lanes, each
+# tied to a case of the hidden-gate stand-in; their randomisation moves from
+# the Speed6 range (severity 0) to the stand-in / problem-statement range
+# (severity 1) as ``curriculums.robust_lanes`` raises the lane's severity.
+_GOLDEN = 0.6180339887498949
+
+
+def lane_index(env: "ManagerBasedRlEnv", lane_fracs: tuple[float, ...]) -> torch.Tensor:
+    """``[num_envs]`` long: the lane of every env, fixed for the run.
+
+    Lane = bucket of ``frac((i + 0.5) * golden ratio)`` in the cumulative
+    ``lane_fracs``. The low-discrepancy sequence spreads every lane evenly over
+    the env index, and mjlab hands out terrain columns in contiguous index
+    blocks, so each lane gets its share of every terrain column. Cached on the
+    env as ``_xt_lane`` (the fractions must be the same everywhere)."""
+    lane = getattr(env, "_xt_lane", None)
+    if lane is not None:
+        assert getattr(env, "_xt_lane_fracs", None) == tuple(lane_fracs), "one lane_fracs per env"
+        return lane
+    fr = torch.tensor([float(f) for f in lane_fracs], dtype=torch.float64)
+    assert abs(float(fr.sum()) - 1.0) < 1e-6, f"lane_fracs must sum to 1, got {lane_fracs}"
+    u = torch.frac((torch.arange(env.num_envs, dtype=torch.float64) + 0.5) * _GOLDEN)
+    edges = torch.cumsum(fr, 0)[:-1]
+    lane = torch.bucketize(u, edges, right=True).to(env.device)
+    env._xt_lane = lane
+    env._xt_lane_fracs = tuple(lane_fracs)
+    return lane
+
+
+def lane_severity(env: "ManagerBasedRlEnv", n_lanes: int) -> torch.Tensor:
+    """``[n_lanes]`` float in [0, 1] (``env._xt_lane_sev``, written by
+    ``curriculums.robust_lanes``; 0 until it first runs)."""
+    sev = getattr(env, "_xt_lane_sev", None)
+    if sev is None or sev.numel() != n_lanes:
+        sev = torch.zeros(n_lanes, device=env.device)
+        env._xt_lane_sev = sev
+    return sev
+
+
+def _lerp_range(base: tuple[float, float], hard: tuple[float, float], s: float) -> tuple[float, float]:
+    return (base[0] + s * (hard[0] - base[0]), base[1] + s * (hard[1] - base[1]))
+
+
+def _lane_groups(env, env_ids, lane_fracs, lanes):
+    """Yield ``(lane, severity, ids)`` for the reset ``env_ids`` in each of ``lanes``."""
+    lane = lane_index(env, lane_fracs)
+    sev = lane_severity(env, len(lane_fracs))
+    if env_ids is None:
+        env_ids = torch.arange(env.num_envs, device=env.device)
+    env_ids = env_ids.to(env.device, dtype=torch.long)
+    for k in lanes:
+        ids = env_ids[lane[env_ids] == int(k)]
+        if ids.numel() > 0:
+            yield int(k), float(sev[int(k)]), ids
+
+
+def lane_motor_characterisation(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    lane_fracs: tuple[float, ...],
+    lanes: tuple[int, ...],
+    torque_range: tuple[float, float],
+    speed_range: tuple[float, float],
+    torque_range_hard: tuple[float, float],
+    speed_range_hard: tuple[float, float],
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> None:
+    """:func:`motor_characterisation_scale` on the envs of ``lanes`` with the
+    ranges moved toward ``*_hard`` by the lane's severity. ``mode="reset"``,
+    placed AFTER the all-env ``motor_strength`` event (it overwrites them)."""
+    for _k, s, ids in _lane_groups(env, env_ids, lane_fracs, lanes):
+        motor_characterisation_scale(env, ids, torque_range=_lerp_range(torque_range, torque_range_hard, s),
+                                     speed_range=_lerp_range(speed_range, speed_range_hard, s),
+                                     asset_cfg=asset_cfg)
+
+
+def lane_ground_contact(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    lane_fracs: tuple[float, ...],
+    lanes: tuple[int, ...],
+    friction_range: tuple[float, float],
+    friction_range_hard: tuple[float, float],
+    timeconst_range: tuple[float, float],
+    timeconst_range_hard: tuple[float, float],
+    rolling_range: tuple[float, float],
+    rolling_range_hard: tuple[float, float],
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> None:
+    """Wheel sliding friction (axis 0), ground softness and rolling resistance
+    for the envs of ``lanes``, each range moved toward its ``*_hard`` end by the
+    lane's severity (grass: mu 0.4-0.6, rolling 0.015-0.025 m, soft).
+    ``asset_cfg.geom_names``: the wheel collision geoms (they carry the
+    contact's friction and solref, ``priority=1``). ``mode="reset"``, after the
+    all-env ``foot_friction`` / ``wheel_contact_softness`` events."""
+    from mjlab.envs.mdp.dr import geom_friction
+
+    for _k, s, ids in _lane_groups(env, env_ids, lane_fracs, lanes):
+        geom_friction(env, ids, ranges=_lerp_range(friction_range, friction_range_hard, s),
+                      asset_cfg=asset_cfg, operation="abs", axes=[0], shared_random=True)
+        wheel_contact_softness(env, ids, timeconst_range=_lerp_range(timeconst_range, timeconst_range_hard, s),
+                               rolling_range=_lerp_range(rolling_range, rolling_range_hard, s),
+                               asset_cfg=asset_cfg)
+
+
+def lane_payload(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    lane_fracs: tuple[float, ...],
+    lanes: tuple[int, ...],
+    mass_range: tuple[float, float],
+    mass_range_hard: tuple[float, float],
+    com_scale: float,
+    com_scale_hard: float,
+    corner_frac: float,
+    corner_frac_hard: float,
+    zero_frac: float,
+    zero_frac_hard: float,
+    shift_x: tuple[float, float] = (-0.07, 0.07),
+    shift_y: tuple[float, float] = (-0.07, 0.07),
+    shift_z: tuple[float, float] = (0.0, 0.14),
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=("base",)),
+) -> None:
+    """:func:`payload_whole_body_com` on the envs of ``lanes``: mass range, the
+    share of the full whole-robot COM box (``shift_*`` x ``com_scale``), corner
+    and zero shares all moved toward ``*_hard`` by the lane's severity.
+    ``mode="reset"``, after the all-env ``payload`` event."""
+    for _k, s, ids in _lane_groups(env, env_ids, lane_fracs, lanes):
+        c = com_scale + s * (com_scale_hard - com_scale)
+        payload_whole_body_com(
+            env, ids, mass_range=_lerp_range(mass_range, mass_range_hard, s),
+            shift_x=(c * shift_x[0], c * shift_x[1]), shift_y=(c * shift_y[0], c * shift_y[1]),
+            shift_z=(c * shift_z[0], c * shift_z[1]),
+            zero_frac=zero_frac + s * (zero_frac_hard - zero_frac),
+            corner_frac=corner_frac + s * (corner_frac_hard - corner_frac), asset_cfg=asset_cfg)
+
+
+def _per_env_lerp(env, lane_fracs, lanes, base: tuple[float, float], hard: tuple[float, float]):
+    """``([N] lo, [N] hi)``: ``base`` everywhere, moved toward ``hard`` by the
+    lane severity on the envs of ``lanes``."""
+    lane = lane_index(env, lane_fracs)
+    sev = lane_severity(env, len(lane_fracs))
+    s = torch.zeros(env.num_envs, device=env.device)
+    for k in lanes:
+        s = torch.where(lane == int(k), sev[int(k)].expand_as(s), s)
+    lo = base[0] + s * (hard[0] - base[0])
+    hi = base[1] + s * (hard[1] - base[1])
+    return lo, hi
+
+
+class lane_push_impulse(horizontal_push_impulse):
+    """:class:`horizontal_push_impulse` whose force band depends on the lane:
+    ``force_magnitude`` everywhere, moved toward ``force_magnitude_hard`` on
+    the envs of ``lanes`` by the lane's severity (stand-in: 250 N x 0.1 s at
+    any speed and gait phase). Use with ``mode="step"`` in place of the
+    all-env push event."""
+
+    def __call__(
+        self,
+        env: "ManagerBasedRlEnv",
+        env_ids: torch.Tensor | None,
+        force_magnitude: tuple[float, float],
+        duration_s: tuple[float, float],
+        cooldown_s: tuple[float, float],
+        asset_cfg: SceneEntityCfg,
+        lane_fracs: tuple[float, ...] = (1.0,),
+        lanes: tuple[int, ...] = (),
+        force_magnitude_hard: tuple[float, float] = (0.0, 0.0),
+    ) -> None:
+        del env_ids, asset_cfg, cooldown_s  # cooldown is captured at init
+        dt = self._step_dt
+        self._time_remaining[self._active] -= dt
+        expired = self._active & (self._time_remaining <= 0)
+        if expired.any():
+            ids = expired.nonzero(as_tuple=False).squeeze(-1)
+            zeros = torch.zeros((len(ids), self._num_bodies, 3), device=self._device)
+            self._asset.write_external_wrench_to_sim(zeros, zeros, env_ids=ids, body_ids=self._body_ids)
+            self._active[ids] = False
+            self._time_remaining[ids] = 0.0
+            self._interval_time_left[ids] = self._sample_cooldown(len(ids))
+
+        self._interval_time_left -= dt
+        eligible = (~self._active) & (self._interval_time_left <= 0)
+        if not eligible.any():
+            return
+        ids = eligible.nonzero(as_tuple=False).squeeze(-1)
+        n = len(ids)
+        lo, hi = _per_env_lerp(env, lane_fracs, lanes, force_magnitude, force_magnitude_hard)
+        mag = lo[ids] + torch.rand(n, device=self._device) * (hi[ids] - lo[ids])
+        heading = torch.rand(n, device=self._device) * (2.0 * torch.pi)
+        forces = torch.zeros((n, self._num_bodies, 3), device=self._device)
+        forces[:, :, 0] = (mag * torch.cos(heading)).unsqueeze(1)
+        forces[:, :, 1] = (mag * torch.sin(heading)).unsqueeze(1)
+        torques = torch.zeros_like(forces)
+        self._asset.write_external_wrench_to_sim(forces, torques, env_ids=ids, body_ids=self._body_ids)
+        d_lo, d_hi = duration_s
+        self._time_remaining[ids] = d_lo + torch.rand(n, device=self._device) * (d_hi - d_lo)
+        self._active[ids] = True
+        self._interval_time_left[ids] = self._sample_cooldown(n)
+
+
+class lane_yaw_moment(constant_yaw_moment):
+    """:class:`constant_yaw_moment` whose range depends on the lane (the
+    payload lane: a 7 cm lateral COM loads one side ~2:1 and its rolling drag
+    turns the robot with ~2-3 N.m). Use with ``mode="step"`` after the push."""
+
+    def __call__(
+        self,
+        env: "ManagerBasedRlEnv",
+        env_ids: torch.Tensor | None,
+        torque_range: tuple[float, float],
+        zero_frac: float,
+        asset_cfg: SceneEntityCfg,
+        lane_fracs: tuple[float, ...] = (1.0,),
+        lanes: tuple[int, ...] = (),
+        torque_range_hard: tuple[float, float] = (0.0, 0.0),
+    ) -> None:
+        del env_ids, asset_cfg
+        fresh = env.episode_length_buf <= 1
+        if fresh.any():
+            lo, hi = _per_env_lerp(env, lane_fracs, lanes, torque_range, torque_range_hard)
+            n = int(fresh.sum())
+            u = torch.rand(n, device=self._tz.device)
+            tz = lo[fresh] + u * (hi[fresh] - lo[fresh])
+            tz *= (torch.rand(n, device=self._tz.device) >= zero_frac).float()
+            self._tz[fresh] = tz
+        torques = torch.zeros((env.num_envs, self._num_bodies, 3), device=self._tz.device)
+        torques[:, :, 2] = self._tz.unsqueeze(1)
+        self._asset.write_external_wrench_to_sim(None, torques, body_ids=self._body_ids)  # type: ignore[arg-type]
+
+
+def lane_actuator_latency(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    lane_fracs: tuple[float, ...],
+    lanes: tuple[int, ...],
+    max_lag: int,
+    max_lag_hard: int,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> None:
+    """Per-lane actuator latency. ``mode="startup"``.
+
+    mjlab draws every env's lag from one ``[min_lag, max_lag]`` (the actuator
+    cfg's ``delay_max_lag``, which must be >= ``max_lag_hard`` so the buffer
+    can hold it). This replaces the lag draw of every actuator delay buffer
+    with ``floor(U * (cap + 1))``, ``cap`` = ``max_lag`` physics steps outside
+    ``lanes`` (the same uniform 0..max_lag draw as before) and
+    ``round(max_lag + severity * (max_lag_hard - max_lag))`` inside them, read
+    at every draw, so the cap follows the lane severity during the run.
+    Hold period and per-env phase are kept."""
+    del env_ids
+    asset = env.scene[asset_cfg.name]
+    buffers = []
+    for a in asset.actuators:
+        buf = getattr(a, "_delay_buffer", None)
+        if buf is not None and all(buf is not b for b in buffers):
+            buffers.append(buf)
+    if not buffers:
+        return
+    for buf in buffers:
+        assert buf.max_lag >= int(max_lag_hard), (
+            f"actuator delay_max_lag {buf.max_lag} < max_lag_hard {max_lag_hard}")
+
+    def cap() -> torch.Tensor:
+        lo, _hi = _per_env_lerp(env, lane_fracs, lanes, (float(max_lag), 0.0), (float(max_lag_hard), 0.0))
+        return torch.round(lo).long()
+
+    for buf in buffers:
+        def _sample(mask: torch.Tensor, _buf=buf) -> torch.Tensor:
+            c = cap().to(_buf.device)
+            u = torch.rand(_buf.batch_size, device=_buf.device, generator=_buf.generator)
+            lags = torch.floor(u * (c + 1).float()).long().clamp(min=_buf.min_lag)
+            return torch.minimum(lags, c.clamp(min=_buf.min_lag))
+        buf._sample_lags = _sample
+    env._xt_latency_cap = cap
