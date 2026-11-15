@@ -2634,3 +2634,103 @@ Saved on the cluster in `~/best/` (`s3_model_500`, `model_200`, `model_1600`; co
 1. Run the robustness tests on S4 200, S4 1900 and S3 500: full stand-in at 7.5 m/s (pushes, payload corners, latency, friction, turn) and Manit at 6 m/s (in-scope falls, drift). Pick `final.pt` from these, plus the slam / 10 kg table.
 2. Set the `deploy.yaml` forward limit to ~7.8-8.0. Above 8 m/s no model gains speed (S2 700: 7.38 at 8, 7.39 at 8.5), and the motors would run with no reserve.
 3. For the next run, keep the world closer to Speed3's (payload at the probe's COM ×0.3, pushes ≤ 250 N only after the payload is learned), and take the heading and obstacle levers one at a time.
+
+## 43. Speed-limit mechanics, the wheel-spin measurement bug, and the Manit in-scope table (16 Nov)
+
+### 43.1 Speed-limit mechanics (hand calculation from the model files; project doc `claude/speed-limit-mechanics-16nov.md`)
+
+- **Only the wheel motors push the robot forward.** A wheel rolls freely, so a leg cannot push the ground backward through it. Torque balance of one wheel over a stride gives `mean thrust = (4 / R)(13.8 − 0.345 · mean wheel joint speed) − 0.01 · m g / R`. It is zero at a mean wheel joint speed of 38.4 rad/s = 85 % of 45. `motor_usage` measured 85 % at 6, 7 and 8 m/s (§38.2).
+- **The legs add speed, not force.** In stance without slip: `v = R · wheel joint speed + (h + R) · thigh rate + (h_knee + R) · calf rate`, with `h` the hip-to-axle height and `h_knee` the knee-to-axle height. The `+ R` is there because the wheel motor sits on the calf: a leg sweeping back carries the wheel round with it. Earlier sections used 0.358 m (hip to axle) as the thigh lever; the lever is hip to ground, 0.44-0.51 m.
+- Checked in MuJoCo on `dhav1w.xml` (default pose, thigh 8 rad/s, wheels set for zero contact velocity): the formula gives 6.000 m/s for a 6.000 m/s base.
+- **Estimate:** today's 7.6 m/s ≈ 3.0 (rim in stance) + 9.7 rad/s × 0.47 m. About 8.5-9.0 m/s is reachable with the official constants (rim 3.2 + 11 rad/s × 0.50 m + 0.3 from the knee). The leader's 8.43 fits without edited constants.
+- **Where the missing ~0.8 m/s is:** a taller stance leg (+0.1 m/s per cm at 10 rad/s, and ~35 % less knee torque per newton); a faster thigh at touchdown (10 → 11 rad/s, +0.5 m/s), which needs a lighter swing leg (knee folded: inertia 0.17 → ~0.10 kg·m²) because the thigh is torque-saturated in swing; landing under the hip and pushing behind it (at 10 rad/s the thigh has ~20 N·m, so a 450 N stance load stalls the sweep if the wheel is more than ~4-5 cm ahead of the hip).
+- These numbers are not yet measured on the current checkpoints: the stance values come from the new `stride_diag` table (§43.4).
+
+### 43.2 Bug: "skid" and rim speed were computed from the wheel joint speed
+
+- `scripts/stride_diag_dhav1w.py` (`long_slip = v_axle − omega · R`) and the rewards `wheel_brake` and `touchdown_rim_match` took `omega` = the wheel **joint** speed (wheel relative to its calf).
+- What rolls on the ground is the wheel body's spin in the world: `wheel joint + thigh rate + calf rate + base rate about the axle`.
+- So a clean, skid-free leg sweep of `w` rad/s was read as `0.086 · w` m/s of skid.
+- Check in MuJoCo (thigh 8 rad/s, exact zero contact velocity): old "skid" 0.688 m/s, corrected slip 0.000 m/s.
+
+Fix (CHANGES §34):
+
+| where | change |
+|---|---|
+| `stride_diag_dhav1w.py` | slip uses the wheel body's absolute spin (`mj_objectVelocity` about the axle). The old number is kept as `stance_long_slip_joint_signed`. New stance speed budget per run (below) |
+| `mdp/rewards.py` | new `wheel_spin_speed(asset, wheel_cfg, absolute)`; `wheel_brake` and `touchdown_rim_match` take `absolute_spin` (default False, so every existing task and checkpoint trains exactly as before) |
+| `tests/test_sprint10.py` | `test_wheel_spin_speed_absolute` |
+
+The stance speed budget (`diag.md`, `diag.json` → `gait.stance_budget`) is exact per sample:
+
+`vx = wheel motor (joint speed × R) + carry (leg rotation × R) + stroke (hub swept back) + slip`
+
+with the stance thigh and calf rates, hip-to-axle height, `(h + R) × thigh rate` and `(h_knee + R) × calf rate`, the wheel joint speed at touchdown and lift-off, the axle's fore-aft offset from the hip at touchdown and lift-off, and the normal force.
+
+Not run yet: the reward change and its test need torch + mjlab (run `python -m pytest tests/test_sprint10.py -q` on the cluster). The recorder and the budget were run in MuJoCo on the robot model without a policy.
+
+### 43.3 Earlier conclusions this touches
+
+| earlier statement | status |
+|---|---|
+| §24: "stance skid +0.48-0.50 m/s, the grounded wheels brake"; "the thigh is braking (driven back by the skidding wheels)" | 0.5 m/s = 0.086 × 5.8 rad/s, and that policy's thigh p95 was 31 % of no-load = 5.9 rad/s. Probably leg rotation, not skid. Re-measure before reusing |
+| §24: `v_body ≈ rim (2.9) + stroke (2.4) + skid (0.5)` | the third term is the carry (`leg rotation × R`), a real part of the speed |
+| gait gate `rear_skid ≤ 0.5` | now on real slip; old diag folders are not comparable |
+| sprint4 A4 (`wheel_brake` −3e-3 → −1e-2 "for the 0.5 m/s stance skid"), sprint8 G3 (`touchdown_rim_match` −3.0, `wheel_brake` −0.02) | both terms are still active with these weights in the Speed line (no later config changes them). With the joint speed they charge a skid-free landing at 10 rad/s as 0.86 m/s of mismatch, and a 450 N stance as 450 × 0.86 of "friction power". They tax swing-leg retraction and a fast stance sweep, the two things the speed needs. How large the charge is in training: read `Episode_Reward/touchdown_rim_match` and `Episode_Reward/wheel_brake` in the Speed3 / Speed4 logs |
+| `wheel_brake` docstring: "a grounded wheel above ~3.4 m/s of hub speed always skids" | wrong for the same reason; docstring corrected |
+
+For the next training stage: set `absolute_spin=True` on both terms in the new `*_env_cfg.py`.
+
+### 43.4 Commands: measure S3 500 (cluster, `~/rith-hsl`, env `dhav`)
+
+```bash
+ls ~/best                                    # find the S3 500 TorchScript file
+M=~/best/s3_model_500_jit.pt                 # adjust to the name ls shows
+python scripts/stride_diag_dhav1w.py --policy $M --label s3_500_v8 --vmax 8 --only dash
+python scripts/motor_usage_dhav1w.py --policy $M --label s3_500 --v 8 --payload 10
+sed -n '/Stance speed budget/,/^## /p' analysis/stride_diag/s3_500_v8/diag.md
+cat analysis/motor_usage/s3_500/usage.md
+```
+
+`--only dash` also runs `dash_pl10` (prefix match), which gives the 10 kg budget. Reading the table:
+
+| column | if it reads | lever |
+|---|---|---|
+| hip-axle | under ~0.40 m | taller stance leg |
+| thigh rad/s | under ~10.5 | faster retraction; fold the knee in swing |
+| wheel rad/s TD | under ~38 | the wheel has not re-spun in the air (short flight or a low wheel command) |
+| wheel rad/s LO | far under TD | the stance drains the wheel (long or heavy contact) |
+| axle x from hip, TD | more than ~+0.05 m | lands ahead of the hip: the load stalls the sweep |
+| slip | above ~0.2 m/s | real skid: `absolute_spin=True` on the two terms |
+| knee term | ~0 | no knee push-off yet (needs the taller leg first) |
+
+### 43.5 Manit 70-run test at a 6 m/s command, in-scope summary
+
+In scope = all runs except `slope_*`, `stairs_*` and `side_slope_d1*` (§40.1): 55 runs. `ok`, speed, drift and |yaw| are over the in-scope runs that finished without a fall or trunk contact.
+
+| model | all falls | in-scope falls | ok | avg m/s | drift m | \|yaw\| deg | in-scope failures |
+|---|---|---|---|---|---|---|---|
+| S2 700 | 22 | 7 / 55 | 48 | 4.55 | 18.4 | 18 | obstacles d0.5 s1, s2; obstacles d1 s0, s1; steps d1 s1, s2; ridges d1 s1 |
+| **S3 500** | 17 | **6 / 55** | **49** | 4.49 | 18.5 | 17 | obstacles d0.5 s0; obstacles d1 s1, s2; steps d0.5 s2; steps d1 s0, s1 |
+| S4 200 | 16 | 9 / 55 | 46 | 4.46 | 19.8 | 23 | random rough d1 s2; rubble d1 s0; obstacles d0.5 s0, s1; obstacles d1 s0, s1; steps d0.5 s0; steps d1 s0, s1 |
+| S4 1900 | – | – | – | – | – | – | no `analysis/sprint_eval/s4_1900_v6/sprints.csv`: not run yet |
+
+Reading:
+
+- **Obstacles and steps are the whole problem.** On those 12 runs: S2 700 fails 6, S3 500 fails 6, S4 200 fails 7. On the other 43 in-scope runs: 1, 0 and 2.
+- `obstacles_d1_s1` and `steps_d1_s1` fail on all three models. `obstacles_d1_s0`, `obstacles_d0.5_s0` and `steps_d1_s0` fail on two.
+- **S3 500 is the only one clean on every uneven terrain** (random rough, perlin, waves, washboard, rubble, ridges, side slope d0.5: 43 / 43).
+- **S4 200 is not better.** It has two new falls on uneven ground (random rough d1, rubble d1), which S2 700 and S3 500 pass. Its lower total (16) comes from out-of-scope runs: 7 falls there against 11 (S3 500) and 15 (S2 700).
+- **Speed, drift and yaw are the same** within the spread: 4.46-4.55 m/s, 18-20 m of drift per 100 m, 17-23 deg. Speed4's heading terms show no effect at iteration 200; S4 1900 is the checkpoint that tests them.
+- **Caution:** 3 seeds per terrain. 6, 7 and 9 falls out of 55 are not separable (a 2-3 run difference is within seed noise). The firm results are the obstacles / steps failure rate (~50 %) and the uneven-ground pass rate.
+- The average of ~4.5 m/s at a 6 command is over all terrains; flat runs hold ~5.7 (§40.3).
+
+Decision from this table: **S3 500 stays the `final.pt` candidate.** S4 200 is dropped unless the stand-in shows a push or payload gain. S4 1900 still needs this test.
+
+### 43.6 Next
+
+1. Run the Manit test on S4 1900 (`--vmax 6`, output `analysis/sprint_eval/s4_1900_v6`) and rerun the table.
+2. Run §43.4 on S3 500 and read the stance budget.
+3. Run `python -m pytest tests/test_sprint10.py -q` on the cluster.
+4. Read `Episode_Reward/touchdown_rim_match` and `wheel_brake` in the Speed3 log to size the mis-charge.
+5. Next training stage (from S3 500, Speed3's world): `absolute_spin=True` on both terms, plus the lever the stance budget points to. Obstacles and steps at ~10 cm need their own share of training: they fail half the time at a 6 command and the problem statement asks for them.

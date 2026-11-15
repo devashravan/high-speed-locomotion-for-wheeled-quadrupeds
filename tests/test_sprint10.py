@@ -231,3 +231,30 @@ def test_envelope_ratio_rises_and_holds():
         env.common_step_counter = k
         out = xc.speed_envelope_ratio(env, None, **kw)
     assert float(out["envelope_ratio"]) < 0.83 and float(out["envelope_hi"]) < 8.3
+
+
+def test_wheel_spin_speed_absolute():
+    """A wheel carried by a sweeping leg: absolute spin = wheel + thigh + calf
+    joint rates + the base rate about the (hip-tilted) axle."""
+    pytest.importorskip("mjlab")
+    import math
+    from types import SimpleNamespace
+    from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
+    legs = ("FL", "FR", "RL", "RR")
+    names = [f"{leg}_{j}_joint" for leg in legs for j in ("hip", "thigh", "calf", "wheel")]
+    qd = torch.zeros(1, 16)
+    q = torch.zeros(1, 16)
+    qd[0, 3], qd[0, 1], qd[0, 2] = 30.0, 8.0, 1.5          # FL wheel, thigh, calf
+    qd[0, 15], qd[0, 13] = 40.0, -5.0                      # RR wheel, thigh (swinging forward)
+    q[0, 12] = 0.3                                         # RR hip abduction
+    data = SimpleNamespace(joint_vel=qd, joint_pos=q, root_link_ang_vel_b=torch.tensor([[0.7, 2.0, -1.0]]))
+    asset = SimpleNamespace(joint_names=names, data=data)
+    wheel_cfg = SimpleNamespace(joint_ids=[3, 7, 11, 15])
+    assert torch.equal(xr.wheel_spin_speed(asset, wheel_cfg, absolute=False), qd[:, [3, 7, 11, 15]])
+    w = xr.wheel_spin_speed(asset, wheel_cfg, absolute=True)[0]
+    assert abs(float(w[0]) - (30.0 + 8.0 + 1.5 + 2.0)) < 1e-5
+    assert abs(float(w[1]) - 2.0) < 1e-5 and abs(float(w[2]) - 2.0) < 1e-5
+    assert abs(float(w[3]) - (40.0 - 5.0 + 2.0 * math.cos(0.3) - 1.0 * math.sin(0.3))) < 1e-5
+    # a skid-free sweep: v_axle = (joint + thigh) * R; the joint-speed "rim" misreads it by thigh * R
+    assert abs((float(w[0]) - 30.0) * 0.086 - 0.989) < 1e-3
+

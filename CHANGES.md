@@ -1097,3 +1097,22 @@ Details: `docs/doc.md` §42.
   - 9/10 slam at 1200, 1700 and 1800.
 - **Candidates:** S3 500, S4 200, S4 1900. Full stand-in and Manit robustness tests are pending.
 - What is good / bad so far: `docs/doc.md` §42.4-42.5.
+
+## 34. Wheel absolute spin: `stride_diag` slip fix, `wheel_spin_speed`, stance speed budget (16 Nov)
+
+Reasons, checks and the Manit in-scope table: `docs/doc.md` §43.
+
+- **Bug:** slip / rim speed used the wheel joint speed. The wheel is carried by the calf, so its spin in the world is `wheel joint + thigh rate + calf rate + base rate about the axle`. A skid-free sweep of `w` rad/s read as `0.086 w` m/s of skid (MuJoCo check: 0.688 m/s at 8 rad/s; 0.000 after the fix).
+- `scripts/stride_diag_dhav1w.py`:
+  - the recorder also stores the wheel body's absolute spin about its axle, signed leg joint rates, and the axle's fore-aft offset and height from the hip (thigh joint) and from the knee;
+  - `stance_long_slip_*`, `touchdown_slip_*`, `slip_full_mean` and `rear_stance_skid` now use the absolute spin; the old number is kept as `stance_long_slip_joint_signed`;
+  - new per-wheel keys: `carry_stance`, `thigh_rate_stance`, `knee_rate_stance`, `hip_axle_h_stance`, `knee_axle_h_stance`, `thigh_term_stance`, `knee_term_stance`, `vx_stance`, `wheel_joint_speed_td` / `_lo`, `hip_x_td` / `_lo`;
+  - new `gait.stance_budget` and a "Stance speed budget" table in `diag.md` (`vx = wheel motor + carry + stroke + slip`).
+  - Old `analysis/stride_diag/*` folders keep the old skid definition.
+- `xterra_loco/mjlab/tasks/velocity/mdp/rewards.py`:
+  - new `wheel_spin_speed(asset, wheel_cfg, absolute=True)`;
+  - `wheel_brake` and `touchdown_rim_match`: new `absolute_spin` parameter, default False. No existing task changes. Set it True in new env configs.
+  - `wheel_brake` docstring corrected.
+- `tests/test_sprint10.py`: `test_wheel_spin_speed_absolute`.
+- Not run here: the reward path and its test (no torch / mjlab on the PC bridge). Run `python -m pytest tests/test_sprint10.py -q` on the cluster.
+- Documentation: `docs/doc.md` §43 (speed-limit mechanics, the bug and which earlier conclusions it touches, commands to measure S3 500, Manit in-scope table for S2 700 / S3 500 / S4 200: S3 500 stays the candidate).

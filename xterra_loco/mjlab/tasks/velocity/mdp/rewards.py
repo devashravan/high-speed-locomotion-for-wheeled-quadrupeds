@@ -2804,6 +2804,46 @@ def _heading_forward_xy(asset: Entity) -> torch.Tensor:
     return torch.stack((torch.cos(heading), torch.sin(heading)), dim=-1)
 
 
+_WHEEL_LEG_JOINT_IDS: dict = {}
+
+
+def wheel_spin_speed(asset: Entity, wheel_cfg: SceneEntityCfg, absolute: bool = True) -> torch.Tensor:
+    """Wheel spin about its axle [rad/s], ``[B, W]`` in ``wheel_cfg`` order.
+
+    ``absolute=False``: the wheel JOINT speed (wheel relative to its calf), what
+    the wheel motor and its torque-speed curve see.
+
+    ``absolute=True``: the spin of the wheel body in the world, which is what
+    rolls on the ground: ``qd_wheel + qd_thigh + qd_calf + w_base . axle``. The
+    wheel motor sits on the calf, so a leg sweeping back at ``w`` rad/s carries
+    the wheel round with it and the rim gains ``w R`` over the joint speed
+    (0.86 m/s at 10 rad/s). The thigh, calf and wheel axes are all the axle;
+    the hip (abduction) axis is perpendicular to it and only tilts it:
+    ``axle = (0, cos q_hip, sin q_hip)`` in the base frame. Checked against
+    ``mj_objectVelocity`` on the compiled model (difference 2e-14 rad/s).
+
+    The wheel joints must be named ``<LEG>_wheel_joint`` with ``<LEG>_hip_joint``,
+    ``<LEG>_thigh_joint`` and ``<LEG>_calf_joint`` on the same leg."""
+    wheel_ids = wheel_cfg.joint_ids
+    qd = asset.data.joint_vel
+    if not absolute:
+        return qd[:, wheel_ids]
+    names = list(asset.joint_names)
+    wheel_names = names[wheel_ids] if isinstance(wheel_ids, slice) else [names[i] for i in wheel_ids]
+    key = (id(asset), tuple(wheel_names))
+    ids = _WHEEL_LEG_JOINT_IDS.get(key)
+    if ids is None:
+        legs = [n[: -len("_wheel_joint")] for n in wheel_names]
+        assert all(n.endswith("_wheel_joint") for n in wheel_names), wheel_names
+        ids = tuple([names.index(f"{leg}_{j}_joint") for leg in legs] for j in ("hip", "thigh", "calf"))
+        _WHEEL_LEG_JOINT_IDS[key] = ids
+    hip_ids, thigh_ids, calf_ids = ids
+    a = asset.data.joint_pos[:, hip_ids]
+    w_b = asset.data.root_link_ang_vel_b
+    carried = w_b[:, 1:2] * torch.cos(a) + w_b[:, 2:3] * torch.sin(a)
+    return qd[:, wheel_ids] + qd[:, thigh_ids] + qd[:, calf_ids] + carried
+
+
 def _stance(env: "ManagerBasedRlEnv", sensor_name: str) -> torch.Tensor:
     """``[B, 4]`` float, 1 for a wheel in ground contact (FL, FR, RL, RR)."""
     contact: ContactSensor = env.scene[sensor_name]
@@ -3055,6 +3095,14 @@ class touchdown_rim_match:
     ``pre_weight``, for airborne wheels closer than that to the ground
     (``height_sensor_name``: a terrain sensor on the axle sites), so the
     signal arrives before the skid.
+
+    ``absolute_spin`` (default False = behaviour up to 16 Nov, kept so older
+    tasks train as they did): with False, ``omega`` is the wheel JOINT speed,
+    which leaves out the spin the sweeping leg gives the wheel
+    (:func:`wheel_spin_speed`). A skid-free landing with the leg already
+    retracting at ``w`` rad/s is then charged ``0.086 w`` m/s of "mismatch"
+    (0.86 m/s at 10 rad/s), i.e. the term taxes swing-leg retraction, the
+    very thing it was written to reward. Set True in new tasks.
     """
 
     def __init__(self, cfg: RewardTermCfg, env: "ManagerBasedRlEnv"):
@@ -3075,12 +3123,13 @@ class touchdown_rim_match:
         pre_weight: float = 0.0,
         v0: float = 3.2,
         v1: float = 4.2,
+        absolute_spin: bool = False,
     ) -> torch.Tensor:
         asset: Entity = env.scene[asset_cfg.name]
         contact: ContactSensor = env.scene[sensor_name]
         f = _heading_forward_xy(asset)
         v_axle = torch.sum(asset.data.site_lin_vel_w[:, asset_cfg.site_ids, :2] * f.unsqueeze(1), dim=-1)
-        rim = asset.data.joint_vel[:, wheel_cfg.joint_ids] * wheel_radius
+        rim = wheel_spin_speed(asset, wheel_cfg, absolute=absolute_spin) * wheel_radius
         mis = torch.clamp(torch.abs(rim - v_axle), max=max_mismatch)
         first = contact.compute_first_contact(self.step_dt).float()
         cost = torch.sum(mis * first, dim=1)
@@ -3478,6 +3527,7 @@ def wheel_brake(
     v1: float = 4.2,
     wheel_radius: float = 0.086,
     max_slip: float = 2.0,
+    absolute_spin: bool = False,
 ) -> torch.Tensor:
     """Braking by skidding wheels, scaled by :func:`speed_gate`:
     ``sum_i |F_i| * clamp(v_axle_x - omega_i * R, 0, max_slip)``, the friction
@@ -3486,7 +3536,13 @@ def wheel_brake(
     without skid cost 0. On the evaluator's wheels (condim 6) a grounded wheel
     above ~3.4 m/s of hub speed always skids, so the cheaper options are a
     lighter, shorter contact, a wheel spun up to ground speed, or flight.
-    Weight ~-1e-3 (|F| ~ 100 N, slip ~ 1 m/s)."""
+    Weight ~-1e-3 (|F| ~ 100 N, slip ~ 1 m/s).
+
+    ``absolute_spin`` (default False = behaviour up to 16 Nov): with False,
+    ``omega`` is the wheel JOINT speed, so a stance leg sweeping back at ``w``
+    rad/s WITHOUT skid is still charged ``|F| * 0.086 w`` (the "always skids
+    above 3.4 m/s" above is that error: the rim also gets the leg's rotation,
+    :func:`wheel_spin_speed`). Set True in new tasks so only real skid costs."""
     from mjlab.utils.lab_api.math import quat_apply_inverse
 
     asset: Entity = env.scene[site_cfg.name]
@@ -3495,7 +3551,7 @@ def wheel_brake(
     B, W, _ = v_w.shape
     quat = asset.data.root_link_quat_w.unsqueeze(1).expand(B, W, 4)
     v_b = quat_apply_inverse(quat.reshape(-1, 4), v_w.reshape(-1, 3)).view(B, W, 3)
-    omega = asset.data.joint_vel[:, wheel_cfg.joint_ids]  # [B, W]
+    omega = wheel_spin_speed(asset, wheel_cfg, absolute=absolute_spin)  # [B, W]
     skid = torch.clamp(v_b[..., 0] - omega * wheel_radius, min=0.0, max=max_slip)
     return speed_gate(env, command_name, v0, v1) * (force * skid).sum(dim=1)
 

@@ -9,11 +9,23 @@ hook on ``mujoco.mj_step`` records, per wheel, ground contact, normal force,
 axle velocity in the base frame and wheel speed, so the gait can be taken
 apart:
 
-* slip, split into: stance longitudinal ``v_axle,fwd - omega R`` (after the
+* slip, split into: stance longitudinal ``v_axle,fwd - omega_abs R`` (after the
   first ``--td-ms`` of a contact), the touchdown transient (the first
-  ``--td-ms``), and sideways scrub ``|v_axle,lat|``;
+  ``--td-ms``), and sideways scrub ``|v_axle,lat|``. ``omega_abs`` is the
+  wheel body's spin about its axle in the world: wheel joint speed + thigh
+  rate + calf rate + base rotation (the wheel motor sits on the calf, so a leg
+  sweeping back carries the wheel round with it). Up to 16 Nov this used the
+  wheel JOINT speed, which reads a clean, skid-free leg sweep of ``w`` rad/s as
+  ``0.086 w`` m/s of "skid"; that old number is kept as
+  ``stance_long_slip_joint_signed``;
 * stroke ``s = v_base,fwd - v_axle,fwd`` while in contact (the speed the legs
   add on top of the wheel);
+* the stance speed budget (``stance_budget``, exact per sample):
+  ``v_base = omega_joint R + (omega_abs - omega_joint) R + stroke + slip``
+  (wheel motor, wheel carried by the leg, hub swept back, real slip), with the
+  stance thigh / calf rates, the hip-to-axle and knee-to-axle heights, the
+  wheel joint speed at touchdown and lift-off, and the axle's fore-aft offset
+  from the hip at touchdown and lift-off;
 * gait: per-wheel duty, flight share (no wheel down), stride frequency,
   diagonal-pair contact correlations;
 * posture: mean roll / pitch, mean hip / thigh / calf offsets from the default
@@ -90,6 +102,8 @@ class _Recorder:
         n = lambda t, s: mujoco.mj_name2id(model, t, s)  # noqa: E731
         self.base = n(mujoco.mjtObj.mjOBJ_BODY, "base")
         self.wheel_body = [n(mujoco.mjtObj.mjOBJ_BODY, f"{w}_wheel") for w in WHEELS]
+        self.thigh_body = [n(mujoco.mjtObj.mjOBJ_BODY, f"{w}_thigh_link") for w in WHEELS]
+        self.calf_body = [n(mujoco.mjtObj.mjOBJ_BODY, f"{w}_calf_link") for w in WHEELS]
         self.wheel_geom = [n(mujoco.mjtObj.mjOBJ_GEOM, g) for g in drv.FOOT_GEOM_NAMES]
         self.geom_to_wheel = {g: i for i, g in enumerate(self.wheel_geom)}
         self.wheel_dof = [int(model.jnt_dofadr[n(mujoco.mjtObj.mjOBJ_JOINT, f"{w}_wheel_joint")])
@@ -120,17 +134,27 @@ class _Recorder:
                     con[i] = 1.0
                     fn[i] += abs(f6[0])
         vax = np.zeros((4, 3))
+        om_abs = np.zeros(4)
         v6 = np.zeros(6)
         for i, b in enumerate(self.wheel_body):
             mujoco.mj_objectVelocity(model, data, mujoco.mjtObj.mjOBJ_BODY, b, v6, 0)
             vax[i] = rot.T @ v6[3:6]
+            # spin of the wheel body about its own axle (body y), in the world
+            om_abs[i] = float(v6[0:3] @ data.xmat[b].reshape(3, 3)[:, 1])
         om = data.qvel[self.wheel_dof]
+        # axle relative to its thigh joint (hip pitch axis) and its knee: fore-aft
+        # along the heading, and height (world z)
+        fwd = np.array([rot[0, 0], rot[1, 0], 0.0])
+        fwd /= max(float(np.linalg.norm(fwd)), 1e-9)
+        d_hip = data.xpos[self.wheel_body] - data.xpos[self.thigh_body]
+        d_knee = data.xpos[self.wheel_body] - data.xpos[self.calf_body]
         roll = math.atan2(rot[2, 1], rot[2, 2]); pitch = math.asin(-max(-1.0, min(1.0, rot[2, 0])))
         self.rows.append(np.concatenate((
             [data.time, vb[0], vb[1], roll, pitch, data.xpos[self.base][2]],
             con, fn, vax[:, 0], vax[:, 1], om,
             data.qpos[self.leg_qadr], np.abs(data.qvel[self.leg_dof]),
             data.xpos[self.wheel_body, 2],
+            om_abs, data.qvel[self.leg_dof], d_hip @ fwd, -d_hip[:, 2], -d_knee[:, 2],
         )))
 
     def frame(self) -> dict:
@@ -138,7 +162,7 @@ class _Recorder:
         k = 6
         out = {"t": a[:, 0], "vx": a[:, 1], "vy": a[:, 2], "roll": a[:, 3], "pitch": a[:, 4], "z": a[:, 5]}
         for name, w in (("con", 4), ("fn", 4), ("vfwd", 4), ("vlat", 4), ("omega", 4), ("q", 12), ("qd", 12),
-                        ("wz", 4)):
+                        ("wz", 4), ("omega_abs", 4), ("qds", 12), ("hip_x", 4), ("hip_h", 4), ("knee_h", 4)):
             out[name] = a[:, k:k + w]; k += w
         out["dt"] = float(np.median(np.diff(out["t"]))) if len(out["t"]) > 2 else 0.001
         return out
@@ -208,13 +232,19 @@ def gait_stats(F: dict, win: np.ndarray, default_q: np.ndarray, td_ms: float,
     vb = F["vx"]
     per = {}
     for i, w in enumerate(WHEELS):
-        long_slip = F["vfwd"][:, i] - F["omega"][:, i] * WHEEL_R
+        rim_joint = F["omega"][:, i] * WHEEL_R                       # the wheel motor's part
+        carry = (F["omega_abs"][:, i] - F["omega"][:, i]) * WHEEL_R  # the wheel carried round by the leg
+        long_slip = F["vfwd"][:, i] - F["omega_abs"][:, i] * WHEEL_R  # real slip (absolute wheel spin)
+        joint_slip = F["vfwd"][:, i] - rim_joint                     # the pre-16-Nov "slip"
+        thigh_rate = F["qds"][:, 3 * i + 1]; knee_rate = F["qds"][:, 3 * i + 2]
         td_mask = np.zeros(len(vb), dtype=bool); td_first = []
+        td_idx = []; lo_idx = []
         for a, b in _runs(con[:, i]):
             if not win[a]:
                 continue
             td_mask[a:min(b, a + n_td)] = True
             td_first.append(abs(long_slip[a]))
+            td_idx.append(a); lo_idx.append(b - 1)
         stance = con[:, i] & win & ~td_mask
         td = con[:, i] & win & td_mask
         stroke = vb - F["vfwd"][:, i]
@@ -226,7 +256,22 @@ def gait_stats(F: dict, win: np.ndarray, default_q: np.ndarray, td_ms: float,
             "touchdown_slip_first_p90": float(np.percentile(td_first, 90)) if td_first else float("nan"),
             "lateral_scrub_mean": float(np.abs(F["vlat"][con[:, i] & win, i]).mean()) if (con[:, i] & win).any() else float("nan"),
             "stroke_stance_mean": float(stroke[stance].mean()) if stance.any() else float("nan"),
-            "rim_speed_stance": float((F["omega"][stance, i] * WHEEL_R).mean()) if stance.any() else float("nan"),
+            "rim_speed_stance": float(rim_joint[stance].mean()) if stance.any() else float("nan"),
+            "carry_stance": float(carry[stance].mean()) if stance.any() else float("nan"),
+            "stance_long_slip_joint_signed": float(joint_slip[stance].mean()) if stance.any() else float("nan"),
+            "thigh_rate_stance": float(thigh_rate[stance].mean()) if stance.any() else float("nan"),
+            "knee_rate_stance": float(knee_rate[stance].mean()) if stance.any() else float("nan"),
+            "hip_axle_h_stance": float(F["hip_h"][stance, i].mean()) if stance.any() else float("nan"),
+            "knee_axle_h_stance": float(F["knee_h"][stance, i].mean()) if stance.any() else float("nan"),
+            "thigh_term_stance": float(((F["hip_h"][stance, i] + WHEEL_R) * thigh_rate[stance]).mean())
+            if stance.any() else float("nan"),
+            "knee_term_stance": float(((F["knee_h"][stance, i] + WHEEL_R) * knee_rate[stance]).mean())
+            if stance.any() else float("nan"),
+            "vx_stance": float(vb[stance].mean()) if stance.any() else float("nan"),
+            "wheel_joint_speed_td": float(F["omega"][td_idx, i].mean()) if td_idx else float("nan"),
+            "wheel_joint_speed_lo": float(F["omega"][lo_idx, i].mean()) if lo_idx else float("nan"),
+            "hip_x_td": float(F["hip_x"][td_idx, i].mean()) if td_idx else float("nan"),
+            "hip_x_lo": float(F["hip_x"][lo_idx, i].mean()) if lo_idx else float("nan"),
             "fn_stance_mean": float(F["fn"][stance, i].mean()) if stance.any() else float("nan"),
             "touchdowns": len(td_first),
             # what the course eval calls wheel_slip: |v_fwd - wR| + |v_lat| over contact samples
@@ -234,6 +279,19 @@ def gait_stats(F: dict, win: np.ndarray, default_q: np.ndarray, td_ms: float,
             if (con[:, i] & win).any() else float("nan"),
         }
     S["wheels"] = per
+    # stance speed budget, mean over the four wheels (exact per sample):
+    # vx = rim_joint + carry + stroke + slip
+    avg = lambda k: float(np.nanmean([per[w][k] for w in WHEELS]))  # noqa: E731
+    S["stance_budget"] = {
+        "vx": avg("vx_stance"), "rim_joint": avg("rim_speed_stance"), "carry": avg("carry_stance"),
+        "stroke": avg("stroke_stance_mean"), "slip": avg("stance_long_slip_signed"),
+        "old_joint_slip": avg("stance_long_slip_joint_signed"),
+        "thigh_rate": avg("thigh_rate_stance"), "knee_rate": avg("knee_rate_stance"),
+        "hip_axle_h": avg("hip_axle_h_stance"), "knee_axle_h": avg("knee_axle_h_stance"),
+        "thigh_term": avg("thigh_term_stance"), "knee_term": avg("knee_term_stance"),
+        "wheel_joint_speed_td": avg("wheel_joint_speed_td"), "wheel_joint_speed_lo": avg("wheel_joint_speed_lo"),
+        "hip_x_td": avg("hip_x_td"), "hip_x_lo": avg("hip_x_lo"), "fn": avg("fn_stance_mean"),
+    }
     S["slip_full_sum"] = float(np.nansum([per[w]["slip_full_mean"] * S["duty"][w] for w in WHEELS]))
     # posture: mean leg offsets (hip, thigh, calf) per leg
     dq = F["q"][win].mean(0) - default_q
@@ -428,6 +486,25 @@ def write_md(path: Path, res: dict) -> None:
                      f"{_f(gs.get('flight_share'))} | {_f(gs.get('diag_corr'))} | {_f(gs.get('roll_std_deg'))} | "
                      f"{_f(gs.get('rear_calf_past_stop_share'), 3)} | {_f(gs.get('rear_stance_skid'))} | "
                      f"{_f((gs.get('swing_lift') or {}).get('all_p50'), 3)} |")
+    bud = [(n, (r.get("gait") or {}).get("stance_budget")) for n, r in res.items()
+           if isinstance(r, dict) and "fell" in r]
+    bud = [(n, b) for n, b in bud if b]
+    if bud:
+        lines += ["", "## Stance speed budget (mean over the 4 wheels, after the touchdown window)", "",
+                  "`vx = wheel motor (joint speed x R) + carry (leg rotation x R) + stroke (hub swept back) + slip`. "
+                  "`thigh term` = (hip-to-axle height + R) x thigh rate, `knee term` = (knee-to-axle height + R) x "
+                  "calf rate: the leg's share (stroke + carry) split by joint; the rest is base pitch rate. "
+                  "`old skid` is the pre-16-Nov number (joint speed only).", "",
+                  "| run | vx | wheel motor | carry | stroke | slip | old skid | thigh rad/s | calf rad/s | "
+                  "hip-axle m | thigh term | knee term | wheel rad/s TD / LO | axle x from hip TD / LO | Fn N |",
+                  "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+        for n, b in bud:
+            lines.append(f"| {n} | {_f(b['vx'])} | {_f(b['rim_joint'])} | {_f(b['carry'])} | {_f(b['stroke'])} | "
+                         f"{_f(b['slip'])} | {_f(b['old_joint_slip'])} | {_f(b['thigh_rate'], 1)} | "
+                         f"{_f(b['knee_rate'], 1)} | {_f(b['hip_axle_h'], 3)} | {_f(b['thigh_term'])} | "
+                         f"{_f(b['knee_term'])} | {_f(b['wheel_joint_speed_td'], 1)} / "
+                         f"{_f(b['wheel_joint_speed_lo'], 1)} | {_f(b['hip_x_td'], 3)} / {_f(b['hip_x_lo'], 3)} | "
+                         f"{_f(b['fn'], 0)} |")
     yaws = [(n, r) for n, r in res.items() if isinstance(r, dict) and "yaw" in r]
     if yaws:
         lines += ["", "## Yaw at speed", "", "| run | result | left | right | drift | vx in turns | max tilt |",
