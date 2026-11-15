@@ -318,7 +318,19 @@ class TerrainCurriculumMixin:
             "terrain_levels": terrain.terrain_levels.detach().cpu(),
             "terrain_types": terrain.terrain_types.detach().cpu(),
             "num_cols": int(terrain.terrain_origins.shape[1]),
+            "names": self._terrain_names(),
         }
+
+    # True: a checkpoint saved without column names (before they were stored)
+    # cannot be matched to this grid, so its levels are not restored. Set by a
+    # task whose columns differ from its donor's with the same column count.
+    require_terrain_names: bool = False
+
+    def _terrain_names(self) -> list[str] | None:
+        uenv = getattr(self.env, "unwrapped", self.env)
+        terrain_cfg = getattr(getattr(uenv.cfg, "scene", None), "terrain", None)
+        gen = getattr(terrain_cfg, "terrain_generator", None)
+        return list(gen.sub_terrains) if gen is not None else None
 
     def _restore_terrain(self, state: dict) -> None:
         uenv = getattr(self.env, "unwrapped", self.env)
@@ -337,6 +349,17 @@ class TerrainCurriculumMixin:
             )
             return
         num_rows, num_cols = terrain.terrain_origins.shape[:2]
+        saved_names, names = state.get("names"), self._terrain_names()
+        if (saved_names is None and self.require_terrain_names) or (
+            saved_names is not None and names is not None and list(saved_names) != names
+        ):
+            # Same column count does not mean the same columns: levels earned on
+            # one terrain would be put on another.
+            print(
+                f"[WARN] terrain columns changed ({saved_names or 'unnamed'} -> {names}); "
+                "terrain levels restart at 0, speed cap kept."
+            )
+            return
         # Old checkpoints carry no column count: infer it from the column ids.
         saved_cols = int(state.get("num_cols", int(types.max()) + 1))
         if saved_cols != num_cols:

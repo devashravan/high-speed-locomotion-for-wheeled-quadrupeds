@@ -3324,3 +3324,219 @@ def track_bias_avg(
     store[axis] = ema
     active = since >= warmup_s if since is not None else torch.ones_like(fresh)
     return torch.clamp(ema.abs() - dead_zone, min=0.0) * active.float()
+
+
+# --------------------------------------------------------------------------- #
+# Stride terms: longer stroke, faster strides, taller body, thigh/calf torque
+# use capped near the DcMotor curve.
+# --------------------------------------------------------------------------- #
+def _stride_state(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    contact_force: float = 10.0,
+    min_air_steps: int = 2,
+) -> dict:
+    """Per-leg stride events of this step, computed once per step and shared.
+
+    Contact: any force-history sample of the wheel above ``contact_force``
+    (as :func:`stance_retraction`). ``x``: axle position along the base x axis
+    relative to the base origin. A leg enters swing only after
+    ``min_air_steps`` policy steps in a row without contact (liftoff event);
+    a shorter loss of contact is a bounce and leaves the stance running (on
+    model_33196 at 3 m/s a quarter of the raw contact cycles were 0.04 s).
+    At touchdown (first contact in swing) the axle x and time are stored. At
+    liftoff the stance ``stroke`` = x(touchdown) - x(last step in contact)
+    [m]: how far the leg swept the axle backward under the body on the ground.
+    At the next touchdown the stride ``period`` [s] is the time since the
+    previous touchdown and ``prev_stroke`` the stroke of the stance in between.
+    State restarts at every episode start (no event until a full stance).
+
+    Returns ``{"liftoff", "touchdown": [B, 4] bool, "stroke", "period",
+    "prev_stroke": [B, 4]}`` (values are 0 where the event did not happen).
+    """
+    from mjlab.utils.lab_api.math import quat_apply_inverse
+
+    step = int(env.common_step_counter)
+    cache = getattr(env, "_xt_stride_cache", None)
+    if cache is not None and cache["step"] == step:
+        return cache["out"]
+    asset: Entity = env.scene[site_cfg.name]
+    sensor: ContactSensor = env.scene[sensor_name]
+    fh = sensor.data.force_history
+    assert fh is not None
+    contact = torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > contact_force  # [B, 4]
+    B, W = contact.shape
+    rel = asset.data.site_pos_w[:, site_cfg.site_ids, :] - asset.data.root_link_pos_w[:, None, :]
+    quat = asset.data.root_link_quat_w[:, None, :].expand(B, W, 4).reshape(-1, 4)
+    x = quat_apply_inverse(quat, rel.reshape(-1, 3)).view(B, W, 3)[..., 0]
+    now = (env.episode_length_buf.float() * env.step_dt)[:, None].expand(B, W)
+    nan = torch.full_like(x, float("nan"))
+    zero = torch.zeros_like(x)
+
+    st = getattr(env, "_xt_stride", None)
+    if st is None or st["swing"].shape != contact.shape:
+        st = {"swing": torch.zeros_like(contact), "air": torch.zeros_like(x),
+              "td_x": nan.clone(), "td_t": nan.clone(), "stroke": nan.clone(), "last_x": nan.clone()}
+    fresh = (env.episode_length_buf <= 1)[:, None].expand(B, W)
+    for k in ("td_x", "td_t", "stroke", "last_x"):
+        st[k] = torch.where(fresh, nan, st[k])
+    st["swing"] = torch.where(fresh, torch.zeros_like(contact), st["swing"])
+    st["air"] = torch.where(fresh, zero, st["air"])
+
+    air = torch.where(contact, zero, st["air"] + 1.0)
+    liftoff = ~st["swing"] & (air >= min_air_steps)
+    touchdown = st["swing"] & contact
+
+    stroke_now = torch.where(liftoff, st["td_x"] - st["last_x"], nan)
+    lift_ok = liftoff & torch.isfinite(stroke_now)
+    period_now = torch.where(touchdown, now - st["td_t"], nan)
+    td_ok = touchdown & torch.isfinite(period_now) & torch.isfinite(st["stroke"])
+    out = {
+        "liftoff": lift_ok,
+        "touchdown": td_ok,
+        "stroke": torch.where(lift_ok, stroke_now, zero),
+        "period": torch.where(td_ok, period_now, zero),
+        "prev_stroke": torch.where(td_ok, st["stroke"], zero),
+    }
+    st["stroke"] = torch.where(liftoff, stroke_now, st["stroke"])
+    st["td_x"] = torch.where(touchdown, x, st["td_x"])
+    st["td_t"] = torch.where(touchdown, now, st["td_t"])
+    st["last_x"] = torch.where(contact, x, st["last_x"])
+    st["swing"] = (st["swing"] | liftoff) & ~touchdown
+    st["air"] = air
+    env._xt_stride = st
+    env._xt_stride_cache = {"step": step, "out": out}
+    return out
+
+
+def stride_stroke_length(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    command_name: str,
+    min_stroke: float,
+    max_stroke: float,
+    v0: float = 3.2,
+    v1: float = 4.2,
+) -> torch.Tensor:
+    """Longer strokes: at each liftoff, ``clamp(stroke - min_stroke, 0,
+    max_stroke - min_stroke)`` [m] summed over legs, divided by the step time
+    so that one stride pays ``weight x excess stroke`` (the reward manager
+    multiplies by dt), paid in proportion to :func:`speed_gate`.
+
+    Event-paid like legged_gym's ``feet_air_time`` (Rudin et al. 2022), which
+    rewards long steps at touchdown. Only the part of the stroke above
+    ``min_stroke`` pays, so short shuffling strokes earn nothing, and the cap
+    stops a sweep to the joint limit from paying more. Speed = stride length x
+    stride frequency; quadrupeds lengthen the stride with speed in the trot and
+    the gallop (Heglund & Taylor, J Exp Biol 138, 1988). :func:`stance_retraction`
+    pays the product (backward sweep speed); this pays the length."""
+    s = _stride_state(env, sensor_name, site_cfg)
+    excess = torch.clamp(s["stroke"] - min_stroke, min=0.0, max=max_stroke - min_stroke)
+    pay = (excess * s["liftoff"].float()).sum(dim=1) / env.step_dt
+    return speed_gate(env, command_name, v0, v1) * pay
+
+
+def stride_frequency(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    command_name: str,
+    ref_period: float,
+    min_period: float,
+    min_stroke: float,
+    v0: float = 3.2,
+    v1: float = 4.2,
+) -> torch.Tensor:
+    """Faster strides: at each touchdown, ``clamp((ref_period - period) /
+    (ref_period - min_period), 0, 1)`` summed over legs, divided by the step
+    time (one stride pays ``weight x`` its shortening), paid in proportion to
+    :func:`speed_gate`.
+
+    A stride counts only if the stance before it swept at least ``min_stroke``,
+    so quick shuffles with no stroke earn nothing: the frequency has to come
+    with a real stroke. ``period`` is touchdown to touchdown of the same leg.
+    Within a trot quadrupeds raise stride frequency almost linearly with speed
+    (x1.55 up to the trot-gallop transition, Heglund & Taylor 1988)."""
+    s = _stride_state(env, sensor_name, site_cfg)
+    ok = s["touchdown"] & (s["prev_stroke"] >= min_stroke)
+    gain = torch.clamp((ref_period - s["period"]) / max(ref_period - min_period, 1e-6), min=0.0, max=1.0)
+    pay = (gain * ok.float()).sum(dim=1) / env.step_dt
+    return speed_gate(env, command_name, v0, v1) * pay
+
+
+def base_height_moving(
+    env: "ManagerBasedRlEnv",
+    height_sensor_name: str,
+    command_name: str,
+    target: float,
+    std: float,
+    command_threshold: float = 0.1,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Taller body while moving: ``exp(-((h - target) / std)^2)`` with ``h`` the
+    base height above the terrain (mean of the ``height_sensor_name`` rays),
+    for envs with a planar or yaw command above ``command_threshold``,
+    upright-gated as :func:`base_height_command`. In [0, 1].
+
+    A taller stance lengthens the arc an axle sweeps for the same thigh swing
+    and lifts the swing wheel clear. The target must leave knee travel: on the
+    dhav1w model the base stands 0.440 m at the default pose, 0.488 m at a
+    -1.10 rad calf and 0.510 m at -0.90 (calf limit -0.86)."""
+    asset: Entity = env.scene[asset_cfg.name]
+    h = env.scene[height_sensor_name].data.heights.mean(dim=1)
+    cmd = env.command_manager.get_command(command_name)
+    moving = (torch.norm(cmd[:, :2], dim=1) > command_threshold) | (cmd[:, 2].abs() > command_threshold)
+    upright = torch.clamp(-asset.data.projected_gravity_b[:, 2], 0.0, 0.7) / 0.7
+    return torch.exp(-torch.square((h - target) / std)) * moving.float() * upright
+
+
+def dc_torque_use(env: "ManagerBasedRlEnv", asset: Entity, joint_ids) -> torch.Tensor:
+    """``[B, J]`` torque use in [0, 1]: ``|tau|`` over the torque the DcMotor can
+    give at the current joint speed in the direction of ``tau``
+    (``min(sat (1 - sign(tau) dq / v_nl), effort)``, mjlab's DcMotorActuator
+    curve, the law of ``scripts/_actuator.py``). 1 = on the curve (saturated)."""
+    key = tuple(joint_ids) if not isinstance(joint_ids, slice) else "all"
+    cache = getattr(env, "_xt_dc_curve", None)
+    if cache is None or cache[0] != key:
+        n = asset.data.qfrc_actuator.shape[1]
+        vnl = torch.full((n,), float("inf"), device=env.device)
+        eff = torch.ones(n, device=env.device)
+        sat = torch.ones(n, device=env.device)
+        for a in asset.actuators:
+            for jid in a.target_ids:
+                vnl[jid] = float(a.cfg.velocity_limit)
+                eff[jid] = float(a.cfg.effort_limit)
+                sat[jid] = float(getattr(a.cfg, "saturation_effort", None) or a.cfg.effort_limit)
+        idx = torch.arange(n, device=env.device) if key == "all" else torch.as_tensor(joint_ids, device=env.device)
+        cache = env._xt_dc_curve = (key, vnl[idx], eff[idx], sat[idx])
+    _, vnl, eff, sat = cache
+    tau = asset.data.qfrc_actuator[:, joint_ids]
+    dq = asset.data.joint_vel[:, joint_ids]
+    # along the motion the back-EMF takes torque away; against it the curve
+    # gives more, capped at the effort limit
+    along = torch.sign(tau) * dq
+    avail = torch.minimum(sat * (1.0 - along / vnl), eff).clamp(min=1e-3)
+    return torch.clamp(tau.abs() / avail, max=1.0)
+
+
+def leg_torque_soft_limit(
+    env: "ManagerBasedRlEnv",
+    soft_limit: float = 0.9,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Torque use above ``soft_limit`` of the DcMotor curve
+    (:func:`dc_torque_use`), as ``mean over joints of (relu(use - soft) /
+    (1 - soft))^2`` in [0, 1]: 0 up to 90 % use, 1 when every joint is
+    saturated.
+
+    legged_gym's ``torque_limits`` (Rudin et al. 2022) charges
+    ``relu(|tau| - soft_torque_limit * limit)``; here the limit is the
+    speed-dependent one the motor actually has, so the 10 % headroom is kept
+    at speed too, where the static effort limit is never reached. Penalises
+    only: the stride terms set how hard the legs work and this caps it."""
+    asset: Entity = env.scene[asset_cfg.name]
+    use = dc_torque_use(env, asset, asset_cfg.joint_ids)
+    over = torch.clamp(use - soft_limit, min=0.0) / max(1.0 - soft_limit, 1e-6)
+    return torch.square(over).mean(dim=1)

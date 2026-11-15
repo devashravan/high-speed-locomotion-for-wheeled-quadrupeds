@@ -246,6 +246,7 @@ class horizontal_push_impulse(_apply_body_impulse):
 
     def __init__(self, cfg, env: "ManagerBasedRlEnv"):
         super().__init__(cfg, env)
+        self._env = env
         self.time_since_push = torch.full((env.num_envs,), 1.0e3, device=env.device)
 
     def __call__(
@@ -258,10 +259,15 @@ class horizontal_push_impulse(_apply_body_impulse):
         asset_cfg: SceneEntityCfg,
         lateral_frac: float = 0.0,
         lateral_half_angle: float = math.pi / 6.0,
+        level_scale: bool = False,
     ) -> None:
         """``lateral_frac`` of the pushes are aimed within ``lateral_half_angle``
         [rad] of the body's left or right (50/50); the rest keep a uniform
-        heading. 0 (default) = every heading uniform."""
+        heading. 0 (default) = every heading uniform.
+
+        ``level_scale=True``: the upper ends of ``force_magnitude`` and
+        ``duration_s`` grow with the env's terrain row (:func:`terrain_difficulty`):
+        row 0 pushes with the lower ends, the last row draws the full ranges."""
         del env, env_ids, asset_cfg, cooldown_s  # cooldown is captured at init
         dt = self._step_dt
         # Before the timers move: a push acting during the step just simulated
@@ -285,8 +291,9 @@ class horizontal_push_impulse(_apply_body_impulse):
             return
         ids = eligible.nonzero(as_tuple=False).squeeze(-1)
         n = len(ids)
+        span = terrain_difficulty(self._env, ids) if level_scale else torch.ones(n, device=self._device)
         lo, hi = force_magnitude
-        mag = lo + torch.rand(n, device=self._device) * (hi - lo)
+        mag = lo + torch.rand(n, device=self._device) * (hi - lo) * span
         heading = torch.rand(n, device=self._device) * (2.0 * torch.pi)
         if lateral_frac > 0.0:
             heading = torch.where(
@@ -303,7 +310,7 @@ class horizontal_push_impulse(_apply_body_impulse):
         torques = torch.zeros_like(forces)
         self._asset.write_external_wrench_to_sim(forces, torques, env_ids=ids, body_ids=self._body_ids)
         d_lo, d_hi = duration_s
-        self._time_remaining[ids] = d_lo + torch.rand(n, device=self._device) * (d_hi - d_lo)
+        self._time_remaining[ids] = d_lo + torch.rand(n, device=self._device) * (d_hi - d_lo) * span
         self._active[ids] = True
         self._interval_time_left[ids] = self._sample_cooldown(n)
         self.time_since_push[ids] = 0.0  # the rewards after the next physics step see it
@@ -579,6 +586,53 @@ def wheel_friction_mix(
         return
     geoms = _get_entity_indices(asset.indexing, asset_cfg, "geom", False).to(env.device, dtype=torch.long)
     vals = friction_mix_values(env_ids.numel(), geoms.numel(), ranges, per_geom_frac, env.device)
+    env_grid, geom_grid = torch.meshgrid(env_ids, geoms, indexing="ij")
+    field = env.sim.model.geom_friction
+    field[env_grid, geom_grid, 0] = vals.to(field.dtype)
+
+
+def terrain_difficulty(env: "ManagerBasedRlEnv", env_ids: torch.Tensor) -> torch.Tensor:
+    """Terrain row of ``env_ids`` as a fraction of the last row, in [0, 1] (the
+    row-to-difficulty map of ``speed_from_terrain_level``). Zeros without a
+    terrain curriculum (flat plane, play)."""
+    terrain = env.scene.terrain
+    levels = getattr(terrain, "terrain_levels", None) if terrain is not None else None
+    if levels is None:
+        return torch.zeros(len(env_ids), device=env.device)
+    span = max(int(terrain.max_terrain_level) - 1, 1)
+    return (levels[env_ids].float() / span).clamp(0.0, 1.0).to(env.device)
+
+
+@requires_model_fields("geom_friction")
+def wheel_friction_by_level(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    easy_range: tuple[float, float],
+    hard_range: tuple[float, float],
+    easy_split_frac: float = 0.0,
+    hard_split_frac: float = 0.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> None:
+    """:func:`wheel_friction_mix` whose range and split-friction share move
+    from ``easy_*`` on terrain row 0 to ``hard_*`` on the last row
+    (:func:`terrain_difficulty`, linear), so friction gets harder as an env
+    climbs the terrain curriculum."""
+    asset = env.scene[asset_cfg.name]
+    if env_ids is None:
+        env_ids = torch.arange(env.num_envs, device=env.device, dtype=torch.int)
+    env_ids = env_ids.to(env.device, dtype=torch.long)
+    if env_ids.numel() == 0:
+        return
+    geoms = _get_entity_indices(asset.indexing, asset_cfg, "geom", False).to(env.device, dtype=torch.long)
+    n, g = env_ids.numel(), geoms.numel()
+    d = terrain_difficulty(env, env_ids).unsqueeze(1)
+    lo = easy_range[0] + d * (hard_range[0] - easy_range[0])
+    hi = easy_range[1] + d * (hard_range[1] - easy_range[1])
+    split_frac = easy_split_frac + d * (hard_split_frac - easy_split_frac)
+    shared = lo + torch.rand(n, 1, device=env.device) * (hi - lo)
+    own = lo + torch.rand(n, g, device=env.device) * (hi - lo)
+    split = torch.rand(n, 1, device=env.device) < split_frac
+    vals = torch.where(split, own, shared.expand(n, g))
     env_grid, geom_grid = torch.meshgrid(env_ids, geoms, indexing="ij")
     field = env.sim.model.geom_friction
     field[env_grid, geom_grid, 0] = vals.to(field.dtype)
