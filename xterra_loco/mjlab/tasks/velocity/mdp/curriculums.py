@@ -498,3 +498,25 @@ def column_speed_and_terrain_levels(
             out[f"level_mean/{name}"] = levels[m].mean()
             out[f"level_max/{name}"] = levels[m].max()
     return out
+
+
+def payload_envelope(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    event_name: str,
+    start: float = 0.5,
+    ramp_steps: int = 19200,
+) -> dict[str, torch.Tensor]:
+    """Ramp a :func:`~..domain_randomization.payload_on_top` event's
+    ``envelope`` from ``start`` to 1 linearly over ``ramp_steps`` env steps
+    (``env.common_step_counter``; 24 per iteration at the default rollout).
+
+    Writes the event term's params in place, so the next draw uses it. A
+    warm start restarts at ``start``; ``--resume`` restores the step counter
+    and so the envelope.
+    """
+    del env_ids  # fleet-wide
+    frac = min(float(env.common_step_counter) / max(ramp_steps, 1), 1.0)
+    envelope = start + (1.0 - start) * frac
+    env.event_manager.get_term_cfg(event_name).params["envelope"] = envelope
+    return {"envelope": torch.tensor(envelope)}

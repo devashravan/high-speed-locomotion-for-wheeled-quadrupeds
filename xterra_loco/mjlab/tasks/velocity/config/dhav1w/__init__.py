@@ -12,7 +12,7 @@
 * Wheel feed-forward VPIES ladder: ``xTerra-Mjlab-Velocity-HighSpeedWffVpies-Dhav1w-PhaseN``,
   its own envs (``base_env_cfg_wff_vpies.py``, ``phaseN_env_cfg_wff_vpies.py``)
   and actor (``wheel_ff_vpies_rl_cfg.py``); Phase 1 trains from scratch,
-  each later phase warm-starts from the one before (Phase 4: toward 6 m/s).
+  each later phase warm-starts from the one before (Phase 4: Phase 3's speed under payload and pushes).
 """
 
 from mjlab.tasks.registry import register_mjlab_task
@@ -157,7 +157,7 @@ register_mjlab_task(
     runner_cls=Dhav1wVpiesRunner,
 )
 
-# Phase 4: Phase 3 + a longer, faster stroke on all four legs, toward 6 m/s;
+# Phase 4: Phase 3 + a 0-25 kg payload on top (COM +-8 / +16 cm) and 150-300 N pushes;
 # warm-start from a Phase 3 run.
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedWffVpies-Dhav1w-Phase4",

@@ -8,7 +8,8 @@ the stock function once per subset. It also adds :class:`foot_impulse`, a
 transient per-foot force disturbance.
 
 Domain-randomisation magnitudes here are NOT scheduled on the training
-iteration: every band applies in full from step 0.
+iteration, except :func:`payload_on_top`'s ``envelope``, which the
+``payload_envelope`` curriculum term ramps.
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ from typing import TYPE_CHECKING
 import torch
 
 from mjlab.envs.mdp.dr import Distribution, pseudo_inertia
+from mjlab.envs.mdp.dr._core import _get_entity_indices, _select_default_values
+from mjlab.envs.mdp.dr.body import _decompose_pseudo_inertia_J, _reconstruct_pseudo_inertia_J
 from mjlab.managers.event_manager import RecomputeLevel, requires_model_fields
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 
@@ -95,6 +98,97 @@ def pseudo_inertia_with_zero_frac(
             distribution=distribution,
             asset_cfg=asset_cfg,
         )
+
+
+@requires_model_fields(
+    "body_mass",
+    "body_ipos",
+    "body_inertia",
+    "body_iquat",
+    recompute=RecomputeLevel.set_const,
+)
+def payload_on_top(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    mass_range: tuple[float, float],
+    com_shift_x: tuple[float, float],
+    com_shift_y: tuple[float, float],
+    com_shift_z: tuple[float, float],
+    pos_min: tuple[float, float, float],
+    pos_max: tuple[float, float, float],
+    robot_mass: float,
+    robot_com: tuple[float, float, float],
+    half_size: tuple[float, float, float] = (0.10, 0.08, 0.05),
+    zero_frac: float = 0.2,
+    envelope: float = 1.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> None:
+    """A rigid box payload bolted to the trunk: mass, COM and inertia of the
+    trunk become those of trunk + box, exactly (pseudo-inertia matrices add).
+
+    Per env: mass ``m ~ U(mass_range)`` (0 in ``zero_frac`` of the envs), and a
+    target shift of the WHOLE robot's COM ``s`` drawn per axis from
+    ``com_shift_*``. The box is placed where it produces that shift,
+    ``p = robot_com + s (robot_mass + m) / m`` in the base frame, then clamped
+    to ``[pos_min, pos_max]`` (on top of the trunk, within reach of its
+    mounts), so a light payload cannot be put metres away to fake a large
+    shift. ``robot_com`` / ``robot_mass`` are the nominal robot's at its
+    default stance, the reference ``eval_scenario_dhav1w.py --com-shift`` uses.
+
+    ``envelope`` in (0, 1] scales the upper mass bound (from the lower) and
+    every shift range; a curriculum term ramps it (``payload_envelope``).
+
+    Unlike :func:`pseudo_inertia_with_zero_frac` (trunk mass x e^{2 alpha},
+    trunk COM moved by t), the added mass sits on top of the trunk, and the
+    whole-robot COM shift is what is drawn: the trunk is only a third of the
+    robot, so moving the trunk's COM by 7 cm moved the robot's by 2.5-3.9 cm.
+    """
+    asset = env.scene[asset_cfg.name]
+    if env_ids is None:
+        env_ids = torch.arange(env.num_envs, device=env.device, dtype=torch.int)
+    else:
+        env_ids = env_ids.to(env.device, dtype=torch.int)
+    ent = _get_entity_indices(asset.indexing, asset_cfg, "body", False).to(env_ids.dtype)
+    n, dev = env_ids.numel(), env.device
+
+    def uniform(lo: float, hi: float) -> torch.Tensor:
+        return lo + torch.rand(n, device=dev) * (hi - lo)
+
+    lo_m, hi_m = mass_range
+    m = uniform(lo_m, lo_m + envelope * (hi_m - lo_m))
+    m = m * (torch.rand(n, device=dev) >= zero_frac).float()
+    shift = torch.stack(
+        [uniform(lo * envelope, hi * envelope) for lo, hi in (com_shift_x, com_shift_y, com_shift_z)],
+        dim=1,
+    )
+    com0 = torch.tensor(robot_com, device=dev)
+    ratio = (robot_mass + m.clamp(min=1e-3)) / m.clamp(min=1e-3)
+    pos = com0 + shift * ratio.unsqueeze(1)
+    pos = torch.maximum(torch.minimum(pos, torch.tensor(pos_max, device=dev)), torch.tensor(pos_min, device=dev))
+
+    def_mass = _select_default_values(env, "body_mass", env_ids, ent)
+    def_ipos = _select_default_values(env, "body_ipos", env_ids, ent)
+    def_inertia = _select_default_values(env, "body_inertia", env_ids, ent)
+    def_iquat = _select_default_values(env, "body_iquat", env_ids, ent)
+    j_trunk = _reconstruct_pseudo_inertia_J(def_mass, def_ipos, def_inertia, def_iquat)
+
+    a, b, c = (float(h) for h in half_size)
+    box = torch.tensor([b * b + c * c, a * a + c * c, a * a + b * b], device=dev) / 3.0
+    nb = def_mass.shape[1]
+    pm = m.to(def_mass.dtype).unsqueeze(1).expand(n, nb)
+    j_box = _reconstruct_pseudo_inertia_J(
+        pm,
+        pos.to(def_ipos.dtype).unsqueeze(1).expand(n, nb, 3),
+        pm.unsqueeze(-1) * box.to(def_inertia.dtype),
+        torch.tensor([1.0, 0.0, 0.0, 0.0], device=dev, dtype=def_iquat.dtype).expand(n, nb, 4),
+    )
+    mass, ipos, inertia, iquat = _decompose_pseudo_inertia_J(j_trunk + j_box)
+
+    env_grid, ent_grid = torch.meshgrid(env_ids, ent, indexing="ij")
+    env.sim.model.body_mass[env_grid, ent_grid] = mass
+    env.sim.model.body_ipos[env_grid, ent_grid] = ipos
+    env.sim.model.body_inertia[env_grid, ent_grid] = inertia
+    env.sim.model.body_iquat[env_grid, ent_grid] = iquat
 
 
 class foot_impulse:

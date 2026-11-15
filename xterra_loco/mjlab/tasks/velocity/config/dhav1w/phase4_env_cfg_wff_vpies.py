@@ -1,173 +1,144 @@
-"""dhav1w wheel feed-forward VPIES ladder, Phase 4: toward 6 m/s by making the
-front thighs drive their stance sweep.
+"""dhav1w wheel feed-forward VPIES ladder, Phase 4: hold Phase 3's speed
+under the problem statement's payload, COM shift and pushes.
 
 Builds on :func:`.phase3_env_cfg_wff_vpies.dhav1w_phase3_wff_vpies_env_cfg`
-(everything not listed below stays). Actor, critic and label groups are
-untouched, so this phase warm-starts from a Phase 3 checkpoint (run 7's
-model_600). Standalone: nothing is imported from the 4389 ladder.
+(commands, rewards, terrain and the other randomisation stay). Actor, critic
+and label groups are untouched, so this phase warm-starts from a Phase 3
+checkpoint (run 7's model_600). Standalone: nothing is imported from the
+4389 ladder.
 
-Why. Every Phase 3 run stopped at 4.7-5.0 m/s, and a 6.0 m/s command gives
-the same speed as 5.5 (4.98 against 4.93 m/s), so a higher ceiling alone does
-nothing. Run 7's model_600 at 4.93 m/s, flat, plain MuJoCo, per physics step:
+Why. The speed attempts on top of Phase 3 (a 6 m/s ceiling with stronger
+stroke terms, then a front-thigh power reward) did not beat model_600's
+~4.9 m/s, so this phase keeps its speed and makes it robust instead. The PDF
+asks for >= 10 kg on top with the robot's COM moved >= +-7 cm in x / y and
++14 cm in z, and survives a 250 N lateral push for 0.1 s. Phase 1's payload
+event scaled the trunk's mass (-1.1..+11 kg, kept at the trunk's own centre)
+and moved the trunk's COM by +-7 / -3..+14 cm; the trunk is a third of the
+robot, so the robot's COM moved only +-2.5..3.9 cm in x / y and up to
++4.9..7.5 cm in z. model_600 in plain MuJoCo (eval_scenario_dhav1w.py, 5.5 m/s
+command, 100 m dash, line hold; the eval places a 10 kg box where it moves the
+whole robot's COM by the given shift):
 
-  - Sweep (body faster than a grounded axle): front 1.34 m/s, rear 1.88 m/s.
-  - Axle speed over the ground while down: front 3.56 m/s, rear 3.03 m/s. A
-    wheel only pushes below ~3.3 m/s (its motor's ceiling 14 (1 - w / 45) N m
-    against its joint damping), and the front axles are above that for all of
-    their stance.
-  - Ground force, time-averaged: front -12 N, rear +12 N. The front legs
-    brake as hard as the rear legs push; that balance is the top speed
-    (~3.3-3.5 m/s plus the mean sweep).
-  - Thigh torque in stance: rear +12..+27 N m, driving its 4.7 rad/s sweep;
-    front -5..-10 N m against a 4.6 rad/s sweep. The ground drags the front
-    leg back and its motor holds against it. Neither thigh uses more than
-    26 of its 40 N m.
+    nominal                                       4.86 m/s
+    10 kg centred / COM +7 cm x / -7 x / +14 z    4.70 / 4.25 / 4.57 / 4.64
+    10 kg, COM +3 / +5 / +7 cm y                  4.5 / 4.1 / 3.7, rolls 2-5 deg
+    10 kg, COM +7 x +7 y +14 z                    falls (roll) at 13.5 m
+    10 kg, COM +7 y +14 z, 4 x 250 N pushes       falls (roll) at 68 m
+    same payload, 8 cm uneven ground, 4 m/s        falls (roll) at 23 m
+    4 x 250 N pushes, no payload                  ok (0.7 s recovery standing)
+    15 / 20 / 25 kg centred                       4.64 / 4.57 / 4.28, knee <= 66 N m
+    friction 0.3; 5-20 ms latency + kp x0.85 +
+      torque x0.9 + obs noise + encoder bias      4.50; 4.77
 
-The same policy with a fixed torque added to chosen joints while that leg's
-wheel is down (5.5 m/s command; power = thigh torque x speed in stance,
-time-averaged, summed over both front legs):
+Every fall was a roll with the COM to one side.
 
-    front thigh -10 N m              4.67 m/s   -17.2 W
-    none                             4.93 m/s   -12.8 W
-    front thigh +10 N m              5.15 m/s    -5.2 W
-    front thigh +20 N m              5.34 m/s   +10.9 W   pitch -0.04 rad
-    front thigh +30 N m              5.37 m/s   +19.3 W   pitch -0.10 rad
-    front thigh +20, front knee +15  5.40 m/s   +14.4 W   pitch +0.02 rad
-    rear thigh +10 N m               4.99 m/s
-
-So the front thighs' stance torque is the lever, the rear legs are not the
-limit, and the gain levels off near 5.4 m/s: 6 m/s is the ceiling offered, not
-the expected result.
-
-First run (2026-11-15_18-51-35, stopped at iteration 433), which this file
-replaces: ``grounded_axle_overspeed`` -3.0, ``stance_retraction_per_wheel``
-+1.5 (sweep cap 3.5 m/s) and a ``leg_speed_reserve`` -0.3 on the leg joints'
-no-load speed. It lost speed: model_400 ran 4.74 m/s (donor 4.93), front
-sweep 1.24 m/s, pitch -0.084 rad, base 3 cm lower, front axles 6 cm behind
-their default, front thigh stance power -17.1 W. Speed earns ~2.4 per m/s
-(progress, ``sprint_speed``, tracking) and the axle term charged ~1.8 of it
-back at -3.0 (0.6 at -1.0), so slowing down and tucking the front legs were
-the cheap ways out; a tucked leg is dragged harder. The knee stayed on its
-speed limit (35 % of the swing) with the reserve term logging -0.02.
-
-Commands
-  - Flat ceiling 6.0 m/s (``with_speed_target``: curriculum target, x /
-    averaged-xy kernel widths, progress cap). A 10 s episode at 6 m/s covers
-    ~51 m after the ~3 s it takes to get there, about the 50 m from a tile's
-    centre to its edge.
-  - Uneven and blocks keep Phase 3's ceilings (4.4 / 2.0 m/s): model_600
-    already loses 0.3-0.5 m/s on uneven ground at 4.5-5.5 m/s commands, and
-    the rough rows slid from ~14 to ~12 as speed rose.
-  - Sprint lane 4.0-6.0 m/s (Phase 3: 3.5-5.5): commands below 4.0 are
-    already under the flat cap. Shares unchanged (flat 0.5, uneven 0.3), so
-    uneven sprint envs are still commanded past their column's ceiling.
-Curriculum
+Events
+  - ``payload`` replaces ``base_inertia``: a 0-25 kg box (half-size 10 x 8 x
+    5 cm, the eval's) bolted to the trunk, 20 % of envs unloaded, placed to
+    shift the whole robot's COM by U(+-8 cm) x / y and U(0, +16 cm) z (the
+    PDF's +-7 / +14 with a margin), clamped to x +-30 cm, y +-25 cm and
+    11-40 cm above the base origin (on top of the trunk, whose top is at
+    +5.7 cm). Heavy payloads get the full shift; light ones hit the clamp.
+    Mass, COM and inertia of trunk + box are exact.
+  - ``payload_envelope`` curriculum: the upper mass bound and every shift
+    range start at half (12.5 kg, +-4 cm / +8 cm) and reach full over 800
+    iterations. Phase 1's notes: 4389's Phase 2, given the full Phase-1-era
+    envelope from step 0, learnt a braced stance everywhere.
+  - ``push_force`` 150-300 N (Phase 3: 150-250) every 3-6 s (5-10): 20 %
+    over the PDF's 250 N, 2-3 pushes per 10 s episode instead of 1-2.
+  - Unchanged: friction 0.25-1.5, encoder bias, yaw moment, actuator delay,
+    observation noise. model_600 already handles them.
+Commands and curriculum
+  - Phase 3's: target 5.5 m/s, uneven 4.4, blocks 2.0, sprint lane 3.5-5.5.
   - Caps start at 4.4 / 4.2 / 1.2 m/s (flat / uneven / blocks), where run 7
-    was at iteration 600. Phase 3's ceilings (5.5 / 4.4 / 2.0) were never
-    reached, so starting there would only step the caps back down.
-  - Promotion bars and the probe lane unchanged: the flat cap sat at
-    4.4-4.8 m/s on a real 0.42-0.44 m/s error against the 0.35 m/s bar.
+    was at iteration 600, instead of Phase 2's ceilings.
 Rewards
-  - ``front_thigh_drive`` +0.02 per W, new: ``stance_thigh_power`` on the
-    two front legs, each clamped at +-150 W, x the speed gate and the same
-    fade past the command as ``stance_retraction``. Signed, so today's
-    resisting stance is charged: the donor's gait scores -0.26/s and the
-    +20 N m gait +0.22/s, about what the extra 0.4 m/s earns. Front legs
-    only: the rear thighs already drive, and more rear torque added no speed.
-  - ``sprint_speed`` ceiling 6.0 (follows the target).
-  - Unchanged from Phase 3: ``stance_retraction`` (+0.5),
-    ``grounded_axle_overspeed`` (-1.0), the fade and ``command_overspeed``
-    (overshoot), ``flat_orientation`` x4 at speed and strict ``base_height``
-    (they hold the nose-up pitch and crouch of the +30 N m row),
-    ``axle_under_hip``, the swing terms.
-  - Held back: loosening ``action_rate`` / ``smoothness`` at speed. They are
-    the largest penalties (-0.28 / -0.24) and grow with the stroke, but
-    loosening them risks a jerkier gait.
+  - Phase 3's, unchanged.
 
-Judge a run on the stride, not only the speed: front thigh stance power
-rising through zero, front thigh torque positive in stance, pitch and base
-height held (within ~0.04 rad and ~1.5 cm of the donor), front axles not
-drifting back from their default x.
+Judge a run with the robustness battery (eval_scenario_dhav1w.py: 10 kg at
++-7 / +14 cm, 25 kg centred, 250 N pushes with and without payload, 8 cm
+uneven ground with payload): the three falls above should survive, with the
+nominal dash held near 4.8 m/s. Watch ``Curriculum/payload/envelope``, the
+fall terminations and the flat cap: the fall gate (raise <= 6 %) holds the
+caps back if the heavier randomisation makes falls more common.
 """
 
 from mjlab.envs import ManagerBasedRlEnvCfg
-from mjlab.managers.reward_manager import RewardTermCfg
+from mjlab.managers.curriculum_manager import CurriculumTermCfg
+from mjlab.managers.event_manager import EventTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 
-from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
-from xterra_loco.mjlab.tasks.velocity.mdp.commands import XTerraVelocityCommandCfg
+from xterra_loco.mjlab.tasks.velocity.mdp import domain_randomization as xdr
+from xterra_loco.mjlab.tasks.velocity.mdp.curriculums import payload_envelope
 
-from .base_env_cfg_wff_vpies import with_speed_target
-from .env_cfgs import LEG_ORDER
 from .phase3_env_cfg_wff_vpies import dhav1w_phase3_wff_vpies_env_cfg
 
-# ---- speed ----
-_TARGET = 6.0  # m/s flat ceiling (Phase 3: 5.5)
-_SPRINT_RANGE = (4.0, _TARGET)  # m/s; Phase 3: (3.5, 5.5)
-# Where Phase 3's run 7 was at iteration 600 (model_600, the donor).
+# ---- speed: where run 7 was at iteration 600 (model_600, the donor) ----
 _START_CAPS = {"flat": 4.4, "uneven": 4.2, "blocks": 1.2}  # m/s
 
-# ---- stroke ----
-_FRONT_THIGH_DRIVE_WEIGHT = 0.02  # per W of front thigh power in stance
-_FRONT_THIGH_DRIVE_MAX_POWER = 150.0  # W per leg, both signs
-_FRONT_WHEELS = (0, 1)  # FL, FR in LEG_ORDER
+# ---- payload: a box on top of the trunk ----
+_PAYLOAD_MASS = (0.0, 25.0)  # kg
+_PAYLOAD_ZERO_FRAC = 0.2
+# Shift of the WHOLE robot's COM the payload is placed to produce [m]
+# (PDF: >= +-7 cm x / y, +14 cm z).
+_PAYLOAD_COM_SHIFT_XY = (-0.08, 0.08)
+_PAYLOAD_COM_SHIFT_Z = (0.0, 0.16)
+# Where the box may sit, base frame [m]: on top of the trunk (top at +0.057,
+# box half-height 0.05), within reach of its mounts.
+_PAYLOAD_POS_MIN = (-0.30, -0.25, 0.11)
+_PAYLOAD_POS_MAX = (0.30, 0.25, 0.40)
+_PAYLOAD_HALF_SIZE = (0.10, 0.08, 0.05)  # m, eval_scenario_dhav1w.py's box
+# The nominal robot at its default stance, base frame (eval_scenario_dhav1w.py's
+# robot_com_in_base): the reference the shift is measured from.
+_ROBOT_MASS = 22.914  # kg
+_ROBOT_COM = (-0.031, 0.0, -0.086)  # m
+# Envelope ramp: half -> full over 800 iterations of 24 steps.
+_PAYLOAD_ENVELOPE_START = 0.5
+_PAYLOAD_RAMP_STEPS = 800 * 24
+
+# ---- pushes ----
+_PUSH_FORCE_N = (150.0, 300.0)  # Phase 3: (150, 250); PDF: 250 N for 0.1 s
+_PUSH_COOLDOWN_S = (3.0, 6.0)  # Phase 3: (5, 10)
 
 
 def dhav1w_phase4_wff_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     cfg = dhav1w_phase3_wff_vpies_env_cfg(play=play)
-
-    # Phase 3's ceilings, before the new target replaces them: the rough
-    # columns keep theirs.
-    prev = cfg.curriculum["speed_terrain_levels"].params if not play else None
-    prev_ceilings = (
-        {name: float(prev["target"]) * float(frac) for name, frac in prev["column_fracs"].items()}
-        if prev is not None
-        else {}
-    )
-
-    # ================= speed target =================
-    # Curriculum ceiling, x / averaged-xy kernel widths, progress cap.
-    with_speed_target(cfg, _TARGET)
-    energy = cfg.rewards["energy_eff"]
-    energy.params = {**energy.params, "std_max": cfg.rewards["track_lin_vel_x"].params["std_max"]}
-
-    # ================= rewards =================
-    sprint = cfg.rewards["sprint_speed"]
-    sprint.params = {**sprint.params, "v_ceiling": _TARGET}
-    # Same sensor, contact threshold, gate and fade margin as Phase 3's
-    # ``stance_retraction``.
-    retraction = cfg.rewards["stance_retraction"].params
-    cfg.rewards["front_thigh_drive"] = RewardTermCfg(
-        func=xr.stance_thigh_power,
-        weight=_FRONT_THIGH_DRIVE_WEIGHT,
-        params={
-            **{k: v for k, v in retraction.items() if k != "site_cfg"},
-            "joint_cfg": SceneEntityCfg(
-                "robot",
-                joint_names=tuple(f"{leg}_thigh_joint" for leg in LEG_ORDER),
-                preserve_order=True,
-            ),
-            "wheels": _FRONT_WHEELS,
-            "max_power": _FRONT_THIGH_DRIVE_MAX_POWER,
-        },
-    )
-
-    twist = cfg.commands["twist"]
-    assert isinstance(twist, XTerraVelocityCommandCfg)
     if play:
-        # The trained envelope (the viser joystick sizes its sliders from it).
-        twist.ranges.lin_vel_x = (twist.ranges.lin_vel_x[0], _TARGET)
+        # The nominal robot, as every phase plays it.
         return cfg
 
-    # ================= commands: twist (training) =================
-    twist.sprint_range = _SPRINT_RANGE
+    # ================= events =================
+    del cfg.events["base_inertia"]
+    cfg.events["payload"] = EventTermCfg(
+        func=xdr.payload_on_top,
+        mode="reset",
+        params={
+            "asset_cfg": SceneEntityCfg("robot", body_names=("base",)),
+            "mass_range": _PAYLOAD_MASS,
+            "com_shift_x": _PAYLOAD_COM_SHIFT_XY,
+            "com_shift_y": _PAYLOAD_COM_SHIFT_XY,
+            "com_shift_z": _PAYLOAD_COM_SHIFT_Z,
+            "pos_min": _PAYLOAD_POS_MIN,
+            "pos_max": _PAYLOAD_POS_MAX,
+            "robot_mass": _ROBOT_MASS,
+            "robot_com": _ROBOT_COM,
+            "half_size": _PAYLOAD_HALF_SIZE,
+            "zero_frac": _PAYLOAD_ZERO_FRAC,
+            "envelope": _PAYLOAD_ENVELOPE_START,
+        },
+    )
+    push = cfg.events["push_force"]
+    push.params = {**push.params, "force_magnitude": _PUSH_FORCE_N, "cooldown_s": _PUSH_COOLDOWN_S}
 
     # ================= curriculum =================
-    params = cfg.curriculum["speed_terrain_levels"].params
-    params["column_fracs"] = {
-        **params["column_fracs"],
-        **{name: prev_ceilings[name] / _TARGET for name in ("uneven", "blocks")},
-    }
-    params["start_cap_by_column"] = dict(_START_CAPS)
+    cfg.curriculum["payload"] = CurriculumTermCfg(
+        func=payload_envelope,
+        params={
+            "event_name": "payload",
+            "start": _PAYLOAD_ENVELOPE_START,
+            "ramp_steps": _PAYLOAD_RAMP_STEPS,
+        },
+    )
+    cfg.curriculum["speed_terrain_levels"].params["start_cap_by_column"] = dict(_START_CAPS)
 
     return cfg
