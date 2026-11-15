@@ -3491,6 +3491,48 @@ def stance_stroke_cleared(
     return r * speed_gate(env, command_name, v0, v1)
 
 
+def stance_leg_height(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    asset_cfg: SceneEntityCfg,
+    site_cfg: SceneEntityCfg,
+    h0: float = 0.32,
+    h1: float = 0.40,
+    s_min: float = 1.0,
+    v0: float = 3.2,
+    v1: float = 4.2,
+) -> torch.Tensor:
+    """Hip-to-axle height of the grounded, back-sweeping legs:
+    ``sum_legs stance * sweeping * clip((h - h0) / (h1 - h0), 0, 1) / 2``, clamped
+    at 1, times :func:`speed_gate`. ``h`` is the height of the thigh joint over
+    its wheel axle (world z); ``sweeping`` = the hub moving back relative to
+    the base faster than ``s_min`` m/s, so rolling or standing tall earns 0.
+
+    The lever of the stride: without slip a stance leg gives
+    ``(h + R) * w_thigh`` on top of the wheel (:func:`wheel_spin_speed`), so
+    every cm of ``h`` is +0.11 m/s at 11 rad/s. Speed3 ``model_500`` holds 7.59
+    m/s with its stance thigh already at 60 % of no-load and on its power
+    limit: more speed has to come from ``h``, not from the thigh rate. A
+    straighter knee also lowers the knee torque per newton of load (knee
+    offset from the hip-wheel line 0.154 m at the default pose, 0.098 m at the
+    calf stop). The default stance is 0.354 m and the calf stop caps the leg at
+    0.428 m; ``h1`` 0.40 keeps ~0.2 rad off the stop.
+
+    ``asset_cfg.body_ids``: the four thigh links (their frame origin is the
+    thigh joint); ``site_cfg.site_ids``: the axle sites; both FL, FR, RL, RR."""
+    asset: Entity = env.scene[asset_cfg.name]
+    hip_z = asset.data.body_link_pos_w[:, asset_cfg.body_ids, 2]     # [B, 4]
+    axle_z = asset.data.site_pos_w[:, site_cfg.site_ids, 2]          # [B, 4]
+    q = torch.clamp((hip_z - axle_z - h0) / max(h1 - h0, 1e-6), min=0.0, max=1.0)
+    f = _heading_forward_xy(asset)
+    v_base = torch.sum(asset.data.root_link_lin_vel_w[:, :2] * f, dim=-1)
+    v_axle = torch.sum(asset.data.site_lin_vel_w[:, site_cfg.site_ids, :2] * f.unsqueeze(1), dim=-1)
+    sweeping = ((v_base.unsqueeze(1) - v_axle) > s_min).float()
+    r = torch.clamp(torch.sum(q * sweeping * _stance(env, sensor_name), dim=1) / 2.0, max=1.0)
+    return r * speed_gate(env, command_name, v0, v1)
+
+
 def trot_gait_cleared(
     env: "ManagerBasedRlEnv",
     sensor_name: str,

@@ -2734,3 +2734,108 @@ Decision from this table: **S3 500 stays the `final.pt` candidate.** S4 200 is d
 3. Run `python -m pytest tests/test_sprint10.py -q` on the cluster.
 4. Read `Episode_Reward/touchdown_rim_match` and `wheel_brake` in the Speed3 log to size the mis-charge.
 5. Next training stage (from S3 500, Speed3's world): `absolute_spin=True` on both terms, plus the lever the stance budget points to. Obstacles and steps at ~10 cm need their own share of training: they fail half the time at a 6 command and the problem statement asks for them.
+
+## 44. S3 500 motor usage at an 8 command, what it says about the stride, and Speed5 (16 Nov)
+
+### 44.1 What was run
+
+- The two new runs of §43.4 failed: `[ERROR] No deploy.yaml found`. `~/best/` keeps the yaml in `s3_params/`, and the loader looks for `deploy.yaml` or `params/deploy.yaml` next to the policy. Use the run folder (corrected commands in §44.6).
+- So there is **no stance speed budget yet**. The `usage.md` printed was the earlier `motor_usage` run on the same checkpoint (Speed3 `model_500`, run `2026-11-15_04-10-15`). Everything below is read from it.
+
+### 44.2 S3 500, 8 m/s command, no payload: 100 m in 14.82 s, steady 7.59 m/s
+
+Totals: P+ 843 W, P− −350 W, mechanical CoT 0.49. Each wheel is down 12 % of the time, no wheel down 60 %.
+
+Where the 843 W goes (per-motor mean × 4 motors × share of time):
+
+| motor | stance | swing | total | note |
+|---|---|---|---|---|
+| wheels | – | – | 308 W | 85 % of no-load (38.3 rad/s), on the curve 100 % |
+| thighs | 62 W | 187 W | 248 W | swing torque p95 100 %; **−299 W braked in swing** |
+| calves | 40 W | 225 W | 264 W | swing speed 70 % mean, p95 96 %, above 90 % for 16 % of swing |
+| hips | – | – | 20 W | |
+
+| stance, per leg | value | reading |
+|---|---|---|
+| thigh speed | 60 % mean (11.4 rad/s), p95 72 % (13.7 rad/s) | already fast |
+| thigh torque | 31 % mean (12 N·m), p95 56 %; on the curve 58 % of stance | at 60 % speed the curve leaves 40 %: the thigh is at its limit |
+| thigh power | 129 W mean, p95 195 W (peak is 190 W) | power-limited |
+| calf speed | 28 % mean (2.7 rad/s) | |
+| calf torque | 64 % mean (51 N·m), p95 100 %; +84 W, −12 W | the knee carries the load and extends |
+
+Reading:
+
+1. **The wheels do exactly what §43.1 predicts:** 85 % of no-load, always on the curve. Zero net thrust needs a mean of 38.4 rad/s; measured 38.3.
+2. **The stance thigh is not the lever.** I assumed ~9.7 rad/s in §43.1; it is 11.4 rad/s and on its power limit. Asking it to turn faster costs torque it does not have.
+3. **The stance leg is short.** `v = rim + (h + R) × thigh rate + knee term`. With 7.59 m/s, 11.4 rad/s, a rim of at least 2.6 m/s in stance and a knee term ≥ 0, the lever `h + R` is at most 0.44 m, so `h` is at most ~0.35 m: at or under the default stance (0.354 m), against 0.42 m available inside the calf margin. With a rim of 3.0 m/s it is 0.32 m. This is an inference (mean of |rate|, not a signed stance mean); the stance budget of §43.4 measures it directly.
+4. **So the speed is in the leg height.** The same 11.4 rad/s on a 0.40 m leg is +0.5 m/s (≈ 8.1-8.2), on 0.42 m +0.8 m/s (≈ 8.4).
+5. **80 % of the leg power is swing** (412 of 514 W), and the knee is at its speed limit in swing (p95 96 %). The cadence cannot rise, and "fold the knee more in swing" (§43.1) is not available: the knee has no speed left. More speed has to come from each stance, not from more strides.
+6. **Launch has slack.** In the launch window the wheels are on their curve only 55 % of the time (torque mean 29 %), and the average acceleration is ~1.9 m/s² against a tip-back limit of ~7.7. 100 m at a constant 7.59 m/s is 13.2 s; the run takes 14.82 s. This is 100 m time, not top speed, and is left for a later stage.
+
+### 44.3 With 10 kg: 100 m in 18.10 s, steady 6.08 m/s
+
+| | no payload | 10 kg |
+|---|---|---|
+| wheel speed, on curve | 85 %, 100 % | **74 %, 82 %** |
+| thigh stance speed | 60 % | 50 % |
+| calf stance torque mean / p95 | 64 % / 100 % | **78 % / 100 %** |
+| calf stance power + / − | +84 / −12 W | +42 / **−91 W** |
+| duty | 12 % | 15 % |
+
+- The wheels run at 33 rad/s, far under the 37.7 rad/s balance point, so they push ~40-70 N more than rolling resistance needs. That thrust is being eaten by a drag of the same size: the landings (the knee brakes 91 W per stance leg).
+- **The knee is the wall with payload:** 78 % of stall on average through stance.
+- A taller stance leg helps here too: the knee's lever arm on the load falls from 0.154 m (default pose) towards 0.10 m (near the stop), about 35 % less knee torque per newton.
+
+### 44.4 Speed5 (`HighSpeedStride3GaitSprint10Speed5`), implemented, not trained
+
+Warm start: Speed3 `model_500`. Built on Speed3's env (the world that produced `model_500`), so only these change:
+
+| group | change | why |
+|---|---|---|
+| W | `wheel_brake` and `touchdown_rim_match` with `absolute_spin=True` | §43.2. By the weights, `wheel_brake` (−0.02 × ~450 N × ~1.1 m/s × 0.49 wheels down ≈ −5) was about a third of the `sprint_speed` pay (3 × 4.6 ≈ 14) and grew with every rad/s of leg rotation. Check the real size in the Speed3 log |
+| H | new `stance_leg_height` (+4.0): hip-to-axle height of grounded legs that sweep back faster than 1 m/s, 0 at 0.32 m to full at 0.40 m, gated on the command | §44.2 points 3-4. Inert if the stance is already that tall |
+| E | `speed_envelope_ratio`, start 7.8, +0.2 per 100 iterations, `ratio_up` 0.84, max 9.0 | Speed3 never trained a command above 7.8; Speed4's 0.80 kept the stick 0.8 m/s above the robot. Speed3 read ~0.85 at its 7.8 top, so 0.84 lets the stick rise only as the robot follows |
+| S | `airborne_share_excess` removed | never flattened the stride (§39.1), as in Speed4 |
+| T | slopes and stairs removed: flat 0.78, random rough 0.14, obstacles 0.08 | §40.1 |
+
+Unchanged: network, observations, kp / kd, motor constants, the 90 % reserve, Speed3's payload (5-11 kg on 70 %, COM ×0.6), pushes, latency, friction, every other reward. Details: CHANGES §35.
+
+Not changed on purpose:
+
+- **Default pose.** The tall default pose stalled in Sprint9 and conflicts with the `INIT_STATE` start. The reward only asks for height in stance, at speed.
+- **Calf stop.** `h1` 0.40 m is ~0.2 rad short of the stop; the CaT calf margin stays.
+- **Landing position, knee push-off.** Not measured yet (they need the stance budget).
+
+Expected: 8.1-8.4 m/s held if the stance leg goes from ≤ 0.35 m to 0.40-0.42 m at the present thigh rate. This is a paper number. 8.4+ also needs the rim speed kept in stance or some knee push-off.
+
+### 44.5 What to watch, and when to stop
+
+| signal | meaning |
+|---|---|
+| `Episode_Reward/wheel_brake`, `touchdown_rim_match` at iteration 0-20 against Speed3's values | the size of the old mis-charge |
+| `Episode_Reward/stance_leg_height` at the start | near its maximum from iteration 0: the stance is already tall, point 3 of §44.2 is wrong, the lever is elsewhere. Stop and read the stance budget |
+| `Episode_Reward/stance_leg_height` rising | the lever is being used |
+| `envelope_hi`, `envelope_ratio` | the stick should step up only when the ratio is ≥ 0.84. If it never leaves 7.8 while the stand-in improves, lower to 0.82 |
+| CaT calf terminations, `calf_end_stop` | rising: the taller leg is hitting the margin; lower `h1` to 0.38 |
+| every 100 iterations | stand-in slam at 8.5, `motor_usage --v 8 --payload 10`, `stride_diag --vmax 8 --only dash` (stance budget) |
+
+### 44.6 Commands (cluster, `~/rith-hsl`, env `dhav`)
+
+```bash
+git pull
+python -m pytest tests/test_sprint10.py -q           # must pass before training: a config error breaks every task
+
+# stance budget of S3 500 (the two runs that failed), ~5 min
+M=logs/him_rsl_rl/mjlab/dhav1w/highspeed_stride3_gait_sprint10_speed3/phase3/2026-11-15_04-10-15/model_500_jit.pt
+python scripts/stride_diag_dhav1w.py --policy $M --label s3_500_v8 --vmax 8 --only dash
+sed -n '/Stance speed budget/,/^## /p' analysis/stride_diag/s3_500_v8/diag.md
+
+# Speed5
+CUDA_VISIBLE_DEVICES=2 python scripts/mjlab/train.py \
+  --task xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Speed5-Dhav1w-Phase3 \
+  --experiment_name mjlab/dhav1w_highspeed_stride3_gait_sprint10_speed5 \
+  --logger tensorboard --device cuda:0 --headless --num_envs 8192 \
+  --warm_start ~/best/s3_model_500.pt 2>&1 | tee logs/console/speed5.log
+```
+
+If the budget shows a hip-to-axle height of 0.40 m or more, do not start Speed5 as it is: the height reward would do nothing, and the budget's short term decides instead.

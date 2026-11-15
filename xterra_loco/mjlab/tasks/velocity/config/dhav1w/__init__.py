@@ -82,11 +82,13 @@ from .highspeed_stride3_gait_sprint10_speed3_env_cfg import (
     dhav1w_highspeed_stride3_gait_sprint10_speed3b_env_cfg,
 )
 from .highspeed_stride3_gait_sprint10_speed4_env_cfg import dhav1w_highspeed_stride3_gait_sprint10_speed4_env_cfg
+from .highspeed_stride3_gait_sprint10_speed5_env_cfg import dhav1w_highspeed_stride3_gait_sprint10_speed5_env_cfg
 from .highspeed_stride3_gait_sprint10_speed_rl_cfg import (
     dhav1w_highspeed_stride3_gait_sprint10_speed2_ppo_runner_cfg,
     dhav1w_highspeed_stride3_gait_sprint10_speed3_ppo_runner_cfg,
     dhav1w_highspeed_stride3_gait_sprint10_speed3b_ppo_runner_cfg,
     dhav1w_highspeed_stride3_gait_sprint10_speed4_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_speed5_ppo_runner_cfg,
     dhav1w_highspeed_stride3_gait_sprint10_speed_ppo_runner_cfg,
 )
 from .highspeed_stride3_gait_sprint9_env_cfg import (
@@ -509,5 +511,16 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed4_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed4_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed4_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+# Speed5 (16 Nov, docs/doc.md sections 43-44): Speed3's world from Speed3 model_500
+# with the wheel spin measured in the world (wheel_brake, touchdown_rim_match),
+# a stance-leg-height reward (the speed lever), the ratio envelope at 0.84 and
+# no slopes / stairs / airborne penalty.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Speed5-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed5_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed5_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed5_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

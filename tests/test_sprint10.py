@@ -163,6 +163,35 @@ def test_speed3_cfg():
     assert R["calf_speed_reserve"].params["u0"] == 0.9 and R["thigh_speed_reserve"].params["u0"] == 0.9
 
 
+def test_speed5_cfg():
+    pytest.importorskip("mjlab")
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w import highspeed_stride3_gait_sprint10_speed3_env_cfg as s3
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w import highspeed_stride3_gait_sprint10_speed5_env_cfg as s5
+    from xterra_loco.mjlab.tasks.velocity.mdp import curriculums as xc
+    from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
+    a = s3.dhav1w_highspeed_stride3_gait_sprint10_speed3_env_cfg()
+    c = s5.dhav1w_highspeed_stride3_gait_sprint10_speed5_env_cfg()
+    R = c.rewards
+    for name in ("wheel_brake", "touchdown_rim_match"):
+        assert R[name].params["absolute_spin"] is True and R[name].weight == a.rewards[name].weight
+        assert "absolute_spin" not in a.rewards[name].params          # Speed3 itself is unchanged
+    assert (R["wheel_brake"].weight, R["touchdown_rim_match"].weight) == (-0.02, -3.0)
+    h = R["stance_leg_height"]
+    assert h.func is xr.stance_leg_height and h.weight == 4.0
+    assert (h.params["h0"], h.params["h1"], h.params["command_name"]) == (0.32, 0.40, "twist_target")
+    assert "airborne_share_excess" not in R and R["stance_brake_power"].weight == -0.5
+    gen = c.scene.terrain.terrain_generator
+    assert {k: v.proportion for k, v in gen.sub_terrains.items()} == {"flat": 0.78, "random_rough": 0.14,
+                                                                     "obstacles": 0.08}
+    env = c.curriculum["speed_envelope"]
+    assert env.func is xc.speed_envelope_ratio
+    assert (env.params["start_hi"], env.params["max_hi"], env.params["ratio_up"]) == (7.8, 9.0, 0.84)
+    assert c.events["payload"].params == a.events["payload"].params  # Speed3's payload
+    assert set(R) - set(a.rewards) == {"stance_leg_height"} and set(a.rewards) - set(R) == {"airborne_share_excess"}
+    p = s5.dhav1w_highspeed_stride3_gait_sprint10_speed5_env_cfg(play=True)
+    assert set(p.scene.terrain.terrain_generator.sub_terrains) == {"flat", "random_rough", "obstacles"}
+
+
 def test_speed3b_cfg():
     pytest.importorskip("mjlab")
     from xterra_loco.mjlab.tasks.velocity.config.dhav1w import highspeed_stride3_gait_sprint10_speed3_env_cfg as s3

@@ -1116,3 +1116,21 @@ Reasons, checks and the Manit in-scope table: `docs/doc.md` §43.
 - `tests/test_sprint10.py`: `test_wheel_spin_speed_absolute`.
 - Not run here: the reward path and its test (no torch / mjlab on the PC bridge). Run `python -m pytest tests/test_sprint10.py -q` on the cluster.
 - Documentation: `docs/doc.md` §43 (speed-limit mechanics, the bug and which earlier conclusions it touches, commands to measure S3 500, Manit in-scope table for S2 700 / S3 500 / S4 200: S3 500 stays the candidate).
+
+## 35. Speed5 `highspeed_stride3_gait_sprint10_speed5` and `stance_leg_height` (16 Nov, not trained)
+
+Reasons and the S3 500 motor-usage reading: `docs/doc.md` §44.
+
+- `mdp/rewards.py`: new `stance_leg_height(env, sensor_name, command_name, asset_cfg, site_cfg, h0, h1, s_min, v0, v1)`: hip-to-axle height (thigh link z − axle site z) of grounded legs whose hub sweeps back faster than `s_min`, `clip((h − h0) / (h1 − h0), 0, 1)`, summed / 2, clamped at 1, speed-gated.
+- `config/dhav1w/highspeed_stride3_gait_sprint10_speed5_env_cfg.py` (new), built on Speed3's env:
+  - **W:** `wheel_brake` and `touchdown_rim_match` get `absolute_spin=True` (weights unchanged, −0.02 and −3.0).
+  - **H:** `stance_leg_height` +4.0, `h0` 0.32, `h1` 0.40, `s_min` 1.0, gate 3.5-4.0 on `twist_target`.
+  - **E:** `speed_envelope` → `speed_envelope_ratio` (start 7.8, max 9.0, step 0.2 every 100 iterations, `ratio_up` 0.84, band 0.5, fall gate 0.30, flat, ≤ 2 kg, mu ≥ 0.5).
+  - **S:** `airborne_share_excess` removed.
+  - **T:** slopes and stairs popped (and their stick / yaw caps and promotion bars); flat 0.78 / random rough 0.14 / obstacles 0.08.
+  - Unchanged: Speed3's payload, launch, pushes, latency, motors, friction, every other reward.
+- `highspeed_stride3_gait_sprint10_speed_rl_cfg.py`: `dhav1w_highspeed_stride3_gait_sprint10_speed5_ppo_runner_cfg` (1500 iterations).
+- `__init__.py`: registers `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Speed5-Dhav1w-Phase3`.
+- `tests/test_sprint10.py`: `test_speed5_cfg`.
+- **Not run here** (no torch / mjlab on the PC bridge): only syntax-checked. Run `python -m pytest tests/test_sprint10.py -q` on the cluster before training; `__init__.py` builds every config at import, so an error there breaks all tasks.
+- Documentation: `docs/doc.md` §44 (S3 500 at an 8 command: wheels 85 % and on the curve, stance thigh at 60 % of no-load and power-limited, knee speed-limited in swing, 80 % of leg power in swing; with 10 kg the knee is the wall; the stance leg is inferred to be ≤ 0.35 m; corrected `stride_diag` command: use the run folder, `~/best/` has no `params/deploy.yaml`).
