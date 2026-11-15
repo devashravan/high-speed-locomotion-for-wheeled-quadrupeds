@@ -53,6 +53,9 @@ Rewards: speed
     5.5) on commands >= 3.5 m/s (soumil). The cap at the command is new: the
     third run's model_1600 overshot a 4 m/s command at 4.58 m/s. The x kernel (std 0.4 x cmd) still pays a 3.5 m/s
     roll 0.57 on a 5 m/s command, so tracking alone barely pays the stroke.
+  - ``command_overspeed`` -2.0 per m/s of vx more than 0.1 m/s past the
+    command, x g: the sixth run's model_800 ran 4.86 m/s on a 4.5 m/s
+    command, which the 1.8 m/s-wide x kernel charged ~4 %.
 Rewards: stroke (all x g; weights doubled after the first run, still well
 below tracking's ~0.8 each)
   - ``stance_retraction`` +0.5: body faster than its grounded axles (soumil).
@@ -115,7 +118,10 @@ Rewards: relaxed at speed, x (1 - r g)
     term together, so lifting cost more than it paid) and
     ``ground_reaction_force_moving`` (0.5 before; up to ~1.8/s on running
     touchdowns at full weight).
-  - r 0.2: ``flat_orientation``, ``base_height`` (third run: 0.5).
+  - r -3.0 (x4 at speed): ``flat_orientation``. ``base_height`` is strict.
+    Both were r 0.2 in the sixth run (0.5 in the third), whose model_800
+    reached 5.03 m/s by leaning 0.14 rad nose-down and crouching 5 cm from
+    4 m/s up: the squared tilt cost ~0.06/s there.
   - r 0.5: ``action_rate``,
     ``smoothness``, ``wheel_action_rate``, ``wheel_action_smoothness``
     (wheel targets change every stride).
@@ -158,6 +164,8 @@ _PROBE_ABS = 1.0  # m/s; Phase 1: 0.5
 # ---- stroke rewards (all x speed gate) ----
 _STANCE_RETRACTION_WEIGHT = 0.5  # third run: 1.0 (tucked the front legs)
 _STANCE_RETRACTION_MARGIN = 0.2  # m/s around the command over which it fades out
+_COMMAND_OVERSPEED_WEIGHT = -2.0  # per m/s of vx past the command + allowance
+_COMMAND_OVERSPEED_ALLOWANCE = 0.1  # m/s, free (stride ripple)
 _WHEEL_AIR_TIME_WEIGHT = 5.0  # per s of swing past the floor, per touchdown
 _WHEEL_AIR_TIME_MIN = 0.12  # s, shorter lifts pay nothing; third run: 0.08
 _WHEEL_AIR_TIME_MAX = 0.30  # s; third run: 0.25
@@ -190,8 +198,9 @@ _NATIVE_RELAX = {
 _WRAPPED_RELAX = {
     "lin_vel_z": 0.9,
     "ang_vel_xy": 0.8,
-    "flat_orientation": 0.2,  # third run: 0.5 (pitched nose-up at speed)
-    "base_height": 0.2,  # third run: 0.5
+    # Negative r tightens: x4 at speed (-4 -> -16). Sixth run (r 0.2): model_800
+    # leaned 0.14 rad nose-down at 4.5-5.5 m/s for ~0.06/s. Third run: 0.5.
+    "flat_orientation": -3.0,
     "action_rate": 0.5,
     "smoothness": 0.5,
     "wheel_action_rate": 0.5,
@@ -241,6 +250,11 @@ def _phase3_wff_vpies_rewards() -> dict[str, RewardTermCfg]:
                 "v_floor": _SPRINT_V_FLOOR,
                 "v_ceiling": _TARGET,
             },
+        ),
+        "command_overspeed": R(
+            func=xr.command_overspeed,
+            weight=_COMMAND_OVERSPEED_WEIGHT,
+            params={"allowance": _COMMAND_OVERSPEED_ALLOWANCE, **gate},
         ),
         "stance_retraction": R(
             func=xr.stance_retraction_to_command,

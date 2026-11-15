@@ -3067,3 +3067,23 @@ def sprint_speed(
     cmd = env.command_manager.get_command(command_name)[:, 0]
     v = torch.minimum(asset.data.root_link_lin_vel_b[:, 0], cmd)
     return (cmd >= cmd_min).float() * torch.clamp(v - v_floor, min=0.0, max=v_ceiling - v_floor)
+
+
+def command_overspeed(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    allowance: float = 0.1,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Forward speed past the command [m/s], x :func:`speed_gate`:
+    ``clamp(vx - vx_cmd - allowance, 0)``. Linear, because the x tracking
+    kernel is ``0.4 x cmd`` wide: at a 4.5 m/s command a 0.36 m/s overshoot
+    loses only ~4 % of it, and :func:`sprint_speed`'s cap at the command pays
+    riding above it (the stride's speed dips then stay over the cap). The
+    sixth Phase 3 run's model_800 ran 4.86 m/s on a 4.5 m/s command."""
+    asset: Entity = env.scene[asset_cfg.name]
+    cmd = env.command_manager.get_command(command_name)[:, 0]
+    over = torch.clamp(asset.data.root_link_lin_vel_b[:, 0] - cmd - allowance, min=0.0)
+    return speed_gate(env, command_name, v0, v1) * over
