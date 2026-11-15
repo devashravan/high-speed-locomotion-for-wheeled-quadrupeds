@@ -45,3 +45,9 @@ def dhav1w_highspeed_stride3_gait_sprint10_speed5_ppo_runner_cfg() -> RslRlOnPol
     """Speed5 (wheel spin in the world, taller stance leg, ratio envelope 0.84), 1500 iterations."""
     return _sprint9_runner_cfg("highspeed_stride3_gait_sprint10_speed5", std_cap=0.4, entropy=0.002,
                                learning_rate=1.0e-4, max_iterations=1_500)
+
+
+def dhav1w_highspeed_stride3_gait_sprint10_speed6_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    """Speed6 (front stance: one-sided rim match, front landing, front-stance pitch), 1500 iterations."""
+    return _sprint9_runner_cfg("highspeed_stride3_gait_sprint10_speed6", std_cap=0.4, entropy=0.002,
+                               learning_rate=1.0e-4, max_iterations=1_500)

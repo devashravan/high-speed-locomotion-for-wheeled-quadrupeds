@@ -2839,3 +2839,259 @@ CUDA_VISIBLE_DEVICES=2 python scripts/mjlab/train.py \
 ```
 
 If the budget shows a hip-to-axle height of 0.40 m or more, do not start Speed5 as it is: the height reward would do nothing, and the budget's short term decides instead.
+
+## 45. Speed5 results: no speed gain; the stance speed budget explains the 7.6 m/s plateau (16 Nov)
+
+Run: `highspeed_stride3_gait_sprint10_speed5/phase3/2026-11-15_15-25-06`, warm start Speed3 `model_500`, 1500 iterations, 8192 envs. Config checked in `params/env.yaml` (`stance_leg_height`, `absolute_spin` present; `airborne_share_excess` gone).
+
+Note: the training console log (`logs/console/speed5.log`) printed only `wheel_brake` of the three terms grepped. Read rewards from the TensorBoard events, not the console log.
+
+### 45.1 Flat 100 m from standing (`motor_usage_dhav1w.py --v 8.5 9`, every checkpoint)
+
+| it | 100 m at 8.5 / 9 cmd | steady vx at 8.5 / 9 | P− | no wheel down |
+|---|---|---|---|---|
+| 0 (= S3 500) | 14.78 / 14.80 s | 7.62 / 7.61 | −347 W | 59 % |
+| 100 | 15.34 / 15.38 | 7.28 / 7.27 | −335 | 56 % |
+| 200 | 15.04 / 15.02 | 7.52 / 7.52 | −346 | 57 % |
+| 300 | 15.30 / 15.28 | 7.26 / 7.25 | −332 | 55 % |
+| 400 | 15.16 / 15.14 | 7.36 / 7.34 | −345 | 58 % |
+| **500** | **14.70 / 14.66** | **7.66 / 7.66** | −360 | 61 % |
+| 600 | 15.06 / 15.06 | 7.37 / 7.37 | −336 | 58 % |
+| 700 | 14.96 / 14.94 | 7.44 / 7.46 | −351 | 58 % |
+| 800 | 15.38 / 15.20 | 7.46 / 7.54 | −475 | 64 % |
+| 900 | 14.88 / 14.86 | 7.58 / 7.63 | −429 | 68 % |
+| **1000** | 14.74 / **14.68** | 7.61 / **7.68** | −436 | 64 % |
+| 1100 | 14.98 / 14.94 | 7.58 / 7.57 | −442 | 62 % |
+| 1200 | 15.30 / 15.26 | 7.39 / 7.44 | −458 | 60 % |
+| 1300 | 15.14 / 15.10 | 7.55 / 7.51 | −416 | 61 % |
+| 1400 | 15.10 / 15.08 | 7.52 / 7.58 | −494 | 64 % |
+| 1499 | 15.04 / 14.90 | 7.58 / 7.63 | −454 | 61 % |
+
+- **No speed gain.** Every checkpoint holds 7.25-7.68 m/s; the best (500: 7.66, 14.70 s; 1000: 7.68 at a 9 command) equals the donor (7.62, 14.78 s) within run-to-run spread.
+- Commands 8.5 and 9 give the same speed: the policy saturates at its own top speed, not at the stick.
+- **Braking power rose ~30 % from iteration 800** (−347 → −430 to −494 W) and the airborne share went 59 → 61-68 %. P+ stayed ~850 W, CoT 0.50.
+
+### 45.2 Training signals (TensorBoard)
+
+| iteration | 0 | 10 | 50 | 100 | 300 | 600 | 1000 | 1499 |
+|---|---|---|---|---|---|---|---|---|
+| `stance_leg_height` | 0.001 | 0.101 | 0.350 | 0.513 | 0.348 | 0.443 | 0.517 | 0.521 |
+| `touchdown_rim_match` | −0.002 | −0.088 | −0.485 | −0.541 | −0.621 | −0.599 | −0.532 | −0.507 |
+| `wheel_brake` | 0 | −0.046 | −0.155 | −0.181 | −0.215 | −0.288 | −0.273 | −0.284 |
+| `sprint_speed` | 0 | 0.52 | 2.87 | 3.17 | 2.89 | 3.08 | 2.98 | 3.10 |
+| `envelope_hi` | 7.8 | 7.8 | 7.8 | 8.0 | 8.0 | 8.0 | 8.0 | 8.0 |
+| `envelope_ratio` | 0.09 | 0.88 | 0.90 | 0.86 | 0.81 | 0.80 | 0.83 | 0.81 |
+
+- `stance_leg_height` / `sprint_speed` stays at 0.12-0.19 from iteration 10: the height reward was mostly paid from the start (the stance leg was already 0.37 m, `q` ≈ 0.6) and its remaining gradient (0.37 → 0.40 m) was weak.
+- The envelope stepped once (7.8 → 8.0 at ~100) and then held: the ratio fell to 0.80-0.83, under the 0.84 gate. No command above 8.0 was trained.
+- `wheel_brake` and `touchdown_rim_match` (absolute spin) are −0.3 and −0.5 against `sprint_speed` +3: small.
+
+### 45.3 Stance speed budget (`stride_diag --vmax 8 --only dash`), donor vs final
+
+Exact per sample: `vx = wheel motor (joint speed × R) + carry (leg rotation × R) + stroke (hub swept back) + slip`. The leg's part (carry + stroke) is split as thigh term `(h + R) × thigh rate` + knee term `(h_knee + R) × calf rate` + a residual, which is the base's pitch rate × (h + R) (positive pitch rate = nose down = helps the sweep).
+
+| | S3 500 (it 0) | S5 1499 | S3 500, 10 kg | S5 1499, 10 kg |
+|---|---|---|---|---|
+| vx in stance | 7.70 | 7.63 | 6.16 | 5.94 |
+| wheel motor | 2.63 | **2.30** | 2.46 | **1.97** |
+| carry | 1.17 | 1.17 | 0.72 | 0.77 |
+| stroke | 4.22 | **4.38** | 3.20 | 3.38 |
+| slip | −0.33 | −0.22 | −0.22 | −0.18 |
+| thigh rate (rad/s) | 11.1 | 11.2 | 9.7 | 9.9 |
+| calf rate (rad/s, + = extending) | 4.6 | 4.3 | 0.1 | 0.3 |
+| hip-to-axle height | 0.370 m | **0.380 m** | 0.382 | 0.387 |
+| thigh term | 5.08 | 5.22 | 4.54 | 4.71 |
+| knee term | 1.36 | 1.26 | 0.05 | 0.11 |
+| **pitch residual** (carry + stroke − thigh − knee) | **−1.05** | **−0.93** | −0.67 | −0.67 |
+| wheel joint speed TD / LO (rad/s) | 39.5 / 29.8 | **30.2 / 25.8** | 36.2 / 25.8 | **23.5 / 21.2** |
+| axle x from hip TD / LO | +0.023 / −0.120 m | +0.020 / −0.121 | +0.055 / −0.077 | +0.057 / −0.095 |
+| stance normal force | 243 N | 245 N | 427 N | 437 N |
+| gait | gallop, 3.25 strides/s, flight 0.59 | gallop, 3.26/s, flight 0.61 | trot, 3.43/s | trot, 2.95/s |
+| roll sd | 2.85 deg | **0.94** | 1.24 | 0.99 |
+| gait gate | FAIL (roll sd) | **PASS** | | |
+
+The budget closes to 0.01 m/s on every row.
+
+### 45.4 What the budget shows
+
+**1. Where 7.7 m/s comes from (S3 500):** the hub rolls over the ground at 3.47 m/s (wheel motor 2.63 + carry 1.17 − slip 0.33) and the legs sweep it back under the body at 4.22 m/s. The leg's 5.39 m/s is thigh 5.08 + knee extension 1.36 − **1.05 lost to body pitch**.
+
+**2. Body pitch costs ~1 m/s in stance.** The residual is −1.05 m/s (S3 500) and −0.93 (S5 1499): the base rotates nose-up at ~2.0-2.3 rad/s on average while a wheel is down, which moves the hub forward under the body and cancels a fifth of the leg sweep. This is the largest single loss in the budget and no reward targets it directly (`stance_stroke` pays the net stroke, so the gradient exists but is mixed with everything else). Per-wheel numbers (front vs rear) are in `diag.json` and not read yet.
+
+**3. The wheel drains in every stance, and that is rolling resistance.** S3 500: 39.5 rad/s at touchdown → 29.8 at lift-off. A one-wheel-at-a-time gallop at 3.25 strides/s gives 13 stances per second, each carrying `m g / 13` = 17.3 N·s of normal impulse. Rolling resistance (0.01 m) takes `0.01 × 17.3` = 0.173 N·m·s from the wheel (wheel + armature inertia 0.0112 kg·m²: −15.4 rad/s). The motor adds ~1.7 N·m net at ~35 rad/s for the 37 ms stance (+5.7 rad/s). Net −9.7 rad/s: **exactly the measured drop.** So:
+   - total rolling drag is fixed (`0.01 m g / R` = 26 N) whatever the gait;
+   - but the drop per stance shrinks with longer stances (the motor gets more time): duty 0.12 → 0.24 would roughly halve it (wheel motor term ~+0.25 m/s).
+
+**4. The corrected touchdown term made the wheels land slow.** S5 1499 lands its wheel at 30.2 rad/s instead of 39.5 (10 kg: 23.5 instead of 36.2). With the leg already sweeping at ~15 rad/s, a wheel at 39.5 has an absolute rim speed of ~4.7 m/s against ~3.5 m/s of ground speed: `touchdown_rim_match` with `absolute_spin` charges that 1.2 m/s, so the policy slowed the wheel before landing. But a rim **faster** than the ground is not braking: it is the wheel spending its stored spin as forward thrust. The old joint-speed version (S3 500) happened to read that landing as matched (3.4 vs 3.5 m/s) and kept the wheel fast. The term is symmetric and should charge only a rim slower than the ground (as `wheel_brake` does).
+   - Effect: wheel motor term −0.33 m/s, partly offset by less slip (+0.11).
+
+**5. The height reward worked, a little.** Hip-to-axle height 0.370 → 0.380 m (+1 cm), thigh term +0.14 m/s at the same thigh rate. The inference in §44.2 (stance leg ≤ 0.35 m) was wrong: it is 0.37 m. The lever is real but smaller: 0.38 → 0.41 m is worth ~+0.3 m/s.
+
+**6. Net:** stroke +0.16 (height) and slip +0.11 against wheel motor −0.33: 7.70 → 7.63. That is why 1500 iterations changed nothing.
+
+**7. With 10 kg the knee stops pushing** (calf rate 0.1-0.3 rad/s in stance, knee term ~0) and the stance normal force is 430 N. S5 1499 lost 0.22 m/s here (6.16 → 5.94), mostly from the slow landing wheel (23.5 rad/s).
+
+### 45.5 What was good
+
+| what | evidence |
+|---|---|
+| Stability at the same speed | roll sd at 8 m/s 2.85 → **0.94 deg**, max tilt 7.95 → 4.40, **gait gate PASS** (first time on this line), diagonal correlation 0.23 → 0.29 |
+| Nothing broke | every checkpoint ran 100 m clean at 8.5 and 9; no falls, no self-contact, calf never past its stop |
+| The new tools | the stance budget closes to 0.01 m/s and showed where every m/s comes from; the wheel-drain arithmetic matches the measurement exactly |
+| The bug fix itself | slip after the fix is small (−0.2 to −0.3 m/s) and of the opposite sign to the old "skid" (+0.85-0.96): the stance wheels were never braking |
+| Height reward | +1 cm of stance leg, +0.14 m/s of thigh term |
+
+### 45.6 What was bad
+
+| what | why |
+|---|---|
+| No speed gain (7.62 → 7.25-7.68) | the height lever was mostly used already; the corrected touchdown term cost as much as the height gave |
+| Landing wheel speed 39.5 → 30.2 rad/s (10 kg: 36.2 → 23.5) | symmetric `touchdown_rim_match` with absolute spin charges a fast rim, which is thrust, not skid |
+| 10 kg speed 6.16 → 5.94 | same cause |
+| Braking power +30 % after iteration 800, airborne share up to 68 % | harder landings with no speed for it |
+| Envelope stuck at 8.0 | ratio 0.80-0.83 under the 0.84 gate. Not the limit here: speed is the same at 8.5 and 9 |
+| My two inferences | §44.2's ≤ 0.35 m stance leg (it is 0.37); and the guess, from the reward ratio, that it was ~0.40 m. The measurement should have come before the run (§44.6 said so; the `~/best/` path failed and the run started without it) |
+
+### 45.7 Where 8.4 m/s can come from now (paper numbers from the budget)
+
+| lever | from the budget | estimate |
+|---|---|---|
+| Body pitch in stance | −0.93 to −1.05 m/s lost | **+0.3 to +0.5** if halved. Largest; needs the front / rear split first |
+| Landing wheel spin back to ~39.5 rad/s | wheel motor 2.30 → 2.63 | +0.2 to +0.3 (one-sided `touchdown_rim_match`) |
+| Taller stance leg 0.38 → 0.41 m | 11.2 rad/s × 3 cm | +0.3 (move `h0` / `h1` to 0.36 / 0.42) |
+| Longer stance (duty 0.12 → ~0.2) | wheel drain −9.7 rad/s per stance | +0.2 to +0.3, but needs a longer stroke (0.14 → ~0.25 m) |
+| Thigh rate | 11.2 rad/s, on its power limit | ~0 |
+| Knee extension | already +1.3 m/s, torque p95 100 % | ~0 |
+
+On paper +1.0 to +1.4 m/s → 8.6-9.0, consistent with §43.1. The first two rows are the cheapest.
+
+### 45.8 Next
+
+1. **Per-wheel budget** (front vs rear pitch loss, landing wheel speed), from the existing `diag.json`:
+
+   ```bash
+   for N in 0 1499; do python - <<EOF
+   import json; d = json.load(open("analysis/stride_diag/s5_${N}_v8/diag.json"))["dash"]["gait"]["wheels"]
+   print("== $N  wheel   vx  motor carry stroke  slip thigh knee pitch  h     TD    LO   xTD    xLO")
+   for w, v in d.items():
+       p = v["carry_stance"] + v["stroke_stance_mean"] - v["thigh_term_stance"] - v["knee_term_stance"]
+       print(f"   {w:<5}{v['vx_stance']:6.2f}{v['rim_speed_stance']:6.2f}{v['carry_stance']:6.2f}{v['stroke_stance_mean']:6.2f}"
+             f"{v['stance_long_slip_signed']:6.2f}{v['thigh_term_stance']:6.2f}{v['knee_term_stance']:5.2f}{p:6.2f}"
+             f"{v['hip_axle_h_stance']:6.3f}{v['wheel_joint_speed_td']:6.1f}{v['wheel_joint_speed_lo']:6.1f}"
+             f"{v['hip_x_td']:7.3f}{v['hip_x_lo']:7.3f}")
+   EOF
+   done
+   ```
+
+2. Next run (Speed6), from S5 1499 (the steadiest) or S3 500 (the fastest landing wheel):
+   - `touchdown_rim_match`: one-sided (charge only a rim slower than the ground);
+   - a stance pitch-rate term chosen from the per-wheel split;
+   - `stance_leg_height` `h0` / `h1` 0.36 / 0.42.
+3. Robustness tests (stand-in, Manit 70) on S5 500 / 1000 / 1499, since 1499 is the steadiest checkpoint so far at the same speed.
+
+## 46. Per-wheel stance budget, where the speed can come from, and whether 8.5+ is reachable (16 Nov)
+
+### 46.1 Per-wheel stance budget (`diag.json` of §45.3, 8 m/s dash)
+
+| per wheel, in stance | front S3 500 | front S5 1499 | rear S3 500 | rear S5 1499 |
+|---|---|---|---|---|
+| body vx while this wheel is down | 7.63 | 7.55 | 7.77 | 7.72 |
+| wheel motor | 2.76 | **2.09** | 2.50 | 2.51 |
+| carry | 1.14 | 1.22 | 1.20 | 1.12 |
+| stroke | 4.20 | 4.55 | 4.23 | 4.21 |
+| slip | −0.48 | −0.31 | −0.17 | −0.12 |
+| thigh term (rate = term / (h + R)) | 6.0 (**13.0 rad/s**, 68 % of no-load) | 5.85 (12.6) | 4.15 (**9.2 rad/s**, 48 %) | 4.59 (10.0) |
+| knee term | 1.02 | 1.27 | 1.71 | 1.23 |
+| **pitch residual** | **−1.69** | **−1.35** | −0.43 | −0.49 |
+| hip-to-axle height | 0.377 | 0.388 | 0.363 | 0.372 |
+| wheel joint speed TD / LO | 39.4 / 30.8 | **22.4 / 24.2** | 39.5 / 28.9 | 38.0 / 27.5 |
+| axle x from the hip, TD / LO | **+0.075** / −0.079 | +0.058 / −0.097 | −0.028 / −0.162 | −0.018 / −0.144 |
+
+(Left and right of each pair agree to 0.06 m/s; the table shows their mean.)
+
+### 46.2 Reading
+
+1. **The pitch loss is a front-stance loss.** Front −1.7 m/s, rear −0.4 (S3 500). While a front wheel is down the base turns nose-up at ~3.7 rad/s (1.7 / 0.46 m). Two moments do it: the front wheel's normal force acts 0.30-0.33 m ahead of the COM (front hip 0.25 m ahead of the COM, plus the 7.5 cm the wheel lands ahead of its hip); and the forward traction of the over-spinning front wheel (slip −0.48) acts below the COM.
+2. **Landing ahead of the hip fights the front thigh.** A normal force on a wheel 6-7 cm ahead of the hip turns the leg forward, against the sweep (~15-18 N·m at an assumed ~250 N; the per-wheel force is not in the table). At 13 rad/s the thigh has 40 × (1 − 13/19) ≈ 12.7 N·m left. The front thigh is power-limited partly because it holds the leg against its own landing load. The rear lands behind its hip, where the load turns the leg backward (with the sweep): the rear thigh needs only 9-10 rad/s and has speed to spare.
+3. **S5 moved the front in the right direction.** Front touchdown 7.5 → 5.8 cm ahead of the hip, front pitch loss −1.69 → −1.35 (+0.34 m/s), knee term +0.25, slip +0.17.
+4. **The slow landing wheel is front only.** Front wheels land at 22 rad/s (S3 500: 39), rear at 38 (39.5). The symmetric absolute-spin `touchdown_rim_match` (§45.4 point 4) bit on the front, where the leg sweeps fastest at touchdown. On front stances the wheel motor term fell 0.67 m/s; the pitch / knee / slip gains (+0.76) covered it, so front-stance speed fell only 0.08.
+5. **The budget terms trade off; they are not independent knobs.** Body speed is a state set by momentum, and the kinematic terms rearrange to match it (point 4). The wheels are not short of thrust either: at 30 rad/s each wheel motor still has ~3.4 N·m (>100 N of thrust for four) against ~26 N of rolling drag; they sit at 85 % of no-load only because little thrust is needed. **The binding limit is kinematic: how fast the stance leg can sweep the hub back while the wheel is down** (thigh power, its landing load, body pitch, leg height, a 37 ms stance). The "+1.0-1.4 m/s" of §45.7 is an upper bound; the gains below are partly additive.
+
+### 46.3 Where the speed can come from (official constants, this gait family)
+
+| lever | mechanism | estimate |
+|---|---|---|
+| One-sided `touchdown_rim_match` | front wheels land at ~39 rad/s again and S5's front gains stay | +0.2-0.3 |
+| Front wheel lands at the hip (+5.8 → ~+2 cm) | smaller nose-up moment; the landing load stops opposing the front thigh. The first 1.7 cm gave +0.34 m/s on front stances | +0.2-0.4 |
+| Rear thigh sweep 10 → 12-13 rad/s | rear has torque to spare (load behind the hip) | +0.1-0.3 |
+| Stance leg 0.37-0.39 → 0.41 m | longer lever at the same thigh rate | +0.2-0.3 |
+| Longer stance (duty 0.12 → ~0.2) | halves the wheel drain per stance (§45.4 point 3) | +0.1-0.3, needs a longer stroke |
+
+Together, not fully additive: **+0.5 to +1.0 m/s → 8.1-8.6 m/s held.**
+
+### 46.4 Is 8.5+ reachable with this architecture?
+
+- **The network is not what limits the speed.** The actor already runs a 3.25 strides/s gallop with clean contacts, 0 falls and roll sd 0.94 deg at 7.6 m/s. Every measured limit is in the plant: thigh power, the front landing moment, wheel drain, leg height. A bigger or recurrent network would not move any of them.
+- **What does constrain it, and is fixed by the rules or by us:**
+  - 50 Hz policy rate with 37 ms stances: fewer than two actions per stance, so touchdown placement and timing are decided a step ahead (fixed by the rules);
+  - kp 40 / kd 1.0: a soft leg PD for a 37 ms stance (judge allows changes; our own rule and hardware risk keep it);
+  - the default pose (allowed; conflicts with the `INIT_STATE` start);
+  - the gait basin: every run since stride3 has been a warm start of the same gait.
+- **Verdict:** 8.1-8.4 m/s held is a realistic target for the next one or two runs. 8.5+ held is at the edge of this gait family under the official constants (the §43 paper ceiling is ~8.5-9.0). Reaching it probably needs the front-landing change to work fully, plus one of: a taller default pose, a longer stance (different gait), or stiffer leg PD.
+- **The leaderboard number may not be held speed.** The proxy (and presumably xTerra's harness) reports `top_speed_1s`, the best 1 s moving average of a dash at the `deploy.yaml` forward limit. Our 7.6 is the steady mean, and the body speed swings by ~0.2 m/s within a stride (front 7.55 vs rear 7.72 in stance). Measure `top_speed_1s` on S5 1499 before comparing with 8.43.
+
+### 46.5 What the leaderboard leader may be doing differently (guesses; nothing is known)
+
+| possibility | how likely, and why |
+|---|---|
+| Edited actuator values in `deploy.yaml` (the leaderboard reads them) | possible (§32); the final evaluation uses the official constants (§33), so such a number would not survive |
+| Higher leg kp, different default pose | allowed by the judge, and both raise the sweep / placement ceiling; we kept them fixed |
+| A different gait (more wheels down, longer stance, a skating or bounding pattern) | plausible: our line has been one warm-started gait since stride3 |
+| A different training recipe (from scratch on a speed objective, a teacher-student with privileged state, longer training) | plausible; it changes the gait found, not the network's capacity |
+| A different actor network | least likely to be the cause on its own: the limits we measure are mechanical |
+
+### 46.6 Decision for Speed6
+
+- **Warm start S5 1499.** It is steadier (roll sd 0.94, gait gate PASS), already lands its front wheels 1.7 cm further back with 0.34 m/s less front pitch loss, and its knee pushes more. Its one bad habit, the slow front wheel at touchdown, is a single action dimension driven by one reward term: removing the term's overspin charge should undo it within a few hundred iterations. The front-landing posture of S3 500 would be the harder thing to retrain.
+- Changes, one-at-a-time on the S5 env:
+  - one-sided `touchdown_rim_match`;
+  - a front-landing term (front axle x at touchdown relative to the hip, target ≤ +0.02 m);
+  - a rear sweep term;
+  - `stance_leg_height` 0.36 / 0.42.
+- **Before training:** the leaderboard proxy on S5 1499 (`top_speed_1s` at an 8.5 limit) and the robustness tests (stand-in, Manit 70).
+
+## 47. Speed6 (`HighSpeedStride3GaitSprint10Speed6`): fix the front stance (implemented 16 Nov, not trained)
+
+Warm start: Speed5 `model_1499` (§46.6). Built on the Speed5 env. Every change aims at one measured loss in the per-wheel budget (§46.1-46.3):
+
+| group | change | measured loss it targets | expected |
+|---|---|---|---|
+| F1 | `touchdown_rim_match`: `one_sided=True` (charge only `v_axle − rim > 0`, the braking skid); weight −3.0 and absolute spin kept | S5 front wheels land at 22 rad/s (39 before): −0.67 m/s of wheel speed per front stance | front TD speed back to ~38-39 rad/s; +0.2-0.3 |
+| F2 | new `front_touchdown_ahead` (−5.0): front axle ahead of its hip at touchdown beyond +2 cm, per 5 cm, clamped at 2; the policy-step reading is moved back to the touchdown instant by `stroke × contact time` | front lands +5.8 cm ahead (rear −1.8): nose-up moment and a load that turns the front leg forward | front TD → ≤ +2 cm; +0.2-0.4 |
+| F3 | new `front_stance_pitch_up` (−0.5): nose-up base pitch rate while a front wheel is down | front-stance pitch residual −1.35 m/s | together with F2 |
+| H1 | `stance_leg_height` ramp 0.32-0.40 → 0.36-0.41 m | stance leg 0.37-0.39 m; old ramp already ~70 % paid | +0.1-0.3 |
+| E1 | envelope start 8.0, `ratio_up` 0.84 → 0.80 | Speed5 froze at 8.0; no command above 8 trained | lets the stick reach 8.4-9.0 |
+
+Sizes: F2 at the present +5.8 cm costs ~0.5 per second of dash (−5 × 0.76 per front touchdown × 6.5 front touchdowns/s × 0.02 s), the same order as `touchdown_rim_match` in Speed5 (−0.5); F3 at ~3 rad/s for ~24 % of the time ≈ −0.4. Both stay well under `sprint_speed` (+3).
+
+Not added, on purpose:
+
+- **A rear-sweep term.** The rear thigh has speed to spare, but body speed is shared by all legs. A faster rear sweep alone only trades against the rear wheel's speed (§46.2 point 5).
+- **kp, default pose, calf limits, network:** unchanged.
+
+Target: 8.1-8.4 m/s held. Speed6 is right if the per-wheel budget shows the front touchdown at ≤ +3 cm, the front wheel at touchdown ≥ 36 rad/s and the front pitch residual ≥ −0.8 m/s.
+
+What to watch in TensorBoard (not the console log):
+
+| signal | meaning |
+|---|---|
+| `front_touchdown_ahead` falling towards 0 | the front lands at the hip |
+| `front_stance_pitch_up` falling | less nose-up rotation in front stance |
+| `touchdown_rim_match` | should drop below Speed5's −0.5 at once (overspin is free now) |
+| `envelope_hi` stepping past 8.0 | commands above 8 are trained |
+| `stance_leg_height`, CaT calf terminations | the leg gets taller without hitting the calf margin |
+| `sprint_speed` | must not fall below ~3.0 |
+
+Stop and inspect if the airborne share or braking power climbs and held speed falls. That would mean the front legs are unloading: landing far back and carrying less weight, so the rear does all the work.
+
+Per checkpoint: `motor_usage --v 8.5` sweep, then `stride_diag --vmax 8 --only dash` with the per-wheel table of §45.8 on the best two, then the leaderboard proxy (`top_speed_1s`) and Manit 70.

@@ -3103,6 +3103,14 @@ class touchdown_rim_match:
     retracting at ``w`` rad/s is then charged ``0.086 w`` m/s of "mismatch"
     (0.86 m/s at 10 rad/s), i.e. the term taxes swing-leg retraction, the
     very thing it was written to reward. Set True in new tasks.
+
+    ``one_sided`` (default False = symmetric ``|rim - v_axle|``): with True only
+    a rim SLOWER than the ground is charged, ``clamp(v_axle - rim, 0)``: the
+    braking skid. A rim faster than the ground is the wheel spending its
+    stored spin as forward thrust, not a loss. Speed5 (symmetric, absolute
+    spin) learned to slow its front wheels to 22 rad/s before touchdown (39
+    before) to avoid that charge and lost 0.67 m/s of wheel speed on every
+    front stance (repo ``docs/doc.md`` sections 45-46).
     """
 
     def __init__(self, cfg: RewardTermCfg, env: "ManagerBasedRlEnv"):
@@ -3124,13 +3132,17 @@ class touchdown_rim_match:
         v0: float = 3.2,
         v1: float = 4.2,
         absolute_spin: bool = False,
+        one_sided: bool = False,
     ) -> torch.Tensor:
         asset: Entity = env.scene[asset_cfg.name]
         contact: ContactSensor = env.scene[sensor_name]
         f = _heading_forward_xy(asset)
         v_axle = torch.sum(asset.data.site_lin_vel_w[:, asset_cfg.site_ids, :2] * f.unsqueeze(1), dim=-1)
         rim = wheel_spin_speed(asset, wheel_cfg, absolute=absolute_spin) * wheel_radius
-        mis = torch.clamp(torch.abs(rim - v_axle), max=max_mismatch)
+        if one_sided:
+            mis = torch.clamp(v_axle - rim, min=0.0, max=max_mismatch)
+        else:
+            mis = torch.clamp(torch.abs(rim - v_axle), max=max_mismatch)
         first = contact.compute_first_contact(self.step_dt).float()
         cost = torch.sum(mis * first, dim=1)
         if pre_weight > 0.0 and pre_contact_height > 0.0 and height_sensor_name:
@@ -3531,6 +3543,81 @@ def stance_leg_height(
     sweeping = ((v_base.unsqueeze(1) - v_axle) > s_min).float()
     r = torch.clamp(torch.sum(q * sweeping * _stance(env, sensor_name), dim=1) / 2.0, max=1.0)
     return r * speed_gate(env, command_name, v0, v1)
+
+
+def touchdown_ahead_of_hip(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    asset_cfg: SceneEntityCfg,
+    site_cfg: SceneEntityCfg,
+    wheel_ids: tuple[int, ...] = (0, 1),
+    x_max: float = 0.02,
+    x_scale: float = 0.05,
+    max_excess: float = 2.0,
+    v0: float = 3.2,
+    v1: float = 4.2,
+) -> torch.Tensor:
+    """Per touchdown of the wheels ``wheel_ids`` (contact-sensor columns, FL FR
+    RL RR = 0 1 2 3): how far the axle lands AHEAD of its hip (thigh joint)
+    along the heading, beyond ``x_max``, in units of ``x_scale``, clamped at
+    ``max_excess``; summed, times :func:`speed_gate`. Use with a negative weight.
+
+    The first contact is seen at a policy step, up to one step after the real
+    touchdown, while the stance sweeps the axle back at the stroke speed
+    ``v_base - v_axle`` (4-4.5 m/s at 7.6 m/s: ~9 cm per 20 ms). The position
+    is moved back to the touchdown instant with ``x + stroke * contact_time``.
+
+    Why (repo ``docs/doc.md`` section 46): S3 500 lands its front wheels 7.5 cm
+    ahead of the hip (rear: 3 cm behind). The front wheel's normal force then
+    pitches the body nose-up (-1.7 m/s of leg sweep lost per front stance,
+    -0.4 on the rear) and turns the front leg forward against its own sweep
+    (the thigh, at 13 rad/s, has ~13 N.m left). Speed5 moved it to 5.8 cm
+    and gained 0.34 m/s on front stances.
+
+    ``asset_cfg.body_ids``: the thigh links and ``site_cfg.site_ids``: the axle
+    sites of the SAME legs as ``wheel_ids``, in the same order."""
+    asset: Entity = env.scene[asset_cfg.name]
+    contact: ContactSensor = env.scene[sensor_name]
+    ids = list(wheel_ids)
+    f = _heading_forward_xy(asset)                                            # [B, 2]
+    hip = asset.data.body_link_pos_w[:, asset_cfg.body_ids, :2]               # [B, n, 2]
+    axle = asset.data.site_pos_w[:, site_cfg.site_ids, :2]                    # [B, n, 2]
+    x = torch.sum((axle - hip) * f.unsqueeze(1), dim=-1)                      # [B, n]
+    v_base = torch.sum(asset.data.root_link_lin_vel_w[:, :2] * f, dim=-1)
+    v_axle = torch.sum(asset.data.site_lin_vel_w[:, site_cfg.site_ids, :2] * f.unsqueeze(1), dim=-1)
+    t_c = contact.data.current_contact_time
+    assert t_c is not None
+    x_td = x + (v_base.unsqueeze(1) - v_axle) * t_c[:, ids]
+    exc = torch.clamp((x_td - x_max) / max(x_scale, 1e-6), min=0.0, max=max_excess)
+    first = contact.compute_first_contact(env.step_dt)[:, ids].float()
+    return torch.sum(exc * first, dim=1) * speed_gate(env, command_name, v0, v1)
+
+
+def stance_pitch_up(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    wheel_ids: tuple[int, ...] = (0, 1),
+    max_rate: float = 6.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+    v0: float = 3.2,
+    v1: float = 4.2,
+) -> torch.Tensor:
+    """Nose-up pitch rate of the base [rad/s] while any of the wheels
+    ``wheel_ids`` is on the ground: ``clamp(-w_y, 0, max_rate)`` (base frame;
+    ``w_y`` > 0 is nose down), times :func:`speed_gate`. Use with a negative
+    weight.
+
+    In stance a nose-up rotation of ``w`` moves the hub forward under the body
+    by ``(h + R) w``, cancelling leg sweep. S3 500 at 7.7 m/s: ~3.7 rad/s
+    nose-up during front stances (-1.7 m/s of stance speed), ~0.9 during rear
+    stances (repo ``docs/doc.md`` section 46). The pitch has to come back over a
+    stride; this asks for it in the air, where it costs nothing."""
+    asset: Entity = env.scene[asset_cfg.name]
+    up = torch.clamp(-asset.data.root_link_ang_vel_b[:, 1], min=0.0, max=max_rate)
+    down = (_stance(env, sensor_name)[:, list(wheel_ids)].sum(dim=1) > 0.0).float()
+    return up * down * speed_gate(env, command_name, v0, v1)
 
 
 def trot_gait_cleared(

@@ -83,12 +83,14 @@ from .highspeed_stride3_gait_sprint10_speed3_env_cfg import (
 )
 from .highspeed_stride3_gait_sprint10_speed4_env_cfg import dhav1w_highspeed_stride3_gait_sprint10_speed4_env_cfg
 from .highspeed_stride3_gait_sprint10_speed5_env_cfg import dhav1w_highspeed_stride3_gait_sprint10_speed5_env_cfg
+from .highspeed_stride3_gait_sprint10_speed6_env_cfg import dhav1w_highspeed_stride3_gait_sprint10_speed6_env_cfg
 from .highspeed_stride3_gait_sprint10_speed_rl_cfg import (
     dhav1w_highspeed_stride3_gait_sprint10_speed2_ppo_runner_cfg,
     dhav1w_highspeed_stride3_gait_sprint10_speed3_ppo_runner_cfg,
     dhav1w_highspeed_stride3_gait_sprint10_speed3b_ppo_runner_cfg,
     dhav1w_highspeed_stride3_gait_sprint10_speed4_ppo_runner_cfg,
     dhav1w_highspeed_stride3_gait_sprint10_speed5_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_speed6_ppo_runner_cfg,
     dhav1w_highspeed_stride3_gait_sprint10_speed_ppo_runner_cfg,
 )
 from .highspeed_stride3_gait_sprint9_env_cfg import (
@@ -522,5 +524,15 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed5_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed5_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed5_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+# Speed6 (16 Nov, docs/doc.md sections 45-47): Speed5 + the front stance (one-sided
+# touchdown rim match, front landing at the hip, front-stance pitch), leg-height
+# ramp 0.36-0.41, envelope from 8.0 at ratio 0.80. Warm start Speed5 model_1499.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Speed6-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed6_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed6_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed6_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

@@ -1134,3 +1134,40 @@ Reasons and the S3 500 motor-usage reading: `docs/doc.md` §44.
 - `tests/test_sprint10.py`: `test_speed5_cfg`.
 - **Not run here** (no torch / mjlab on the PC bridge): only syntax-checked. Run `python -m pytest tests/test_sprint10.py -q` on the cluster before training; `__init__.py` builds every config at import, so an error there breaks all tasks.
 - Documentation: `docs/doc.md` §44 (S3 500 at an 8 command: wheels 85 % and on the curve, stance thigh at 60 % of no-load and power-limited, knee speed-limited in swing, 80 % of leg power in swing; with 10 kg the knee is the wall; the stance leg is inferred to be ≤ 0.35 m; corrected `stride_diag` command: use the run folder, `~/best/` has no `params/deploy.yaml`).
+
+## 36. Speed5 results (16 Nov, documentation only, no code change)
+
+Details: `docs/doc.md` §45.
+
+- **Speed5 trained 1500 iterations** (run `2026-11-15_15-25-06`).
+- **No speed gain:** 7.25-7.68 m/s held at 8.5 / 9 commands on every checkpoint, against the donor's 7.62. Best 100 m: 14.66 s (it 500, cmd 9), donor 14.78 s.
+- **Steadier:** S5 1499 has roll sd 0.94 deg at 8 m/s (donor 2.85) and passes the gait gate.
+- **Stance speed budget**, S3 500 → S5 1499, from `stride_diag`, closing to 0.01 m/s:
+  - wheel motor 2.63 → 2.30, carry 1.17, stroke 4.22 → 4.38, slip −0.33 → −0.22;
+  - hip-to-axle height 0.370 → 0.380 m;
+  - **body pitch costs ~1 m/s in stance;**
+  - **landing wheel speed 39.5 → 30.2 rad/s.**
+- **Finding:** `touchdown_rim_match` with `absolute_spin` is symmetric and charges a rim faster than the ground, which is thrust, not skid. Fix for the next run: make it one-sided.
+- **Wheel drain** per stance (−9.7 rad/s) matches rolling resistance (0.01 m × m g per stance) minus the motor's help over the 37 ms stance.
+- **Envelope** stuck at 8.0: ratio 0.80-0.83 against the 0.84 gate. Not binding: the speed is the same at 8.5 and 9.
+- **Console log:** `logs/console/speed5.log` does not show every reward term; read rewards from the TensorBoard events.
+
+## 37. Speed6 `highspeed_stride3_gait_sprint10_speed6`: front stance (16 Nov, not trained)
+
+Reasons: `docs/doc.md` §45-47.
+
+- `mdp/rewards.py`:
+  - `touchdown_rim_match`: new `one_sided` parameter (default False, so no existing task changes). With True it charges only `clamp(v_axle − rim, 0)`.
+  - New `touchdown_ahead_of_hip(env, sensor_name, command_name, asset_cfg, site_cfg, wheel_ids, x_max, x_scale, max_excess, v0, v1)`: axle ahead of its hip along the heading at first contact, beyond `x_max`, corrected to the touchdown instant with `stroke × current_contact_time`.
+  - New `stance_pitch_up(env, sensor_name, command_name, wheel_ids, max_rate, asset_cfg, v0, v1)`: `clamp(−w_y, 0)` of the base while any of `wheel_ids` is down.
+- `config/dhav1w/highspeed_stride3_gait_sprint10_speed6_env_cfg.py` (new), built on Speed5:
+  - `touchdown_rim_match` `one_sided=True`;
+  - `front_touchdown_ahead` −5.0 (FL / FR thighs and axles, wheel ids 0 / 1, `x_max` 0.02, `x_scale` 0.05, gate 3.5-4.0 on `twist_target`);
+  - `front_stance_pitch_up` −0.5;
+  - `stance_leg_height` `h0` / `h1` 0.36 / 0.41;
+  - envelope start 8.0, `ratio_up` 0.80.
+- `highspeed_stride3_gait_sprint10_speed_rl_cfg.py`: `dhav1w_highspeed_stride3_gait_sprint10_speed6_ppo_runner_cfg` (1500 iterations).
+- `__init__.py`: registers `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Speed6-Dhav1w-Phase3`.
+- `tests/test_sprint10.py`: `test_speed6_cfg`, `test_touchdown_ahead_and_pitch_up_terms`.
+- Not run here (no torch / mjlab on the PC bridge): syntax-checked only. Run `python -m pytest tests/test_sprint10.py -q` on the cluster before training.
+- Documentation: `docs/doc.md` §46 (per-wheel budget, levers, 8.5+ and the leaderboard) and §47.

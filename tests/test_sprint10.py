@@ -192,6 +192,67 @@ def test_speed5_cfg():
     assert set(p.scene.terrain.terrain_generator.sub_terrains) == {"flat", "random_rough", "obstacles"}
 
 
+def test_speed6_cfg():
+    pytest.importorskip("mjlab")
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w import highspeed_stride3_gait_sprint10_speed5_env_cfg as s5
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w import highspeed_stride3_gait_sprint10_speed6_env_cfg as s6
+    from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
+    a = s5.dhav1w_highspeed_stride3_gait_sprint10_speed5_env_cfg()
+    c = s6.dhav1w_highspeed_stride3_gait_sprint10_speed6_env_cfg()
+    R = c.rewards
+    assert set(R) - set(a.rewards) == {"front_touchdown_ahead", "front_stance_pitch_up"} and not set(a.rewards) - set(R)
+    rim = R["touchdown_rim_match"]
+    assert rim.params["one_sided"] is True and rim.params["absolute_spin"] is True and rim.weight == -3.0
+    assert "one_sided" not in a.rewards["touchdown_rim_match"].params          # Speed5 unchanged
+    fa = R["front_touchdown_ahead"]
+    assert fa.func is xr.touchdown_ahead_of_hip and fa.weight == -5.0
+    assert fa.params["wheel_ids"] == (0, 1) and (fa.params["x_max"], fa.params["x_scale"]) == (0.02, 0.05)
+    assert fa.params["asset_cfg"].body_names == ("FL_thigh_link", "FR_thigh_link")
+    assert fa.params["site_cfg"].site_names == ("FL_axle", "FR_axle")
+    pu = R["front_stance_pitch_up"]
+    assert pu.func is xr.stance_pitch_up and pu.weight == -0.5 and pu.params["wheel_ids"] == (0, 1)
+    h = R["stance_leg_height"].params
+    assert (h["h0"], h["h1"]) == (0.36, 0.41)
+    env = c.curriculum["speed_envelope"].params
+    assert (env["start_hi"], env["ratio_up"], env["max_hi"]) == (8.0, 0.80, 9.0)
+    for k in ("payload", "push_force", "motor_strength"):
+        assert c.events[k].params == a.events[k].params
+    s6.dhav1w_highspeed_stride3_gait_sprint10_speed6_env_cfg(play=True)
+
+
+def test_touchdown_ahead_and_pitch_up_terms():
+    """Front landing term: touchdown position corrected by stroke x contact time;
+    pitch term: nose-up rate only while a front wheel is down."""
+    pytest.importorskip("mjlab")
+    from types import SimpleNamespace
+    from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
+    B = 1
+    # heading +x; hips at x = 0.2, axles at 0.2 + [0.10, 0.00]; base 7 m/s, axles 3 m/s -> stroke 4
+    data = SimpleNamespace(
+        heading_w=torch.zeros(B),
+        body_link_pos_w=torch.tensor([[[0.2, 0.1, 0.4], [0.2, -0.1, 0.4]]]),
+        site_pos_w=torch.tensor([[[0.30, 0.1, 0.09], [0.20, -0.1, 0.09]]]),
+        root_link_lin_vel_w=torch.tensor([[7.0, 0.0, 0.0]]),
+        site_lin_vel_w=torch.tensor([[[3.0, 0.0, 0.0], [3.0, 0.0, 0.0]]]),
+        root_link_ang_vel_b=torch.tensor([[0.0, -2.0, 0.0]]))
+    asset = SimpleNamespace(data=data)
+    first = torch.tensor([[True, True, False, False]])
+    contact = SimpleNamespace(
+        data=SimpleNamespace(current_contact_time=torch.tensor([[0.01, 0.0, 0.0, 0.0]])),
+        compute_first_contact=lambda dt: first)
+    cmd = SimpleNamespace(get_command=lambda name: torch.tensor([[8.0, 0.0, 0.0]]))
+    env = SimpleNamespace(scene={"robot": asset, "c": contact}, step_dt=0.02, command_manager=cmd)
+    cfg = SimpleNamespace(name="robot", body_ids=[0, 1], site_ids=[0, 1])
+    r = xr.touchdown_ahead_of_hip(env, "c", "twist", cfg, cfg, wheel_ids=(0, 1), x_max=0.02, x_scale=0.05)
+    # FL: x 0.10 + 4 * 0.01 = 0.14 -> (0.14 - 0.02) / 0.05 = 2.4 -> clamp 2.0; FR: 0.00 -> 0
+    assert abs(float(r[0]) - 2.0) < 1e-5
+    stance = SimpleNamespace(data=SimpleNamespace(current_contact_time=torch.tensor([[0.0, 0.0, 0.03, 0.0]])))
+    env.scene["c"] = stance
+    assert float(xr.stance_pitch_up(env, "c", "twist", wheel_ids=(0, 1), asset_cfg=cfg)[0]) == 0.0
+    stance.data.current_contact_time = torch.tensor([[0.0, 0.02, 0.0, 0.0]])
+    assert abs(float(xr.stance_pitch_up(env, "c", "twist", wheel_ids=(0, 1), asset_cfg=cfg)[0]) - 2.0) < 1e-5
+
+
 def test_speed3b_cfg():
     pytest.importorskip("mjlab")
     from xterra_loco.mjlab.tasks.velocity.config.dhav1w import highspeed_stride3_gait_sprint10_speed3_env_cfg as s3
