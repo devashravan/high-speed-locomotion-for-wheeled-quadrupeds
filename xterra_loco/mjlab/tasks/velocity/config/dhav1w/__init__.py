@@ -12,7 +12,7 @@
 * Wheel feed-forward VPIES ladder: ``xTerra-Mjlab-Velocity-HighSpeedWffVpies-Dhav1w-PhaseN``,
   its own envs (``base_env_cfg_wff_vpies.py``, ``phaseN_env_cfg_wff_vpies.py``)
   and actor (``wheel_ff_vpies_rl_cfg.py``); Phase 1 trains from scratch,
-  each later phase warm-starts from the one before.
+  each later phase warm-starts from the one before (Phase 4: toward 6 m/s).
 """
 
 from mjlab.tasks.registry import register_mjlab_task
@@ -34,6 +34,7 @@ from .velocity_estimator_rl_cfg import (
 from .phase1_env_cfg_wff_vpies import dhav1w_phase1_wff_vpies_env_cfg
 from .phase2_env_cfg_wff_vpies import dhav1w_phase2_wff_vpies_env_cfg
 from .phase3_env_cfg_wff_vpies import dhav1w_phase3_wff_vpies_env_cfg
+from .phase4_env_cfg_wff_vpies import dhav1w_phase4_wff_vpies_env_cfg
 from .wheel_ff_vpies_rl_cfg import dhav1w_wheel_ff_vpies_ppo_runner_cfg
 
 register_mjlab_task(
@@ -152,6 +153,16 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedWffVpies-Dhav1w-Phase3",
     env_cfg=dhav1w_phase3_wff_vpies_env_cfg(),
     play_env_cfg=dhav1w_phase3_wff_vpies_env_cfg(play=True),
+    rl_cfg=dhav1w_wheel_ff_vpies_ppo_runner_cfg(**_WFF_VPIES_WARM_PPO),
+    runner_cls=Dhav1wVpiesRunner,
+)
+
+# Phase 4: Phase 3 + a longer, faster stroke on all four legs, toward 6 m/s;
+# warm-start from a Phase 3 run.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedWffVpies-Dhav1w-Phase4",
+    env_cfg=dhav1w_phase4_wff_vpies_env_cfg(),
+    play_env_cfg=dhav1w_phase4_wff_vpies_env_cfg(play=True),
     rl_cfg=dhav1w_wheel_ff_vpies_ppo_runner_cfg(**_WFF_VPIES_WARM_PPO),
     runner_cls=Dhav1wVpiesRunner,
 )

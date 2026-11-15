@@ -2861,6 +2861,40 @@ def stance_retraction_to_command(
     )
 
 
+def stance_retraction_per_wheel(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    command_name: str,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    max_rate: float = 3.5,
+    contact_force: float = 10.0,
+    margin: float = 0.2,
+) -> torch.Tensor:
+    """Leg propulsion paid wheel by wheel: ``mean over ALL wheels of contact x
+    clamp(v_base_x - v_axle_x, 0, max_rate)`` [m/s], x :func:`speed_gate`, x
+    :func:`stance_retraction_to_command`'s fade past the command.
+
+    :func:`stance_retraction` averages over whichever wheels are down, so one
+    fast rear sweep pays the same with or without a slow front one, and time
+    on the ground pays nothing. Here every wheel earns its own sweep for as
+    long as it is down: a slow leg and a short stance both show. Phase 3's
+    run-7 model_600 at 4.93 m/s swept its front axles at 1.34 m/s and its
+    rear at 1.88 m/s for ~60 ms of a 270 ms stride; the front axles then
+    crossed the ground at 3.56 m/s, past where a wheel can push, and braked
+    by as much as the rear pushed (-12 N against +12 N).
+    """
+    asset: Entity = env.scene[site_cfg.name]
+    in_contact, v_b = _grounded_axles(env, sensor_name, site_cfg, contact_force)
+    vx = asset.data.root_link_lin_vel_b[:, 0]
+    retract = torch.clamp(vx.unsqueeze(1) - v_b[..., 0], min=0.0, max=max_rate)
+    cmd = env.command_manager.get_command(command_name)[:, 0]
+    room = torch.clamp((cmd + margin - vx) / (2.0 * margin), min=0.0, max=1.0)
+    paid = (retract * in_contact.float()).mean(dim=1)
+    return speed_gate(env, command_name, v0, v1) * room * paid
+
+
 def wheel_air_time(
     env: "ManagerBasedRlEnv",
     sensor_name: str,
