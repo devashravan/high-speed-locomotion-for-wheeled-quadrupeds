@@ -56,7 +56,8 @@ The authoritative machine-readable version of all of this is `params/deploy.yaml
 
 ## Training
 
-No training was done for this model; the weights are `runs/p8_4400/model_4400.pt`. That run:
+No training was done for this model; the weights are `model_4400_mirror.pt`, a byte-for-byte copy of
+`runs/p8_4400/model_4400.pt` (the mirror is added at export, not stored in the checkpoint). That run:
 
 - **Command:** `scripts/train_phase8.sh` (task above), `--num_envs 4096`
 - **Stages:** one stage, iteration 4400 of a run configured for 8000. Imitation of a hand-designed
@@ -74,7 +75,7 @@ No training was done for this model; the weights are `runs/p8_4400/model_4400.pt
 The mirror export was built with:
 
 ```bash
-python scripts/test_phase10.py --ckpt runs/p8_4400/model_4400.pt --export runs/p8_4400_mirror/model_4400_mirror_jit.pt
+python scripts/test_phase10.py --ckpt runs/p8_4400_mirror/model_4400_mirror.pt --export runs/p8_4400_mirror/model_4400_mirror_jit.pt
 ```
 
 ## Artifacts
@@ -86,7 +87,7 @@ python scripts/test_phase10.py --ckpt runs/p8_4400/model_4400.pt --export runs/p
 | `params/agent.yaml` | runner config of the Phase 8 run | `a374c3568271528ce5aa19cfbd00cbe74730216b5f2b011c2440825655b91fe9` |
 | `params/env.yaml` | environment config of the Phase 8 run | `bf77649e61e5f11e816bf43502cd27e90256a330f2eb11e6b29626b308a551d0` |
 | `tests/sprint_70.csv` | raw results of the evaluation below | — |
-| `../p8_4400/model_4400.pt` | rsl_rl checkpoint the weights come from, iteration 4400 | `ab5c08d53db6266dec9b8416c0805265282fd8f48451b9be23a02535cbec1b95` |
+| `model_4400_mirror.pt` | rsl_rl checkpoint, iteration 4400 (copy of `../p8_4400/model_4400.pt`) | `ab5c08d53db6266dec9b8416c0805265282fd8f48451b9be23a02535cbec1b95` |
 
 ## Evaluation
 
