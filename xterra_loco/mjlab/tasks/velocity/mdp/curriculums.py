@@ -520,3 +520,33 @@ def payload_envelope(
     envelope = start + (1.0 - start) * frac
     env.event_manager.get_term_cfg(event_name).params["envelope"] = envelope
     return {"envelope": torch.tensor(envelope)}
+
+
+def event_range_floor_schedule(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    event_name: str,
+    start_floor: float,
+    end_floor: float,
+    start_step: int = 0,
+    end_step: int = 19200,
+) -> dict[str, torch.Tensor]:
+    """Move the LOWER bound of an event's ``ranges`` = (lo, hi) linearly from
+    ``start_floor`` to ``end_floor`` between env steps ``start_step`` and
+    ``end_step`` (``env.common_step_counter``; 24 per iteration at the
+    default rollout). The upper bound is kept.
+
+    E.g. wheel friction (``dr.geom_friction`` in reset mode): start where a
+    locked-wheel gait can push off, end at the slippery floor once it walks.
+    Writes the event term's params in place, so the next draw uses it. A warm
+    start restarts at ``start_floor``; ``--resume`` restores the step counter
+    and so the floor.
+    """
+    del env_ids  # fleet-wide
+    span = max(int(end_step) - int(start_step), 1)
+    frac = min(max((float(env.common_step_counter) - start_step) / span, 0.0), 1.0)
+    floor = float(start_floor) + (float(end_floor) - float(start_floor)) * frac
+    params = env.event_manager.get_term_cfg(event_name).params
+    hi = float(params["ranges"][1])
+    params["ranges"] = (min(floor, hi), hi)
+    return {"floor": torch.tensor(floor)}

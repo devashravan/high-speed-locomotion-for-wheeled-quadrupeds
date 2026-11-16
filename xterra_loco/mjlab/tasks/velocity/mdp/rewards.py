@@ -2611,8 +2611,16 @@ def speed_gate(
     command_name: str,
     v0: float = 3.2,
     v1: float = 4.2,
+    gate_on: str = "vx",
+    yaw_radius: float = 0.3,
 ) -> torch.Tensor:
-    """``[B]`` in [0, 1]: 0 up to a commanded |vx| of ``v0``, 1 from ``v1`` on.
+    """``[B]`` in [0, 1]: 0 up to a commanded speed of ``v0``, 1 from ``v1`` on.
+
+    ``gate_on`` picks the commanded speed: ``"vx"`` (default) is |vx|;
+    ``"moving"`` is ``max(||(vx, vy)||, |wz| * yaw_radius)``, so a pure
+    lateral or pure yaw command opens the gate too (a turn in place at
+    ``wz`` moves a wheel ``yaw_radius`` m from the centre at ``|wz| *
+    yaw_radius`` m/s).
 
     Keyed on the COMMAND, not the body speed, so the policy can see the regime
     it is paid for. The wheels roll out at 40 rad/s x 0.086 m = 3.44 m/s and
@@ -2620,8 +2628,14 @@ def speed_gate(
     torque ceiling goes negative past the no-load speed), so from ~3.9 m/s the
     legs have to carry the robot: wheels held in stance, flight phases.
     """
-    vx = env.command_manager.get_command(command_name)[:, 0].abs()
-    return torch.clamp((vx - v0) / max(v1 - v0, 1e-6), min=0.0, max=1.0)
+    cmd = env.command_manager.get_command(command_name)
+    if gate_on == "vx":
+        speed = cmd[:, 0].abs()
+    elif gate_on == "moving":
+        speed = torch.maximum(torch.linalg.norm(cmd[:, :2], dim=1), cmd[:, 2].abs() * yaw_radius)
+    else:
+        raise ValueError(f"speed_gate: gate_on must be 'vx' or 'moving', got {gate_on!r}")
+    return torch.clamp((speed - v0) / max(v1 - v0, 1e-6), min=0.0, max=1.0)
 
 
 _SPEED_RELAXED_INNER: dict[str, object] = {}
@@ -2689,6 +2703,7 @@ def trot_gait(
     std: float = 0.1,
     max_err: float = 0.2,
     min_air: float = 0.06,
+    gate_on: str = "vx",
 ) -> torch.Tensor:
     """Clock-free trot guidance, paid in proportion to :func:`speed_gate`.
 
@@ -2719,7 +2734,7 @@ def trot_gait(
     b_swing = torch.minimum(air[:, 1], air[:, 2])
     swing = torch.where(a_air & b_down, a_swing, torch.where(b_air & a_down, b_swing, 0.0))
     ramp = torch.clamp(swing / min_air, max=1.0)
-    return speed_gate(env, command_name, v0, v1) * ramp * _sync(0, 3) * _sync(1, 2)
+    return speed_gate(env, command_name, v0, v1, gate_on) * ramp * _sync(0, 3) * _sync(1, 2)
 
 
 def _pair_gait(
@@ -2946,6 +2961,7 @@ def wheel_air_time(
     v1: float = 4.2,
     min_air: float = 0.08,
     max_air: float = 0.25,
+    gate_on: str = "vx",
 ) -> torch.Tensor:
     """Swing time paid once per touchdown, x :func:`speed_gate`: sum over the
     wheels landing this step of ``clamp(last_air_time - min_air, 0,
@@ -2958,7 +2974,7 @@ def wheel_air_time(
     assert last_air is not None
     landed = sensor.compute_first_contact(env.step_dt).float()
     paid = torch.clamp(last_air - min_air, min=0.0, max=max_air - min_air) * landed
-    return speed_gate(env, command_name, v0, v1) * paid.sum(dim=1)
+    return speed_gate(env, command_name, v0, v1, gate_on) * paid.sum(dim=1)
 
 
 
@@ -2972,6 +2988,7 @@ def swing_clearance(
     v1: float = 4.2,
     wheel_radius: float = 0.086,
     max_height: float = 0.06,
+    gate_on: str = "vx",
 ) -> torch.Tensor:
     """Peak swing height paid once per touchdown, x :func:`speed_gate`.
 
@@ -3002,7 +3019,7 @@ def swing_clearance(
     # Reset on touchdown, on stance and on episode reset.
     keep = swinging & (env.episode_length_buf > 0).unsqueeze(1)
     env._xt_swing_peak = torch.where(keep, peak, torch.zeros_like(peak))
-    return speed_gate(env, command_name, v0, v1) * paid.sum(dim=1)
+    return speed_gate(env, command_name, v0, v1, gate_on) * paid.sum(dim=1)
 
 
 def axle_under_hip(

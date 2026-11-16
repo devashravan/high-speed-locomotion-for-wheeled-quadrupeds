@@ -71,6 +71,25 @@ class ElevatedPatternCfg:
         return offsets, directions
 
 
+def base_lin_vel_minus_wheel_roll(
+    env: ManagerBasedRlEnv,
+    wheel_cfg: SceneEntityCfg,
+    wheel_radius: float,
+) -> torch.Tensor:
+    """Body-frame ``(vx - R * mean wheel speed, vy, vz)``, shape (N, 3).
+
+    The split-head VPIES leg estimator's label (``rl/split_vpies.py``). For a
+    stance wheel that does not slip, ``vx - w R`` is the speed its leg sweeps
+    the axle backward, so the label means the same with the wheels locked
+    (w = 0: the body velocity) or rolling. Forward rolling is positive on all
+    four wheel joints. True values: no noise, no scale.
+    """
+    asset: Entity = env.scene[wheel_cfg.name]
+    vel = asset.data.root_link_lin_vel_b
+    roll = asset.data.joint_vel[:, wheel_cfg.joint_ids].mean(dim=-1) * float(wheel_radius)
+    return torch.cat([(vel[:, 0] - roll).unsqueeze(-1), vel[:, 1:]], dim=-1)
+
+
 def joint_pos_rel_without_wheel(
     env: ManagerBasedRlEnv,
     asset_cfg: SceneEntityCfg,
