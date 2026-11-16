@@ -3540,3 +3540,32 @@ def leg_torque_soft_limit(
     use = dc_torque_use(env, asset, asset_cfg.joint_ids)
     over = torch.clamp(use - soft_limit, min=0.0) / max(1.0 - soft_limit, 1e-6)
     return torch.square(over).mean(dim=1)
+
+
+# --------------------------------------------------------------------------- #
+# Left-right leg clearance                                                    #
+# --------------------------------------------------------------------------- #
+def leg_pair_clearance(
+    env: "ManagerBasedRlEnv",
+    site_cfg: SceneEntityCfg,
+    pairs: tuple[tuple[int, int], ...],
+    min_gap: float,
+    scale: float = 0.05,
+) -> torch.Tensor:
+    """Lateral axle-to-axle distance of left/right leg pairs in the base frame
+    (``pairs`` index ``site_cfg``'s sites, left first): ``sum ((min_gap - gap)
+    / scale)^2`` over pairs closer than ``min_gap`` [m]. A margin before the
+    legs touch, since MuJoCo CPU (the evaluator) collides more often than the
+    training sim. Use a negative weight."""
+    from mjlab.utils.lab_api.math import quat_apply_inverse
+
+    asset: Entity = env.scene[site_cfg.name]
+    p = asset.data.site_pos_w[:, site_cfg.site_ids, :] - asset.data.root_link_pos_w.unsqueeze(1)
+    B, W, _ = p.shape
+    quat = asset.data.root_link_quat_w.unsqueeze(1).expand(B, W, 4)
+    y = quat_apply_inverse(quat.reshape(-1, 4), p.reshape(-1, 3)).view(B, W, 3)[..., 1]
+    total = torch.zeros(B, device=y.device)
+    for left, right in pairs:
+        gap = y[:, left] - y[:, right]
+        total += torch.square(torch.clamp(min_gap - gap, min=0.0) / scale)
+    return total

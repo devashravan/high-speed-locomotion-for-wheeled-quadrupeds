@@ -62,6 +62,7 @@ from .sprint_trot_spec_env_cfg import dhav1w_sprint_trot_spec_env_cfg
 from .sprint_trot_spec_no_slope_env_cfg import dhav1w_sprint_trot_spec_no_slope_env_cfg
 from .sprint_trot_spec_no_slope_h12_env_cfg import dhav1w_sprint_trot_spec_no_slope_h12_env_cfg
 from .sprint_trot_stride_h12_env_cfg import dhav1w_sprint_trot_stride_h12_env_cfg
+from .sprint_trot_stride_leg_clear_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_h12_env_cfg
 from .sprint_trot_straight_env_cfg import dhav1w_sprint_trot_straight_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
@@ -454,6 +455,17 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideH12BlendXml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint_trot_stride_h12_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_stride_h12_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_stride_h12_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClear (sprint_trot_stride_leg_clear_h12_env_cfg.py):
+# SprintTrotStride + quadratic left-right axle clearance penalty (rear legs
+# collided at speed on model_34800). Resumes model_34800.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_h12_env_cfg(play=True),
     rl_cfg=dhav1w_moe_stride_h12_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeStrideRunner,
 )
