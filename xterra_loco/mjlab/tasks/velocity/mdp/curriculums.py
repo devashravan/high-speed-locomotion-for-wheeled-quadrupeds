@@ -506,18 +506,25 @@ def payload_envelope(
     event_name: str,
     start: float = 0.5,
     ramp_steps: int = 19200,
+    hold_steps: int = 0,
 ) -> dict[str, torch.Tensor]:
     """Ramp a :func:`~..domain_randomization.payload_on_top` event's
     ``envelope`` from ``start`` to 1 linearly over ``ramp_steps`` env steps
     (``env.common_step_counter``; 24 per iteration at the default rollout).
+    With ``hold_steps`` > 0 the envelope is 0 (no payload) for the first
+    ``hold_steps`` env steps and the ramp starts after them.
 
     Writes the event term's params in place, so the next draw uses it. A
     warm start restarts at ``start``; ``--resume`` restores the step counter
     and so the envelope.
     """
     del env_ids  # fleet-wide
-    frac = min(float(env.common_step_counter) / max(ramp_steps, 1), 1.0)
-    envelope = start + (1.0 - start) * frac
+    step = float(env.common_step_counter)
+    if step < hold_steps:
+        envelope = 0.0
+    else:
+        frac = min((step - hold_steps) / max(ramp_steps, 1), 1.0)
+        envelope = start + (1.0 - start) * frac
     env.event_manager.get_term_cfg(event_name).params["envelope"] = envelope
     return {"envelope": torch.tensor(envelope)}
 
@@ -550,3 +557,31 @@ def event_range_floor_schedule(
     hi = float(params["ranges"][1])
     params["ranges"] = (min(floor, hi), hi)
     return {"floor": torch.tensor(floor)}
+
+
+def event_range_ramp(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    event_name: str,
+    param_name: str,
+    full_range: tuple[float, float],
+    start_step: int = 0,
+    end_step: int = 19200,
+) -> dict[str, torch.Tensor]:
+    """Scale an event's ``params[param_name]`` = (lo, hi) from 0 to
+    ``full_range`` linearly between env steps ``start_step`` and ``end_step``
+    (``env.common_step_counter``; 24 per iteration at the default rollout).
+    Both bounds are scaled, so the range is (0, 0) before ``start_step``.
+
+    E.g. push force (``horizontal_push_impulse``, which reads
+    ``force_magnitude`` on every call): no pushes while a locked-wheel robot
+    learns to step, full pushes once it walks. Writes the event term's params
+    in place, so the next draw uses it. A warm start restarts at 0;
+    ``--resume`` restores the step counter and so the scale.
+    """
+    del env_ids  # fleet-wide
+    span = max(int(end_step) - int(start_step), 1)
+    frac = min(max((float(env.common_step_counter) - start_step) / span, 0.0), 1.0)
+    lo, hi = (float(v) for v in full_range)
+    env.event_manager.get_term_cfg(event_name).params[param_name] = (lo * frac, hi * frac)
+    return {"scale": torch.tensor(frac)}

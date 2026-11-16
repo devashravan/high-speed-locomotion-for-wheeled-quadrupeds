@@ -23,34 +23,43 @@ Commands
     1.2); reverse 1 m/s.
   - Lateral +-0.8 m/s, fading with forward speed to 30 % at 2.5 m/s.
   - Yaw +-1.5 rad/s with |vx * wz| <= 3 m/s^2 (0.86 rad/s at 3.5 m/s).
-  - Lanes: 15 % standing, 25 % at the cap, 20 % axis-only (pure lateral or
+  - Lanes: 5 % standing, 25 % at the cap, 10 % axis-only (pure lateral or
     pure yaw, 40-100 % of its range), 15 % probes above the cap.
-Events (full from step 0 except the payload ramp; play keeps the nominal robot)
+Events (payload and pushes ramp in, see below; play keeps the nominal robot)
   - Payload: a 0-15 kg box on the trunk (20 % of envs unloaded), placed so
     the WHOLE robot's COM moves U(+-7 cm) in x / y and U(0, +14 cm) in z
     (the PDF's envelope); mass, COM and inertia exact. 15 kg, not 25: on
     locked wheels a trot carries the robot on two legs, and at 48 kg a
     stance leg peaks near ~470 N, past what the knee gives at mid-stride
     speed; 38 kg peaks near ~370 N.
-  - Payload ramp (``payload_envelope``): the mass bound and every shift
-    start at half (7.5 kg, +-3.5 / +7 cm) and reach full after 500
-    iterations, about when a trot appears.
+  - Payload ramp (``payload_envelope``): no payload for the first 200
+    iterations, then the mass bound and every shift start at half (7.5 kg,
+    +-3.5 / +7 cm) and reach full 500 iterations later.
   - Pushes 50-250 N for 0.1-0.2 s in a random horizontal direction, every
-    3-6 s (PDF: 250 N for 0.1 s).
+    3-6 s (PDF: 250 N for 0.1 s). ``push_ramp`` scales the force from 0 at
+    iteration 300 to full at 800: a 250 N x 0.2 s push gives a locked-wheel
+    robot ~2 m/s, which it can only answer by stepping.
   - Yaw moment +-1.5 N m per episode (0 in 30 % of envs).
   - Wheel friction 0.04-1.5, the same on all four wheels, re-drawn every
     reset. The floor starts at 0.3 (a locked wheel must push off through
     friction) and reaches 0.04 between iterations 300 and 1300.
   - Encoder bias +-0.015 rad. Actuator delay and actor noise are inherited.
-Rewards (on top of the base's core set)
+Rewards
+  - Base terms changed here:
+      ``action_rate`` -0.08 -> -0.01 and ``smoothness`` -0.04 -> -0.005: at
+      the base weights they mostly priced the exploration noise, so the
+      first run cut its std and stood still. Raise them in a later phase.
+      ``track_lin_vel_x_lin`` 0.3 / scale 5 -> 1.0 / scale 1.5: the
+      per-command exp kernel has no slope from standing still, so this is
+      the only forward pull until the legs move.
   - Gait, all gated on ANY motion command (``gate_on="moving"``, open from
     0.1 to 0.3 m/s, a turn counted at |wz| x 0.3 m), so pure lateral and
     pure yaw commands step too:
-      ``trot_gait`` +0.5: diagonal support, both diagonals sharing air and
-      contact times.
-      ``wheel_air_time`` +5 per s of swing past 0.08 s (up to 0.25 s), paid
+      ``trot_gait`` +1.5: diagonal support, both diagonals sharing air and
+      contact times, full pay from 0.05 s of air.
+      ``wheel_air_time`` +15 per s of swing past 0.05 s (up to 0.25 s), paid
       at touchdown. Phase-3's 0.12 s floor would pay nothing at 3 m/s.
-      ``swing_clearance`` +10 per m of peak lift, capped at 8 cm.
+      ``swing_clearance`` +20 per m of peak lift, capped at 8 cm.
   - ``axle_under_hip`` -2: averaged wheel x drifting > 4 cm off the hip.
   - ``wheel_slip`` -0.1: wheel speed over the ground in contact; with the
     wheels locked (w R ~ 0) that is the stance foot sliding.
@@ -59,7 +68,7 @@ Rewards (on top of the base's core set)
     stance terms would price the stride out.
   - ``off_direction`` -1.0: no weave under the yaw moment and COM shift.
   - ``command_overspeed`` -2 per m/s past the command (+0.1 m/s free).
-  - Hardware: ``soft_landing`` -2e-3 (touchdown force, clamped at 600 N),
+  - Hardware: ``soft_landing`` -5e-4 (touchdown force, clamped at 600 N),
     ``ground_reaction_force_moving`` -2e-5 on excess over 300 N (a trot
     loads each stance leg about twice its share), ``joint_velocity_reserve``
     -0.5 (legs past 85 % of their no-load speed; the knee is the limit),
@@ -69,7 +78,8 @@ Rewards (on top of the base's core set)
 Curriculum
   - The base's ``speed_terrain_levels`` with target 3.5 and a fall gate of
     6 % up / 15 % down (randomisation from the start makes falls common).
-  - ``payload`` envelope ramp and ``friction_floor`` schedule (above).
+  - ``payload`` envelope ramp, ``push_ramp`` and ``friction_floor``
+    schedule (above).
 Watch: the flat cap (where legs-only speed stops), ``trot_gait``,
 ``wheel_air_time``, ``Episode_Termination/fell_over``,
 ``Curriculum/payload/envelope`` against the flat cap.
@@ -87,6 +97,7 @@ from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
 from xterra_loco.mjlab.tasks.velocity.mdp.commands import XTerraVelocityCommandCfg
 from xterra_loco.mjlab.tasks.velocity.mdp.curriculums import (
     event_range_floor_schedule,
+    event_range_ramp,
     payload_envelope,
 )
 
@@ -106,9 +117,9 @@ _LATERAL_FADE_SPEED = 2.5  # m/s of vx at which the lateral cap is down to ...
 _LATERAL_FADE_MIN_FRAC = 0.3  # ... this fraction
 _WZ_MAX = 1.5  # rad/s
 _MAX_TURN_ACCEL = 3.0  # m/s^2, |vx * wz|
-_STANDING_ENVS = 0.15
+_STANDING_ENVS = 0.05
 _ATCAP_ENVS = 0.25
-_AXIS_ONLY_ENVS = 0.20
+_AXIS_ONLY_ENVS = 0.10
 _AXIS_ONLY_MIN_FRAC = 0.4
 _PROBE_ENVS = 0.15
 
@@ -118,7 +129,8 @@ _FRICTION = (0.3, 1.5)  # the floor is then lowered by the friction_floor schedu
 _FRICTION_FLOOR_END = 0.04
 _FRICTION_FLOOR_ITERS = (300, 1300)
 _ENCODER_BIAS = (-0.015, 0.015)
-_PUSH_FORCE_N = (50.0, 250.0)
+_PUSH_FORCE_N = (50.0, 250.0)  # full range; the push_ramp schedule scales it
+_PUSH_RAMP_ITERS = (300, 800)  # no pushes before, full after
 _PUSH_DURATION_S = (0.1, 0.2)
 _PUSH_COOLDOWN_S = (3.0, 6.0)
 _YAW_MOMENT_NM = (-1.5, 1.5)
@@ -137,17 +149,30 @@ _PAYLOAD_HALF_SIZE = (0.10, 0.08, 0.05)  # m, eval_scenario_dhav1w.py's box
 # The nominal robot at its default stance, base frame: the shift's reference.
 _ROBOT_MASS = 22.914  # kg
 _ROBOT_COM = (-0.031, 0.0, -0.086)  # m
+_PAYLOAD_HOLD_ITERS = 200  # no payload before the ramp
 _PAYLOAD_ENVELOPE_START = 0.5
 _PAYLOAD_RAMP_ITERS = 500
 
+# ---- rewards: base-term overrides (exploration and forward pull) ----
+# Random leg noise is what these two mostly price (at std 0.47 noise alone
+# costs ~-0.4/s each); a deliberate 2 Hz trot costs ~0.06/s. At the base's
+# -0.08 / -0.04 they drove the std down instead of pricing out steps.
+_ACTION_RATE_WEIGHT = -0.01
+_SMOOTHNESS_WEIGHT = -0.005
+# The per-command exp kernel pays ~0.002 standing on ANY forward command (its
+# std scales with the command), so it has no slope from standing still. The
+# base's linear term (0.3, scale 5) pulled 0.06/s per m/s; this pulls 0.67.
+_TRACK_X_LIN_WEIGHT = 1.0
+_TRACK_X_LIN_SCALE = 1.5  # m/s
+
 # ---- rewards: gait ----
 _GAIT_GATE = {"v0": 0.1, "v1": 0.3, "gate_on": "moving"}
-_TROT_GAIT_WEIGHT = 0.5
-_TROT_MIN_AIR = 0.08  # s of swing for full trot pay
-_WHEEL_AIR_TIME_WEIGHT = 5.0  # per s of swing past the floor, per touchdown
-_WHEEL_AIR_TIME_MIN = 0.08  # s
+_TROT_GAIT_WEIGHT = 1.5
+_TROT_MIN_AIR = 0.05  # s of swing for full trot pay
+_WHEEL_AIR_TIME_WEIGHT = 15.0  # per s of swing past the floor, per touchdown
+_WHEEL_AIR_TIME_MIN = 0.05  # s
 _WHEEL_AIR_TIME_MAX = 0.25  # s
-_SWING_CLEARANCE_WEIGHT = 10.0  # per m of peak swing lift, per touchdown
+_SWING_CLEARANCE_WEIGHT = 20.0  # per m of peak lift, per touchdown
 _SWING_CLEARANCE_MAX = 0.08  # m
 _AXLE_NOMINAL_X = (0.2291, 0.2291, -0.3077, -0.3077)  # m, FL FR RL RR, default pose
 _AXLE_UNDER_HIP_WEIGHT = -2.0  # per m of drift past the band
@@ -160,7 +185,7 @@ _STANCE_STILL_WEIGHT = -0.5
 _POSE_WEIGHT = -0.3
 _OFF_DIRECTION_WEIGHT = -1.0
 _COMMAND_OVERSPEED_WEIGHT = -2.0
-_SOFT_LANDING_WEIGHT = -2.0e-3
+_SOFT_LANDING_WEIGHT = -5.0e-4
 _SOFT_LANDING_MAX_FORCE = 600.0  # N
 _GRF_WEIGHT = -2.0e-5
 _GRF_REFERENCE = 300.0  # N
@@ -341,13 +366,14 @@ def _phase1_split_vpies_events() -> dict[str, EventTermCfg]:
                 "envelope": _PAYLOAD_ENVELOPE_START,
             },
         ),
-        # The PS push as a force, so payload changes its effect.
+        # The PS push as a force, so payload changes its effect. Starts at 0 N;
+        # the push_ramp schedule scales it up to _PUSH_FORCE_N.
         "push_force": EventTermCfg(
             func=xdr.horizontal_push_impulse,
             mode="step",
             params={
                 "asset_cfg": base,
-                "force_magnitude": _PUSH_FORCE_N,
+                "force_magnitude": (0.0, 0.0),
                 "duration_s": _PUSH_DURATION_S,
                 "cooldown_s": _PUSH_COOLDOWN_S,
             },
@@ -386,6 +412,11 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     cfg.events["wheel_lock"] = _wheel_lock_event()
 
     # ================= rewards =================
+    cfg.rewards["action_rate"].weight = _ACTION_RATE_WEIGHT
+    cfg.rewards["smoothness"].weight = _SMOOTHNESS_WEIGHT
+    x_lin = cfg.rewards["track_lin_vel_x_lin"]
+    x_lin.weight = _TRACK_X_LIN_WEIGHT
+    x_lin.params = {**x_lin.params, "scale": _TRACK_X_LIN_SCALE}
     cfg.rewards.update(_phase1_split_vpies_rewards())
 
     # ================= commands: twist =================
@@ -425,6 +456,17 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
             "event_name": "payload",
             "start": _PAYLOAD_ENVELOPE_START,
             "ramp_steps": _PAYLOAD_RAMP_ITERS * _STEPS_PER_ITER,
+            "hold_steps": _PAYLOAD_HOLD_ITERS * _STEPS_PER_ITER,
+        },
+    )
+    cfg.curriculum["push_ramp"] = CurriculumTermCfg(
+        func=event_range_ramp,
+        params={
+            "event_name": "push_force",
+            "param_name": "force_magnitude",
+            "full_range": _PUSH_FORCE_N,
+            "start_step": _PUSH_RAMP_ITERS[0] * _STEPS_PER_ITER,
+            "end_step": _PUSH_RAMP_ITERS[1] * _STEPS_PER_ITER,
         },
     )
     cfg.curriculum["friction_floor"] = CurriculumTermCfg(
