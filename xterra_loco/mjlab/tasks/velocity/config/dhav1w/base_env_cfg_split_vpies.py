@@ -31,15 +31,31 @@ Scene
   - Sensors: phase1's (``wheels_ground_contact``, ``terrain_scan``,
     ``foot_terrain_patch``, ``trunk_ground_touch``) plus ``base_clearance``
     (height above terrain), ``leg_terrain_contact`` and ``self_contact``.
-  - Terrain: 100 x 100 m tiles, 20 rows, three columns from the start, in
-    this order: ``flat``, ``uneven`` (smooth Perlin bumps and dips, 0 -> 15 cm
-    peak-to-trough) and ``blocks`` (separate box blocks, 5 -> 15 cm by row,
-    40 -> 90 in the central 24 x 24 m), 0.34 / 0.33 / 0.33. Every stage
-    trains on the same columns, so column ids and the critic's terrain
+  - Terrain: 100 x 100 m tiles, 20 rows, four columns from the start, in
+    this order, 0.30 / 0.30 / 0.20 / 0.20 (the problem statement: flat and
+    uneven ground, obstacles up to ~10 cm):
+      ``flat``.
+      ``uneven``: a random height every 0.4 m, interpolated onto the 0.2 m
+      grid (``HfBumpsTerrainCfg``), drawn from a 1 -> 10 cm range by row
+      (the spline overshoots: a tile's peak-to-trough is 2 cm on row 0,
+      ~16 cm on the top row), so each wheel stands at its own height (the
+      wheels of a pair differ by 7 cm, front-rear by 8 cm, p95, on the top
+      row). It replaced Perlin swells ~8 m long, under which the wheels of a
+      pair differed by < 1 cm.
+      ``blocks``: separate box blocks, 5 -> 15 cm, 60 -> 140 in the central
+      18 x 18 m, sides 0.3-0.8 m, 0.6 m apart. They catch one wheel at a time.
+      ``hurdles``: concentric square rings of 10 cm deep bars around the
+      spawn, every 1.8-2.4 m out to 12 m, 4 -> 12 cm. Every path crosses them.
+    Every terrain box geom is checked in every env each physics step, so the
+    obstacles are laid out for encounters per geom (~2000 blocks + ~370
+    hurdle bars over all rows, ~2400 terrain geoms; the earlier layout had
+    ~1300). Every
+    stage trains on the same columns, so column ids and the critic's terrain
     distribution never change across a warm start.
 Commands
   - twist: forward cap owned by the curriculum, one per terrain column
-    (starts at 0.5 m/s), blocks capped at 1.2 m/s (also ||cmd_xy||); lateral
+    (starts at 0.5 m/s), blocks capped at 1.2 m/s and hurdles at 1.5 m/s
+    (also ||cmd_xy||); lateral
     and yaw 0 until a stage sets them; new command every 4-5 s; the speed
     check waits 1 s after each new command.
   - base_pose: pinned to the nominal stance, height measured above terrain.
@@ -79,11 +95,12 @@ Rewards (the core set, fixed for the ladder; see ``_base_split_vpies_rewards``)
 Curriculum
   - ``speed_terrain_levels``: ``column_speed_and_terrain_levels``. One
     forward cap per column, +-0.1 m/s on tracking error and falls; ceiling =
-    ``target`` x column fraction (flat 1.0, uneven 0.8, blocks 1.2 m/s
-    whatever the target). Rows (all but flat) promote once the column's cap
-    is at its ceiling and the episode had no real fall and covered >= 90 %
-    of the commanded distance (65 % on blocks, where every block costs a
-    stall and a step); down on a real fall or < 40 %.
+    ``target`` x column fraction (flat 1.0, uneven 0.8; blocks 1.2 and
+    hurdles 1.5 m/s whatever the target). Rows (all but flat) promote once
+    the column's cap is at its ceiling and the episode had no real fall and
+    covered >= 90 % of the commanded distance (65 % on blocks and hurdles,
+    where every obstacle costs a stall and a step); down on a real fall or
+    < 40 %.
 """
 
 import dataclasses
@@ -103,11 +120,7 @@ from mjlab.sensor import (
     TerrainHeightSensorCfg,
 )
 from mjlab.tasks.velocity import mdp as mjlab_mdp
-from mjlab.terrains import (
-    BoxFlatTerrainCfg,
-    HfPerlinNoiseTerrainCfg,
-    TerrainGeneratorCfg,
-)
+from mjlab.terrains import BoxFlatTerrainCfg, TerrainGeneratorCfg
 
 from xterra_loco.mjlab.assets.dhav1w import DHAV1W_WHEEL_RADIUS, EVAL_COLLISION
 from xterra_loco.mjlab.tasks.velocity.mdp import go2_parity_rewards as gpr
@@ -120,7 +133,11 @@ from xterra_loco.mjlab.tasks.velocity.mdp.commands import (
 from xterra_loco.mjlab.tasks.velocity.mdp.curriculums import (
     column_speed_and_terrain_levels,
 )
-from xterra_loco.mjlab.terrains import BoxScatteredBlocksTerrainCfg
+from xterra_loco.mjlab.terrains import (
+    BoxHurdleRingsTerrainCfg,
+    BoxScatteredBlocksTerrainCfg,
+    HfBumpsTerrainCfg,
+)
 
 from .env_cfgs import (
     LEG_JOINT_NAMES,
@@ -137,14 +154,27 @@ _EPISODE_LENGTH_S = 10.0
 _TILE_M = 100.0
 _NUM_ROWS = 20
 _HF_SCALE = 0.2  # m per heightfield cell; >= 0.2 keeps contacts in budget
-_UNEVEN_HEIGHT = (0.0, 0.15)  # m peak-to-trough, row 0 -> top row
-_PROPORTIONS = {"flat": 0.34, "uneven": 0.33, "blocks": 0.33}
+_PROPORTIONS = {"flat": 0.30, "uneven": 0.30, "blocks": 0.20, "hurdles": 0.20}
+# Uneven: a height every 0.4 m, interpolated onto the 0.2 m grid; drawn from
+# 1 -> 10 cm by row (spline overshoot: ~16 cm peak-to-trough per top-row
+# tile). Wheel-to-wheel height differences reach 7-8 cm (p95) on the top row
+# (Perlin at 15 cm: < 1 cm).
+_UNEVEN_HEIGHT = (0.0, 0.10)  # m, sampled height range at the top row
+_UNEVEN_POINT_SPACING = 0.4  # m
+_UNEVEN_STEP = 0.005  # m height quantisation
+# Every terrain box geom is checked in every env each physics step (the
+# broadphase runs over the whole terrain), so obstacles are laid out for
+# encounters per geom. Blocks: one wheel at a time; hurdles: every path.
 _BLOCK_HEIGHT = (0.05, 0.15)  # m, row 0 -> top row; each block U[0.6, 1] x this
-_BLOCK_COUNT = (40, 90)  # blocks inside the placement square, row 0 -> top row
-_BLOCK_SIZE = (0.4, 1.2)  # m block side, x and y drawn independently
-_BLOCK_GAP = 1.0  # m flat ground between blocks (no impassable clusters)
-_BLOCKS_MAX_RADIUS = 12.0  # m half-side of the placement square
-_BLOCKS_MAX_TRIES = 5000
+_BLOCK_COUNT = (60, 140)  # blocks inside the placement square, row 0 -> top row
+_BLOCK_SIZE = (0.3, 0.8)  # m block side, x and y drawn independently
+_BLOCK_GAP = 0.6  # m flat ground between blocks (no impassable clusters)
+_BLOCKS_MAX_RADIUS = 9.0  # m half-side of the placement square
+_BLOCKS_MAX_TRIES = 8000
+_HURDLE_HEIGHT = (0.04, 0.12)  # m, row 0 -> top row; each ring U[0.8, 1] x this
+_HURDLE_DEPTH = 0.10  # m along the direction of travel
+_HURDLE_SPACING = (1.8, 2.4)  # m between rings, drawn per ring
+_HURDLES_MAX_RADIUS = 12.0  # m half-side of the outermost ring
 
 # The actor model's W_l: the env must hand it exactly this many frames.
 _ACTOR_HISTORY = dhav1w_split_vpies_ppo_runner_cfg(wheels_locked=True).actor.history_long
@@ -155,9 +185,11 @@ _SETTLE_S = 1.0
 _X_MIN = 0.5
 _TARGET = 2.5  # flat ceiling; stage 1 keeps it, stage 2 raises it
 _X_REVERSE = 1.0
-_COLUMN_FRACS = {"flat": 1.0, "uneven": 0.8}  # blocks: _BLOCKS_SPEED_CAP / target
-_BLOCKS_SPEED_CAP = 1.2  # m/s forward ceiling and max ||cmd_xy|| on blocks
-_BLOCKS_PROMOTE_RATIO = 0.65
+_COLUMN_FRACS = {"flat": 1.0, "uneven": 0.8}  # obstacle columns: cap / target
+# Obstacle columns: fixed forward ceiling and max ||cmd_xy|| [m/s], and a lower
+# promotion ratio (every obstacle costs a stall and a step).
+_OBSTACLE_SPEED_CAPS = {"blocks": 1.2, "hurdles": 1.5}
+_OBSTACLE_PROMOTE_RATIO = 0.65
 
 # ---- terminations ----
 _FALL_ANGLE_DEG = 70.0
@@ -336,17 +368,13 @@ _SPLIT_VPIES_TERRAIN_CFG = TerrainGeneratorCfg(
     difficulty_range=(0.0, 1.0),
     sub_terrains={
         "flat": BoxFlatTerrainCfg(proportion=_PROPORTIONS["flat"]),
-        "uneven": HfPerlinNoiseTerrainCfg(
+        "uneven": HfBumpsTerrainCfg(
             proportion=_PROPORTIONS["uneven"],
-            height_range=_UNEVEN_HEIGHT,
-            octaves=4,
-            persistence=0.5,
-            lacunarity=2.0,
-            scale=10.0,
-            # grid spacing; the generator's default 0.05 m would be 4M cells
-            # per 100 m tile
-            resolution=_HF_SCALE,
+            noise_range=_UNEVEN_HEIGHT,
+            noise_step=_UNEVEN_STEP,
+            downsampled_scale=_UNEVEN_POINT_SPACING,
             horizontal_scale=_HF_SCALE,
+            vertical_scale=_UNEVEN_STEP,
         ),
         # Separate box blocks with vertical faces (a heightfield edge is a
         # one-cell ramp the wheel rolls up, which teaches pushing).
@@ -358,6 +386,15 @@ _SPLIT_VPIES_TERRAIN_CFG = TerrainGeneratorCfg(
             min_gap=_BLOCK_GAP,
             max_radius=_BLOCKS_MAX_RADIUS,
             max_tries=_BLOCKS_MAX_TRIES,
+        ),
+        # Concentric rings of hurdles: every path out of the spawn crosses one
+        # every ~2 m, for ~20 box geoms per tile.
+        "hurdles": BoxHurdleRingsTerrainCfg(
+            proportion=_PROPORTIONS["hurdles"],
+            height_range=_HURDLE_HEIGHT,
+            bar_depth=_HURDLE_DEPTH,
+            spacing_range=_HURDLE_SPACING,
+            max_radius=_HURDLES_MAX_RADIUS,
         ),
     },
 )
@@ -453,7 +490,7 @@ def dhav1w_base_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
         twist.rel_lowspeed_envs = 0.0
         twist.rel_axis_only_envs = 0.0
         twist.band_settle_s = _SETTLE_S
-        twist.terrain_speed_caps = {**twist.terrain_speed_caps, "blocks": _BLOCKS_SPEED_CAP}
+        twist.terrain_speed_caps = {**twist.terrain_speed_caps, **_OBSTACLE_SPEED_CAPS}
 
     # Pinned to nominal (the RC only sends velocity); the obs term stays, so
     # the actor input is unchanged.
@@ -529,7 +566,10 @@ def dhav1w_base_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
                 params={
                     "command_name": "twist",
                     "target": _TARGET,
-                    "column_fracs": {**_COLUMN_FRACS, "blocks": _BLOCKS_SPEED_CAP / _TARGET},
+                    "column_fracs": {
+                        **_COLUMN_FRACS,
+                        **{k: cap / _TARGET for k, cap in _OBSTACLE_SPEED_CAPS.items()},
+                    },
                     "x_min": _X_MIN,
                     "x_reverse": _X_REVERSE,
                     "step": 0.1,
@@ -551,7 +591,7 @@ def dhav1w_base_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
                     "fall_terms": ("fell_over", "base_contact"),
                     "promote_ratio": 0.9,
                     "demote_ratio": 0.4,
-                    "promote_ratio_by_column": {"blocks": _BLOCKS_PROMOTE_RATIO},
+                    "promote_ratio_by_column": {k: _OBSTACLE_PROMOTE_RATIO for k in _OBSTACLE_SPEED_CAPS},
                     # 10 s at the 0.5 m/s starting cap is at most 5 m.
                     "min_expected_m": 2.0,
                     "fixed_columns": ("flat",),
@@ -566,7 +606,8 @@ def with_speed_target(cfg: ManagerBasedRlEnvCfg, target: float) -> ManagerBasedR
     """Set the flat column's speed ceiling and everything tied to it.
 
     The curriculum's ``target`` (other columns follow by their fractions; the
-    blocks fraction is recomputed so its ceiling stays at 1.2 m/s), the x /
+    obstacle columns' fractions are recomputed so their ceilings stay at
+    their fixed caps, blocks 1.2 and hurdles 1.5 m/s), the x /
     averaged-xy tracking ``std_max`` (``k * target``) and, when a stage has
     added it, ``directional_progress``'s ``max_progress_rate``. Stages call
     this instead of setting ``target`` alone.
@@ -578,8 +619,9 @@ def with_speed_target(cfg: ManagerBasedRlEnvCfg, target: float) -> ManagerBasedR
     curriculum = cfg.curriculum.get("speed_terrain_levels")
     if curriculum is not None:
         fracs = dict(curriculum.params["column_fracs"])
-        if "blocks" in fracs:
-            fracs["blocks"] = _BLOCKS_SPEED_CAP / target
+        for name, cap in _OBSTACLE_SPEED_CAPS.items():
+            if name in fracs:
+                fracs[name] = cap / target
         curriculum.params = {**curriculum.params, "target": target, "column_fracs": fracs}
     for name in _SPEED_STD_TERMS:
         term = cfg.rewards.get(name)

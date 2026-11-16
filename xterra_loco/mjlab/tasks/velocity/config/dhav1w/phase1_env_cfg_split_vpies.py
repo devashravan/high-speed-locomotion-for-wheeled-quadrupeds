@@ -20,7 +20,7 @@ Wheels
     ~3.4 rad/s under a 20 N push. Training only; stage 2 drops it.
 Commands
   - Forward: the curriculum's cap up to 3.5 m/s on flat (uneven 2.8, blocks
-    1.2); reverse 1 m/s.
+    1.2, hurdles 1.5); reverse 1 m/s.
   - Lateral +-0.8 m/s, fading with forward speed to 30 % at 2.5 m/s.
   - Yaw +-1.5 rad/s with |vx * wz| <= 3 m/s^2 (0.86 rad/s at 3.5 m/s).
   - Lanes: 5 % standing, 25 % at the cap, 10 % axis-only (pure lateral or

@@ -20,6 +20,22 @@ full-tile base slab at z = 0 so it is continuous with its neighbours.
         |      +---------+      |
         |   []     [__]   [__]  |
         +-----------------------+
+
+``BoxHurdleRingsTerrainCfg``
+    Concentric square rings of low bars (hurdles) around the spawn platform,
+    one every ``spacing_range`` metres. A robot driving out of the centre in
+    ANY direction crosses one per ring, so the encounter rate is guaranteed
+    at ~4 box geoms per ring, where scattered blocks are missed by most
+    paths. Height grows with difficulty.
+
+        top view (one tile)
+        +-----------------------+
+        |  +-----------------+  |
+        |  |  +-----------+  |  |
+        |  |  |   spawn   |  |  |
+        |  |  +-----------+  |  |
+        |  +-----------------+  |
+        +-----------------------+
 """
 
 from __future__ import annotations
@@ -120,4 +136,54 @@ class BoxScatteredBlocksTerrainCfg(SubTerrainCfg):
             placed.append((x, y, hx, hy))
             h = h_lvl * float(rng.uniform(0.6, 1.0))
             geoms.append(TerrainGeometry(geom=_box(body, x, y, hx, hy, h), color=_OBSTACLE))
+        return TerrainOutput(origin=np.array([cx, cy, 0.0]), geometries=geoms)
+
+
+@dataclass(kw_only=True)
+class BoxHurdleRingsTerrainCfg(SubTerrainCfg):
+    """Concentric square rings of hurdles around a clear spawn platform."""
+
+    height_range: tuple[float, float] = (0.04, 0.12)
+    """Hurdle height at difficulty 0 and 1 [m]; each ring uniformly in
+    [0.8 h, h] around the level's h."""
+    bar_depth: float = 0.10
+    """Hurdle size along the direction of travel [m]."""
+    spacing_range: tuple[float, float] = (1.8, 2.4)
+    """Distance between consecutive rings [m], drawn per ring so the spacing
+    cannot be learned as a fixed step count."""
+    platform_size: float = 3.0
+    """Side of the clear square at the centre the robot spawns on [m]; must
+    contain the reset pose range (mjlab default +-0.5 m)."""
+    edge_margin: float = 0.5
+    """Keep hurdles this far from the tile edge [m]."""
+    max_radius: float | None = None
+    """Half-side of the outermost ring [m]; flat ground beyond it. None uses
+    the whole tile."""
+    horizontal_scale: float = 0.2
+    """Unused; accepted so this reads like the heightfield configs beside it."""
+
+    def function(
+        self, difficulty: float, spec: mujoco.MjSpec, rng: np.random.Generator
+    ) -> TerrainOutput:
+        body = spec.body("terrain")
+        sx, sy = float(self.size[0]), float(self.size[1])
+        cx, cy = sx / 2.0, sy / 2.0
+        h_lvl = _lerp(self.height_range, difficulty)
+        d = float(self.bar_depth)
+        r_max = min(sx, sy) / 2.0 - float(self.edge_margin) - d
+        if self.max_radius is not None:
+            r_max = min(r_max, float(self.max_radius) - d)
+        geoms = [TerrainGeometry(geom=_slab(body, sx, sy), color=_GROUND)]
+        r = float(self.platform_size) / 2.0
+        while True:
+            r += float(rng.uniform(*self.spacing_range))  # inner half-side of this ring
+            if r > r_max:
+                break
+            h = h_lvl * float(rng.uniform(0.8, 1.0))
+            # Front/back bars span the full outer width; left/right fill between.
+            for sgn in (-1.0, 1.0):
+                geoms.append(TerrainGeometry(
+                    geom=_box(body, cx, cy + sgn * (r + d / 2.0), r + d, d / 2.0, h), color=_OBSTACLE))
+                geoms.append(TerrainGeometry(
+                    geom=_box(body, cx + sgn * (r + d / 2.0), cy, d / 2.0, r, h), color=_OBSTACLE))
         return TerrainOutput(origin=np.array([cx, cy, 0.0]), geometries=geoms)
