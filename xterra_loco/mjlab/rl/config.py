@@ -70,9 +70,45 @@ class WheelFFVpiesActorCfg(VpiesActorCfg):
 
 
 @dataclass
+class SplitVpiesActorCfg(WheelFFVpiesActorCfg):
+    """Split-head VPIES: a leg head and a wheel head (``rl/split_vpies.py``).
+
+    The wheel path is the VPIES encoders + body-velocity estimator + the wheel
+    feed-forward fields above; the leg path has its own encoders and estimator.
+    ``hidden_dims`` (inherited) sizes the leg head.
+    """
+
+    class_name: str = "xterra_loco.mjlab.rl.split_vpies:SplitVpiesActor"
+    wheels_locked: bool = False
+    """Stage 1: wheel outputs exactly 0 (no feed-forward, no noise), wheel path
+    frozen, and the whole forward command goes to the legs."""
+    split_cap: float = 34.0
+    """Wheel share of the forward command (rad/s): v_wheels = sign(vx) min(|vx|, cap R)."""
+    wheel_hidden_dims: tuple[int, ...] = (256, 128, 64)
+    """Wheel head MLP."""
+    leg_short_hidden_dims: tuple[int, ...] = (128,)
+    leg_short_out_dim: int = 64
+    leg_long_frame_hidden_dims: tuple[int, ...] = (64,)
+    leg_long_channels: int = 32
+    leg_long_out_dim: int = 64
+    leg_est_hidden_dims: tuple[int, ...] = (128, 64, 32)
+    leg_vel_target_group: str = "leg_vel_target"
+    """Obs group with the leg estimator's label (vx - mean wheel speed x R, vy, vz)."""
+    unlock_wheel_std: float = 0.2
+    """Wheel action std set by the runner after a warm start with ``wheels_locked=False``."""
+
+
+@dataclass
 class VpiesPpoCfg(RslRlPpoAlgorithmCfg):
     class_name: str = "xterra_loco.mjlab.rl.vpies_ppo:VpiesPPO"
     est_learning_rate: float = 1.0e-3
+
+
+@dataclass
+class SplitVpiesPpoCfg(VpiesPpoCfg):
+    """VPIES PPO with the leg estimator trained next to the body estimator."""
+
+    class_name: str = "xterra_loco.mjlab.rl.split_vpies_ppo:SplitVpiesPPO"
 
 
 # --- Velocity estimator (concurrent body-velocity estimator, IROS 2025) -------

@@ -296,6 +296,36 @@ class XTerraVpiesRunner(XTerraOnPolicyRunner):
             print(f"[WARN] VPIES jit export failed for {path}: {e}")
 
 
+class XTerraSplitVpiesRunner(XTerraVpiesRunner):
+    """XTerra runner for the split-head VPIES actor (``rl/split_vpies.py``).
+
+    On top of :class:`XTerraVpiesRunner`: checks that the wheel joints sit at
+    the action columns the model routes to its wheel head, and, after a warm
+    start with the wheels unlocked, sets the wheel action std to the actor's
+    ``unlock_wheel_std`` (the donor's wheel std was frozen at its initial value).
+    """
+
+    def _check_actor_layout(self) -> None:
+        super()._check_actor_layout()
+        from .velocity_estimator import WHEEL_ACTION_COLS
+
+        uenv = getattr(self.env, "unwrapped", self.env)
+        names = list(uenv.scene["robot"].joint_names)
+        wheel_names = [names[c] for c in WHEEL_ACTION_COLS]
+        if not all("wheel" in n for n in wheel_names) or sum("wheel" in n for n in names) != len(WHEEL_ACTION_COLS):
+            raise SystemExit(
+                f"[ERROR] split VPIES routes columns {list(WHEEL_ACTION_COLS)} to the wheel head, "
+                f"but the robot's joints there are {wheel_names}"
+            )
+
+    def warm_start(self, path: str) -> None:
+        super().warm_start(path)
+        actor = self.alg.get_policy()
+        if not actor.wheels_locked:
+            actor.set_wheel_std(actor.unlock_wheel_std)
+            print(f"[INFO] warm start: wheels unlocked, wheel action std set to {actor.unlock_wheel_std}")
+
+
 class XTerraVelocityEstimatorRunner(XTerraOnPolicyRunner):
     """XTerra runner for the velocity-estimator actor (``rl/velocity_estimator.py``).
 

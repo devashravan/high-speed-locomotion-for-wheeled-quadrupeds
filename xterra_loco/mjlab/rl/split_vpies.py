@@ -1,0 +1,379 @@
+"""Split-head VPIES actor: a leg head and a wheel head, each with its own
+dual-timescale encoders and velocity estimator.
+
+The forward command is split between the wheels and the legs on every frame of
+the history (R = wheel radius, cap = ``split_cap`` rad/s):
+
+    v_wheels = sign(vx) * min(|vx|, cap * R)                               (1)
+    v_legs   = vx - v_wheels                                               (2)
+
+A non-slipping stance wheel moves the robot at its rolling speed w R plus the
+speed its leg sweeps the axle backward, so (1) is what the wheels can carry
+and (2) is what the legs must add. At 34 rad/s a trot with 10 kg on top still
+has positive net wheel thrust; above ~35 it has none.
+
+Wheel path (the VPIES encoders f_S, f_L and estimator f_V of ``vpies.py``):
+    frames:  the full 60-d frame, command vx replaced by v_wheels
+    head:    MLP([h_short, h_long, o_t, v_body_hat]) -> 4 wheel residuals
+             + the skid-steer feed-forward of ``wheel_ff_vpies.py`` on the
+             window mean of (v_wheels, wz)
+    f_V:     body velocity (vx, vy, vz), label group ``vel_target``
+
+Leg path (its own encoders and estimator):
+    frames:  48-d, leg columns only: command (v_legs, vy, wz), gyro, gravity,
+             12 leg joint positions, 12 velocities, 12 last actions, pose cmd
+    head:    MLP([h_short, h_long, o_t, v_legs_hat]) -> 12 leg actions
+    f_V:     (vx - mean wheel speed x R, vy, vz), label ``leg_vel_target``.
+             Without slip that is the axle sweep speed, the same quantity
+             with the wheels locked (stage 1) or rolling (stage 2).
+
+The leg path never sees a wheel joint, a wheel action or v_wheels, so its
+inputs do not jump when the wheels unlock.
+
+Stages (``wheels_locked``, a cfg flag; parameter shapes are identical, so a
+stage 1 checkpoint warm-starts stage 2 under the strict load):
+  - Stage 1 (True): cap 0, so v_legs = vx; the wheel outputs are exactly 0
+    (no head, no feed-forward), sampled wheel actions are replaced by the mean,
+    the wheel std gets no gradient and the wheel encoders and head are frozen.
+    The env holds the wheels still.
+  - Stage 2 (False): cap ``split_cap``; the wheel head's last layer was
+    initialised to zero and never trained, so the wheel targets start as the
+    feed-forward alone. The runner resets the wheel std on the warm start.
+``wheels_locked`` and the cap are non-persistent buffers, so a warm start
+never overwrites them with the donor's values.
+
+Mirror: ``VpiesActor.forward`` averages f(s) and M_a f(M_s s); the split and
+the masking are inside f, and both commute with the mirror (vx and the wheel
+speeds are mirror-invariant, the leg columns permute among themselves).
+
+Export: ``as_jit`` -> ``_JitSplitVpiesActor``, the whole network. Input is
+the term-major actor vector deploy.yaml describes, output the 16 raw actions.
+"""
+
+from __future__ import annotations
+
+import copy
+
+import torch
+import torch.nn as nn
+from tensordict import TensorDict
+
+from rsl_rl.modules import MLP, HiddenState
+
+from .velocity_estimator import ACTOR_TERMS, WHEEL_ACTION_COLS
+from .vpies import LongEncoder
+from .wheel_ff_vpies import WheelFFVpiesActor, wheel_ff_actions
+
+NUM_ACTIONS = 16
+LEG_ACTION_COLS = tuple(c for c in range(NUM_ACTIONS) if c not in WHEEL_ACTION_COLS)
+
+
+def _frame_offsets() -> dict[str, int]:
+    """Offset of each actor term inside one frame-major frame."""
+    off, out = 0, {}
+    for name, dim in ACTOR_TERMS:
+        out[name] = off
+        off += dim
+    return out
+
+
+def leg_frame_index() -> list[int]:
+    """Columns of a 60-d frame kept in the 48-d leg frame (command first)."""
+    o = _frame_offsets()
+    idx = [o["command"] + i for i in range(3)]
+    idx += [o["base_ang_vel"] + i for i in range(3)]
+    idx += [o["projected_gravity"] + i for i in range(3)]
+    for term in ("joint_pos", "joint_vel", "actions"):
+        idx += [o[term] + c for c in LEG_ACTION_COLS]
+    idx += [o["pose_commands"] + i for i in range(3)]
+    return idx
+
+
+def split_forward_command(vx: torch.Tensor, cap_speed: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """(v_wheels, v_legs) from vx (any shape), ``cap_speed`` = cap x R (m/s), Eqs. (1)-(2)."""
+    v_wheels = torch.sign(vx) * torch.minimum(vx.abs(), cap_speed)
+    return v_wheels, vx - v_wheels
+
+
+class SplitVpiesActor(WheelFFVpiesActor):
+    """``WheelFFVpiesActor`` split into a leg head and a wheel head."""
+
+    def __init__(
+        self,
+        obs: TensorDict,
+        obs_groups: dict[str, list[str]],
+        obs_set: str,
+        output_dim: int,
+        wheels_locked: bool = False,
+        split_cap: float = 34.0,
+        wheel_hidden_dims: tuple[int, ...] = (256, 128, 64),
+        leg_short_hidden_dims: tuple[int, ...] = (128,),
+        leg_short_out_dim: int = 64,
+        leg_long_frame_hidden_dims: tuple[int, ...] = (64,),
+        leg_long_channels: int = 32,
+        leg_long_out_dim: int = 64,
+        leg_est_hidden_dims: tuple[int, ...] = (128, 64, 32),
+        leg_vel_target_group: str = "leg_vel_target",
+        unlock_wheel_std: float = 0.2,
+        **kwargs,
+    ) -> None:
+        super().__init__(obs, obs_groups, obs_set, output_dim, **kwargs)
+        if output_dim != NUM_ACTIONS:
+            raise ValueError(f"SplitVpiesActor needs {NUM_ACTIONS} actions, got {output_dim}")
+        if self.obs_normalization:
+            raise ValueError("SplitVpiesActor needs obs_normalization=False: the split reads raw vx")
+        if split_cap <= 0.0:
+            raise ValueError("split_cap must be > 0 (stage 1 locks the wheels with wheels_locked)")
+        activation = kwargs.get("activation", "elu")
+        hidden_dims = tuple(kwargs.get("hidden_dims", (512, 256, 128)))
+        long_kernels = tuple(kwargs.get("long_kernels", (8, 5, 5)))
+        long_strides = tuple(kwargs.get("long_strides", (4, 1, 1)))
+        radius = float(kwargs.get("wheel_radius", 0.086))
+
+        self.wheels_locked = bool(wheels_locked)
+        self.leg_vel_target_group = leg_vel_target_group
+        self.unlock_wheel_std = float(unlock_wheel_std)
+        cap_speed = 0.0 if self.wheels_locked else float(split_cap) * radius
+        self.register_buffer("split_cap_speed", torch.tensor(cap_speed), persistent=False)
+
+        # Frame columns: the leg frame keeps the command first so v_legs can
+        # replace column 0; ``leg_rest_idx`` is everything after it.
+        leg_idx = leg_frame_index()
+        self.leg_frame_dim = len(leg_idx)
+        self.register_buffer("leg_rest_idx", torch.tensor(leg_idx[1:], dtype=torch.long), persistent=False)
+        o = _frame_offsets()
+        self.wz_col = o["command"] + 2
+
+        # Output assembly: out = leg @ P_leg + wheel @ P_wheel.
+        p_leg = torch.zeros(len(LEG_ACTION_COLS), NUM_ACTIONS)
+        for i, c in enumerate(LEG_ACTION_COLS):
+            p_leg[i, c] = 1.0
+        p_wheel = torch.zeros(len(WHEEL_ACTION_COLS), NUM_ACTIONS)
+        for i, c in enumerate(WHEEL_ACTION_COLS):
+            p_wheel[i, c] = 1.0
+        self.register_buffer("leg_scatter", p_leg, persistent=False)
+        self.register_buffer("wheel_scatter", p_wheel, persistent=False)
+        wheel_mask = torch.zeros(NUM_ACTIONS, dtype=torch.bool)
+        wheel_mask[list(WHEEL_ACTION_COLS)] = True
+        self.register_buffer("wheel_action_mask", wheel_mask, persistent=False)
+
+        # Heads. MLPModel built one 16-output ``mlp``; it is replaced by two.
+        del self.mlp
+        wheel_latent = self.short_out_dim + self.long_out_dim + self.frame_dim + 3
+        self.wheel_mlp = MLP(wheel_latent, len(WHEEL_ACTION_COLS), wheel_hidden_dims, activation)
+        last = self.wheel_mlp[-1]
+        nn.init.zeros_(last.weight)
+        nn.init.zeros_(last.bias)
+
+        self.leg_short_out_dim = int(leg_short_out_dim)
+        self.leg_long_out_dim = int(leg_long_out_dim)
+        self.leg_short_encoder = MLP(
+            self.history_short * self.leg_frame_dim, self.leg_short_out_dim, leg_short_hidden_dims, activation
+        )
+        self.leg_long_encoder = LongEncoder(
+            self.leg_frame_dim,
+            self.history_long,
+            tuple(leg_long_frame_hidden_dims),
+            int(leg_long_channels),
+            long_kernels,
+            long_strides,
+            self.leg_long_out_dim,
+            activation,
+        )
+        self.leg_velocity_estimator = MLP(self.leg_long_out_dim, 3, leg_est_hidden_dims, activation)
+        leg_latent = self.leg_short_out_dim + self.leg_long_out_dim + self.leg_frame_dim + 3
+        self.leg_mlp = MLP(leg_latent, len(LEG_ACTION_COLS), hidden_dims, activation)
+
+        if self.wheels_locked:
+            for module in (self.short_encoder, self.long_encoder, self.wheel_mlp):
+                for p in module.parameters():
+                    p.requires_grad_(False)
+            # The sampled wheel actions are the mean (0), so their log-prob
+            # depends on the wheel std alone; with no gradient it stays fixed
+            # and the wheels drop out of the PPO ratio.
+            self._std_tensor().register_hook(self._zero_wheel_std_grad)
+
+    # ------------------------------------------------------------ helpers
+    def _std_tensor(self) -> nn.Parameter:
+        dist = self.distribution
+        if getattr(dist, "std_type", None) == "scalar":
+            return dist.std_param
+        if getattr(dist, "std_type", None) == "log":
+            return dist.log_std_param
+        raise ValueError("SplitVpiesActor needs a GaussianDistribution with a learned std vector")
+
+    def _zero_wheel_std_grad(self, grad: torch.Tensor) -> torch.Tensor:
+        return grad.masked_fill(self.wheel_action_mask, 0.0)
+
+    def set_wheel_std(self, std: float) -> None:
+        """Set the wheel action std (used by the runner when the wheels unlock)."""
+        p = self._std_tensor()
+        value = float(std) if self.distribution.std_type == "scalar" else float(torch.log(torch.tensor(std)))
+        with torch.no_grad():
+            p[self.wheel_action_mask] = value
+
+    def split_frames(self, seq: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """(leg_seq (B, H, 48), wheel_seq (B, H, 60)) from a frame-major history."""
+        v_wheels, v_legs = split_forward_command(seq[..., 0], self.split_cap_speed)
+        wheel_seq = torch.cat([v_wheels.unsqueeze(-1), seq[..., 1:]], dim=-1)
+        leg_seq = torch.cat([v_legs.unsqueeze(-1), seq.index_select(-1, self.leg_rest_idx)], dim=-1)
+        return leg_seq, wheel_seq
+
+    def encode_legs(self, leg_seq: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        h_short = self.leg_short_encoder(leg_seq[:, -self.history_short :].flatten(1))
+        h_long = self.leg_long_encoder(leg_seq[:, -self.history_long :])
+        return h_short, h_long
+
+    # ---------------------------------------------------------- estimators
+    def estimate_velocity(self, obs: TensorDict, mirrored: bool = False) -> torch.Tensor:
+        """Body velocity f_V(sg(h_long)) of the wheel path; gradient reaches f_V only."""
+        with torch.no_grad():
+            _, wheel_seq = self.split_frames(self.frames(obs, mirrored))
+            _, h_long = self.encode(wheel_seq)
+        return self.velocity_estimator(h_long)
+
+    def estimate_leg_velocity(self, obs: TensorDict, mirrored: bool = False) -> torch.Tensor:
+        """(vx - mean wheel speed x R, vy, vz) from the leg path; gradient reaches its f_V only."""
+        with torch.no_grad():
+            leg_seq, _ = self.split_frames(self.frames(obs, mirrored))
+            _, h_long = self.encode_legs(leg_seq)
+        return self.leg_velocity_estimator(h_long)
+
+    # ------------------------------------------------------------- forward
+    def forward(
+        self,
+        obs: TensorDict,
+        masks: torch.Tensor | None = None,
+        hidden_state: HiddenState = None,
+        stochastic_output: bool = False,
+    ) -> torch.Tensor:
+        out = super().forward(obs, masks, hidden_state, stochastic_output)
+        if stochastic_output and self.wheels_locked:
+            # No exploration on locked wheels: the action is the mean, 0.
+            out = out.masked_fill(self.wheel_action_mask, 0.0)
+        return out
+
+    def leg_actions(self, leg_seq: torch.Tensor) -> torch.Tensor:
+        h_short, h_long = self.encode_legs(leg_seq)
+        with torch.no_grad():
+            v_hat = self.leg_velocity_estimator(h_long)  # detached: PPO never trains f_V
+        return self.leg_mlp(torch.cat([h_short, h_long, leg_seq[:, -1], v_hat], dim=-1))
+
+    def wheel_actions(self, wheel_seq: torch.Tensor) -> torch.Tensor:
+        """Wheel head residuals scattered into 16 columns, plus the feed-forward."""
+        h_short, h_long = self.encode(wheel_seq)
+        with torch.no_grad():
+            v_hat = self.velocity_estimator(h_long)
+        res = self.wheel_mlp(torch.cat([h_short, h_long, wheel_seq[:, -1], v_hat], dim=-1))
+        window = wheel_seq[:, -self.wheel_ff_window :]
+        cmd = torch.stack([window[..., 0].mean(-1), window[..., self.wz_col].mean(-1)], dim=-1)
+        ff = wheel_ff_actions(cmd, self.wheel_ff_weight, self.wheel_ff_side, self.wheel_ff_out_gain, self.wheel_ff_comp)
+        return res @ self.wheel_scatter + ff
+
+    def _mean(self, x: torch.Tensor) -> torch.Tensor:
+        """16 mean actions for flat actor vectors (no mirror)."""
+        leg_seq, wheel_seq = self.split_frames(self._frames_flat(x))
+        out = self.leg_actions(leg_seq) @ self.leg_scatter
+        if not self.wheels_locked:
+            out = out + self.wheel_actions(wheel_seq)
+        return out
+
+    def get_latent(
+        self, obs: TensorDict, masks: torch.Tensor | None = None, hidden_state: HiddenState = None
+    ) -> torch.Tensor:
+        """Leg head input (the wheel head's is built in ``wheel_actions``)."""
+        leg_seq, _ = self.split_frames(self.frames(obs))
+        h_short, h_long = self.encode_legs(leg_seq)
+        with torch.no_grad():
+            v_hat = self.leg_velocity_estimator(h_long)
+        return torch.cat([h_short, h_long, leg_seq[:, -1], v_hat], dim=-1)
+
+    # ------------------------------------------------------------- export
+    def as_jit(self) -> nn.Module:
+        return _JitSplitVpiesActor(self)
+
+
+class _JitSplitVpiesActor(nn.Module):
+    """Deployment policy. Input: the flat term-major actor vector (B, Wl*F)
+    exactly as deploy.yaml describes it; output: 16 raw actions."""
+
+    def __init__(self, m: SplitVpiesActor) -> None:
+        super().__init__()
+        self.obs_normalizer = copy.deepcopy(m.obs_normalizer)
+        self.short_encoder = copy.deepcopy(m.short_encoder)
+        self.long_encoder = copy.deepcopy(m.long_encoder)
+        self.velocity_estimator = copy.deepcopy(m.velocity_estimator)
+        self.wheel_mlp = copy.deepcopy(m.wheel_mlp)
+        self.leg_short_encoder = copy.deepcopy(m.leg_short_encoder)
+        self.leg_long_encoder = copy.deepcopy(m.leg_long_encoder)
+        self.leg_velocity_estimator = copy.deepcopy(m.leg_velocity_estimator)
+        self.leg_mlp = copy.deepcopy(m.leg_mlp)
+        self.deterministic_output = m.distribution.as_deterministic_output_module()
+        self.register_buffer("frame_index", m.frame_index.clone())
+        self.register_buffer("split_cap_speed", m.split_cap_speed.clone())
+        self.register_buffer("leg_rest_idx", m.leg_rest_idx.clone())
+        self.register_buffer("leg_scatter", m.leg_scatter.clone())
+        self.register_buffer("wheel_scatter", m.wheel_scatter.clone())
+        self.register_buffer("wheel_ff_weight", m.wheel_ff_weight.clone())
+        self.register_buffer("wheel_ff_side", m.wheel_ff_side.clone())
+        self.register_buffer("wheel_ff_out_gain", m.wheel_ff_out_gain.clone())
+        self.register_buffer("wheel_ff_comp", m.wheel_ff_comp.clone())
+        self.history_long: int = m.history_long
+        self.history_short: int = m.history_short
+        self.frame_dim: int = m.frame_dim
+        self.wheel_ff_window: int = m.wheel_ff_window
+        self.wz_col: int = m.wz_col
+        self.wheels_locked: bool = m.wheels_locked
+        self.has_mirror: bool = bool(getattr(m, "mirror", False))
+        if self.has_mirror:
+            oi, os_, ai, as_ = m.mirror_obs_idx, m.mirror_obs_sgn, m.mirror_act_idx, m.mirror_act_sgn
+        else:
+            oi = ai = torch.zeros(0, dtype=torch.long)
+            os_ = as_ = torch.zeros(0)
+        self.register_buffer("mirror_obs_idx", oi.clone())
+        self.register_buffer("mirror_obs_sgn", os_.clone())
+        self.register_buffer("mirror_act_idx", ai.clone())
+        self.register_buffer("mirror_act_sgn", as_.clone())
+
+    def _mean(self, x: torch.Tensor) -> torch.Tensor:
+        x = self.obs_normalizer(x)
+        b = x.shape[0]
+        seq = x.index_select(1, self.frame_index).view(b, self.history_long, self.frame_dim)
+        vx = seq[:, :, 0]
+        v_wheels = torch.sign(vx) * torch.minimum(vx.abs(), self.split_cap_speed)
+        v_legs = vx - v_wheels
+
+        # Leg path.
+        leg_seq = torch.cat([v_legs.unsqueeze(-1), seq.index_select(2, self.leg_rest_idx)], dim=-1)
+        h = leg_seq.shape[1]
+        hs = self.leg_short_encoder(leg_seq[:, h - self.history_short :].flatten(1))
+        hl = self.leg_long_encoder(leg_seq)
+        v_hat = self.leg_velocity_estimator(hl)
+        out = self.leg_mlp(torch.cat([hs, hl, leg_seq[:, -1], v_hat], dim=-1)) @ self.leg_scatter
+        if self.wheels_locked:
+            return out
+
+        # Wheel path.
+        wheel_seq = torch.cat([v_wheels.unsqueeze(-1), seq[:, :, 1:]], dim=-1)
+        ws = self.short_encoder(wheel_seq[:, h - self.history_short :].flatten(1))
+        wl = self.long_encoder(wheel_seq)
+        vb_hat = self.velocity_estimator(wl)
+        res = self.wheel_mlp(torch.cat([ws, wl, wheel_seq[:, -1], vb_hat], dim=-1))
+        window = wheel_seq[:, h - self.wheel_ff_window :]
+        cmd = torch.stack([window[:, :, 0].mean(-1), window[:, :, self.wz_col].mean(-1)], dim=-1)
+        ff = wheel_ff_actions(cmd, self.wheel_ff_weight, self.wheel_ff_side, self.wheel_ff_out_gain, self.wheel_ff_comp)
+        return out + res @ self.wheel_scatter + ff
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.has_mirror:
+            n = x.shape[0]
+            x_m = x.index_select(1, self.mirror_obs_idx) * self.mirror_obs_sgn
+            both = self._mean(torch.cat([x, x_m], dim=0))
+            out = 0.5 * (both[:n] + both[n:].index_select(1, self.mirror_act_idx) * self.mirror_act_sgn)
+        else:
+            out = self._mean(x)
+        return self.deterministic_output(out)
+
+    @torch.jit.export
+    def reset(self) -> None:
+        pass
