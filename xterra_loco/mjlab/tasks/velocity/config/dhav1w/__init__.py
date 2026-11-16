@@ -31,6 +31,8 @@ from .highspeed_stride_stability2_env_cfg import dhav1w_highspeed_stride_stabili
 from .highspeed_stride_stability2_rl_cfg import dhav1w_highspeed_stride_stability2_ppo_runner_cfg
 from .highspeed_stride_stability3_env_cfg import dhav1w_highspeed_stride_stability3_env_cfg
 from .highspeed_stride_stability3_rl_cfg import dhav1w_highspeed_stride_stability3_ppo_runner_cfg
+from .highspeed_stride_robust_env_cfg import dhav1w_highspeed_stride_robust_env_cfg
+from .highspeed_stride_robust_rl_cfg import dhav1w_highspeed_stride_robust_ppo_runner_cfg
 from .highspeed_stride_env_cfg import (
     dhav1w_highspeed_stride_env_cfg,
     dhav1w_highspeed_stride_warm_env_cfg,
@@ -170,5 +172,20 @@ register_mjlab_task(
     env_cfg=dhav1w_highspeed_stride_stability3_env_cfg(),
     play_env_cfg=dhav1w_highspeed_stride_stability3_env_cfg(play=True),
     rl_cfg=dhav1w_highspeed_stride_stability3_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# High-speed stride robust (highspeed_stride_robust_env_cfg.py,
+# highspeed_stride_robust_rl_cfg.py): the stability line inside the PS envelope
+# (no stairs / slopes, obstacles <= 12 cm), on the evaluator's wheel contact,
+# with self-contact as a failure, a predictive wheel-clearance loss, the PS
+# payload box and lateral point pushes on a robust lane, friction patches and
+# fall-gated curricula. ``--warm_start`` from ``highspeed_stride_stability2``
+# ``model_2500``.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStrideRobust-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride_robust_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride_robust_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride_robust_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )

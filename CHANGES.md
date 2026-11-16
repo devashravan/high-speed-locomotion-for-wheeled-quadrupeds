@@ -246,6 +246,63 @@ Two details worth copying:
 
 One caution from its results: on flat ground the blended policy covered **less distance than plain PPO/SAC** (339 vs 347/425 m). Expect the dash to cost something.
 
+## 7. `highspeed_stride_robust` (branch `umang-x-rith`)
+
+New files:
+- `mdp/robust.py`: termination, rewards, events and curricula;
+- `rl/clearance_ppo.py`: PPO with the predictive wheel-clearance pass;
+- `rl/std_unfreeze.py`: ported unchanged from rith-run / Soumil;
+- `config/dhav1w/highspeed_stride_robust_{env,rl}_cfg.py`;
+- `scripts/readme_check_dhav1w.py`;
+- `tests/test_robust.py`.
+
+Builds on `highspeed_stride_stability3`. Warm start: stability2 `model_2500`.
+
+**stability3 result** (run `2026-11-10_17-32-11`, read at iteration 2130). The obstacle cap went 3.0 → 4.5 m/s in 500 iterations, because the terrain level stayed above its bar while block / curb falls rose to 31–45 %. The fleet cap held at 6.1. Lesson: gate on falls, not on the level alone (R7).
+
+**Evals of the candidates** (seeds 0–2):
+
+| Checkpoint | Mixed course, 2.5 / 3.0 / 3.5 / 4.0 m/s | 100 m at 6.0 |
+|---|---|---|
+| stability2 `model_2500` | 3/3, 3/3, 3/3, 2/3 | 21.5 s |
+| gait_sprint4 `model_300` | 3/3, 1/3, 1/3, 0/3 | 18.4 s |
+
+| | Change | Basis |
+|---|---|---|
+| R1 | Terrain inside the PS envelope: no stairs or slope columns, curb rings / blocks 2–12 cm. Mix: flat 0.40, rough 0.20, heightfield obstacles 0.10, curb rings 0.20, blocks 0.10 | PS "flat + uneven terrain, up to ~10 cm obstacles"; team decision (rith-run doc 40.1) |
+| R2 | Evaluator wheel contact (wheels condim 6, friction 0.8 / 0.02 / 0.01, solimp 0.001; body geoms condim 3). Per-episode rolling resistance 0.005–0.02 m and contact softness. Fleet cap starts at 5.0 | rith-run measured a ~1.1 m/s gap between condim 3 and the evaluator |
+| R3 | `self_contact` termination (> 1 N, every substep; probability ramped 0.2 → 1 over 300 iterations). `failure_penalty` −100 on any non-time-out termination. Predictive wheel-clearance loss in PPO: one PD step ahead, 60 ms, leg FK, hinge at 0.202 m | PS "No self collisions"; rith-run Sprint9 termination (same-side wheel contacts 9/14 → 3/14 cases); stochastic terminations as in CaT (Chane-Sane et al. 2024) |
+| R4 | `thigh_stroke_share` +0.5, `calf_speed_over_reserve` −1.0, both × the 3.2 → 4.2 m/s gate | rith-run motor usage: thigh at 9 % of peak power at 6 m/s, on its power limit at 7.6 m/s |
+| R5 | Robust lane (60 % of envs) with one severity. Payload box: trunk ±7 / ±7 / −3..+14 cm → ±13.3 / ±13.3 / −3..+26.6 cm (= ±7 / ±7 / +14 cm of robot COM at 10 kg). Push: lateral with probability 0.7, at a point ±0.20 m along the trunk and −5..+15 cm high, full size at any speed | PS COM box and "lateral push of 250 N for 0.1 s"; README "too much DR … means slow" |
+| R6 | Wheel friction re-drawn per wheel every 2–6 s (0.25–1.5). Before this it was one draw per run | PS "surface friction cannot be assumed"; grass field |
+| R7 | Terrain rows promote only while the column's fall share is ≤ 15 %. Per-column speed caps rise at ≤ 10 % falls (and the level bar) and fall above 25 %. The severity rises while the robust lane falls ≤ 5 points more than the nominal lane | stability3 result above |
+| R8 | `stand_still` −0.5 → −1.5 | README stance at zero command: `model_2500` rests 0.113 rad off at the RL thigh |
+| RL | `unfreeze_std`: all 16 action stds of `model_2500` were above the 0.5 cap (zero gradient) | rsl_rl clamp; Soumil's fix |
+
+Task: `xTerra-Mjlab-Velocity-HighSpeedStrideRobust-Dhav1w-Phase3`, experiment `mjlab/dhav1w_highspeed_stride_robust`, 4000 iterations.
+
+**Verified (CPU, mjlab 1.5.3):**
+- `pytest tests`: 38 pass. The leg kinematics match the MJCF to 1e-6 m.
+- All 23 existing tasks are identical to `d762725`.
+- A 3-iteration warm start from `model_2500` runs. deploy.yaml differs only in the recorded `lin_vel_x` (6.0 → 5.0).
+- Live env:
+  - columns 4 / 2 / 1 / 2 / 1;
+  - commands peak at 3.0 m/s on curbs / blocks, 4.5 on rough / obstacles and ~7 on flat;
+  - pushes are 150–250 N and ~70 % lateral; the lever torque is 0 on the nominal lane and up to ~44 N·m of yaw on the robust lane at severity 1;
+  - friction differs per wheel after a patch event;
+  - the wheels are condim 6.
+
+**`scripts/readme_check_dhav1w.py` on stability2 `model_2500`:**
+- deploy limit: PASS at 6.0;
+- stance: FAIL (0.113 rad at the RL thigh; height 0.445 vs 0.440 m; tilt 1.6°);
+- dash at 3.0: 34.2 s, CoT 0.48;
+- dash at 6.0: 21.5 s, CoT 0.86.
+
+**To confirm with xTerra:**
+- Is the ±7 / ±7 / +14 cm COM box the whole robot's COM or the payload's? At 10 kg, +14 cm of robot COM puts the payload COM ~46 cm above it.
+- Where is the 250 N push applied?
+- Is one self-contact a failure in the hidden evaluation?
+
 ## Next (planned, not implemented): `highspeed_stride3`
 
 See the project doc `claude/beyond-4p8-plan.md`.

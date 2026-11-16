@@ -28,6 +28,13 @@ KEY_TAGS = [
     # obstacles: the obstacle-column speed cap and what it costs
     r"^Curriculum/obstacle_speed/",
     r"^Curriculum/terrain_levels/(mean|fall_frac/(blocks|curb_rings|stairs|flat|obstacles))$",
+    r"^Curriculum/terrain_levels/(fall_rate|gate)/",
+    # robust stage: severity gate, self-contact, clearance loss, thigh share
+    r"^Curriculum/robust_severity/",
+    r"^Episode_Termination/self_contact$",
+    r"^Episode_Metrics/self_contact$",
+    r"^Episode_Reward/(thigh_stroke_share|calf_speed_over_reserve|failure_penalty)$",
+    r"^Loss/clearance",
     # climbing vs hopping
     r"^Episode_Reward/lift_limb_on_face$",
     r"^Episode_Metrics/(face_contact|face_speed_deficit|flight|base_high)$",
