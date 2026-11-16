@@ -42,9 +42,18 @@ stage 1 checkpoint warm-starts stage 2 under the strict load):
 ``wheels_locked`` and the cap are non-persistent buffers, so a warm start
 never overwrites them with the donor's values.
 
-Mirror: ``VpiesActor.forward`` averages f(s) and M_a f(M_s s); the split and
+Mirror: ``VpiesActor.forward`` combines f(s) and M_a f(M_s s); the split and
 the masking are inside f, and both commute with the mirror (vx and the wheel
 speeds are mirror-invariant, the leg columns permute among themselves).
+``mirror_bias`` b weights them (0.5 + b) / (0.5 - b) instead of 0.5 / 0.5. An
+exactly equivariant mean maps a left/right symmetric state (standing at the
+default pose, command (vx, 0, 0), no noise) to a symmetric action, so it
+cannot pick a first diagonal: it bowed both front legs together until the
+fall grew numerical noise into a trot (stage 1 run 2026-11-16_15-46-19,
++13 deg pitch on a noise-free 3 m/s start; 0.005 rad of encoder bias was
+enough to start cleanly). b = 0.05 leaves f's anti-symmetric part in the
+mean as that seed. Training never shows it (action noise breaks the
+symmetry), so b is a fixed constant, not learned.
 
 Export: ``as_jit`` -> ``_JitSplitVpiesActor``, the whole network. Input is
 the term-major actor vector deploy.yaml describes, output the 16 raw actions.
@@ -115,6 +124,7 @@ class SplitVpiesActor(WheelFFVpiesActor):
         leg_est_hidden_dims: tuple[int, ...] = (128, 64, 32),
         leg_vel_target_group: str = "leg_vel_target",
         unlock_wheel_std: float = 0.2,
+        mirror_bias: float = 0.0,
         **kwargs,
     ) -> None:
         super().__init__(obs, obs_groups, obs_set, output_dim, **kwargs)
@@ -124,6 +134,11 @@ class SplitVpiesActor(WheelFFVpiesActor):
             raise ValueError("SplitVpiesActor needs obs_normalization=False: the split reads raw vx")
         if split_cap <= 0.0:
             raise ValueError("split_cap must be > 0 (stage 1 locks the wheels with wheels_locked)")
+        if not 0.0 <= mirror_bias < 0.5:
+            raise ValueError(f"mirror_bias must be in [0, 0.5), got {mirror_bias}")
+        if mirror_bias > 0.0 and not self.mirror:
+            raise ValueError("mirror_bias needs mirror=True")
+        self.mirror_bias = float(mirror_bias)
         activation = kwargs.get("activation", "elu")
         hidden_dims = tuple(kwargs.get("hidden_dims", (512, 256, 128)))
         long_kernels = tuple(kwargs.get("long_kernels", (8, 5, 5)))
@@ -240,6 +255,11 @@ class SplitVpiesActor(WheelFFVpiesActor):
         return self.leg_velocity_estimator(h_long)
 
     # ------------------------------------------------------------- forward
+    def _mirror_combine(self, f_s: torch.Tensor, f_ms: torch.Tensor) -> torch.Tensor:
+        """``(0.5 + b) f(s) + (0.5 - b) M_a f(M_s s)``, b = ``mirror_bias``."""
+        b = self.mirror_bias
+        return (0.5 + b) * f_s + (0.5 - b) * f_ms.index_select(-1, self.mirror_act_idx) * self.mirror_act_sgn
+
     def forward(
         self,
         obs: TensorDict,
@@ -324,6 +344,7 @@ class _JitSplitVpiesActor(nn.Module):
         self.wheel_ff_window: int = m.wheel_ff_window
         self.wz_col: int = m.wz_col
         self.wheels_locked: bool = m.wheels_locked
+        self.mirror_bias: float = m.mirror_bias
         self.has_mirror: bool = bool(getattr(m, "mirror", False))
         if self.has_mirror:
             oi, os_, ai, as_ = m.mirror_obs_idx, m.mirror_obs_sgn, m.mirror_act_idx, m.mirror_act_sgn
@@ -369,7 +390,8 @@ class _JitSplitVpiesActor(nn.Module):
             n = x.shape[0]
             x_m = x.index_select(1, self.mirror_obs_idx) * self.mirror_obs_sgn
             both = self._mean(torch.cat([x, x_m], dim=0))
-            out = 0.5 * (both[:n] + both[n:].index_select(1, self.mirror_act_idx) * self.mirror_act_sgn)
+            b = self.mirror_bias
+            out = (0.5 + b) * both[:n] + (0.5 - b) * both[n:].index_select(1, self.mirror_act_idx) * self.mirror_act_sgn
         else:
             out = self._mean(x)
         return self.deterministic_output(out)

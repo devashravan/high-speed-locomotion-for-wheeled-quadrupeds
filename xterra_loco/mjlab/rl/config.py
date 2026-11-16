@@ -96,6 +96,9 @@ class SplitVpiesActorCfg(WheelFFVpiesActorCfg):
     """Obs group with the leg estimator's label (vx - mean wheel speed x R, vy, vz)."""
     unlock_wheel_std: float = 0.2
     """Wheel action std set by the runner after a warm start with ``wheels_locked=False``."""
+    mirror_bias: float = 0.0
+    """With ``mirror``: weight f(s) by 0.5 + b and M_a f(M_s s) by 0.5 - b, so a
+    symmetric standing state can still pick a first diagonal (0 = exact)."""
 
 
 @dataclass

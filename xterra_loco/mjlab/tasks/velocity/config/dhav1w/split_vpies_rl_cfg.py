@@ -14,6 +14,9 @@ from stage 1 under the strict load):
     and the wheel head, the legs the rest. PPO: entropy 0.003, std cap 0.5,
     lr 1e-4; the runner sets the wheel std to ``unlock_wheel_std`` (0.2).
 
+Mirror weights 0.55 / 0.45 (``mirror_bias`` 0.05): exact equivariance kept the
+deterministic policy from starting a trot out of a symmetric stand.
+
 The env must provide the leg estimator's label group ``leg_vel_target``
 (vx - mean wheel speed x R, vy, vz) next to ``vel_target``.
 
@@ -33,6 +36,9 @@ from .wheel_ff_vpies_rl_cfg import dhav1w_wheel_ff_vpies_ppo_runner_cfg
 # still has ~11 N of net wheel thrust; above ~35 it has none.
 _SPLIT_CAP = 34.0
 _UNLOCK_WHEEL_STD = 0.2
+# Mirror weights 0.55 / 0.45: an exactly equivariant mean cannot start a trot
+# from a symmetric stand (see rl/split_vpies.py).
+_MIRROR_BIAS = 0.05
 
 
 class Dhav1wSplitVpiesRunner(XTerraSplitVpiesRunner):
@@ -62,6 +68,7 @@ def dhav1w_split_vpies_ppo_runner_cfg(
         wheels_locked=bool(wheels_locked),
         split_cap=_SPLIT_CAP,
         unlock_wheel_std=_UNLOCK_WHEEL_STD,
+        mirror_bias=_MIRROR_BIAS,
     )
     cfg.algorithm = SplitVpiesPpoCfg(**{k: v for k, v in vars(cfg.algorithm).items() if k != "class_name"})
     cfg.experiment_name = "mjlab/dhav1w_split_vpies"

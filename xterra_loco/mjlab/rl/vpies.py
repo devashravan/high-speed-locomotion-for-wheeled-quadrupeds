@@ -239,6 +239,10 @@ class VpiesActor(MLPModel):
             _, h_long = self.encode(self.frames(obs, mirrored))
         return self.velocity_estimator(h_long)
 
+    def _mirror_combine(self, f_s: torch.Tensor, f_ms: torch.Tensor) -> torch.Tensor:
+        """``0.5 * [f(s) + M_a f(M_s s)]`` from f(s) and f(M_s s)."""
+        return 0.5 * (f_s + f_ms.index_select(-1, self.mirror_act_idx) * self.mirror_act_sgn)
+
     def forward(
         self,
         obs: TensorDict,
@@ -253,7 +257,7 @@ class VpiesActor(MLPModel):
         if self.mirror:
             n = x.shape[0]
             both = self._mean(torch.cat([x, self.mirror_obs(x)], dim=0))
-            mlp_output = 0.5 * (both[:n] + both[n:].index_select(-1, self.mirror_act_idx) * self.mirror_act_sgn)
+            mlp_output = self._mirror_combine(both[:n], both[n:])
         else:
             mlp_output = self._mean(x)
         if self.distribution is not None:

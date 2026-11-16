@@ -3063,6 +3063,48 @@ def axle_under_hip(
     return drift.sum(dim=1)
 
 
+def axle_track_width(
+    env: "ManagerBasedRlEnv",
+    site_cfg: SceneEntityCfg,
+    nominal_width: tuple[float, float],
+    band: float = 0.03,
+    tau: float = 0.4,
+) -> torch.Tensor:
+    """Front and rear track widths held at nominal on average: sum over the
+    two pairs of ``clamp(|mean_w - nominal_w| - band, 0)`` [m], with
+    ``w = y_left - y_right`` of the axle sites in the base frame. ``site_cfg``
+    lists the axles FL, FR, RL, RR; ``nominal_width`` is (front, rear) at the
+    default pose. ``mean_w`` is an exponential moving average (time constant
+    ``tau`` s), kept on the env and reset to nominal on episode reset, as in
+    :func:`axle_under_hip`.
+
+    Charges narrowing (legs drawn in toward the centreline) and splaying
+    alike. Free: both feet of a pair shifting the same way (leaning over a
+    payload's COM, into a turn), since the width does not change; and
+    lateral steps, turns and push catches, which swing a foot out and back
+    within the average and the band. Use with a negative weight. Not gated."""
+    from mjlab.utils.lab_api.math import quat_apply_inverse
+
+    asset: Entity = env.scene[site_cfg.name]
+    rel_w = asset.data.site_pos_w[:, site_cfg.site_ids, :] - asset.data.root_link_pos_w.unsqueeze(1)
+    B, W, _ = rel_w.shape
+    quat = asset.data.root_link_quat_w.unsqueeze(1).expand(B, W, 4)
+    y = quat_apply_inverse(quat.reshape(-1, 4), rel_w.reshape(-1, 3)).view(B, W, 3)[..., 1]
+    width = torch.stack([y[:, 0] - y[:, 1], y[:, 2] - y[:, 3]], dim=1)
+    nominal = torch.tensor(nominal_width, device=y.device, dtype=y.dtype).expand(B, 2)
+
+    mean_w = getattr(env, "_xt_track_width_mean", None)
+    if mean_w is None or mean_w.shape != width.shape:
+        mean_w = nominal.clone()
+    fresh = (env.episode_length_buf <= 1).unsqueeze(1)
+    mean_w = torch.where(fresh, nominal, mean_w)
+    alpha = min(env.step_dt / tau, 1.0)
+    mean_w = mean_w + alpha * (width - mean_w)
+    env._xt_track_width_mean = mean_w
+    drift = torch.clamp(torch.abs(mean_w - nominal) - band, min=0.0)
+    return drift.sum(dim=1)
+
+
 def wheel_braking_slip(
     env: "ManagerBasedRlEnv",
     sensor_name: str,

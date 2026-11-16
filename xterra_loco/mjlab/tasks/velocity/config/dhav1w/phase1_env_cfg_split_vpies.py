@@ -60,7 +60,16 @@ Rewards
       ``wheel_air_time`` +15 per s of swing past 0.05 s (up to 0.25 s), paid
       at touchdown. Phase-3's 0.12 s floor would pay nothing at 3 m/s.
       ``swing_clearance`` +20 per m of peak lift, capped at 8 cm.
-  - ``axle_under_hip`` -2: averaged wheel x drifting > 4 cm off the hip.
+  - Stance, both on 0.4 s averages so strides, lateral steps, turns and push
+    catches are free (run 2026-11-16_15-46-19 drew the track in from
+    0.395 m to 0.236 front / 0.174 rear and tucked the front wheels 8 cm
+    back by iteration 1600; nothing priced it):
+      ``axle_under_hip`` -5 (was -2): averaged wheel x > 4 cm off the hip.
+      ``axle_track_width`` -5: averaged front / rear track width > 3 cm off
+      0.395 m. A pair shifting sideways together (payload COM, turns) is
+      free; a hip-pose term gated on the command was rejected: vy / wz are
+      non-zero on almost every command here, and straight running uses the
+      hips too (COM shift, push recovery).
   - ``wheel_slip`` -0.1: wheel speed over the ground in contact; with the
     wheels locked (w R ~ 0) that is the stance foot sliding.
   - ``stance_contact_when_still`` -0.5: all four wheels down when standing.
@@ -175,9 +184,17 @@ _WHEEL_AIR_TIME_MAX = 0.25  # s
 _SWING_CLEARANCE_WEIGHT = 20.0  # per m of peak lift, per touchdown
 _SWING_CLEARANCE_MAX = 0.08  # m
 _AXLE_NOMINAL_X = (0.2291, 0.2291, -0.3077, -0.3077)  # m, FL FR RL RR, default pose
-_AXLE_UNDER_HIP_WEIGHT = -2.0  # per m of drift past the band
+# At -2 the first run's front wheels drifted 8 cm back under the body for
+# ~0.16/s; -5 makes that ~0.4/s.
+_AXLE_UNDER_HIP_WEIGHT = -5.0  # per m of drift past the band
 _AXLE_UNDER_HIP_BAND = 0.04  # m, on the averaged x
 _AXLE_UNDER_HIP_TAU = 0.4  # s
+# Track width (y_left - y_right, base frame), front and rear, at the default
+# pose. The first run drew it in to 0.236 / 0.174 m at 3 m/s (-1.6/s at -5).
+_TRACK_WIDTH_NOMINAL = (0.3952, 0.3952)  # m
+_TRACK_WIDTH_WEIGHT = -5.0  # per m of averaged width error past the band
+_TRACK_WIDTH_BAND = 0.03  # m
+_TRACK_WIDTH_TAU = 0.4  # s
 # ---- rewards: other ----
 _CONTACT_FORCE = 10.0  # N, a wheel counts as grounded
 _WHEEL_SLIP_WEIGHT = -0.1
@@ -250,6 +267,16 @@ def _phase1_split_vpies_rewards() -> dict[str, RewardTermCfg]:
                 "nominal_x": _AXLE_NOMINAL_X,
                 "band": _AXLE_UNDER_HIP_BAND,
                 "tau": _AXLE_UNDER_HIP_TAU,
+            },
+        ),
+        "axle_track_width": R(
+            func=xr.axle_track_width,
+            weight=_TRACK_WIDTH_WEIGHT,
+            params={
+                "site_cfg": axles,
+                "nominal_width": _TRACK_WIDTH_NOMINAL,
+                "band": _TRACK_WIDTH_BAND,
+                "tau": _TRACK_WIDTH_TAU,
             },
         ),
         # Locked wheels: w R ~ 0, so this is the stance foot sliding.
