@@ -99,6 +99,15 @@ class SplitVpiesActorCfg(WheelFFVpiesActorCfg):
     mirror_bias: float = 0.0
     """With ``mirror``: weight f(s) by 0.5 + b and M_a f(M_s s) by 0.5 - b, so a
     symmetric standing state can still pick a first diagonal (0 = exact)."""
+    mirror_bias_gate_speed: float = 0.0
+    """Leg joint-speed norm [rad/s] that gates ``mirror_bias``:
+    b(s) = b exp(-(v / gate)^2), v averaged over ``mirror_bias_window``
+    frames. 0 = no gate (constant b)."""
+    mirror_bias_window: int = 5
+    """Frames the gate's joint speed is averaged over."""
+    joint_vel_obs_scale: float = 0.05
+    """Scale of the actor's ``joint_vel`` term (env_cfgs.py), to read rad/s
+    from the observation; the runner checks it against the env."""
 
 
 @dataclass

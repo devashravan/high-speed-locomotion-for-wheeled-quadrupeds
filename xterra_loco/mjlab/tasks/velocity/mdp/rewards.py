@@ -2797,6 +2797,46 @@ def wheel_overspeed(
 # FL, FR, RL, RR; wheel speed is positive rolling forward (as in wheel_slip).
 
 
+def wheel_contact_slip(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    wheel_body_cfg: SceneEntityCfg,
+    wheel_radius: float = 0.086,
+    contact_force: float = 10.0,
+    max_slip: float = 5.0,
+) -> torch.Tensor:
+    """Sliding speed of the wheels' contact points [m/s], summed over the
+    wheels in contact: the horizontal part of
+
+        v_contact = v_axle + omega_wheel x (-R z_world)
+
+    with v_axle the axle site's world velocity and omega_wheel the wheel
+    BODY's world angular velocity. Instantaneous each policy step; a wheel is
+    in contact if its force exceeded ``contact_force`` at any substep of the
+    sensor history. Site and body orders must match (FL, FR, RL, RR); each
+    wheel's contribution is clamped at ``max_slip``.
+
+    Unlike :func:`wheel_slip` (joint speed omega R only), the body's world
+    angular velocity includes the calf's pitch: a locked wheel still rolls on
+    its rim as the calf rotates through stance, so its axle moves while the
+    contact point stays put. Correct for locked and rolling wheels alike. The
+    contact point is taken straight below the axle (exact on flat ground).
+    Use with a negative weight."""
+    asset: Entity = env.scene[site_cfg.name]
+    sensor: ContactSensor = env.scene[sensor_name]
+    fh = sensor.data.force_history
+    assert fh is not None
+    in_contact = torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > contact_force  # [B, W]
+    v = asset.data.site_lin_vel_w[:, site_cfg.site_ids, :]  # [B, W, 3]
+    w = asset.data.body_link_ang_vel_w[:, wheel_body_cfg.body_ids, :]  # [B, W, 3]
+    # omega x (0, 0, -R) = (-R w_y, R w_x, 0)
+    vx = v[..., 0] - wheel_radius * w[..., 1]
+    vy = v[..., 1] + wheel_radius * w[..., 0]
+    slip = torch.clamp(torch.sqrt(vx * vx + vy * vy), max=max_slip)
+    return torch.sum(slip * in_contact.float(), dim=1)
+
+
 def _grounded_axles(
     env: "ManagerBasedRlEnv",
     sensor_name: str,

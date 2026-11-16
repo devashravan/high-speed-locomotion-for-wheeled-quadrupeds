@@ -317,6 +317,14 @@ class XTerraSplitVpiesRunner(XTerraVpiesRunner):
                 f"[ERROR] split VPIES routes columns {list(WHEEL_ACTION_COLS)} to the wheel head, "
                 f"but the robot's joints there are {wheel_names}"
             )
+        actor = self.alg.get_policy()
+        if getattr(actor, "mirror_bias_gate_obs", 0.0) > 0.0:
+            term = uenv.cfg.observations["actor"].terms["joint_vel"]
+            scale = 1.0 if term.scale is None else float(term.scale)
+            if abs(scale - actor.joint_vel_obs_scale) > 1e-9:
+                raise SystemExit(
+                    f"[ERROR] mirror-bias gate assumes joint_vel scale {actor.joint_vel_obs_scale}, env uses {scale}"
+                )
 
     def warm_start(self, path: str) -> None:
         super().warm_start(path)

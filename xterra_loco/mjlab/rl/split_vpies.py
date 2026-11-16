@@ -54,6 +54,13 @@ fall grew numerical noise into a trot (stage 1 run 2026-11-16_15-46-19,
 enough to start cleanly). b = 0.05 leaves f's anti-symmetric part in the
 mean as that seed. Training never shows it (action noise breaks the
 symmetry), so b is a fixed constant, not learned.
+A constant b also biases the running gait: run 2026-11-16_19-10-23 (b 0.05)
+yawed +14 deg in 13 s at 3 m/s on flat, -0.3 deg with b set to 0, which in
+turn held the legs mirror-identical for 0.9 s after a step command. So b is
+gated on motion (``mirror_bias_gate_speed``): b(s) = b exp(-(v / gate)^2),
+v the mean leg joint-speed norm over the last ``mirror_bias_window`` frames.
+At 4 rad/s: standing (v ~0.7) ~0.97 b, trotting (11-15 rad/s) ~0. b(s) is
+mirror-invariant, so the running policy is exactly equivariant.
 
 Export: ``as_jit`` -> ``_JitSplitVpiesActor``, the whole network. Input is
 the term-major actor vector deploy.yaml describes, output the 16 raw actions.
@@ -125,6 +132,9 @@ class SplitVpiesActor(WheelFFVpiesActor):
         leg_vel_target_group: str = "leg_vel_target",
         unlock_wheel_std: float = 0.2,
         mirror_bias: float = 0.0,
+        mirror_bias_gate_speed: float = 0.0,
+        mirror_bias_window: int = 5,
+        joint_vel_obs_scale: float = 0.05,
         **kwargs,
     ) -> None:
         super().__init__(obs, obs_groups, obs_set, output_dim, **kwargs)
@@ -139,6 +149,16 @@ class SplitVpiesActor(WheelFFVpiesActor):
         if mirror_bias > 0.0 and not self.mirror:
             raise ValueError("mirror_bias needs mirror=True")
         self.mirror_bias = float(mirror_bias)
+        if mirror_bias_gate_speed < 0.0:
+            raise ValueError(f"mirror_bias_gate_speed must be >= 0, got {mirror_bias_gate_speed}")
+        if not 1 <= int(mirror_bias_window) <= self.history_long:
+            raise ValueError(f"mirror_bias_window must be in [1, {self.history_long}]")
+        # Gate width in actor-obs units (the joint_vel term is scaled by
+        # joint_vel_obs_scale; the runner checks it against the env).
+        self.mirror_bias_gate_speed = float(mirror_bias_gate_speed)
+        self.joint_vel_obs_scale = float(joint_vel_obs_scale)
+        self.mirror_bias_gate_obs = self.mirror_bias_gate_speed * self.joint_vel_obs_scale
+        self.mirror_bias_window = int(mirror_bias_window)
         activation = kwargs.get("activation", "elu")
         hidden_dims = tuple(kwargs.get("hidden_dims", (512, 256, 128)))
         long_kernels = tuple(kwargs.get("long_kernels", (8, 5, 5)))
@@ -158,6 +178,10 @@ class SplitVpiesActor(WheelFFVpiesActor):
         self.register_buffer("leg_rest_idx", torch.tensor(leg_idx[1:], dtype=torch.long), persistent=False)
         o = _frame_offsets()
         self.wz_col = o["command"] + 2
+        self.register_buffer(
+            "leg_jv_idx", torch.tensor([o["joint_vel"] + c for c in LEG_ACTION_COLS], dtype=torch.long),
+            persistent=False,
+        )
 
         # Output assembly: out = leg @ P_leg + wheel @ P_wheel.
         p_leg = torch.zeros(len(LEG_ACTION_COLS), NUM_ACTIONS)
@@ -255,9 +279,20 @@ class SplitVpiesActor(WheelFFVpiesActor):
         return self.leg_velocity_estimator(h_long)
 
     # ------------------------------------------------------------- forward
-    def _mirror_combine(self, f_s: torch.Tensor, f_ms: torch.Tensor) -> torch.Tensor:
-        """``(0.5 + b) f(s) + (0.5 - b) M_a f(M_s s)``, b = ``mirror_bias``."""
-        b = self.mirror_bias
+    def mirror_bias_weight(self, x: torch.Tensor) -> torch.Tensor:
+        """(B, 1) mirror bias b(s) = mirror_bias * exp(-(v / gate)^2), v the
+        mean over the last ``mirror_bias_window`` frames of the leg joint-speed
+        norm (actor-obs units). Mirror-invariant (the mirror permutes and
+        flips joint speeds), so b(s) = b(M_s s). No gate: the constant."""
+        if self.mirror_bias_gate_obs <= 0.0:
+            return torch.full((x.shape[0], 1), self.mirror_bias, device=x.device, dtype=x.dtype)
+        seq = self._frames_flat(x)[:, -self.mirror_bias_window :]
+        v = seq.index_select(-1, self.leg_jv_idx).square().sum(dim=-1).sqrt().mean(dim=-1, keepdim=True)
+        return self.mirror_bias * torch.exp(-torch.square(v / self.mirror_bias_gate_obs))
+
+    def _mirror_combine(self, x: torch.Tensor, f_s: torch.Tensor, f_ms: torch.Tensor) -> torch.Tensor:
+        """``(0.5 + b) f(s) + (0.5 - b) M_a f(M_s s)``, b = :meth:`mirror_bias_weight`."""
+        b = self.mirror_bias_weight(x)
         return (0.5 + b) * f_s + (0.5 - b) * f_ms.index_select(-1, self.mirror_act_idx) * self.mirror_act_sgn
 
     def forward(
@@ -345,6 +380,9 @@ class _JitSplitVpiesActor(nn.Module):
         self.wz_col: int = m.wz_col
         self.wheels_locked: bool = m.wheels_locked
         self.mirror_bias: float = m.mirror_bias
+        self.mirror_bias_gate_obs: float = m.mirror_bias_gate_obs
+        self.mirror_bias_window: int = m.mirror_bias_window
+        self.register_buffer("leg_jv_idx", m.leg_jv_idx.clone())
         self.has_mirror: bool = bool(getattr(m, "mirror", False))
         if self.has_mirror:
             oi, os_, ai, as_ = m.mirror_obs_idx, m.mirror_obs_sgn, m.mirror_act_idx, m.mirror_act_sgn
@@ -385,12 +423,21 @@ class _JitSplitVpiesActor(nn.Module):
         ff = wheel_ff_actions(cmd, self.wheel_ff_weight, self.wheel_ff_side, self.wheel_ff_out_gain, self.wheel_ff_comp)
         return out + res @ self.wheel_scatter + ff
 
+    def _mirror_bias_weight(self, x: torch.Tensor) -> torch.Tensor:
+        if self.mirror_bias_gate_obs <= 0.0:
+            return torch.full((x.shape[0], 1), self.mirror_bias, device=x.device, dtype=x.dtype)
+        h = self.history_long
+        seq = x.index_select(1, self.frame_index).view(x.shape[0], h, self.frame_dim)
+        jv = seq[:, h - self.mirror_bias_window :].index_select(2, self.leg_jv_idx)
+        v = jv.square().sum(dim=2).sqrt().mean(dim=1, keepdim=True)
+        return self.mirror_bias * torch.exp(-torch.square(v / self.mirror_bias_gate_obs))
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         if self.has_mirror:
             n = x.shape[0]
             x_m = x.index_select(1, self.mirror_obs_idx) * self.mirror_obs_sgn
             both = self._mean(torch.cat([x, x_m], dim=0))
-            b = self.mirror_bias
+            b = self._mirror_bias_weight(x)
             out = (0.5 + b) * both[:n] + (0.5 - b) * both[n:].index_select(1, self.mirror_act_idx) * self.mirror_act_sgn
         else:
             out = self._mean(x)

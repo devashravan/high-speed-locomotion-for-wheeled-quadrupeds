@@ -52,6 +52,11 @@ Rewards
       ``track_lin_vel_x_lin`` 0.3 / scale 5 -> 1.0 / scale 1.5: the
       per-command exp kernel has no slope from standing still, so this is
       the only forward pull until the legs move.
+      ``track_lin_vel_x`` 1 -> 2 and ``track_avg_lin_vel_xy`` 0.5 -> 1, both
+      with the kernel factor k 0.4 -> 0.3 (std at 3 m/s 1.2 -> 0.9 m/s): the
+      last run held the flat cap at 2.8 m/s on a 14 % error.
+      ``flat_orientation`` -2.5 -> -5, ``ang_vel_xy`` -0.05 -> -0.1: roll
+      swung +-3-5 deg per stride on flat and reached 18 deg on blocks.
   - Gait, all gated on ANY motion command (``gate_on="moving"``, open from
     0.1 to 0.3 m/s, a turn counted at |wz| x 0.3 m), so pure lateral and
     pure yaw commands step too:
@@ -70,8 +75,10 @@ Rewards
       free; a hip-pose term gated on the command was rejected: vy / wz are
       non-zero on almost every command here, and straight running uses the
       hips too (COM shift, push recovery).
-  - ``wheel_slip`` -0.1: wheel speed over the ground in contact; with the
-    wheels locked (w R ~ 0) that is the stance foot sliding.
+  - ``wheel_contact_slip`` -0.5: contact-point sliding speed of the grounded
+    wheels, from the wheel body's world rotation (which includes the
+    calf's). Replaces ``wheel_slip``, whose joint-speed-only slip charged a
+    locked wheel rocking on its rim as the calf rotates.
   - ``stance_contact_when_still`` -0.5: all four wheels down when standing.
   - ``joint_pos_penalty`` -0.3 (x3 standing): a light pose term; stiff
     stance terms would price the stride out.
@@ -86,7 +93,8 @@ Rewards
     stepping shaping (added if the blocks rows stall).
 Curriculum
   - The base's ``speed_terrain_levels`` with target 3.5 and a fall gate of
-    6 % up / 15 % down (randomisation from the start makes falls common).
+    6 % up / 15 % down (randomisation from the start makes falls common);
+    uneven rows promote once its cap reaches 2 m/s.
   - ``payload`` envelope ramp, ``push_ramp`` and ``friction_floor``
     schedule (above).
 Watch: the flat cap (where legs-only speed stops), ``trot_gait``,
@@ -173,6 +181,16 @@ _SMOOTHNESS_WEIGHT = -0.005
 # base's linear term (0.3, scale 5) pulled 0.06/s per m/s; this pulls 0.67.
 _TRACK_X_LIN_WEIGHT = 1.0
 _TRACK_X_LIN_SCALE = 1.5  # m/s
+# Speed tracking: run 2026-11-16_19-10-23 held the flat cap at 2.8 m/s with a
+# 14 % error (the cap rises below 10 %). At k 0.4 the forward kernel's std at
+# 3 m/s is 1.2 m/s, paying 94 % at 0.3 m/s short; k 0.3 pays 90 % there and
+# 76 % at 0.5 m/s short, and the weights double.
+_TRACK_X_WEIGHT = 2.0  # base 1.0
+_TRACK_AVG_XY_WEIGHT = 1.0  # base 0.5
+_TRACK_K = 0.3  # base 0.4: per-command std = k |cmd|, std_max = k x target
+# Torso: roll swung +-3-5 deg per stride on flat and to 18 deg on blocks.
+_FLAT_ORIENTATION_WEIGHT = -5.0  # base -2.5
+_ANG_VEL_XY_WEIGHT = -0.1  # base -0.05
 
 # ---- rewards: gait ----
 _GAIT_GATE = {"v0": 0.1, "v1": 0.3, "gate_on": "moving"}
@@ -197,7 +215,7 @@ _TRACK_WIDTH_BAND = 0.03  # m
 _TRACK_WIDTH_TAU = 0.4  # s
 # ---- rewards: other ----
 _CONTACT_FORCE = 10.0  # N, a wheel counts as grounded
-_WHEEL_SLIP_WEIGHT = -0.1
+_CONTACT_SLIP_WEIGHT = -0.5  # per m/s of contact-point sliding, summed over grounded wheels
 _STANCE_STILL_WEIGHT = -0.5
 _POSE_WEIGHT = -0.3
 _OFF_DIRECTION_WEIGHT = -1.0
@@ -213,6 +231,7 @@ _TORQUE_RATE_WEIGHT = -5.0e-8
 
 # ---- curriculum ----
 _MAX_FALL_FRAC_UP = 0.06
+_UNEVEN_ROW_PROMOTE_CAP = 2.0  # m/s
 _MIN_FALL_FRAC_DOWN = 0.15
 
 
@@ -220,8 +239,8 @@ def _phase1_split_vpies_rewards() -> dict[str, RewardTermCfg]:
     """Phase 1 additions to the base's core set."""
     R = RewardTermCfg
     axles = SceneEntityCfg("robot", site_names=AXLE_SITES, preserve_order=True)
-    wheels = SceneEntityCfg(
-        "robot", joint_names=tuple(f"{leg}_wheel_joint" for leg in LEG_ORDER), preserve_order=True
+    wheel_bodies = SceneEntityCfg(
+        "robot", body_names=tuple(f"{leg}_wheel" for leg in LEG_ORDER), preserve_order=True
     )
     legs = SceneEntityCfg("robot", joint_names=LEG_JOINT_NAMES)
     return {
@@ -279,16 +298,16 @@ def _phase1_split_vpies_rewards() -> dict[str, RewardTermCfg]:
                 "tau": _TRACK_WIDTH_TAU,
             },
         ),
-        # Locked wheels: w R ~ 0, so this is the stance foot sliding.
-        "wheel_slip": R(
-            func=xr.wheel_slip,
-            weight=_WHEEL_SLIP_WEIGHT,
+        # Contact points sliding (the wheel body's rotation includes the
+        # calf's, so a locked wheel rocking on its rim is not slip).
+        "wheel_contact_slip": R(
+            func=xr.wheel_contact_slip,
+            weight=_CONTACT_SLIP_WEIGHT,
             params={
                 "sensor_name": "wheels_ground_contact",
                 "site_cfg": axles,
-                "wheel_cfg": wheels,
+                "wheel_body_cfg": wheel_bodies,
                 "contact_force": _CONTACT_FORCE,
-                "lateral_only": False,
             },
         ),
         # ---- standing and pose ----
@@ -444,6 +463,10 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     x_lin = cfg.rewards["track_lin_vel_x_lin"]
     x_lin.weight = _TRACK_X_LIN_WEIGHT
     x_lin.params = {**x_lin.params, "scale": _TRACK_X_LIN_SCALE}
+    cfg.rewards["track_lin_vel_x"].weight = _TRACK_X_WEIGHT
+    cfg.rewards["track_avg_lin_vel_xy"].weight = _TRACK_AVG_XY_WEIGHT
+    cfg.rewards["flat_orientation"].weight = _FLAT_ORIENTATION_WEIGHT
+    cfg.rewards["ang_vel_xy"].weight = _ANG_VEL_XY_WEIGHT
     cfg.rewards.update(_phase1_split_vpies_rewards())
 
     # ================= commands: twist =================
@@ -455,8 +478,8 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     twist.lateral_fade_speed = _LATERAL_FADE_SPEED
     twist.lateral_fade_min_frac = _LATERAL_FADE_MIN_FRAC
 
-    # Speed target: curriculum ceiling, x / averaged-xy kernels.
-    with_speed_target(cfg, _TARGET)
+    # Speed target: curriculum ceiling, x / averaged-xy kernels (k 0.3).
+    with_speed_target(cfg, _TARGET, k=_TRACK_K)
 
     if play:
         # The trained envelope (the viser joystick sizes its sliders from it),
@@ -477,6 +500,9 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     params = cfg.curriculum["speed_terrain_levels"].params
     params["max_fall_frac_up"] = _MAX_FALL_FRAC_UP
     params["min_fall_frac_down"] = _MIN_FALL_FRAC_DOWN
+    # Uneven rows climb once its cap reaches 2 m/s, not its 2.8 m/s ceiling
+    # (last run: rows stayed at 0 until well past iteration 1000).
+    params["row_promote_cap_by_column"] = {"uneven": _UNEVEN_ROW_PROMOTE_CAP}
     cfg.curriculum["payload"] = CurriculumTermCfg(
         func=payload_envelope,
         params={

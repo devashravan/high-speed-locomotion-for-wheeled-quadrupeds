@@ -77,7 +77,10 @@ Terminations (all of them, final for the ladder)
     pressing on the trunk or another leg > 10 N at any substep: the problem
     statement rules self collisions out like falls, and a penalty alone can
     be traded for speed). All but ``time_out`` pay the -200 failure penalty;
-    the curriculum's ``fall_terms`` are ``fell_over`` and ``base_contact``.
+    the curriculum's ``fall_terms`` are ``fell_over``, ``base_contact`` and
+    ``self_collision`` (it ends an episode on hardware and in the evaluator
+    like a fall; in training it is mostly a thigh hitting the trunk while
+    the robot rolls over).
 Events
   - Resets only (``reset_base``, ``reset_robot_joints``). Stages add
     friction, encoder bias, payload, pushes and (stage 1) the wheel lock.
@@ -588,7 +591,10 @@ def dhav1w_base_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
                     # None = one episode, so a new cap is judged only on
                     # episodes that started under it.
                     "cooldown_steps": None,
-                    "fall_terms": ("fell_over", "base_contact"),
+                    # self_collision too: it ends the episode on hardware and in
+                    # the evaluator like a fall, and in training it is mostly a
+                    # thigh hitting the trunk while the robot rolls over.
+                    "fall_terms": ("fell_over", "base_contact", "self_collision"),
                     "promote_ratio": 0.9,
                     "demote_ratio": 0.4,
                     "promote_ratio_by_column": {k: _OBSTACLE_PROMOTE_RATIO for k in _OBSTACLE_SPEED_CAPS},
@@ -602,7 +608,9 @@ def dhav1w_base_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     return cfg
 
 
-def with_speed_target(cfg: ManagerBasedRlEnvCfg, target: float) -> ManagerBasedRlEnvCfg:
+def with_speed_target(
+    cfg: ManagerBasedRlEnvCfg, target: float, k: float | None = None
+) -> ManagerBasedRlEnvCfg:
     """Set the flat column's speed ceiling and everything tied to it.
 
     The curriculum's ``target`` (other columns follow by their fractions; the
@@ -610,7 +618,9 @@ def with_speed_target(cfg: ManagerBasedRlEnvCfg, target: float) -> ManagerBasedR
     their fixed caps, blocks 1.2 and hurdles 1.5 m/s), the x /
     averaged-xy tracking ``std_max`` (``k * target``) and, when a stage has
     added it, ``directional_progress``'s ``max_progress_rate``. Stages call
-    this instead of setting ``target`` alone.
+    this instead of setting ``target`` alone. ``k`` (default: keep the
+    terms' own, the base's 0.4) sets those two kernels' per-command factor
+    (std = k |cmd|) and their ``std_max`` = k x target.
     """
     target = float(target)
     max_lin_vel = cfg.terminations["bad_root_state"].params["max_lin_vel"]
@@ -626,7 +636,8 @@ def with_speed_target(cfg: ManagerBasedRlEnvCfg, target: float) -> ManagerBasedR
     for name in _SPEED_STD_TERMS:
         term = cfg.rewards.get(name)
         if term is not None:
-            term.params = {**term.params, "std_max": _TRACK_K * target}
+            k_term = float(k) if k is not None else float(term.params.get("k", _TRACK_K))
+            term.params = {**term.params, "k": k_term, "std_max": k_term * target}
     progress = cfg.rewards.get("directional_progress")
     if progress is not None:
         progress.params = {**progress.params, "max_progress_rate": target}
