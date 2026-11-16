@@ -61,3 +61,21 @@ def test_leg_clear_task_changes_only_what_it_says():
     assert _norm(env.curriculum) == _norm(ref.curriculum)
     assert _norm(load_rl_cfg(CLEAR)) == _norm(load_rl_cfg(STRIDE))
     assert load_runner_cls(CLEAR) is load_runner_cls(STRIDE)
+
+
+FLOOR = "xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFloorH12BlendXml-Dhav1w-Phase1"
+
+
+def test_leg_clear_floor_changes_only_the_cap_floor():
+    env, ref = load_env_cfg(FLOOR), load_env_cfg(CLEAR)
+    sl, sr = env.curriculum["speed_levels"].params, ref.curriculum["speed_levels"].params
+    assert sl["max_drop_below_best"] == 0.4 and sr["max_drop_below_best"] == 0.2
+    assert {k: v for k, v in sl.items() if k != "max_drop_below_best"} == {k: v for k, v in sr.items() if k != "max_drop_below_best"}
+    for k in ("observations", "actions", "events", "terminations", "commands", "rewards"):
+        assert _norm(getattr(env, k)) == _norm(getattr(ref, k)), k
+    ec = copy.copy(env.curriculum); rc = copy.copy(ref.curriculum)
+    ec.pop("speed_levels"); rc.pop("speed_levels")
+    assert _norm(ec) == _norm(rc)
+    assert [s.name for s in env.scene.sensors] == [s.name for s in ref.scene.sensors]
+    assert _norm(load_rl_cfg(FLOOR)) == _norm(load_rl_cfg(CLEAR))
+    assert load_runner_cls(FLOOR) is load_runner_cls(CLEAR)

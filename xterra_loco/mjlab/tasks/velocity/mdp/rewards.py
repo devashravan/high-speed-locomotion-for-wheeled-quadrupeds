@@ -2748,6 +2748,9 @@ def stance_retraction(
     v1: float = 4.2,
     max_rate: float = 2.0,
     contact_force: float = 10.0,
+    body_cfg: SceneEntityCfg | None = None,
+    wheel_radius: float = 0.086,
+    slip_scale: float | None = None,
 ) -> torch.Tensor:
     """Leg propulsion, paid in proportion to :func:`speed_gate`: how much faster
     the body moves than the axles of the wheels on the ground.
@@ -2760,6 +2763,14 @@ def stance_retraction(
     Pure rolling scores 0. A leg that sweeps forward on the ground has to
     over-spin its wheel, which brakes, so the gradient leads to lifting the leg
     for the forward swing: a stride, with no clock.
+
+    ``slip_scale`` [m/s] (None = off, needs ``body_cfg`` = the wheel bodies in
+    site order): each wheel's pay is scaled by ``grip = exp(-(slip /
+    slip_scale)^2)``, ``slip`` the horizontal speed of its contact patch (axle
+    velocity + wheel angular velocity x (0, 0, -r), world frame, as
+    :func:`stance_wheel_headroom`). A sweep only propels while the wheel rolls
+    on the ground; without the gate a locked wheel dragged backward pays the
+    same as a rolling one.
     """
     from mjlab.utils.lab_api.math import quat_apply_inverse
 
@@ -2774,6 +2785,14 @@ def stance_retraction(
     v_b = quat_apply_inverse(quat.reshape(-1, 4), v_w.reshape(-1, 3)).view(B, W, 3)
     v_base = asset.data.root_link_lin_vel_b[:, 0:1]
     retract = torch.clamp(v_base - v_b[..., 0], min=0.0, max=max_rate) * in_contact.float()
+    if slip_scale is not None:
+        if body_cfg is None:
+            raise ValueError("stance_retraction: slip_scale needs body_cfg (the wheel bodies)")
+        w_wheel = asset.data.body_link_ang_vel_w[:, body_cfg.body_ids, :]  # [B, W, 3]
+        down = torch.zeros_like(w_wheel)
+        down[..., 2] = -wheel_radius
+        v_patch = v_w + torch.cross(w_wheel, down, dim=-1)
+        retract = retract * torch.exp(-torch.square(torch.norm(v_patch[..., :2], dim=-1) / slip_scale))
     n = in_contact.float().sum(dim=1).clamp(min=1.0)
     return speed_gate(env, command_name, v0, v1) * retract.sum(dim=1) / n
 
@@ -3525,6 +3544,11 @@ def leg_torque_soft_limit(
     env: "ManagerBasedRlEnv",
     soft_limit: float = 0.9,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+    command_name: str | None = None,
+    relax_soft_limit: float | None = None,
+    relax_v0: float = 5.0,
+    relax_v1: float = 5.5,
+    relax_terrains: tuple[str, ...] = (),
 ) -> torch.Tensor:
     """Torque use above ``soft_limit`` of the DcMotor curve
     (:func:`dc_torque_use`), as ``mean over joints of (relu(use - soft) /
@@ -3535,11 +3559,43 @@ def leg_torque_soft_limit(
     ``relu(|tau| - soft_torque_limit * limit)``; here the limit is the
     speed-dependent one the motor actually has, so the 10 % headroom is kept
     at speed too, where the static effort limit is never reached. Penalises
-    only: the stride terms set how hard the legs work and this caps it."""
+    only: the stride terms set how hard the legs work and this caps it.
+
+    ``relax_soft_limit`` (None = off, needs ``command_name``): on envs of the
+    ``relax_terrains`` columns the limit moves from ``soft_limit`` to
+    ``relax_soft_limit`` as the commanded |vx| goes from ``relax_v0`` to
+    ``relax_v1`` (:func:`speed_gate`). Past ~6 m/s the stance calf has to run on
+    its torque-speed curve at the ends of the stroke, so a 90 % cap there
+    charges the gait the top speed needs; the rest of the fleet keeps the
+    headroom. Without a curriculum terrain (play) no env is relaxed."""
     asset: Entity = env.scene[asset_cfg.name]
     use = dc_torque_use(env, asset, asset_cfg.joint_ids)
-    over = torch.clamp(use - soft_limit, min=0.0) / max(1.0 - soft_limit, 1e-6)
+    soft = torch.full((use.shape[0], 1), float(soft_limit), device=use.device)
+    if relax_soft_limit is not None:
+        if command_name is None:
+            raise ValueError("leg_torque_soft_limit: relax_soft_limit needs command_name")
+        gate = speed_gate(env, command_name, relax_v0, relax_v1) * _terrain_mask(env, relax_terrains).float()
+        soft = soft + (float(relax_soft_limit) - float(soft_limit)) * gate.unsqueeze(1)
+    over = torch.clamp(use - soft, min=0.0) / torch.clamp(1.0 - soft, min=1e-6)
     return torch.square(over).mean(dim=1)
+
+
+def _terrain_mask(env: "ManagerBasedRlEnv", names: tuple[str, ...]) -> torch.Tensor:
+    """``[B]`` bool: env is on one of the ``names`` sub-terrain columns. All
+    False without a curriculum terrain or with no names."""
+    terrain = getattr(env.scene, "terrain", None)
+    gen = getattr(getattr(env.cfg.scene, "terrain", None), "terrain_generator", None)
+    out = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    if not names or terrain is None or gen is None or not gen.curriculum             or getattr(terrain, "terrain_types", None) is None:
+        return out
+    all_names = list(gen.sub_terrains.keys())
+    unknown = set(names) - set(all_names)
+    if unknown:
+        raise ValueError(f"terrain names {sorted(unknown)} not in sub_terrains {all_names}")
+    types = terrain.terrain_types.long()
+    for n in names:
+        out |= types == all_names.index(n)
+    return out
 
 
 # --------------------------------------------------------------------------- #

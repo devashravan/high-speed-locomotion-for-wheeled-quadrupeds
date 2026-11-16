@@ -63,6 +63,8 @@ from .sprint_trot_spec_no_slope_env_cfg import dhav1w_sprint_trot_spec_no_slope_
 from .sprint_trot_spec_no_slope_h12_env_cfg import dhav1w_sprint_trot_spec_no_slope_h12_env_cfg
 from .sprint_trot_stride_h12_env_cfg import dhav1w_sprint_trot_stride_h12_env_cfg
 from .sprint_trot_stride_leg_clear_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_h12_env_cfg
+from .sprint_trot_stride_leg_clear_floor_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_floor_h12_env_cfg
+from .sprint_trot_stride_leg_clear_speed_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_speed_h12_env_cfg
 from .sprint_trot_straight_env_cfg import dhav1w_sprint_trot_straight_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
@@ -466,6 +468,30 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearH12BlendXml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint_trot_stride_leg_clear_h12_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_h12_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_stride_h12_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClearFloor (sprint_trot_stride_leg_clear_floor_h12_env_cfg.py):
+# LegClear with the speed cap free to fall 0.4 m/s below its best (was 0.2).
+# Resumes LegClear model_35900.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFloorH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_floor_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_floor_h12_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_stride_h12_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClearSpeed (sprint_trot_stride_leg_clear_speed_h12_env_cfg.py):
+# LegClearFloor with the speed exam on row-0 friction and pushes, per-terrain
+# caps cut at 20 % error (raised under 12 %), stroke-length reward removed,
+# stride rate paid to 0.15 s, rolling-gated stance sweep to 3.5 m/s, 97 %
+# torque limit on the flat sprint, payload 10-15 kg. Resumes LegClear model_35900.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearSpeedH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_speed_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_speed_h12_env_cfg(play=True),
     rl_cfg=dhav1w_moe_stride_h12_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeStrideRunner,
 )
