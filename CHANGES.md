@@ -1238,3 +1238,81 @@ Reasons: `docs/doc.md` §50.
   - `eval [--final]`: runs `motor_usage --v 8.5` on every 100th checkpoint of the four runs on the CPU, skipping finished ones; `--final` adds the proxy to each run's best checkpoint and the stand-in to Q1 / Q2's;
   - `report`: per-run tables and the four answers by fixed rules, written to `analysis/four_questions/report.md`.
 - Checked in the cloud CPU container: both new tasks warm-start (Tall from a shifted checkpoint, max joint-target difference 9e-9) and train 1 iteration; the `deploy.yaml` diffs against Speed6 are only the calf gains (Knee70), or the default pose, spawn and nominal height (Tall); `train --dry-run`, `eval` (motor usage on four runs) and `report` (with proxy and stand-in results) run end to end on smoke checkpoints.
+
+## 41. Four questions: results (16 Nov, documentation only, no code change)
+
+Details: `docs/doc.md` §51.
+
+- **Runs:** Q1-Q4 trained from S6 1000 (run folders `2026-11-16_02-48-15`; Q1 / Q2 to iteration 1400, Q3 / Q4 to 900). Evaluated with `scripts/four_questions.py`.
+- **Held speed, mean over the checkpoints** (one dash each is noisy, ±0.1-0.2 m/s between neighbours):
+  - Q1 Robust + anchor 7.71 (best 7.86 at 400, 100 m 14.28 s);
+  - Q2 no anchor 7.51;
+  - Q3 Knee70 7.57;
+  - Q4 Tall 7.73 (its 300-900).
+  - Baseline S6 1000: 7.76.
+- **Answers:**
+  - Q2: anchor needed (+0.20 m/s);
+  - Q3: no (knee kp 70 is slower);
+  - Q4: no (tall pose at the baseline, field −0.30);
+  - Q1: speed kept and field speed +0.33 m/s (6.96), but stand-in failures unchanged at iteration 400 (9/42: blocks, payload10, payload15, rough) and proxy gate 55/57 (curbs, blocks 1.5).
+- **Report script:** its Q2 / Q4 verdicts are wrong (best checkpoint = iteration 0 or a single high reading). Use the means in §51.3.
+- **Found:** the training rough column tops out at 5 cm since the speed probe, while the stand-in's rough / blocks cases are 6-10 cm at 7.5 m/s.
+- **Open:**
+  - identical numbers for Q1 / Q2 `model_1400`;
+  - lane severity curves;
+  - failure reasons for curbs / blocks;
+  - stand-in on Q1 1100 / 1300.
+
+## 42. Robust7.7 (Q1) diagnosis and late-checkpoint stand-in (16 Nov, documentation only, no code change)
+
+Details: `docs/doc.md` §52.
+
+- **Q1 / Q2 `model_1400`:** different files (md5 differ); the identical numbers were a coincidence.
+- **Lane curriculum never moved.**
+  - `Curriculum/robust_lanes/sev/*` = 0.00 for all four lanes over the whole run; `cap/*` stayed at 6 / 6 / 7 m/s.
+  - Cause: `curriculums.robust_lanes` raises a severity only at a lane fall share ≤ 8 %, and the base termination share of the Speed6 world is 25-40 % in every lane (the turn lane included).
+  - So Q1 trained Speed6's ranges plus the severity-independent changes: curbs + `stall`, turn lane, lane speed caps, speed-lane envelope, anchor.
+  - **Correction to §51 / CHANGES §41:** the +0.33 m/s field speed is not from a grass lane hardening. Its cause is unidentified.
+- **`Loss/anchor_kl`:** spike 34.9 at ~iteration 190 (matches Q1 200's 7.20 m/s dip), then 2-9.
+- **Proxy `falls.md`, Q1 400:** `terrain_blocks_v1.5` fails by a rear-leg hop (both rear wheels airborne 0.30 s), then a 726 N front-left touchdown, then nose-down trunk contact. `terrain_curbs_v1` still fails.
+- **Stand-in (`--vmax 7.5 --seeds 3`):**
+  - Q1 1100: 10/42 failed (payload10 3, payload15 3, rough 1, grass 1, mu04 1, push_mid 1; the last three are self-contacts).
+  - **Q1 1300: 7/42 failed** (payload10 3, payload15 3, rough 1).
+  - Blocks at 7.5 m/s now pass 3/3 (S6 1000 and Q1 400 failed them).
+  - Payload at the full COM corner fails 6/6 on every policy (stalls, and rollovers at 71-74° roll).
+- **Next (not implemented):**
+  - severity / cap gate relative to the speed lane's fall share (or start at severity 0.5);
+  - rough column up to 10 cm;
+  - payload lane to the full corners;
+  - warm start Q1 1300 after its proxy run.
+
+## 43. Official results, Deva's scenario sweep adopted, eval comparison (17 Nov, documentation only, no code change)
+
+- **Official leaderboard:**
+  - 12 Nov, Soumil's model fell (peak ~6 m/s);
+  - 16 Nov, Arpit's model did not fall, stable at 5.54 m/s.
+- **`CLAUDE.md` §7 (local, untracked) added:** the history above, and Deva's `scripts/eval_scenario_dhav1w.sh` (branch `deva-split-arch`, commit `143ee7e`) as the pre-submission check. It covers how to bring the three files over, the run command, groups A-H, the deploy-limit rule and the pass rule. `scripts/_sweep_summary.py`, called at the end of the sweep, is not on the branch.
+- **`docs/doc.md` §53:** Deva's sweep vs the leaderboard proxy / stand-in vs Manit's sprint test.
+  - The main difference: Deva's tests every case at the policy's own `deploy.yaml` limits. Speed-line `deploy.yaml` files say 9 m/s / 1 rad/s.
+  - Deva's is harder on payload (to 25 kg), friction (to 0.2) and PD gain error.
+  - Ours is harder on combined worst-case worlds and grass.
+
+## 44. Judge's answers in CLAUDE.md, Deva's sweep on `rith-run` with a 10 kg payload cap, `_sweep_summary.py` (17 Nov)
+
+Reasons: `docs/doc.md` §54.
+
+- **`CLAUDE.md` §1** (local, untracked): judge items 9 (payload cap 10 kg, as in the PDF) and 10 (no heading control in the hidden sim). §7 updated: payload 10 kg, the summary script, the line-hold driver caveat.
+- **Brought from `deva-split-arch` (`143ee7e`):** `scripts/eval_scenario_dhav1w.sh`, `scripts/eval_scenario_dhav1w.py`, `scripts/_track_builder.py`.
+- **`scripts/eval_scenario_dhav1w.sh`:** group C payload 10 / 15 / 20 / 25 kg → **10 kg only** (judge item 9). The full sweep is 93 runs at 3 seeds. No other condition changed.
+- **`scripts/_sweep_summary.py` (new):**
+  - per run, PASS = not fell, completed, no self collision; ERROR = no `metrics.json`;
+  - writes `summary.md` / `summary.csv`; exit 1 unless all pass.
+- **Listed, not changed** (team decision; `docs/doc.md` §54.3), conditions beyond the spec:
+  - non-lateral pushes;
+  - Kp / Kd ±20 % and torque ×0.8;
+  - 20-30 ms latency;
+  - mu 0.2 ice;
+  - stacked worst cases;
+  - Rith's stand-in `payload15`;
+  - Manit's slopes / stairs.
+- **More lenient than the hidden sim:** the line-hold driver on Deva's dashes.

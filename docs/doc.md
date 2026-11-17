@@ -3307,3 +3307,240 @@ PYTHONPATH=$PWD python scripts/four_questions.py report
 ```
 
 Outputs: `analysis/four_questions/{usage,proxy,gate}/<label>/`, `report.md`, logs `logs/console/four_q{1..4}.log`.
+
+## 51. Four questions: results (16 Nov)
+
+Runs `2026-11-16_02-48-15` (§50), all warm-started from Speed6 `model_1000`. Evaluation by `scripts/four_questions.py` (cluster: `analysis/four_questions/`):
+
+- `motor_usage_dhav1w.py --v 8.5`: one 100 m dash from standing at an 8.5 command. 8.5 is the stick; "held" is the speed the robot reaches.
+- Proxy `--vmax 8.5 --mc 8` and stand-in `--vmax 7.5 --seeds 3`, both on each run's best checkpoint.
+
+### 51.1 Held speed per checkpoint (m/s; 100 m time in s)
+
+| it | Q1 Robust + anchor | Q2 Robust, no anchor | Q3 Knee70 | Q4 Tall |
+|---|---|---|---|---|
+| 0 | 7.84 / 14.68 | 7.85 / 14.70 | 7.65 / 14.78 | 7.57 / 14.88 |
+| 100 | 7.71 / 14.50 | 7.57 / 14.88 | 7.50 / 14.96 | **7.89** / 14.60 |
+| 200 | 7.20 / 15.46 | 7.57 / 14.94 | 7.41 / 15.18 | 7.51 / 14.96 |
+| 300 | 7.79 / 14.68 | 7.47 / 15.12 | 7.49 / 15.44 | 7.68 / 14.64 |
+| 400 | **7.86 / 14.28** | 7.48 / 15.10 | 7.65 / 14.98 | 7.81 / 14.56 |
+| 500 | 7.79 / 14.58 | 7.42 / 15.04 | **7.66** / 14.76 | 7.70 / 14.76 |
+| 600 | 7.64 / 14.98 | 7.63 / 14.86 | 7.65 / 14.96 | 7.75 / 14.64 |
+| 700 | 7.84 / 14.64 | 7.69 / 14.74 | 7.62 / 14.84 | 7.74 / 14.66 |
+| 800 | 7.64 / 14.82 | 7.56 / 14.92 | 7.37 / 15.20 | 7.75 / 14.66 |
+| 900 | 7.72 / 14.54 | 7.46 / 15.10 | 7.66 / 14.82 | 7.72 / 14.72 |
+| 1000 | 7.75 / 14.86 | 7.41 / 15.12 | | |
+| 1100 | 7.85 / 14.84 | 7.46 / 15.10 | | |
+| 1200 | 7.68 / 14.80 | 7.50 / 15.20 | | |
+| 1300 | 7.74 / 14.84 | 7.46 / 15.12 | | |
+| 1400 | 7.34 / 15.18 | 7.34 / 15.18 | | |
+| **mean, its 100-1300 (Q3 / Q4: 100-900)** | **7.71** | 7.51 | 7.57 | 7.73 (300-900) |
+
+No dash fell. Baseline S6 1000 under the same tool: 7.76 m/s, 14.60 s.
+
+### 51.2 Proxy and stand-in
+
+| policy | best 1 s | proxy gate | gate failures | field top | yaw at speed | stand-in (14 cases × 3) |
+|---|---|---|---|---|---|---|
+| S6 1000 | 7.81 | 56/57 | `terrain_curbs_v1` | 6.63 | – | 9/42 failed: blocks, payload10, payload15, rough |
+| Q1 400 | 7.89 | **55/57** | `terrain_curbs_v1`, `terrain_blocks_v1.5` | **6.96** | 0.37 | 9/42 failed: same four cases |
+| Q2 0 | 7.93 | 56/57 | `terrain_curbs_v1` | 6.40 | 0.30 | 9/42 failed: same four cases |
+| Q3 500 | 7.75 | 56/57 | `terrain_curbs_v1` | 6.43 | 0.28 | not run |
+| Q4 100 | 7.95 | 56/57 | `terrain_curbs_v1` | 6.33 | 0.29 | not run |
+
+### 51.3 Reading
+
+- **One dash per checkpoint is noisy.** Neighbouring checkpoints differ by 0.1-0.2 m/s: Q1 7.86 → 7.79 → 7.64, and Q1 200 reads 7.20 between 7.71 and 7.79. So runs are compared by their mean over the checkpoints, not by their best one.
+- **The script's verdicts for Q2 and Q4 are wrong.**
+  - Q2: `four_questions.py report` picked Q2's best checkpoint, and that was iteration 0, which is essentially S6 1000. So its Q2 verdict ("anchor not needed") is wrong.
+  - Q4: the "unclear" verdict rests on one high reading at iteration 100.
+  - The answers below use the means.
+
+| question | answer | evidence |
+|---|---|---|
+| Q1: can S6 1000 pass the gate and the stand-in without losing speed? | **Speed kept, robustness not yet.** | Mean 7.71 m/s (best 7.86, 100 m 14.28 s); field speed +0.33 m/s (6.63 → 6.96): the grass lane works. But at iteration 400 the stand-in fails the same 9/42 (blocks, payload10, payload15, rough), and the proxy gate also fails `terrain_blocks_v1.5`. Iteration 400 is early: severity rises 0.1 per 50 iterations at most, so later checkpoints must be tested before a final answer. |
+| Q2: is the teacher anchor what keeps the speed? | **Yes, needed.** | Q1 − Q2 = +0.20 m/s on the mean; Q1 is faster at 12 of 13 checkpoints (100-1300). Without the anchor, held speed falls to 7.4-7.6 by iteration 300 and stays there. |
+| Q3: is the plateau set by the knee's PD stiffness? | **No.** | 7.65 right after the gain change (iteration 0) and never back above the baseline (mean 7.57, best 7.66); field 6.43 (−0.20). |
+| Q4: is the plateau set by the leg geometry (taller default pose)? | **No.** | 7.89 at iteration 100 is a single reading; iterations 300-900 average 7.73, at the baseline; field 6.33 (−0.30). |
+
+### 51.4 What follows
+
+- **Speed:** neither the knee's PD stiffness nor a taller default stance moves the 7.6-7.8 m/s plateau. Both probes changed hardware-tested values and both are closed. The leads left from §46 / the project's speed-plateau note are the trunk counter-rotating against the sweeping legs, and the gait basin (one warm-started gait since stride3). Neither is tested.
+- **Robustness: the stand-in's rough and blocks cases are outside the training world.**
+  - The stand-in runs 6-10 cm blocks and 10 cm rough at 7.5 m/s. Since the speed probe the rough column tops out at 5 cm (`_ROUGH_NOISE` (0.005, 0.05)), and obstacles are at most 10 cm on 8 % of the envs. No lane hardens terrain.
+  - The payload cases fail although the payload lane exists: check how far its severity got.
+- **Report script:** judge by the mean over checkpoints, exclude iteration 0 from "best", and use several dashes per checkpoint.
+
+### 51.5 Open checks
+
+1. Q1 and Q2 `model_1400` give identical numbers (7.34 m/s, 15.18 s). Compare the files (`md5sum`).
+2. Read the `Curriculum/robust_lanes/sev/*` and `cap/*` curves of Q1: did each lane reach severity 1?
+3. Find the failure reasons for curbs and blocks: `analysis/four_questions/proxy/q1_400/falls.md`.
+4. Run the stand-in on Q1 1100 (7.85 m/s) and 1300 (7.74).
+
+## 52. Robust7.7 (Q1) diagnosis: the lanes never hardened; late checkpoints on the stand-in (16 Nov)
+
+Checks from §51.5 on the Q1 run (`highspeed_stride3_gait_sprint10_robust/phase3/2026-11-16_02-48-15`).
+
+### 52.1 The identical `model_1400` numbers
+
+The Q1 and Q2 `model_1400_jit.pt` files differ (md5 `50e2b2e6…` vs `418e7b97…`). The identical 7.34 m/s / 15.18 s is a coincidence.
+
+### 52.2 Lane curriculum (TensorBoard, iterations 0-1496)
+
+| signal | grass | payload | push | turn |
+|---|---|---|---|---|
+| `sev` | **0.00 the whole run** | **0.00** | **0.00** | **0.00** |
+| `cap` (m/s) | 6.00, never moved | 6.00, never moved | 7.00, never moved | – |
+| `fall` (share of episode ends that terminated) | 0.25 → 0.30-0.40 | 0.25 → 0.31-0.38 | 0.26 → 0.31-0.39 | 0.25 → 0.33-0.38 |
+| `ratio` (speed / lane cap, clipped steps) | 0.84-0.89 | 0.84-0.88 | 0.75-0.78 | – |
+
+`Loss/anchor_kl`: 0 at iteration 0, **34.9 at ~190**, then 2.4-8.9.
+
+**Reading.**
+
+- **The severity gate was wrong.** It raised a lane's severity only when the lane's fall share was ≤ 8 % (`robust_lanes`, `sev_fall_up`), and lowered it above 20 %. But in this world 25-40 % of all episode ends are terminations in every lane, including the turn lane, whose world at severity 0 equals the speed lane's. That is the base termination rate of the Speed6 world (fast dashes on the rough / obstacle columns, the 55° cut, self-contact). So no lane ever qualified: all four sat at severity 0 for 1500 iterations.
+- **The caps never moved either.** They needed falls ≤ 5 %.
+- **What Q1 actually trained at severity 0.** At severity 0 every lane's randomisation equals Speed6's: friction 0.6-1.2, motors ×0.95-1.05, latency ≤ 20 ms, payload 5-11 kg at 0.6 of the COM box, pushes 50-150 N. So Q1 trained the Speed6 world plus these things that do not depend on severity:
+  - the curb columns and the `stall` penalty;
+  - the turn lane (turn dashes, yaw pay ×3);
+  - reward-side speed caps of 6 / 6 / 7 m/s on 45 % of the envs;
+  - the speed-lane envelope;
+  - the teacher anchor.
+- **Correction to §51.** The +0.33 m/s field-world speed of Q1 400 (6.96 vs 6.63) did not come from a grass lane hardening. The grass lane never left Speed6's friction range. Its cause is one of the severity-independent changes above, most likely the speed caps or the curbs. It is not identified.
+- **Anchor.** The KL spike at ~190 matches the dip of Q1 200 (7.20 m/s): the policy moved far from the teacher before the anchor pulled it back. From ~375 on it stayed at 2-9.
+
+### 52.3 Proxy failures of Q1 400 (`falls.md`)
+
+`terrain_blocks_v1.5` (90 scattered 6-10 cm blocks at 1.5 m/s) failed:
+
+- both rear wheels were airborne for 0.30 s (a normal swing is 0.02 s);
+- then the front-left wheel touched down at 726 N, 3.2× body weight;
+- the robot pitched nose down and the trunk hit a block at t = 11.16 s.
+
+That is a hop at low speed, not a tip at speed. S6 1000 passed this case. `terrain_curbs_v1` still fails as in S6 1000; its trace was not read.
+
+### 52.4 Stand-in on late Q1 checkpoints (`hidden_gate_dhav1w.py --vmax 7.5 --seeds 3`)
+
+| case (3 seeds) | S6 1000 | Q1 400 | Q1 1100 | **Q1 1300** |
+|---|---|---|---|---|
+| slam, brake, turn, slalom, push (at 7.5), mu12, stand | pass | pass | pass | pass |
+| blocks (6-10 cm at 7.5 m/s) | **fail** | **fail** | pass 3/3 | **pass 3/3** |
+| rough (10 cm at 7.5 m/s) | fail | fail | 1 fail (progress 0.64 < 0.70) | 1 fail (trunk + FR calf / hip self-contact) |
+| grass | pass | pass | 1 fail (FL thigh / trunk self-contact) | pass |
+| mu04 | pass | pass | 1 fail (FR thigh / trunk self-contact) | pass |
+| push_mid (250 N at 3.75 m/s) | pass | pass | 1 fail (RL / RR wheel self-contact) | pass |
+| payload10 (10 kg at a full COM corner) | fail | fail | **3/3 fail** | **3/3 fail** |
+| payload15 | fail | fail | **3/3 fail** | **3/3 fail** |
+| **rollouts failed** | 9/42 | 9/42 | 10/42 | **7/42** |
+| ladder (nominal / worst, 1-7.5 m/s) | | | 0 falls | 0 falls; 7.51 / 7.16 at 7.5 |
+
+How the payload rollouts fail (Q1 1100 and 1300): either a stall with the line not reached (3.1-5.0 m/s average), or a rollover to 71-74° roll toward the loaded side with self-contacts (FL hip / calf against RL wheel). Every policy so far fails all six. The training payload never left 5-11 kg at 0.6 of the COM box, because the payload lane stayed at severity 0, and the stand-in puts 10 / 15 kg at the full ±7 / ±7 / +14 cm corners.
+
+### 52.5 What worked, what did not
+
+| | evidence |
+|---|---|
+| **Worked:** speed kept with the anchor | Q1 mean held speed 7.71 m/s (S6 1000 7.76); without the anchor 7.51 (§51) |
+| **Worked:** blocks at 7.5 m/s in the stand-in | fail on S6 1000 and Q1 400 → 3/3 pass on Q1 1100 and 1300 |
+| **Worked:** fewer stand-in failures late in the run | 9/42 → 7/42 (Q1 1300); turn, slalom, push, brake, mu 0.4 / 1.2, stand all clean |
+| **Worked:** field-world speed | 6.63 → 6.96 m/s (Q1 400); cause not identified (§52.2) |
+| **Failed:** the lane curriculum | absolute 8 % fall gate against a ~30 % base termination rate: every severity stayed 0, every cap stayed at its start |
+| **Failed:** payload at the full COM corner | 6/6 fail on every policy (stalls and rollovers) |
+| **Failed:** curbs at 1 m/s (proxy gate) | still fails on Q1 400, as on S6 1000; the curb columns and `stall` did not fix it (Q1 1300 not run on the proxy) |
+| **Failed:** blocks at 1.5 m/s (proxy gate) | new failure on Q1 400 (a rear-leg hop) |
+| **Mixed:** rough 10 cm at 7.5 m/s | 1 of 3 still fails at 1100 / 1300; the training rough column tops out at 5 cm |
+| **Watch:** self-contacts | 3 of the 1100 failures are self-contacts (grass, mu04, push_mid), none at 1300 |
+
+### 52.6 Next (not implemented)
+
+1. **Fix the severity gate (code).** Judge each lane against the speed lane's fall share in the same window, not an absolute 8 %:
+   - severity up when `fall_lane ≤ fall_speed + 0.05`;
+   - down when `fall_lane > fall_speed + 0.15`;
+   - the same relative test for the caps.
+
+   Or start the robustness lanes at severity 0.5. The speed lane's ends are already counted (`st["ends"]` covers every lane).
+2. **Terrain.** Rough column noise 0.005-0.05 → up to 0.10 m (scaled with difficulty), so 10 cm rough at speed is trained.
+3. **Payload.** With the gate fixed, the payload lane reaches the full corners. If it still fails, add a payload lane with heading hold against ±4 N·m from the start.
+4. **Warm start.** Q1 1300 (7/42 stand-in failures, held 7.74 m/s). Run the proxy on Q1 1300 first: curbs and blocks 1.5 are still the gate items.
+
+## 53. Official results so far, and the three eval scripts compared (17 Nov)
+
+### 53.1 Official leaderboard
+
+- **12 Nov, Soumil's model:** fell, at a peak vx of ~6 m/s.
+- **16 Nov, Arpit's model:** did not fall, stable at 5.54 m/s.
+
+Arpit's model had passed Deva's scenario sweep first. From now on that sweep (`scripts/eval_scenario_dhav1w.sh` on branch `deva-split-arch`, commit `143ee7e`) is the pre-submission check; `CLAUDE.md` §7 has how to run it. The proxy, the stand-in and Manit's test stay as diagnosis tools.
+
+### 53.2 Comparison
+
+| | **Deva: scenario sweep** (`eval_scenario_dhav1w.sh`) | **Rith: leaderboard proxy + stand-in** (`leaderboard_eval_dhav1w.py`, `hidden_gate_dhav1w.py`) | **Manit: sprint test** (`scripts/sprint_eval/sprint_eval_dhav1w.py`) |
+|---|---|---|---|
+| Simulator / robot | MuJoCo, official `dhav1w.xml` (wheels condim 6, 0.8 / 0.02 / 0.01) | same | same |
+| **Test speed** | **the policy's own `deploy.yaml` limits** (max vx, max wz) for every case | `--vmax` (we used 8.5 for the proxy, 7.5 for the stand-in) | fixed 6 m/s stick (flat also 4 / 5 / 6.5) |
+| Structure | one factor per case (A-G) + 3 stacked cases (H); ~110 runs at 3 seeds | proxy: 57 gate scenarios + ladder (nominal / field) + MC worlds + 12-dash series + stress; stand-in: 14 cases × N seeds, **every rollout in a random worst-case world** | 70 runs: flat + 11 training terrains × 2 difficulties × 3 seeds |
+| Payload | **10 / 15 / 20 / 25 kg × {none, ±7 x, ±7 y, +14 z, corner}** at max vx (28 runs) | stand-in 10 / 15 kg at the 4 corners at the limit; proxy: payload dash | none |
+| Pushes | 250 N × 0.1 s: standing, half / max vx, in a turn, while braking, backward, 3 alternating | 250 N at the limit and at half (stand-in); proxy at speed and standing | none |
+| Friction | **mu 0.3 / 0.5 / 1.2, patches 0.2-1.0, split-mu, a drop onto mu 0.2, turn on 0.3** | 0.4-1.2 random; grass 0.4-0.6 with rolling 0.015-0.02 (stand-in); field world mu 0.6, rolling 0.02 (proxy) | training default |
+| Rolling resistance / soft ground | XML default (0.01) only | randomised 0.005-0.02, softness (stand-in, field) | default |
+| Terrain | uneven 4 / 6 / 8 cm (with potholes), 10 cm bars, blocks, step, mixed, **at max vx** on a 4 m wide track | 10 cm rough and 6-10 cm blocks at the limit (stand-in); curbs at 1 m/s, blocks at 1.5, rough 10 cm at 2 m/s, 5 cm rough at speed (proxy gate) | random rough, perlin, waves, washboard, rubble, ridges, obstacles, steps, slopes, stairs, side slope at 6 m/s (slopes / stairs out of scope) |
+| Sim-to-real | latency 10 / 20 / 30 ms, obs noise + encoder bias, **Kp / Kd ×0.8 / 1.2**, torque ×0.8, each alone | latency 0-40 ms, motors ×0.85-1.10 per joint, obs noise, gyro bias, IMU tilt, encoder bias, all at once (stand-in) | none |
+| Control | drift, spin, turn at max vx ± max wz, backward, lateral, stop from max vx, random commands | yaw steps and slalom at the limit, brake, stand, tracking ladder 1 → limit | drift and heading change reported |
+| Driver | line-hold yaw correction on the dashes (drift does not fail a dash) | proxy: line-hold on some cases; stand-in: none | none |
+| Fail rule | per run: `fell` (70° or trunk contact), not `completed` (incl. `stuck` 5 s), `self_collision`. Summary script `_sweep_summary.py` **missing from the branch** | proxy: one gate fail = stability not met (sim score 0); stand-in: READY only if every rollout passes (fall, self-contact, progress < 0.7, no finish) | `FELL`, `TRUNK`, `slow` (100 m not reached) |
+| Reports speed | `dash_time_s`, `vx_held` (0.5 s), `speed_peak` | `top_speed_1s` (the leaderboard measure), 100 m time, ladder | average and top speed, drift |
+
+### 53.3 What the differences mean
+
+- **The deploy limit is the test speed in Deva's sweep, as in xTerra's evaluator (it reads `deploy.yaml`).** Arpit's model was tested, and runs officially, around its own limit (stable at 5.54 m/s). Every Speed-line `deploy.yaml` says `lin_vel_x` max 9 and `ang_vel_z` max 1, so as they are, our models would be swept at a 9 m/s stick: 25 kg corner payloads, mu 0.2 and 10 cm bars all at 9. Choosing the deploy limit is part of passing.
+- **Deva's sweep is harder than ours on payload (to 25 kg), low friction (to 0.2, split-mu), and PD gain error (Kp / Kd ±20 %).** Every one of our policies already fails 10 / 15 kg at the corners in the stand-in (§52.4).
+- **Ours is harder on combined worst cases.** The stand-in stacks friction, motors, latency to 40 ms, IMU tilt and noise in every rollout. Ours also has the grass / rolling-resistance world, which Deva's does not model.
+- **Manit's** is the only one with the training terrains at difficulty and drift without a driver. It has no payload, push, friction or latency, so passing it says little about the official check.
+- **Agreement with official results so far:** only Deva's sweep has a confirmed pass (Arpit). Ours has not been compared with an official result: S6 1000 / Q1 1300 have not been submitted. One data point is not a calibration. Run all three on the next submission candidate and on Arpit's model to see which disagree.
+
+### 53.4 Next
+
+1. Bring Deva's three files onto `rith-run` (`CLAUDE.md` §7.2).
+2. For each kept model (`~/keep_16nov`: Q1 1300, Q1 400, S6 1000, S9 2700), write deploy copies with `lin_vel_x` max 6.0 / 7.0 / 7.5 and `ang_vel_z` max 0.5. Run the sweep with `-- --deploy-cfg <copy>` on each, and take the highest limit with no failed run.
+3. Expected first failures: group C (payload ≥ 15 kg at a corner) and F (mu ≤ 0.3).
+
+## 54. Judge's answers (16 Nov), the payload fix in Deva's sweep, and eval conditions beyond the spec (17 Nov)
+
+### 54.1 Judge's answers (Discord, 16 Nov; also in `CLAUDE.md` §1, items 9-10)
+
+- **Payload cap: 10 kg**, as in the problem statement. "At least 10 kg" does not mean more.
+- **The hidden sim eval has no heading control.** Nothing corrects the robot's heading if it loses track, e.g. after hitting an obstacle.
+
+### 54.2 Changes on `rith-run`
+
+- **Deva's sweep files brought over** from `deva-split-arch` (`143ee7e`): `scripts/eval_scenario_dhav1w.sh`, `eval_scenario_dhav1w.py`, `_track_builder.py`.
+- **`eval_scenario_dhav1w.sh`:** group C payload `for kg in 10 15 20 25` → `for kg in 10`. That is 7 runs (10 kg × none / ±7 x / ±7 y / +14 z / corner) instead of 28; the full sweep is now 93 runs at 3 seeds. This is the only condition changed.
+- **`scripts/_sweep_summary.py` (new; the sweep called it, but it was not on the branch):**
+  - per run, PASS = not fell, completed (incl. not `stuck`) and no self collision; a missing `metrics.json` = ERROR;
+  - writes `<out>/summary.md` and `summary.csv`; exit 1 unless every run passes.
+- **Checked in the cloud container** on a smoke checkpoint: `--dry-run` (93 runs, 7 in C); groups A + C ran; the summary was written.
+
+### 54.3 Eval conditions beyond the problem statement / README / judge (NOT changed; a team decision)
+
+| script | case | what it does | spec | verdict |
+|---|---|---|---|---|
+| Deva | D `brake_front`, D `max_back` | 250 N push from the front while braking; from behind at max vx | PDF: "the **lateral** push will be of 250 N for 0.1 s" | **beyond**: not lateral |
+| Deva | D `max_three`, D `turn_*_out` | 3 alternating pushes in one dash; a push outward during a max-vx turn | lateral 250 N, count not stated | **at the edge**: lateral, but repeated or combined with a turn |
+| Deva | G `kp_0.8` / `kp_1.2` / `kd_0.8` / `kd_1.2`, `torque_0.8` | leg PD gains ±20 %, motor torque ×0.8 | judge (14 Nov): the final eval uses the `dhav1w_constants` characterisation; PDF: sim-to-real is for "minor differences" | **beyond** the official characterisation (a robustness margin, not a spec case) |
+| Deva | G `latency_30ms`, H 20 ms | 30 / 20 ms actuator latency | not stated | **not in the spec** |
+| Deva | F `mu_0.3`, `patches` (0.2-1.0), `split_*_ice` (0.2), `drop_and_brake` (0.2), `turn_mu_0.3` | very low friction, ice strips | PDF: "surface friction cannot be assumed"; run on a football field | **not bounded by the spec**; 0.2 is ice, beyond a grass field |
+| Deva | H `stack_*` | 10 kg corner + 3 × 250 N + random mu 0.3-1.0 + 20 ms + noise, on flat / uneven / bars | each factor alone ≈ spec; never stated together | **beyond**: stacked worst case |
+| Deva | C `m10_corner` | 10 kg with the COM shifted +7 / +7 / +14 cm at once | "±7 cm in x & y and +14 cm in z" | **within** (worst-case reading) |
+| Deva | A / D / E / F / H dashes with `--heading-hold line` | a driver keeps the robot on the track centre line | judge: the hidden sim has **no heading control** | **more lenient** than the hidden sim |
+| Rith | stand-in `payload15` | 15 kg at the COM corners | judge: 10 kg cap | **beyond** (skip with `--only`; the code is unchanged) |
+| Rith | stand-in worst worlds | latency to 40 ms, motors ×0.85-1.10 per joint, friction 0.4, rolling 0.02, IMU tilt / gyro bias | not stated | **not in the spec** (our margin) |
+| Manit | `slope_*`, `stairs_*`, `side_slope_d1` | slopes, stairs | PDF: flat + uneven, ~10 cm obstacles | **beyond** (out of scope since §40.1) |
+
+Everything else in the three scripts is within the spec:
+
+- 10 cm bars / blocks / steps and 4-8 cm uneven ground at max vx;
+- 250 N lateral pushes standing, at half and at max vx;
+- spin, turn at max vx, backward, lateral, stop from max vx, random commands;
+- 70° fall and self-collision rules;
+- speeds from `deploy.yaml`.
