@@ -3128,12 +3128,16 @@ def _wheel_stall_state(
     if cache is not None and cache["step"] == step:
         return cache["stalled"], cache["from_stall"]
 
+    # The reward manager resolves only top-level SceneEntityCfg params; one
+    # nested in a swing term's ``stall_cfg`` arrives unresolved (all sites).
+    if isinstance(site_cfg.site_ids, slice):
+        site_cfg.resolve(env.scene)
     asset: Entity = env.scene[site_cfg.name]
     sensor: ContactSensor = env.scene[sensor_name]
     fh = sensor.data.force_history
     air = sensor.data.current_air_time
     assert fh is not None and air is not None
-    grounded = torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > contact_force  # [B, W]
+    grounded =torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > contact_force  # [B, W]
     B, W = grounded.shape
     dt = env.step_dt
 
