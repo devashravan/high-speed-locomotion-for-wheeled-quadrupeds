@@ -3552,3 +3552,70 @@ Everything else in the three scripts is within the spec:
 Reason: the judge (16 Nov) confirmed the hidden sim eval has no heading control. With the driver on, a policy that drifts off the line is steered back, so a pass did not prove the policy holds its own heading. Lateral drift and heading change now count as they will in the hidden eval. A run that drives off the 4 m wide track ends when the terrain ends.
 
 `HEADING_HOLD=line` restores Deva's original driver, for diagnosis only.
+
+## 55. Robust2 (`HighSpeedStride3GaitSprint10Robust2`): the lane gate that hardens, rough to 10 cm, payload at the judge's cap (implemented 17 Nov, not trained)
+
+Warm start: Robust7.7 (Q1) `model_1300` (`~/keep_16nov/q1_1300/model_1300.pt`). Robust7.7's env and the anchored runner, plus three changes:
+
+| | change | why (§52) |
+|---|---|---|
+| G | `curriculums.robust_lanes` gets `ref_lane`: thresholds are relative to the speed lane's fall share in the same window. Severity +0.1 at ≤ ref + 5 points, −0.1 above ref + 15; caps +0.25 at ≤ ref + 3 (and speed ratio ≥ 0.85), −0.25 above ref + 10. Severities start at 0.3 | the absolute 8 % gate never fired against a 25-40 % base termination share; every severity stayed 0 |
+| R | random-rough column noise 0.005-0.05 m → 0.005-0.10 m, `scale_with_difficulty=True` (flat on row 0, 10 cm on the hardest row) | the stand-in's 10 cm rough at 7.5 m/s fails 1/3; training never exceeded 5 cm |
+| P | payload lane hard end 0-15 kg → 5-10 kg, corners 0.5 → 0.6, full COM box | judge (16 Nov): the payload cap is 10 kg; payload10 at a corner fails 3/3 |
+
+- `ref_lane=None` (the default) keeps the old absolute behaviour, so Robust7.7 is unchanged.
+- The all-env Speed6 payload (5-11 kg at 0.6 of the box), the network, the observations, the gains and `deploy.yaml` are unchanged. `deploy.yaml` is byte-identical to Speed6's.
+- New TensorBoard key: `Curriculum/robust_lanes/fall/speed` (the reference).
+- The anchor's teacher is the warm-start policy (Q1 1300).
+
+Checked in the cloud CPU container:
+
+- tests 25 passed, including `test_robust_lanes_relative_gate` (every lane at the speed lane's fall share → +0.1; one lane 30 points worse → −0.1) and `test_robust2_cfg`;
+- `train.py` 2 iterations on 48 CPU envs with a warm start;
+- severities logged at 0.3.
+
+What to watch:
+
+- `sev/*` should climb from 0.3 within the first ~300 iterations; if not, read `fall/<lane>` against `fall/speed`;
+- `cap/*` should rise from 6 / 6 / 7;
+- held speed on the speed lane (`motor_usage --v 8.5` per 100 iterations) ≥ 7.65.
+
+Judge every checkpoint with Deva's sweep (§54: payload 10 kg, heading hold off) at the deploy limit you intend to submit, plus the stand-in without `payload15`.
+
+## 56. Arpit's submitted model vs Q1 400 on the three evals; a race in Deva's track writer (17 Nov)
+
+Arpit's 16 Nov submission (`logs/teammates/arpit/5.54_not_fell`, MoE actor, `deploy.yaml` 5.5 m/s / ±1 rad/s; officially no fall, stable at 5.54 m/s) and Robust7.7 Q1 400 were run through the same three evals. Q1 400 used a deploy copy at 7.5 m/s / ±0.5 rad/s, in `~/eval_q1_400_v7.5`.
+
+### 56.1 Results
+
+| eval | Arpit (5.5 m/s) | Q1 400 (7.5 m/s) |
+|---|---|---|
+| Deva's sweep (10 kg, heading hold off) | 73/93: **3 falls, all in H** (stacked, beyond the spec), 12 stuck, 5 self-contact only | 71/93: **6 falls inside the spec**, 6 more in H, 7 stuck, 4 self-contact only, 1 crash (§56.3) |
+| proxy (`leaderboard_eval`) | top 5.55, 100 m 19.2 s; gate 49/51, fails only our extra worlds (`dash100_field`, `dash100_s2r`: FL–RL wheel contact) | top **7.50**, 100 m **14.8 s**; gate 51/53, fails **`terrain_curbs_v1`, `terrain_blocks_v1.5`** |
+| field-world top speed | 4.89 | **6.92** |
+| stand-in (no `payload15`) | 16/39 clean | **33/39** (fails blocks, payload10, rough) |
+| Manit (in scope, at the policy's limit) | 49/55 ok (fails obstacles d1, steps) | 39/55 ok (trunk hits on d1 waves / washboard / rubble / ridges, at 7.5 vs 5.5 m/s) |
+
+### 56.2 Reading
+
+- **Arpit's failures in Deva's sweep** (heading hold off):
+  - 5 are wheel-to-wheel brushes (FL–RL or FR–RR, 0.01-0.07 s) on runs that finished 100 m;
+  - 3 are stuck runs with a sideways or corner 10 kg payload (51-72 m; with the line driver, all 7 C runs pass, so it is the payload pulling him into a curve);
+  - 1 stuck on blocks; 2 latency 20 / 30 ms; 9 stacked.
+  - He passed officially with these brushes, so the official check probably does not fail short wheel-to-wheel contacts. A proposal to count only falls, stuck runs and self-contacts ≥ 0.1 s as failures is pending a team decision. Under that rule he scores 78/93.
+- **Q1 400's failures inside the spec:**
+  - a fall on the 6 cm uneven dash and on `mixed` s1 at 8 m (t 2.5 s);
+  - a roll fall on 10 cm blocks (16 m);
+  - roll falls on the 10 cm step in all 3 seeds (8 m, t 2.7 s);
+  - stuck from the start (0.3-3.9 m) with 10 kg at y ±7 cm and at the corner.
+
+  Most falls happen ~2.5 s after the start, while it is still accelerating hard onto the first terrain. The payload runs do not get going at all.
+- **Verdict.** Q1 400 is 2 m/s faster and much more robust in our harsh worlds. But it fails the checks that agree with the official pass: falls on in-spec terrain in Deva's sweep, and the proxy's curbs / 1.5 m/s blocks gate cases. Do not submit it at 7.5 m/s as is. Robust2 (§55) targets these: 10 cm rough, a payload lane that hardens (10 kg corners, ±4 N·m yaw), curbs.
+
+### 56.3 Fix: a race in `_track_builder.write_track`
+
+- Q1 400's `A/dash_flat_s0` crashed with "ParseXML: empty file `scene_track_15e806f7.xml`".
+- Cases with the same track share one file name (a hash of the track). With `--jobs` > 1, one process rewrote (truncated) the file while another was loading it.
+- `write_track` now skips the write when the file already holds the same track, and otherwise writes a private temp file and renames it into place (atomic).
+- Only `_track_builder.py` changed. No eval condition changed.
+- Checked: 11 parallel runs (groups A + G, 9 of them on the same flat track) with no parse error and no leftover temp files.

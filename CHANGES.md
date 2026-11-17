@@ -1325,3 +1325,34 @@ Reasons: `docs/doc.md` §54.
   - the header and the start-up print say which mode ran.
   - Reason: the judge says the hidden sim has no heading control (`docs/doc.md` §54.4).
 - **`CLAUDE.md` §7** (local): the heading-hold note, and which files a teammate's submission folder needs.
+
+## 46. Robust2 `highspeed_stride3_gait_sprint10_robust2` (17 Nov, not trained)
+
+Reasons: `docs/doc.md` §52 and §55.
+
+- **`mdp/curriculums.py` `robust_lanes`:** new `ref_lane` (default None = unchanged).
+  - With it, every fall threshold is relative to that lane's fall share in the same window.
+  - The reference lane's window counters are reset each period.
+  - Logs `fall/<ref lane>`.
+- **`config/dhav1w/highspeed_stride3_gait_sprint10_robust2_env_cfg.py` (new),** on Robust7.7:
+  - `ref_lane` = speed lane, `sev_start` 0.3, margins +0.05 / +0.15 (severity) and +0.03 / +0.10 (caps);
+  - random-rough noise 0.005-0.10 m with `scale_with_difficulty`;
+  - payload lane hard end 5-10 kg (judge's 10 kg cap), corners 0.6.
+- **`highspeed_stride3_gait_sprint10_robust_rl_cfg.py`:** `dhav1w_highspeed_stride3_gait_sprint10_robust2_ppo_runner_cfg` (anchored, experiment `..._robust2`, 1500 iterations).
+- **`__init__.py`:** registers `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Robust2-Dhav1w-Phase3`.
+- **`tests/test_sprint10_robust.py`:** `test_robust_lanes_relative_gate`, `test_robust2_cfg`.
+- **Checked on CPU:**
+  - tests 25 passed;
+  - 2-iteration warm-started run;
+  - `deploy.yaml` identical to Speed6's.
+
+## 47. Deva's sweep: atomic track write; Arpit vs Q1 400 results (17 Nov)
+
+- **`scripts/_track_builder.py` `write_track`:**
+  - skips the write when the hash-named track file already holds the same MJCF;
+  - otherwise writes a temp file and `os.replace`s it.
+  - Fixes "ParseXML: empty file" crashes when parallel cases share a track (seen on Q1 400 `A/dash_flat_s0`). No eval condition changed.
+- **Results** (`docs/doc.md` §56):
+  - Arpit's submission: Deva 73/93 with 0 in-spec falls; proxy gate fails only our field / s2r worlds.
+  - Q1 400 at 7.5 m/s: Deva 71/93 with 6 in-spec falls (uneven, blocks, 10 cm step) and stuck with sideways 10 kg; proxy gate fails curbs and blocks 1.5; much better field speed (6.92 vs 4.89) and stand-in (33/39 vs 16/39).
+  - Not a submission candidate at 7.5 m/s as is.

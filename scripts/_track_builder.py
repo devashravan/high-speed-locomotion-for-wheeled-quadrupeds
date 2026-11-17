@@ -277,7 +277,26 @@ def write_track(track: Track, name: str | None = None, robot: str = "dhav1w") ->
     each other's geometry, and the same track is written once."""
     if name is None:
         name = f"scene_track_{hashlib.sha1(track.xml.encode()).hexdigest()[:8]}.xml"
-    track.path = scenebuild.write_scene(track.xml, name, robot=robot)
+    # Atomic write (rith-run, 17 Nov): the sweep runs many cases in parallel and
+    # cases with the same track share this file name. A plain write truncates the
+    # file while another process may be reading it ("ParseXML: empty file", seen
+    # on A/dash_flat). Skip the write if the file already holds this track;
+    # otherwise write a private temp file and rename it into place.
+    import os
+    import tempfile
+    out_dir = scenebuild.ROBOTS[robot][0]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / name
+    try:
+        same = path.read_text() == track.xml
+    except OSError:
+        same = False
+    if not same:
+        fd, tmp = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=out_dir)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(track.xml)
+        os.replace(tmp, path)
+    track.path = path
     return track.path
 
 
