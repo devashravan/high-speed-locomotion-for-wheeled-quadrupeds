@@ -589,3 +589,72 @@ register_mjlab_task(
     rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_speed6_tall_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )
+
+# Robust2 (17 Nov, docs/doc.md section 55): Robust7.7 with the lane gate relative
+# to the speed lane (Robust7.7's lanes never left severity 0), rough ground to
+# 10 cm by row, payload lane capped at the judge's 10 kg. Warm start Robust7.7
+# model_1300.
+from .highspeed_stride3_gait_sprint10_robust2_env_cfg import (  # noqa: E402
+    dhav1w_highspeed_stride3_gait_sprint10_robust2_env_cfg,
+)
+from .highspeed_stride3_gait_sprint10_robust_rl_cfg import (  # noqa: E402
+    dhav1w_highspeed_stride3_gait_sprint10_robust2_ppo_runner_cfg,
+)
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Robust2-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust2_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust2_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust2_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# Robust3 (17 Nov, project doc claude/logic-audit-17nov.md): Robust2 + curb
+# columns at the full stick inside the dashes (Deva's E step_10cm), line
+# holding with no heading command (payload circling, judge item 10), gentler
+# launch. Warm start Robust7.7 model_1300.
+from .highspeed_stride3_gait_sprint10_robust3_env_cfg import (  # noqa: E402
+    dhav1w_highspeed_stride3_gait_sprint10_robust3_env_cfg,
+)
+from .highspeed_stride3_gait_sprint10_robust_rl_cfg import (  # noqa: E402
+    dhav1w_highspeed_stride3_gait_sprint10_robust3_ppo_runner_cfg,
+)
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Robust3-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust3_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust3_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust3_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
+
+# SpeedX (17 Nov, project doc claude/logic-audit-17nov.md): speed specialist on
+# Speed6's world, speed-hostile rewards dropped, thigh kd 1.0 -> 0.5 (declared
+# ablation). Kd1: rewards only. Tall: + Sprint9 TALL_POSE. Warm start Speed6
+# model_1000 (Tall: shift_default_pose.py --to tall).
+from .highspeed_stride3_gait_sprint10_speedx_env_cfg import (  # noqa: E402
+    dhav1w_highspeed_stride3_gait_sprint10_speedx_env_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_speedx_kd1_env_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_speedx_tall_env_cfg,
+)
+from .highspeed_stride3_gait_sprint10_speedx_rl_cfg import (  # noqa: E402
+    dhav1w_highspeed_stride3_gait_sprint10_speedx_kd1_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_speedx_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_speedx_tall_ppo_runner_cfg,
+)
+
+for _suffix, _env_fn, _rl_fn in (
+    ("SpeedX", dhav1w_highspeed_stride3_gait_sprint10_speedx_env_cfg,
+     dhav1w_highspeed_stride3_gait_sprint10_speedx_ppo_runner_cfg),
+    ("SpeedXKd1", dhav1w_highspeed_stride3_gait_sprint10_speedx_kd1_env_cfg,
+     dhav1w_highspeed_stride3_gait_sprint10_speedx_kd1_ppo_runner_cfg),
+    ("SpeedXTall", dhav1w_highspeed_stride3_gait_sprint10_speedx_tall_env_cfg,
+     dhav1w_highspeed_stride3_gait_sprint10_speedx_tall_ppo_runner_cfg),
+):
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10{_suffix}-Dhav1w-Phase3",
+        env_cfg=_env_fn(),
+        play_env_cfg=_env_fn(play=True),
+        rl_cfg=_rl_fn(),
+        runner_cls=Dhav1wVelocityEstimatorRunner,
+    )

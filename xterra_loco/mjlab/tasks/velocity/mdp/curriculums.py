@@ -834,8 +834,16 @@ def robust_lanes(
     cap_ratio_up: float = 0.85,
     cap_fall_up: float = 0.05,
     cap_fall_down: float = 0.15,
+    ref_lane: int | None = None,
 ) -> dict[str, torch.Tensor]:
     """Robust7.7: severity and reward-side speed cap of each robustness lane.
+
+    ``ref_lane`` (Robust2): when set, every fall threshold is RELATIVE to that
+    lane's fall share in the same window (``fall_up`` -> ``ref + fall_up``).
+    Robust7.7 used absolute thresholds (8 % / 20 %) against a base termination
+    share of 25-40 % in every lane of the Speed6 world, so no severity ever
+    left 0 (docs/doc.md section 52.2). The reference lane needs ``min_ends``
+    ends in the window too; until then nothing moves.
 
     Every call (before the reset of ``env_ids``) counts, per lane, the episodes
     ending now and those that fell (``termination_manager.terminated``: not a
@@ -877,17 +885,25 @@ def robust_lanes(
     now = int(env.common_step_counter)
     if now - st["last"] >= int(period_steps):
         st["last"] = now
+        ref = 0.0
+        if ref_lane is not None:
+            r = int(ref_lane)
+            r_ends = float(st["ends"][r])
+            ref = float(st["falls"][r]) / r_ends if r_ends >= min_ends else float("nan")
+            st["ref_fall"] = ref
+            st["ends"][r] = 0.0
+            st["falls"][r] = 0.0
         for k in lanes:
             k = int(k)
             ends = float(st["ends"][k])
-            if ends < min_ends:
+            if ends < min_ends or ref != ref:          # ref NaN: reference lane not measured yet
                 continue
             fall = float(st["falls"][k]) / ends
             st["fall"][k] = fall
             s = float(sev[k])
-            if fall <= sev_fall_up:
+            if fall <= ref + sev_fall_up:
                 s += sev_step
-            elif fall > sev_fall_down:
+            elif fall > ref + sev_fall_down:
                 s -= sev_step
             sev[k] = min(max(s, 0.0), 1.0)
             if k in caps_cfg and hasattr(term, "lane_caps"):
@@ -897,11 +913,11 @@ def robust_lanes(
                 if steps >= cap_min_steps:
                     ratio = float(term.lane_stat_ratio[k]) / steps
                     st["ratio"][k] = ratio
-                    if fall <= cap_fall_up and ratio >= cap_ratio_up:
+                    if fall <= ref + cap_fall_up and ratio >= cap_ratio_up:
                         cap += cap_step
-                    elif fall > cap_fall_down:
+                    elif fall > ref + cap_fall_down:
                         cap -= cap_step
-                elif fall > cap_fall_down:
+                elif fall > ref + cap_fall_down:
                     cap -= cap_step
                 term.lane_caps[k] = min(max(cap, float(lo)), float(hi))
                 term.lane_stat_steps[k] = 0.0
@@ -909,6 +925,8 @@ def robust_lanes(
             st["ends"][k] = 0.0
             st["falls"][k] = 0.0
     out: dict[str, torch.Tensor] = {}
+    if ref_lane is not None and "ref_fall" in st and st["ref_fall"] == st["ref_fall"]:
+        out[f"fall/{lane_names[int(ref_lane)]}"] = torch.tensor(st["ref_fall"])
     for k in lanes:
         k = int(k)
         name = lane_names[k]

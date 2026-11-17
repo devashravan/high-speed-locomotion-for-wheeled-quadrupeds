@@ -305,3 +305,53 @@ def test_robust_env_lanes_cpu():
         assert bool(torch.all(obs["anchor"][~s] == 0.0))
     finally:
         env.close()
+
+
+def test_robust_lanes_relative_gate():
+    """Robust2: thresholds relative to the speed lane's fall share."""
+    from xterra_loco.mjlab.tasks.velocity.mdp import curriculums as xc
+    from xterra_loco.mjlab.tasks.velocity.mdp import domain_randomization as xdr
+
+    n = 2000
+    term = _Term(5, {})
+    env = _env(n, common_step_counter=0,
+               command_manager=SimpleNamespace(get_term=lambda name: term),
+               termination_manager=SimpleNamespace(terminated=torch.zeros(n, dtype=torch.bool)))
+    kw = dict(lane_fracs=FRACS, lanes=(1, 2, 3, 4), lane_names=("speed", "grass", "payload", "push", "turn"),
+              period_steps=10, min_ends=20, ref_lane=0, sev_start=0.3)
+    xc.robust_lanes(env, None, **kw)
+    lane = xdr.lane_index(env, FRACS)
+    ids = torch.arange(n)
+    # every lane falls 30 %: the old absolute gate would lower everything; relative: all at ref -> +0.1
+    base = (torch.arange(n) * 7 % 10) < 3                # exactly 30 % in every lane, no sampling noise
+    env.termination_manager.terminated = base
+    env.common_step_counter = 5
+    xc.robust_lanes(env, ids, **kw)
+    env.common_step_counter = 10
+    out = xc.robust_lanes(env, ids, **kw)
+    assert float(out["sev/grass"]) == pytest.approx(0.4, abs=1e-6)
+    assert float(out["fall/speed"]) == pytest.approx(0.30, abs=0.05)
+    # push lane falls 30 points more than the speed lane: it steps back
+    env.termination_manager.terminated = base | ((lane == 3) & ((torch.arange(n) * 3 % 10) < 5))
+    env.common_step_counter = 15
+    xc.robust_lanes(env, ids, **kw)
+    env.common_step_counter = 20
+    out = xc.robust_lanes(env, ids, **kw)
+    assert float(out["sev/push"]) == pytest.approx(0.3, abs=1e-6) and float(out["sev/turn"]) == pytest.approx(0.5, abs=1e-6)
+
+
+def test_robust2_cfg():
+    pytest.importorskip("mjlab")
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w import highspeed_stride3_gait_sprint10_robust2_env_cfg as r2
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w import highspeed_stride3_gait_sprint10_robust_rl_cfg as rr
+
+    cfg = r2.dhav1w_highspeed_stride3_gait_sprint10_robust2_env_cfg()
+    rough = cfg.scene.terrain.terrain_generator.sub_terrains["random_rough"]
+    assert tuple(rough.noise_range) == (0.005, 0.10) and rough.scale_with_difficulty
+    p = cfg.curriculum["robust_lanes"].params
+    assert p["ref_lane"] == 0 and p["sev_start"] == 0.3 and (p["sev_fall_up"], p["sev_fall_down"]) == (0.05, 0.15)
+    assert tuple(cfg.events["lane_payload"].params["mass_range_hard"]) == (5.0, 10.0)
+    play = r2.dhav1w_highspeed_stride3_gait_sprint10_robust2_env_cfg(play=True)
+    assert play.scene.terrain.terrain_generator.sub_terrains["random_rough"].scale_with_difficulty
+    run = rr.dhav1w_highspeed_stride3_gait_sprint10_robust2_ppo_runner_cfg()
+    assert run.experiment_name.endswith("robust2") and run.algorithm.class_name.endswith("AnchoredCaTVelocityEstimatorPPO")

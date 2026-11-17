@@ -45,3 +45,21 @@ def dhav1w_highspeed_stride3_gait_sprint10_robust_ppo_runner_cfg() -> RslRlOnPol
 def dhav1w_highspeed_stride3_gait_sprint10_robust_noanchor_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
     """Ablation: the same env without the anchor (own experiment folder)."""
     return _robust_runner_cfg("highspeed_stride3_gait_sprint10_robust_noanchor")
+
+
+def dhav1w_highspeed_stride3_gait_sprint10_robust2_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    """Robust2 (relative lane gate, rough to 10 cm, payload lane at 10 kg): the
+    anchored runner, own experiment folder; warm start Robust7.7 ``model_1300``
+    (the anchor's teacher is then that policy)."""
+    cfg = dhav1w_highspeed_stride3_gait_sprint10_robust_ppo_runner_cfg()
+    cfg.experiment_name = "mjlab/dhav1w_highspeed_stride3_gait_sprint10_robust2"
+    return cfg
+
+
+def dhav1w_highspeed_stride3_gait_sprint10_robust3_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    """Robust3 (Robust2 + curbs at the full stick, line holding, gentler
+    launch): the anchored runner, own experiment folder; warm start Robust7.7
+    ``model_1300`` (the anchor's teacher is then that policy)."""
+    cfg = dhav1w_highspeed_stride3_gait_sprint10_robust_ppo_runner_cfg()
+    cfg.experiment_name = "mjlab/dhav1w_highspeed_stride3_gait_sprint10_robust3"
+    return cfg
