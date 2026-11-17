@@ -16,8 +16,7 @@
 * Split-head VPIES ladder: ``xTerra-Mjlab-Velocity-HighSpeedSplitVpies-Dhav1w-PhaseN``,
   its own envs (``base_env_cfg_split_vpies.py``, ``phaseN_env_cfg_split_vpies.py``)
   and actor (``split_vpies_rl_cfg.py``): a leg head and a wheel head. Phase 1
-  (wheels locked) trains from scratch; Phase 1b warm-starts from it to hold
-  heading.
+  (wheels locked) trains from scratch.
 """
 
 from mjlab.tasks.registry import register_mjlab_task
@@ -42,7 +41,6 @@ from .phase3_env_cfg_wff_vpies import dhav1w_phase3_wff_vpies_env_cfg
 from .phase4_env_cfg_wff_vpies import dhav1w_phase4_wff_vpies_env_cfg
 from .wheel_ff_vpies_rl_cfg import dhav1w_wheel_ff_vpies_ppo_runner_cfg
 from .phase1_env_cfg_split_vpies import dhav1w_phase1_split_vpies_env_cfg
-from .phase1b_env_cfg_split_vpies import dhav1w_phase1b_split_vpies_env_cfg
 from .split_vpies_rl_cfg import Dhav1wSplitVpiesRunner, dhav1w_split_vpies_ppo_runner_cfg
 
 register_mjlab_task(
@@ -183,31 +181,5 @@ register_mjlab_task(
     env_cfg=dhav1w_phase1_split_vpies_env_cfg(),
     play_env_cfg=dhav1w_phase1_split_vpies_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_ppo_runner_cfg(wheels_locked=True),
-    runner_cls=Dhav1wSplitVpiesRunner,
-)
-
-# Experiment: Phase 1 without the mirror (no exact left/right equivariance,
-# so no mirror bias either), from scratch. Inline while it is an experiment;
-# move to its own *_rl_cfg.py if it is kept (CLAUDE.md 4.2).
-_split_vpies_nomirror_rl_cfg = dhav1w_split_vpies_ppo_runner_cfg(wheels_locked=True)
-_split_vpies_nomirror_rl_cfg.actor.mirror = False
-_split_vpies_nomirror_rl_cfg.actor.mirror_bias = 0.0
-_split_vpies_nomirror_rl_cfg.experiment_name = "mjlab/dhav1w_split_vpies_nomirror"
-register_mjlab_task(
-    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesNoMirror-Dhav1w-Phase1",
-    env_cfg=dhav1w_phase1_split_vpies_env_cfg(),
-    play_env_cfg=dhav1w_phase1_split_vpies_env_cfg(play=True),
-    rl_cfg=_split_vpies_nomirror_rl_cfg,
-    runner_cls=Dhav1wSplitVpiesRunner,
-)
-
-# Phase 1b: stage 1 continued, heading hold (straight lane, heading_hold -3,
-# tighter zero-yaw kernel). Warm-start from Phase 1 (model_4500.pt) at std
-# cap 0.4.
-register_mjlab_task(
-    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpies-Dhav1w-Phase1b",
-    env_cfg=dhav1w_phase1b_split_vpies_env_cfg(),
-    play_env_cfg=dhav1w_phase1b_split_vpies_env_cfg(play=True),
-    rl_cfg=dhav1w_split_vpies_ppo_runner_cfg(wheels_locked=True, std_cap=0.4),
     runner_cls=Dhav1wSplitVpiesRunner,
 )
