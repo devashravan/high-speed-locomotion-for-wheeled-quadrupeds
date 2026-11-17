@@ -2613,6 +2613,7 @@ def speed_gate(
     v1: float = 4.2,
     gate_on: str = "vx",
     yaw_radius: float = 0.3,
+    split_speed: float = 0.0,
 ) -> torch.Tensor:
     """``[B]`` in [0, 1]: 0 up to a commanded speed of ``v0``, 1 from ``v1`` on.
 
@@ -2620,7 +2621,10 @@ def speed_gate(
     ``"moving"`` is ``max(||(vx, vy)||, |wz| * yaw_radius)``, so a pure
     lateral or pure yaw command opens the gate too (a turn in place at
     ``wz`` moves a wheel ``yaw_radius`` m from the centre at ``|wz| *
-    yaw_radius`` m/s).
+    yaw_radius`` m/s); ``"legs"`` is the legs' share of the command under
+    the split-head actor's split, ``||(max(|vx| - split_speed, 0), vy)||``:
+    the wheels carry |vx| up to ``split_speed`` m/s and turn the robot, the
+    legs the rest of vx and all of vy (``rl/split_vpies.py``).
 
     Keyed on the COMMAND, not the body speed, so the policy can see the regime
     it is paid for. The wheels roll out at 40 rad/s x 0.086 m = 3.44 m/s and
@@ -2633,8 +2637,13 @@ def speed_gate(
         speed = cmd[:, 0].abs()
     elif gate_on == "moving":
         speed = torch.maximum(torch.linalg.norm(cmd[:, :2], dim=1), cmd[:, 2].abs() * yaw_radius)
+    elif gate_on == "legs":
+        if split_speed <= 0.0:
+            raise ValueError("speed_gate: gate_on='legs' needs split_speed > 0")
+        leg_vx = torch.clamp(cmd[:, 0].abs() - split_speed, min=0.0)
+        speed = torch.sqrt(leg_vx * leg_vx + cmd[:, 1] * cmd[:, 1])
     else:
-        raise ValueError(f"speed_gate: gate_on must be 'vx' or 'moving', got {gate_on!r}")
+        raise ValueError(f"speed_gate: gate_on must be 'vx', 'moving' or 'legs', got {gate_on!r}")
     return torch.clamp((speed - v0) / max(v1 - v0, 1e-6), min=0.0, max=1.0)
 
 
@@ -2704,6 +2713,7 @@ def trot_gait(
     max_err: float = 0.2,
     min_air: float = 0.06,
     gate_on: str = "vx",
+    split_speed: float = 0.0,
 ) -> torch.Tensor:
     """Clock-free trot guidance, paid in proportion to :func:`speed_gate`.
 
@@ -2734,7 +2744,8 @@ def trot_gait(
     b_swing = torch.minimum(air[:, 1], air[:, 2])
     swing = torch.where(a_air & b_down, a_swing, torch.where(b_air & a_down, b_swing, 0.0))
     ramp = torch.clamp(swing / min_air, max=1.0)
-    return speed_gate(env, command_name, v0, v1, gate_on) * ramp * _sync(0, 3) * _sync(1, 2)
+    gate = speed_gate(env, command_name, v0, v1, gate_on, split_speed=split_speed)
+    return gate * ramp * _sync(0, 3) * _sync(1, 2)
 
 
 def _pair_gait(
@@ -3002,19 +3013,24 @@ def wheel_air_time(
     min_air: float = 0.08,
     max_air: float = 0.25,
     gate_on: str = "vx",
+    split_speed: float = 0.0,
+    stall_cfg: dict | None = None,
 ) -> torch.Tensor:
     """Swing time paid once per touchdown, x :func:`speed_gate`: sum over the
     wheels landing this step of ``clamp(last_air_time - min_air, 0,
     max_air - min_air)``. A lift shorter than ``min_air`` s (a wobble) pays
     nothing; holding a wheel up past ``max_air`` earns nothing extra. The
     swing half of a stride, the counterpart of :func:`stance_retraction`.
+    With ``stall_cfg`` (the params of :func:`wheel_stall`), a swing that
+    started from a stall is paid in full whatever the gate.
     In [0, 4 (max_air - min_air)] on a touchdown step, else 0."""
     sensor: ContactSensor = env.scene[sensor_name]
     last_air = sensor.data.last_air_time
     assert last_air is not None
     landed = sensor.compute_first_contact(env.step_dt).float()
     paid = torch.clamp(last_air - min_air, min=0.0, max=max_air - min_air) * landed
-    return speed_gate(env, command_name, v0, v1, gate_on) * paid.sum(dim=1)
+    gate = speed_gate(env, command_name, v0, v1, gate_on, split_speed=split_speed)
+    return (_stall_open_gate(env, gate, stall_cfg) * paid).sum(dim=1)
 
 
 
@@ -3029,6 +3045,8 @@ def swing_clearance(
     wheel_radius: float = 0.086,
     max_height: float = 0.06,
     gate_on: str = "vx",
+    split_speed: float = 0.0,
+    stall_cfg: dict | None = None,
 ) -> torch.Tensor:
     """Peak swing height paid once per touchdown, x :func:`speed_gate`.
 
@@ -3037,7 +3055,9 @@ def swing_clearance(
     Each wheel's peak lift over its current swing is kept on the env; on the
     step it lands, ``clamp(peak, 0, max_height)`` is paid and the peak resets.
     Higher steps pay up to ``max_height`` m; holding a wheel up longer pays
-    nothing extra (:func:`wheel_air_time` covers swing time). In
+    nothing extra (:func:`wheel_air_time` covers swing time). With
+    ``stall_cfg`` (the params of :func:`wheel_stall`), a swing that started
+    from a stall is paid in full whatever the gate. In
     [0, 4 max_height] on a touchdown step, else 0."""
     contact: ContactSensor = env.scene[sensor_name]
     air = contact.data.current_air_time
@@ -3059,7 +3079,120 @@ def swing_clearance(
     # Reset on touchdown, on stance and on episode reset.
     keep = swinging & (env.episode_length_buf > 0).unsqueeze(1)
     env._xt_swing_peak = torch.where(keep, peak, torch.zeros_like(peak))
-    return speed_gate(env, command_name, v0, v1, gate_on) * paid.sum(dim=1)
+    gate = speed_gate(env, command_name, v0, v1, gate_on, split_speed=split_speed)
+    return (_stall_open_gate(env, gate, stall_cfg) * paid).sum(dim=1)
+
+
+def _stall_open_gate(env: "ManagerBasedRlEnv", gate: torch.Tensor, stall_cfg: dict | None) -> torch.Tensor:
+    """``[B, W]`` per-wheel gate: ``gate`` ([B]), raised to 1 for the wheels
+    whose swing started from a stall (:func:`_wheel_stall_state`)."""
+    gate = gate.unsqueeze(1)
+    if stall_cfg is None:
+        return gate
+    _, from_stall = _wheel_stall_state(env, **stall_cfg)
+    return torch.maximum(gate, from_stall.float())
+
+
+def _wheel_stall_state(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    command_name: str,
+    contact_force: float = 10.0,
+    min_cmd: float = 0.3,
+    min_ratio: float = 0.3,
+    min_stall_s: float = 0.1,
+    window_s: float = 0.5,
+    settle_s: float = 1.0,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Per-wheel stall state ``(stalled, from_stall)``, both ``[B, W]`` bool,
+    updated once per env step (cached on the env, so every term that asks
+    in the same step gets the same answer).
+
+    A wheel is stalled once, for ``min_stall_s`` s in a row, it is grounded
+    (force above ``contact_force`` N at a substep of the sensor history), the
+    command has |vx| > ``min_cmd`` m/s and was set ``settle_s`` s ago or more
+    (an accelerating robot is not stalled), and its axle moves along the
+    commanded direction at under ``min_ratio`` x |vx| (axle site velocity,
+    world, on the base's horizontal heading). A wheel blocked by an obstacle
+    edge stops there; so do all four spinning on ice.
+
+    ``from_stall`` marks, for the step a wheel lands, a swing that lifted off
+    within ``window_s`` s of the wheel's last stall: what
+    :func:`wheel_air_time` and :func:`swing_clearance` pay in full with their
+    ``stall_cfg``. Site order must match the sensor's (FL, FR, RL, RR)."""
+    from mjlab.utils.lab_api.math import quat_apply
+
+    step = int(env.common_step_counter)
+    cache = getattr(env, "_xt_stall", None)
+    if cache is not None and cache["step"] == step:
+        return cache["stalled"], cache["from_stall"]
+
+    asset: Entity = env.scene[site_cfg.name]
+    sensor: ContactSensor = env.scene[sensor_name]
+    fh = sensor.data.force_history
+    air = sensor.data.current_air_time
+    assert fh is not None and air is not None
+    grounded = torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > contact_force  # [B, W]
+    B, W = grounded.shape
+    dt = env.step_dt
+
+    term = env.command_manager.get_term(command_name)
+    vx_cmd = env.command_manager.get_command(command_name)[:, 0]
+    settled = term.time_since_resample >= settle_s
+    moving = (vx_cmd.abs() > min_cmd) & settled  # [B]
+
+    fwd = quat_apply(asset.data.root_link_quat_w, torch.tensor([1.0, 0.0, 0.0], device=vx_cmd.device).expand(B, 3))
+    fwd = fwd[:, :2] / torch.clamp(torch.norm(fwd[:, :2], dim=1, keepdim=True), min=1e-6)
+    v_axle = asset.data.site_lin_vel_w[:, site_cfg.site_ids, :2]  # [B, W, 2]
+    v_fwd = torch.sum(v_axle * fwd.unsqueeze(1), dim=-1) * torch.sign(vx_cmd).unsqueeze(1)
+    stuck = grounded & moving.unsqueeze(1) & (v_fwd < min_ratio * vx_cmd.abs().unsqueeze(1))
+
+    if cache is None or cache["stall_time"].shape != (B, W):
+        cache = {
+            "stall_time": torch.zeros(B, W, device=grounded.device),
+            "since_stall": torch.full((B, W), 1.0e6, device=grounded.device),
+            "lifted_from_stall": torch.zeros(B, W, dtype=torch.bool, device=grounded.device),
+        }
+    fresh = (env.episode_length_buf <= 1).unsqueeze(1)
+    stall_time = torch.where(stuck & ~fresh, cache["stall_time"] + dt, 0.0)
+    stalled = stall_time >= min_stall_s - 1.0e-6  # float sums of dt
+    since_stall = torch.where(fresh, 1.0e6, torch.where(stalled, 0.0, cache["since_stall"] + dt))
+    # Touchdowns this step are judged on the flag their swing carried.
+    from_stall = cache["lifted_from_stall"] & ~fresh
+    swinging = air > 0.0
+    lifted = swinging & ~fresh & (cache["lifted_from_stall"] | (since_stall < window_s))
+
+    env._xt_stall = {
+        "step": step,
+        "stall_time": stall_time,
+        "since_stall": since_stall,
+        "lifted_from_stall": lifted,
+        "stalled": stalled,
+        "from_stall": from_stall,
+    }
+    return stalled, from_stall
+
+
+def wheel_stall(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    command_name: str,
+    contact_force: float = 10.0,
+    min_cmd: float = 0.3,
+    min_ratio: float = 0.3,
+    min_stall_s: float = 0.1,
+    window_s: float = 0.5,
+    settle_s: float = 1.0,
+) -> torch.Tensor:
+    """Number of stalled wheels (:func:`_wheel_stall_state`), so the weight
+    is per wheel per second stuck. Use with a negative weight: lifting the
+    stuck wheel (paid by the swing terms' ``stall_cfg``) is the cheap way out."""
+    stalled, _ = _wheel_stall_state(
+        env, sensor_name, site_cfg, command_name, contact_force, min_cmd, min_ratio, min_stall_s, window_s, settle_s
+    )
+    return stalled.float().sum(dim=1)
 
 
 def axle_under_hip(

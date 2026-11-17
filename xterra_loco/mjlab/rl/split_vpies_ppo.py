@@ -9,6 +9,12 @@ sum of their losses once per minibatch.
 Frozen parameters (the wheel path in stage 1) have ``requires_grad=False``:
 they never get a gradient, and are left out of the PPO optimizer.
 
+``leg_lr_scale`` scales the PPO rate of the leg path (leg encoders and leg
+head) against everything else (wheel path, action std, critic). Stage 2 sets
+it below 1: the leg path comes trained from stage 1, while the wheel head
+starts from zero and the critic from locked-wheel values. At 1 the optimizer
+keeps the single param group, so stage 1 checkpoints still resume.
+
 The action std is projected into the distribution's ``std_range`` after every
 update (:func:`project_std_into_range`). rsl-rl builds the Normal from
 ``std_param.clamp(*std_range)``, and the clamp passes no gradient outside the
@@ -46,10 +52,21 @@ def project_std_into_range(actor) -> None:
 class SplitVpiesPPO(VpiesPPO):
     actor: SplitVpiesActor
 
-    def __init__(self, actor: SplitVpiesActor, critic, storage, est_learning_rate: float = 1.0e-3, **kwargs) -> None:
+    def __init__(
+        self,
+        actor: SplitVpiesActor,
+        critic,
+        storage,
+        est_learning_rate: float = 1.0e-3,
+        leg_lr_scale: float = 1.0,
+        **kwargs,
+    ) -> None:
         super().__init__(actor, critic, storage, est_learning_rate=est_learning_rate, **kwargs)
         if not isinstance(self._raw_actor, SplitVpiesActor):
             raise TypeError("SplitVpiesPPO needs a SplitVpiesActor (actor.class_name)")
+        if not 0.0 < leg_lr_scale <= 1.0:
+            raise ValueError(f"leg_lr_scale must be in (0, 1], got {leg_lr_scale}")
+        self.leg_lr_scale = float(leg_lr_scale)
 
         # Rebuild both optimizers: PPO over the trainable actor + critic minus
         # BOTH estimators, the estimator Adam over both estimators.
@@ -57,9 +74,21 @@ class SplitVpiesPPO(VpiesPPO):
         est_modules = (raw.velocity_estimator, raw.leg_velocity_estimator)
         est_ids = {id(p) for m in est_modules for p in m.parameters()}
         self._ppo_actor_params = [p for p in raw.parameters() if id(p) not in est_ids and p.requires_grad]
-        self.optimizer = resolve_optimizer(self._optimizer_name)(
-            chain(self._ppo_actor_params, self._critic_params), lr=self.learning_rate
-        )
+        optimizer_cls = resolve_optimizer(self._optimizer_name)
+        if self.leg_lr_scale == 1.0:
+            self.optimizer = optimizer_cls(chain(self._ppo_actor_params, self._critic_params), lr=self.learning_rate)
+        else:
+            leg_modules = (raw.leg_short_encoder, raw.leg_long_encoder, raw.leg_mlp)
+            leg_ids = {id(p) for m in leg_modules for p in m.parameters()}
+            leg = [p for p in self._ppo_actor_params if id(p) in leg_ids]
+            rest = [p for p in self._ppo_actor_params if id(p) not in leg_ids] + self._critic_params
+            self.optimizer = optimizer_cls(
+                [
+                    {"params": leg, "lr": self.learning_rate * self.leg_lr_scale, "lr_scale": self.leg_lr_scale},
+                    {"params": rest, "lr": self.learning_rate, "lr_scale": 1.0},
+                ],
+                lr=self.learning_rate,
+            )
         self._est_params = [p for m in est_modules for p in m.parameters()]
         self.est_optimizer = torch.optim.Adam(self._est_params, lr=est_learning_rate)
 

@@ -615,7 +615,8 @@ def with_speed_target(
 
     The curriculum's ``target`` (other columns follow by their fractions; the
     obstacle columns' fractions are recomputed so their ceilings stay at
-    their fixed caps, blocks 1.2 and hurdles 1.5 m/s), the x /
+    their fixed caps, the twist's ``terrain_speed_caps``: blocks 1.2 and
+    hurdles 1.5 m/s unless a stage changed them), the x /
     averaged-xy tracking ``std_max`` (``k * target``) and, when a stage has
     added it, ``directional_progress``'s ``max_progress_rate``. Stages call
     this instead of setting ``target`` alone. ``k`` (default: keep the
@@ -629,7 +630,8 @@ def with_speed_target(
     curriculum = cfg.curriculum.get("speed_terrain_levels")
     if curriculum is not None:
         fracs = dict(curriculum.params["column_fracs"])
-        for name, cap in _OBSTACLE_SPEED_CAPS.items():
+        caps = {**_OBSTACLE_SPEED_CAPS, **getattr(cfg.commands["twist"], "terrain_speed_caps", {})}
+        for name, cap in caps.items():
             if name in fracs:
                 fracs[name] = cap / target
         curriculum.params = {**curriculum.params, "target": target, "column_fracs": fracs}

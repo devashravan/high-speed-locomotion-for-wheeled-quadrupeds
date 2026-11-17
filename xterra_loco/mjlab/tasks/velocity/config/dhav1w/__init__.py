@@ -16,7 +16,8 @@
 * Split-head VPIES ladder: ``xTerra-Mjlab-Velocity-HighSpeedSplitVpies-Dhav1w-PhaseN``,
   its own envs (``base_env_cfg_split_vpies.py``, ``phaseN_env_cfg_split_vpies.py``)
   and actor (``split_vpies_rl_cfg.py``): a leg head and a wheel head. Phase 1
-  (wheels locked) trains from scratch.
+  (wheels locked) trains from scratch; Phase 2 unlocks the wheels
+  (``split_vpies_unlocked_rl_cfg.py``) and warm-starts from it.
 """
 
 from mjlab.tasks.registry import register_mjlab_task
@@ -41,7 +42,9 @@ from .phase3_env_cfg_wff_vpies import dhav1w_phase3_wff_vpies_env_cfg
 from .phase4_env_cfg_wff_vpies import dhav1w_phase4_wff_vpies_env_cfg
 from .wheel_ff_vpies_rl_cfg import dhav1w_wheel_ff_vpies_ppo_runner_cfg
 from .phase1_env_cfg_split_vpies import dhav1w_phase1_split_vpies_env_cfg
+from .phase2_env_cfg_split_vpies import dhav1w_phase2_split_vpies_env_cfg
 from .split_vpies_rl_cfg import Dhav1wSplitVpiesRunner, dhav1w_split_vpies_ppo_runner_cfg
+from .split_vpies_unlocked_rl_cfg import dhav1w_split_vpies_unlocked_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -181,5 +184,15 @@ register_mjlab_task(
     env_cfg=dhav1w_phase1_split_vpies_env_cfg(),
     play_env_cfg=dhav1w_phase1_split_vpies_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_ppo_runner_cfg(wheels_locked=True),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2: stage 2, wheels unlocked; the wheels carry the command up to
+# 2.92 m/s, the legs the rest (target 6.5 m/s). Warm-start from Phase 1.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpies-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_unlocked_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )

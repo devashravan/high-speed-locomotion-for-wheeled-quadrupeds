@@ -121,6 +121,9 @@ class SplitVpiesPpoCfg(VpiesPpoCfg):
     """VPIES PPO with the leg estimator trained next to the body estimator."""
 
     class_name: str = "xterra_loco.mjlab.rl.split_vpies_ppo:SplitVpiesPPO"
+    leg_lr_scale: float = 1.0
+    """PPO rate of the leg path (leg encoders and leg head) relative to the
+    rest (wheel path, std, critic). 1 = one shared rate."""
 
 
 # --- Velocity estimator (concurrent body-velocity estimator, IROS 2025) -------

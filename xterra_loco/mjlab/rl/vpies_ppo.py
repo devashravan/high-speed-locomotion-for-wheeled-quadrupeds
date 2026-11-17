@@ -9,6 +9,9 @@ requirements.txt) with one addition from Ma et al. RA-L 2026:
   With the actor's ``mirror`` on, the step averages the loss on the history
   and on its mirror image (target vy flipped).
 
+A param group may carry an ``lr_scale``: its rate is the adaptive rate times
+that scale (1 when absent).
+
 Checkpoints also carry the adaptive learning rate, the estimator optimizer and
 the RNG state, so a ``--resume`` continues exactly where the run stopped.
 
@@ -99,7 +102,7 @@ class VpiesPPO(PPO):
                         torch.distributed.broadcast(lr_tensor, src=0)
                         self.learning_rate = lr_tensor.item()
                     for param_group in self.optimizer.param_groups:
-                        param_group["lr"] = self.learning_rate
+                        param_group["lr"] = self.learning_rate * param_group.get("lr_scale", 1.0)
 
             # Surrogate loss (stock)
             ratio = torch.exp(actions_log_prob - torch.squeeze(batch.old_actions_log_prob))  # type: ignore
@@ -196,7 +199,7 @@ class VpiesPPO(PPO):
         if cfg.get("optimizer"):
             self.learning_rate = float(state["learning_rate"])
             for g in self.optimizer.param_groups:
-                g["lr"] = self.learning_rate
+                g["lr"] = self.learning_rate * g.get("lr_scale", 1.0)
             self.est_optimizer.load_state_dict(state["est_optimizer_state_dict"])
         if cfg.get("iteration"):
             rng = state.get("rng") or {}

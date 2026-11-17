@@ -12,8 +12,8 @@ from stage 1 under the strict load):
     leg std sat at the 0.6 cap from iteration ~600 on).
   - Stage 2, ``wheels_locked=False`` (warm start): the wheels take the forward
     command up to ``split_cap`` (34 rad/s, 2.92 m/s) through the feed-forward
-    and the wheel head, the legs the rest. PPO: entropy 0.003, std cap 0.5,
-    lr 1e-4; the runner sets the wheel std to ``unlock_wheel_std`` (0.2).
+    and the wheel head, the legs the rest; the runner sets the wheel std to
+    ``unlock_wheel_std`` (0.2). PPO settings: ``split_vpies_unlocked_rl_cfg.py``.
 
 Mirror weights 0.55 / 0.45 (``mirror_bias`` 0.05) at a standstill, gated off
 as the legs move (``mirror_bias_gate_speed`` 4 rad/s): exact equivariance
