@@ -3544,3 +3544,11 @@ Everything else in the three scripts is within the spec:
 - spin, turn at max vx, backward, lateral, stop from max vx, random commands;
 - 70° fall and self-collision rules;
 - speeds from `deploy.yaml`.
+
+### 54.4 Heading hold switched off (17 Nov, team decision)
+
+`scripts/eval_scenario_dhav1w.sh` now runs every case with `--heading-hold off` (variable `HEADING_HOLD`, default `off`). The 7 changed cases are A and the D / E / F / H dashes (via `DASH`), B `backward`, B `stop_from_max`, D `half_*`, D `brake_front` and F `drop_and_brake`.
+
+Reason: the judge (16 Nov) confirmed the hidden sim eval has no heading control. With the driver on, a policy that drifts off the line is steered back, so a pass did not prove the policy holds its own heading. Lateral drift and heading change now count as they will in the hidden eval. A run that drives off the 4 m wide track ends when the terrain ends.
+
+`HEADING_HOLD=line` restores Deva's original driver, for diagnosis only.

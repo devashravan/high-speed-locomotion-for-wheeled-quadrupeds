@@ -1316,3 +1316,12 @@ Reasons: `docs/doc.md` §54.
   - Rith's stand-in `payload15`;
   - Manit's slopes / stairs.
 - **More lenient than the hidden sim:** the line-hold driver on Deva's dashes.
+
+## 45. Deva's sweep: heading hold off (17 Nov)
+
+- **`scripts/eval_scenario_dhav1w.sh`:**
+  - new `HEADING_HOLD` (env var, default `off`; `line` / `heading` restore Deva's driver);
+  - all 7 `--heading-hold line|heading` uses now pass `"$HEADING_HOLD"`;
+  - the header and the start-up print say which mode ran.
+  - Reason: the judge says the hidden sim has no heading control (`docs/doc.md` §54.4).
+- **`CLAUDE.md` §7** (local): the heading-hold note, and which files a teammate's submission folder needs.

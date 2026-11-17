@@ -12,7 +12,10 @@
 #
 # Every speed comes from the checkpoint's deploy.yaml twist_command limits, so a
 # policy is tested at the top speed it claims (and that the evaluator reads).
-# Track runs are 100 m from standing with the line-hold driver unless noted.
+# Track runs are 100 m from standing with NO heading hold: the judge (16 Nov)
+# confirmed the hidden sim eval has no heading control, so the policy must keep
+# its own heading. HEADING_HOLD=line (or heading) brings Deva's original driver
+# back, for diagnosis only.
 #
 #   A  dash:      max vx on flat and on uneven (6 cm bumps + potholes)
 #   B  control:   drift (no heading hold), spin at +-max wz, turn at max vx +- max wz,
@@ -68,6 +71,11 @@ done
 
 # Override with PY=... if your interpreter is not on PATH.
 PY="${PY:-python}"
+# Heading hold of the dash / push / brake runs: off (judge, 16 Nov: the hidden sim
+# eval has no heading control). Deva's original used line (dashes) and heading
+# (braking runs).
+HEADING_HOLD="${HEADING_HOLD:-off}"
+case "$HEADING_HOLD" in off|line|heading) ;; *) echo "HEADING_HOLD must be off, line or heading" >&2; exit 2 ;; esac
 RUN="$(basename "$(dirname "$CKPT")")"
 STEM="$(basename "${CKPT%.*}")"
 OUT="${OUT:-$REPO/analysis/scenario_sweep_dhav1w/$RUN/$STEM}"
@@ -115,7 +123,7 @@ case_() {
   done
 }
 
-DASH=(--cmd-vel max 0 0 --distance 100 --heading-hold line)
+DASH=(--cmd-vel max 0 0 --distance 100 --heading-hold "$HEADING_HOLD")
 TURN_L=(--cmd-vel max 0 max --duration 10)
 TURN_R=(--cmd-vel max 0 min --duration 10)
 # Braking: 8 s at max vx (long enough to reach it), then a zero command for 6 s.
@@ -132,11 +140,11 @@ case_ B spin_left 0 --cmd-vel 0 0 max --duration 10
 case_ B spin_right 0 --cmd-vel 0 0 min --duration 10
 case_ B turn_left 0 "${TURN_L[@]}"
 case_ B turn_right 0 "${TURN_R[@]}"
-case_ B backward 0 --cmd-vel min 0 0 --distance 30 --heading-hold line
+case_ B backward 0 --cmd-vel min 0 0 --distance 30 --heading-hold "$HEADING_HOLD"
 if awk "BEGIN{exit !($VY_MAX > 0)}"; then
   case_ B lateral 0 --cmd-vel 0 max 0 --duration 10
 fi
-case_ B stop_from_max 0 "${STOP[@]}" --heading-hold heading
+case_ B stop_from_max 0 "${STOP[@]}" --heading-hold "$HEADING_HOLD"
 case_ B random_cmds 1 --cmd-random 3 5 --duration 30
 
 # C. payload x whole-robot COM shift, at max vx. 10 kg only: the judge capped the
@@ -154,14 +162,14 @@ done
 # D. pushes, 250 N for 0.1 s
 case_ D stand_left 0 --cmd-vel 0 0 0 --duration 6 "${PUSH[@]}" --push-times 2 --push-side left
 case_ D stand_right 0 --cmd-vel 0 0 0 --duration 6 "${PUSH[@]}" --push-times 2 --push-side right
-case_ D half_left 1 --cmd-vel "$VX_HALF" 0 0 --distance 30 --heading-hold line "${PUSH[@]}" --push-side left
-case_ D half_right 1 --cmd-vel "$VX_HALF" 0 0 --distance 30 --heading-hold line "${PUSH[@]}" --push-side right
+case_ D half_left 1 --cmd-vel "$VX_HALF" 0 0 --distance 30 --heading-hold "$HEADING_HOLD" "${PUSH[@]}" --push-side left
+case_ D half_right 1 --cmd-vel "$VX_HALF" 0 0 --distance 30 --heading-hold "$HEADING_HOLD" "${PUSH[@]}" --push-side right
 case_ D max_left 1 "${DASH[@]}" "${PUSH[@]}" --push-side left
 case_ D max_right 1 "${DASH[@]}" "${PUSH[@]}" --push-side right
 # A left turn throws the body right: pushing right adds to it (and left for a right turn).
 case_ D turn_left_out 0 "${TURN_L[@]}" "${PUSH[@]}" --push-times 5 --push-side right
 case_ D turn_right_out 0 "${TURN_R[@]}" "${PUSH[@]}" --push-times 5 --push-side left
-case_ D brake_front 0 "${STOP[@]}" --heading-hold heading "${PUSH[@]}" \
+case_ D brake_front 0 "${STOP[@]}" --heading-hold "$HEADING_HOLD" "${PUSH[@]}" \
   --push-times 8.3 --push-side front
 case_ D max_back 1 "${DASH[@]}" "${PUSH[@]}" --push-side back
 case_ D max_three 1 "${DASH[@]}" "${PUSH[@]}" --push-count 3 --push-side alternate
@@ -183,7 +191,7 @@ case_ F split_left_ice 0 "${DASH[@]}" --friction-lanes 0:2:0.2
 case_ F split_right_ice 0 "${DASH[@]}" --friction-lanes=-2:0:0.2
 # Full speed onto mu 0.2 at ~5 s, then brake on it at 10 s.
 case_ F drop_and_brake 0 --cmd-schedule "0:max,0,0" "10:0,0,0" --duration 16 \
-  --heading-hold heading --friction-strips "$MU_X0:1000:0.2"
+  --heading-hold "$HEADING_HOLD" --friction-strips "$MU_X0:1000:0.2"
 case_ F turn_mu_0.3 0 "${TURN_L[@]}" --friction 0.3
 
 # G. sim-to-real at max vx, flat (0 ms latency is A/dash_flat)
@@ -206,7 +214,7 @@ case_ H stack_bars 1 "${DASH[@]}" "${STACK[@]}" --terrain bars --terrain-height 
 
 echo "[sweep] policy : $CKPT"
 echo "[sweep] limits : vx [$VX_MIN, $VX_MAX] m/s, vy max $VY_MAX m/s, wz [$WZ_MIN, $WZ_MAX] rad/s (deploy.yaml)"
-echo "[sweep] groups : $GROUPS_SEL, seeds $SEEDS, jobs $JOBS"
+echo "[sweep] groups : $GROUPS_SEL, seeds $SEEDS, jobs $JOBS, heading hold $HEADING_HOLD"
 echo "[sweep] out    : $OUT"
 echo "[sweep] runs   : ${#CASES[@]}"
 
