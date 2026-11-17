@@ -186,6 +186,21 @@ register_mjlab_task(
     runner_cls=Dhav1wSplitVpiesRunner,
 )
 
+# Experiment: Phase 1 without the mirror (no exact left/right equivariance,
+# so no mirror bias either), from scratch. Inline while it is an experiment;
+# move to its own *_rl_cfg.py if it is kept (CLAUDE.md 4.2).
+_split_vpies_nomirror_rl_cfg = dhav1w_split_vpies_ppo_runner_cfg(wheels_locked=True)
+_split_vpies_nomirror_rl_cfg.actor.mirror = False
+_split_vpies_nomirror_rl_cfg.actor.mirror_bias = 0.0
+_split_vpies_nomirror_rl_cfg.experiment_name = "mjlab/dhav1w_split_vpies_nomirror"
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesNoMirror-Dhav1w-Phase1",
+    env_cfg=dhav1w_phase1_split_vpies_env_cfg(),
+    play_env_cfg=dhav1w_phase1_split_vpies_env_cfg(play=True),
+    rl_cfg=_split_vpies_nomirror_rl_cfg,
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
 # Phase 1b: stage 1 continued, heading hold (straight lane, heading_hold -3,
 # tighter zero-yaw kernel). Warm-start from Phase 1 (model_4500.pt) at std
 # cap 0.4.
