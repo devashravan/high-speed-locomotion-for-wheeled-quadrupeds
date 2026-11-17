@@ -328,7 +328,12 @@ class XTerraSplitVpiesRunner(XTerraVpiesRunner):
 
     def warm_start(self, path: str) -> None:
         super().warm_start(path)
+        from .split_vpies_ppo import project_std_into_range
+
         actor = self.alg.get_policy()
+        # The donor's std may sit above this run's cap, where the clamp passes
+        # no gradient (see split_vpies_ppo.py): bring it inside first.
+        project_std_into_range(actor)
         if not actor.wheels_locked:
             actor.set_wheel_std(actor.unlock_wheel_std)
             print(f"[INFO] warm start: wheels unlocked, wheel action std set to {actor.unlock_wheel_std}")

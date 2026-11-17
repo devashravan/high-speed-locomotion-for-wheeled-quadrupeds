@@ -327,7 +327,7 @@ def _launch(task_id: str, cfg) -> None:
     # ``--load_run`` search log_dir.parent (run_train), so this also scopes
     # resume to the same robot+env.
     #
-    # Exception — a ``PhaseN`` variant names its own bucket:
+    # Exception — a ``PhaseN`` variant (or ``PhaseNb``, a sub-phase) names its own bucket:
     # ``...-HighSpeed-Dhav1w-Phase1`` logs to ``dhav1w/phase1``, not
     # ``dhav1w/flat``, because a phase's identity is the curriculum stage, not
     # the terrain it sits on. Every other variant (``Minimal``, …) keeps the
@@ -340,7 +340,7 @@ def _launch(task_id: str, cfg) -> None:
     env_seg = None
     if len(toks) > 3 and toks[2].lower() == "velocity":
         variant = toks[-1].lower()
-        env_seg = variant if re.fullmatch(r"phase\d+", variant) else toks[3].lower()
+        env_seg = variant if re.fullmatch(r"phase\d+[a-z]?", variant) else toks[3].lower()
     # Agent-launched runs get their own bucket (XTERRA_LOG_BUCKET, e.g.
     # "agent/phase3") so autonomous runs never mix with hand-launched ones.
     bucket = os.environ.get("XTERRA_LOG_BUCKET", "").strip().strip("/")

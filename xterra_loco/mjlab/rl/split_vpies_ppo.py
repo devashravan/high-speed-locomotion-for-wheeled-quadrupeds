@@ -8,6 +8,14 @@ sum of their losses once per minibatch.
 
 Frozen parameters (the wheel path in stage 1) have ``requires_grad=False``:
 they never get a gradient, and are left out of the PPO optimizer.
+
+The action std is projected into the distribution's ``std_range`` after every
+update (:func:`project_std_into_range`). rsl-rl builds the Normal from
+``std_param.clamp(*std_range)``, and the clamp passes no gradient outside the
+range, so a std that steps past the cap stays there for good: in run
+2026-11-17_03-52-53 (init std 0.6 = cap 0.6) seven leg dims went to
+0.601-0.607 at iteration ~4 and sat at 0.6 for 5000 iterations, whatever the
+entropy coefficient. Projected, a std at the cap still gets PPO's gradient.
 """
 
 from __future__ import annotations
@@ -20,6 +28,19 @@ from rsl_rl.utils import resolve_optimizer
 from .split_vpies import SplitVpiesActor
 from .vpies import VEL_TARGET_OBS_GROUP
 from .vpies_ppo import VpiesPPO
+
+
+def project_std_into_range(actor) -> None:
+    """Clamp the actor's std parameter into its distribution's range, in place
+    (scalar std: ``std_range``; log std: ``log_std_range``)."""
+    dist = getattr(actor, "distribution", None)
+    if dist is None:
+        return
+    with torch.no_grad():
+        if getattr(dist, "std_type", None) == "scalar":
+            dist.std_param.clamp_(dist.std_range[0], dist.std_range[1])
+        elif getattr(dist, "std_type", None) == "log":
+            dist.log_std_param.clamp_(dist.log_std_range[0], dist.log_std_range[1])
 
 
 class SplitVpiesPPO(VpiesPPO):
@@ -41,6 +62,11 @@ class SplitVpiesPPO(VpiesPPO):
         )
         self._est_params = [p for m in est_modules for p in m.parameters()]
         self.est_optimizer = torch.optim.Adam(self._est_params, lr=est_learning_rate)
+
+    def update(self) -> dict[str, float]:
+        loss_dict = super().update()
+        project_std_into_range(self._raw_actor)
+        return loss_dict
 
     def _estimator_step(self, obs) -> float:
         self.est_optimizer.zero_grad(set_to_none=True)
