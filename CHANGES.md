@@ -1354,5 +1354,12 @@ Reasons: `docs/doc.md` §52 and §55.
   - Fixes "ParseXML: empty file" crashes when parallel cases share a track (seen on Q1 400 `A/dash_flat_s0`). No eval condition changed.
 - **Results** (`docs/doc.md` §56):
   - Arpit's submission: Deva 73/93 with 0 in-spec falls; proxy gate fails only our field / s2r worlds.
-  - Q1 400 at 7.5 m/s: Deva 71/93 with 6 in-spec falls (uneven, blocks, 10 cm step) and stuck with sideways 10 kg; proxy gate fails curbs and blocks 1.5; much better field speed (6.92 vs 4.89) and stand-in (33/39 vs 16/39).
+  - Q1 400 at 7.5 m/s: Deva 72/93 after the rerun of `dash_flat` (71/93 + the crashed case), with 6 in-spec falls (uneven, blocks, 10 cm step) and circling with sideways 10 kg; proxy gate fails curbs and blocks 1.5; much better field speed (6.92 vs 4.89) and stand-in (33/39 vs 16/39).
   - Not a submission candidate at 7.5 m/s as is.
+  - Q1 400 at 7.0 / 6.5 m/s (groups A, C, E): 15/29 and 20/29. The falls move between obstacles instead of going away, and the sideways / corner 10 kg cases circle at every limit. Not a candidate at any limit tested.
+- **Eval copies for lower limits** (cluster, not in git):
+  - `~/eval_q1_400_v7.0` and `~/eval_q1_400_v6.5`: copies of `~/eval_q1_400_v7.5` with only `twist_command.lin_vel_x[1]` changed in `deploy.yaml` and `params/deploy.yaml`.
+  - Results in `analysis/scenario_sweep_dhav1w/q1_400_v{7.0,6.5}`.
+- **Procedure notes:**
+  - tmux turns `.` in a session name into `_`, so `ev_q1_400_v7.0` is created as `ev_q1_400_v7_0`. A second `tmux new -s` with the same name fails with "duplicate session" and the eval does not start. Kill the old session and delete its output folder before relaunching.
+  - Use `ev_..._v${VX/./_}` as the session name in loops.

@@ -3590,7 +3590,7 @@ Arpit's 16 Nov submission (`logs/teammates/arpit/5.54_not_fell`, MoE actor, `dep
 
 | eval | Arpit (5.5 m/s) | Q1 400 (7.5 m/s) |
 |---|---|---|
-| Deva's sweep (10 kg, heading hold off) | 73/93: **3 falls, all in H** (stacked, beyond the spec), 12 stuck, 5 self-contact only | 71/93: **6 falls inside the spec**, 6 more in H, 7 stuck, 4 self-contact only, 1 crash (§56.3) |
+| Deva's sweep (10 kg, heading hold off) | 73/93: **3 falls, all in H** (stacked, beyond the spec), 12 stuck, 5 self-contact only | 72/93 (dash_flat passes on the rerun after the §56.3 fix): **6 falls inside the spec**, 3 stuck with a sideways / corner 10 kg payload, 3 bars runs that finished with a 0.00 s self-contact, 9/9 H failed |
 | proxy (`leaderboard_eval`) | top 5.55, 100 m 19.2 s; gate 49/51, fails only our extra worlds (`dash100_field`, `dash100_s2r`: FL–RL wheel contact) | top **7.50**, 100 m **14.8 s**; gate 51/53, fails **`terrain_curbs_v1`, `terrain_blocks_v1.5`** |
 | field-world top speed | 4.89 | **6.92** |
 | stand-in (no `payload15`) | 16/39 clean | **33/39** (fails blocks, payload10, rough) |
@@ -3619,3 +3619,40 @@ Arpit's 16 Nov submission (`logs/teammates/arpit/5.54_not_fell`, MoE actor, `dep
 - `write_track` now skips the write when the file already holds the same track, and otherwise writes a private temp file and renames it into place (atomic).
 - Only `_track_builder.py` changed. No eval condition changed.
 - Checked: 11 parallel runs (groups A + G, 9 of them on the same flat track) with no parse error and no leftover temp files.
+
+### 56.4 Q1 400 at lower speed limits (Deva groups A, C, E; 3 seeds)
+
+| limit | A | C | E | falls (distinct tracks) | 100 m dash |
+|---|---|---|---|---|---|
+| 7.5 | 3/4 | 4/7 | 10/18 | uneven s1, mixed s1, blocks s0, step | 14.8 s (proxy) |
+| 7.0 | 4/4 | 4/7 | 7/18 | uneven_8cm s0 + s1, mixed s2, step (+ blocks s2 stopped at 22 m) | 15.4 s |
+| 6.5 | 4/4 | 4/7 | 12/18 | bars, blocks s1 + s2 | 16.0 s |
+
+- **The falls do not go away with speed; they move.**
+  - The 10 cm step fails at 7.5 and 7.0 but passes at 6.5.
+  - The 8 cm uneven ground passes at 7.5 and 6.5 but fails at 7.0.
+  - The bars finish at 7.5 and 7.0 (short self-contact only) but fall at 6.5.
+  - So the policy is fragile on 8-10 cm obstacles, and the outcome depends on where the wheels meet them. A lower limit does not fix it.
+- **step and bars do not vary with the seed** (identical numbers in s0-s2). They count as one trial, not three.
+- **Sideways / corner 10 kg (C) fails at every limit, by circling, not by stalling.**
+  - Mean vx is about 5.5 m/s, yet the distance along the track stays about 0 (−1.6 to 3.2 m).
+  - The off-centre mass makes it turn, and with heading hold off (judge: no heading control) nothing straightens it.
+  - The ±7 cm COM shift and the 10 kg mass are both inside the problem statement, so this is an in-spec failure.
+- **Verdict:** Q1 400 is not a submission candidate at any limit tested. The fix has to come from training: yaw holding under a sideways payload, and 8-10 cm obstacles.
+
+### 56.5 How to read Deva's sweep; next steps
+
+- **Seeds.**
+  - `step_10cm` and `bars_10cm` give identical numbers in s0-s2: the seed changes neither the track nor the run. Count them as one trial each.
+  - The other E tracks and A `dash_uneven` do vary with the seed.
+- **Tilt margin.** Several passing runs on uneven / blocks / mixed peak at 20-25° tilt. A pass with that much tilt is close to a fall on hardware, where the robot stops at 70° pitch or roll.
+- **The 'stuck' status in C is circling.**
+  - `vx mean` stays ≈ 5.5 m/s while `dist m` (distance along the track) is about 0.
+  - When reading the summary, a large `vx mean` with a small `dist m` means circling or drifting, not stalling.
+- **Next steps:**
+  - Q1 400 is not a candidate at 7.5, 7.0 or 6.5.
+  - Compare Q1 1300 (`analysis/scenario_sweep_dhav1w/q1_1300_v7.5`) the same way. Rerun any case with no `metrics.json`: those runs started before the §56.3 fix.
+  - If Q1 1300 shows the same pattern, Robust2 (§55) is the next run, warm-started from Q1 400. Its payload lane hardens to 5-10 kg over the full whole-robot COM box with 60% corner placements and ±4 N·m yaw moments, and its rough terrain goes to 10 cm with curbs. Those are the C and E weaknesses.
+  - Proposed addition before starting it (not implemented): a training-side check or reward term that measures holding a straight line with an off-centre payload and no heading command, so circling is caught during training, not only in the sweep.
+  - Robust2 is still uncommitted on the PC. Do not start it until the team agrees.
+
