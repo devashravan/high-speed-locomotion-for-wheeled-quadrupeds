@@ -3656,3 +3656,98 @@ Arpit's 16 Nov submission (`logs/teammates/arpit/5.54_not_fell`, MoE actor, `dep
   - Proposed addition before starting it (not implemented): a training-side check or reward term that measures holding a straight line with an off-centre payload and no heading command, so circling is caught during training, not only in the sweep.
   - Robust2 is still uncommitted on the PC. Do not start it until the team agrees.
 
+
+## 57. Robust3, SpeedX and Robust4; held speed and Deva's sweep results (17 Nov)
+
+Commits `cf94981` (Robust2 + Robust3 + SpeedX) and `17647f6` (Robust4). Project notes: `claude/logic-audit-17nov.md`, `claude/robust3-speedx-implemented.md`, `claude/robust3-speedx-results.md`.
+
+### 57.1 What was trained
+
+| task (`...Sprint10<X>-Dhav1w-Phase3`) | built on | change | warm start |
+|---|---|---|---|
+| `Robust3` | Robust2 (§55) | **S** curb columns lose the 2 m/s stick cap and join the dashes (forward range follows the envelope; reward-side cap starts at 3 m/s, raised by `target_caps`), curbs 0.05 → 0.08 each, flat 0.68 → 0.62; **H** `heading_hold` `max_err` 0.5 → π, new `line_drift` (−1, lateral distance from the commanded straight line, clipped 2 m), both ×3 on the payload lane; **L** `launch_accel` 4.0 → 1.5 | Q1 `model_1300` |
+| `SpeedX` | Speed6 | drops `leg_saturation`, `energy_eff_run`, `front_touchdown_ahead`, `front_stance_pitch_up`; thigh kd 1.0 → 0.5 (hip / thigh actuator split; `deploy.yaml` carries it) | S6 `model_1000` |
+| `SpeedXKd1` | Speed6 | the same reward drops, thigh kd 1.0 | S6 `model_1000` |
+| `SpeedXTall` | Speed6Tall (§50) | the same reward drops + thigh kd 0.5 | S6 `model_1000` moved with `shift_default_pose.py --to tall` |
+
+SpeedX runner: Speed6's (no anchor), entropy 0.004, 1500 iterations. Robust3: the anchored runner, 1500 iterations. One seed each.
+
+Procedure notes:
+
+- `shift_default_pose.py` needs `PYTHONPATH=$PWD` (otherwise `No module named 'xterra_loco'`); `train.py` sets the path itself.
+- `--device cuda:N` follows PyTorch's device order, which can differ from `nvidia-smi`'s on a mixed-GPU server. Launch with `CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=<nvidia-smi index> ... --device cuda:0`.
+
+### 57.2 Held speed at an 8.5 command
+
+`motor_usage_dhav1w.py --v 8.5`, one 100 m dash from standing per checkpoint, every 100 iterations. S6 1000 with the same tool: 7.76 m/s, 14.60 s.
+
+| run | it 0 | mean held (it ≥ 100) | best (it) | 100 m at best |
+|---|---|---|---|---|
+| SpeedX (kd 0.5) | 7.08 | 7.54 | 7.84 (200) | 14.86 s |
+| SpeedXKd1 | 7.85 | 7.67 | 7.86 (500) | 14.78 s |
+| SpeedXTall (kd 0.5) | 7.03 | 7.59 | 7.72 (1100) | 14.72 s |
+| Robust3 | 7.73 | 7.69 | 7.83 (400) | 15.00 s |
+
+- **Thigh kd 0.5: worse.**
+  - −0.13 m/s mean against Kd1.
+  - The plant change alone costs 0.77 m/s at iteration 0, and training never recovers above the baseline.
+- **The four dropped reward terms were not holding speed down.** Kd1's mean is 7.67, against 7.76 for S6 1000.
+- **Tall pose: no gain** for the second time (§51).
+- **Robust3 kept the speed** (mean 7.69; Q1 7.71) while training curbs at the full stick.
+- **Conclusion.**
+  - Eight warm-started runs (§51 and here) changed rewards, PD gains or the default pose, and none raised the mean held speed above ~7.7 m/s.
+  - Changes inside the stride3 gait basin are exhausted.
+  - 8.5 m/s needs a different gait: from scratch, or from a trajectory-optimisation reference.
+
+### 57.3 Deva's sweep on Robust3, with Arpit and Q1 for comparison
+
+Heading hold off, 10 kg payload cap, 3 seeds, 93 runs. Deploy copies with `lin_vel_x` max = the limit and `ang_vel_z` ±0.5. Results in `analysis/scenario_sweep_dhav1w/robust3_<it>_v<limit>/`. "Brush" = self collision ≤ 0.05 s on a run that finished 100 m.
+
+| model @ limit | passed | A | C (10 kg, y ±7 / corner) | E in-spec falls / stuck | E brushes | G | flat 100 m |
+|---|---|---|---|---|---|---|---|
+| Arpit @ 5.5 (official: no fall, 5.54) | 73 | 1 brush | 3 stuck at 51-72 m | 0 | 5 | latency 20 / 30 ms: self contact 1.2 s | 19.27 s |
+| Q1 400 @ 7.5 | 72 | 1 fall | 3 circling, 0.3-3.9 m | uneven, mixed, blocks, step ×3 | bars ×3 | pass | 14.88 s |
+| Q1 1300 @ 7.5 | 75 | pass | 3 circling, 5-15 m | not split (6 cases fail) | | pass | 15.19 s |
+| **Robust3 400 @ 7.5** | **78** | pass | 3 circling, 1.5-4.0 m | uneven_8cm s0 (roll, 47.8 m), uneven_8cm s1 (pitch, 14.2 m) | mixed s0 | pass | 14.87 s |
+| Robust3 1200 @ 7.5 | 72 | pass | 3 circling, 7-13 m | uneven_8cm s0, blocks s0 (roll), blocks s1 (trunk), step ×3 stuck (dist −14.9 m, 42°) | bars ×3 | pass | 14.85 s |
+| **Robust3 1499 @ 7.5** | 75 | 1 brush | 3 circling, 10-11 m | **mixed s2 only** (trunk contact, 16.9 m) | bars ×3, blocks s0 | pass | 15.17 s |
+| Robust3 1499 @ 7.0 | 75 | 1 brush | 3 circling, 9.5-10 m | mixed s0, step ×3, uneven_8cm s1 (reasons not split) | | pass | 15.82 s |
+| Robust3 1200 @ 7.0 | 75 | pass | 3 circling, 8-14 m | blocks ×2, mixed s2, uneven_8cm ×3 (reasons not split) | | pass | 14.96 s |
+
+Readings:
+
+- **B, D, F and G pass on every Robust3 checkpoint at both limits.**
+  - Q1 400 had falls in A.
+  - Arpit fails G (latency 20 / 30 ms, 1.2 s self contact).
+- **C fails in the same 3 cases for every model, Arpit included,** but not in the same way:
+  - Arpit drifts slowly: 51-72 m along the track before "stuck", and all 7 pass with the line driver.
+  - Ours circle tightly: lateral at the end 39.6 / −39.5 m (y ±7) and 47.3 m (corner) on Robust3 400, against −1.1 to −1.9 m for the cases that pass.
+  - Robust3 moved Q1 400's 0.3-3.9 m to 7-14 m on its later checkpoints. `line_drift` is not enough.
+  - Arpit passed officially with these 3 C failures. So the official check probably does not run this case at full stick, or it is lenient. Our circling is still much worse than his drift.
+- **E depends on the checkpoint and the limit, not monotonically on speed.**
+  - The 10 cm step passes at 7.5 for 1499 and 400 but fails at 7.0 for 1499 and at 7.5 for 1200 (where the robot turned round, dist −14.9 m).
+  - A lower limit does not fix E; it moves the failures (same as §56.4).
+- **Closest to Arpit's official profile: Robust3 1499 @ 7.5.**
+  - Its in-spec failures: 1 fall (mixed s2), short wheel brushes (Arpit had 6), and the 3 C cases (Arpit had them too).
+  - Its flat dash is 2 m/s faster (15.2 s against 19.3 s).
+  - Robust3 400 @ 7.5 passes more runs (78) but has 2 falls on 8 cm uneven ground.
+  - Submitting either is a team decision.
+- **Tilt.** Robust3 1499 standing pushes (D `stand_left` / `stand_right`) peak at 22.6-23.0°, against 11-12° for 400 / 1200. Watch this on hardware.
+
+### 57.4 Robust4 (`HighSpeedStride3GaitSprint10Robust4`, implemented 17 Nov, not trained)
+
+Robust3 + three changes against the circling in C. Warm start Robust3 `model_1499`. Anchored runner.
+
+| | change | why |
+|---|---|---|
+| P | `lane_payload` base ranges = its hard ranges: 5-10 kg, full COM box, 60 % corners, 10 % empty. Payload-lane `yaw_moment` at ±4 N·m from the start. All-env `payload` 5-11 kg at 0.6 of the box → 5-10 kg (judge cap) at 0.8 | The sweep's case was seen only in the 15 % payload lane, and only as its severity gate opened. The gyro sees a circling yaw rate easily, so this is training coverage |
+| S | `twist.dash_straight_frac` 0.15 → 0.5 | `line_drift` / `heading_hold` pay only on straight commands; every dash in Deva's sweep is straight |
+| H | `line_drift` −1 → −2 (×3 on the payload lane as before) | |
+
+- New test: `test_robust4_cfg` in `tests/test_sprint10_robust3_speedx.py`.
+- Checked: `train.py` ran 2 iterations on 48 CPU envs.
+- What to check at iterations 300-500, with Deva's sweep at 7.5:
+  - C passes, with lateral at the end < 2 m;
+  - B / D / F / G still pass;
+  - held speed ≥ 7.6.
+- If C still circles: the next step is structural. A recurrent or longer-history actor (an integrator of the yaw error) plus a payload estimator head, trained from scratch. Adding an observation is not allowed (judge item 5).

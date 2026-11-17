@@ -1363,3 +1363,31 @@ Reasons: `docs/doc.md` §52 and §55.
 - **Procedure notes:**
   - tmux turns `.` in a session name into `_`, so `ev_q1_400_v7.0` is created as `ev_q1_400_v7_0`. A second `tmux new -s` with the same name fails with "duplicate session" and the eval does not start. Kill the old session and delete its output folder before relaunching.
   - Use `ev_..._v${VX/./_}` as the session name in loops.
+
+## 48. Robust3, SpeedX, Robust4; results (17 Nov)
+
+- **`mdp/rewards.py`:** new `line_drift`, the lateral distance [m] from the commanded straight line, clipped at `max_dist`.
+  - The line restarts at every resample and whenever the command stops being straight.
+  - It pays only on straight commands.
+- **Robust3** (`highspeed_stride3_gait_sprint10_robust3_env_cfg.py`, task `...Robust3-Dhav1w-Phase3`, runner `..._robust3_ppo_runner_cfg`), built on Robust2:
+  - curbs at the full stick inside the dashes (reward cap 3 → 9 m/s);
+  - curbs 0.08 each, flat 0.62;
+  - `heading_hold` `max_err` π;
+  - `line_drift` −1 (×3 on the payload lane);
+  - `launch_accel` 4.0 → 1.5.
+- **SpeedX / SpeedXKd1 / SpeedXTall** (`highspeed_stride3_gait_sprint10_speedx_env_cfg.py`, `..._speedx_rl_cfg.py`):
+  - Speed6 (or Speed6Tall) without `leg_saturation`, `energy_eff_run`, `front_touchdown_ahead`, `front_stance_pitch_up`;
+  - thigh kd 0.5 (SpeedX, SpeedXTall) or 1.0 (Kd1);
+  - no anchor, entropy 0.004.
+- **Robust4** (`highspeed_stride3_gait_sprint10_robust4_env_cfg.py`, task `...Robust4-Dhav1w-Phase3`), built on Robust3:
+  - payload lane at full severity from the start (5-10 kg, full COM box, 60 % corners, ±4 N·m yaw);
+  - all-env payload 5-10 kg at 0.8 of the box;
+  - `dash_straight_frac` 0.5;
+  - `line_drift` −2.
+  - Not trained.
+- **Tests:** `tests/test_sprint10_robust3_speedx.py` (Robust3 / SpeedX / Robust4 configs, `line_drift`).
+- **Results** (`docs/doc.md` §57):
+  - Mean held speed at an 8.5 command: SpeedX 7.54, Kd1 7.67, Tall 7.59, Robust3 7.69 (S6 1000: 7.76). No speed lever worked; thigh kd 0.5 is worse.
+  - Deva's sweep at 7.5 m/s: Robust3 400 78/93, 1499 75/93, 1200 72/93. B / D / F / G pass on all three.
+  - C circles with a sideways or corner 10 kg payload on every checkpoint (lateral up to 47 m).
+  - Robust3 1499 @ 7.5 has 1 in-spec fall (mixed s2), short wheel brushes and the 3 C cases. That is close to Arpit's officially passed profile at 2 m/s more.
