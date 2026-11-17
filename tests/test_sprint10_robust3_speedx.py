@@ -71,3 +71,19 @@ def test_line_drift():
     env2._xt_line_p0, env2._xt_line_dir = env._xt_line_p0, env._xt_line_dir
     r = xr.line_drift(env2, "twist")
     assert abs(float(r[0]) - 0.7) < 1e-5 and float(r[1]) == 0.0
+
+
+def test_robust4_cfg():
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w.highspeed_stride3_gait_sprint10_robust4_env_cfg import (
+        dhav1w_highspeed_stride3_gait_sprint10_robust4_env_cfg,
+    )
+    cfg = dhav1w_highspeed_stride3_gait_sprint10_robust4_env_cfg()
+    p = cfg.events["lane_payload"].params
+    assert p["mass_range"] == p["mass_range_hard"] == (5.0, 10.0)
+    assert p["com_scale"] == 1.0 and p["corner_frac"] == p["corner_frac_hard"]
+    assert cfg.events["yaw_moment"].params["torque_range"] == cfg.events["yaw_moment"].params["torque_range_hard"]
+    ap = cfg.events["payload"].params
+    assert ap["mass_range"] == (5.0, 10.0) and abs(ap["shift_y"][1] - 0.056) < 1e-6
+    assert cfg.commands["twist"].dash_straight_frac == 0.5
+    assert cfg.rewards["line_drift"].weight == -2.0
+    dhav1w_highspeed_stride3_gait_sprint10_robust4_env_cfg(play=True)

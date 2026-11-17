@@ -63,3 +63,12 @@ def dhav1w_highspeed_stride3_gait_sprint10_robust3_ppo_runner_cfg() -> RslRlOnPo
     cfg = dhav1w_highspeed_stride3_gait_sprint10_robust_ppo_runner_cfg()
     cfg.experiment_name = "mjlab/dhav1w_highspeed_stride3_gait_sprint10_robust3"
     return cfg
+
+
+def dhav1w_highspeed_stride3_gait_sprint10_robust4_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    """Robust4 (Robust3 + payload lane at full severity, 50 % straight dashes,
+    line_drift -2): the anchored runner, own experiment folder; warm start
+    Robust3 ``model_1499`` (the anchor's teacher is then that policy)."""
+    cfg = dhav1w_highspeed_stride3_gait_sprint10_robust_ppo_runner_cfg()
+    cfg.experiment_name = "mjlab/dhav1w_highspeed_stride3_gait_sprint10_robust4"
+    return cfg

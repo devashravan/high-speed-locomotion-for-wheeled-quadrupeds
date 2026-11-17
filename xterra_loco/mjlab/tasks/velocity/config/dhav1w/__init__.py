@@ -658,3 +658,22 @@ for _suffix, _env_fn, _rl_fn in (
         rl_cfg=_rl_fn(),
         runner_cls=Dhav1wVelocityEstimatorRunner,
     )
+
+# Robust4 (17 Nov, project doc claude/robust3-speedx-results.md): Robust3 with
+# the payload lane at full severity from the start, 50 % straight dashes and
+# line_drift -2, against the payload circling in Deva's group C. Warm start
+# Robust3 model_1499.
+from .highspeed_stride3_gait_sprint10_robust4_env_cfg import (  # noqa: E402
+    dhav1w_highspeed_stride3_gait_sprint10_robust4_env_cfg,
+)
+from .highspeed_stride3_gait_sprint10_robust_rl_cfg import (  # noqa: E402
+    dhav1w_highspeed_stride3_gait_sprint10_robust4_ppo_runner_cfg,
+)
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Robust4-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust4_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust4_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust4_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)
