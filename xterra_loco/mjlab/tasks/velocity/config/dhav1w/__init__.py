@@ -65,6 +65,8 @@ from .sprint_trot_stride_h12_env_cfg import dhav1w_sprint_trot_stride_h12_env_cf
 from .sprint_trot_stride_leg_clear_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_h12_env_cfg
 from .sprint_trot_stride_leg_clear_floor_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_floor_h12_env_cfg
 from .sprint_trot_stride_leg_clear_speed_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_speed_h12_env_cfg
+from .sprint_trot_stride_leg_clear_robust_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_robust_h12_env_cfg
+from .sprint_trot_stride_leg_clear_robust_calf_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_robust_calf_h12_env_cfg
 from .sprint_trot_straight_env_cfg import dhav1w_sprint_trot_straight_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
@@ -492,6 +494,34 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearSpeedH12BlendXml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint_trot_stride_leg_clear_speed_h12_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_speed_h12_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_stride_h12_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClearRobust (sprint_trot_stride_leg_clear_robust_h12_env_cfg.py):
+# LegClearFloor with LegClearSpeed's terrain-cap bars, nominal speed exam,
+# 10-15 kg payload and flat-sprint torque relax, but its stride rewards;
+# flat-column forward commands held under cap - 0.3 x payload / 15 kg - 0.1 x
+# row difficulty, flat sprint envs pushed as row 0, no speed-cap floor, and
+# turning at speed paid toward a 3 m/s^2 sideways limit (turning sprints draw
+# |wz| from 40-100 % of the yaw cap). Resumes LegClear model_35900.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearRobustH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_robust_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_robust_h12_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_stride_h12_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClearRobustCalf (sprint_trot_stride_leg_clear_robust_calf_h12_env_cfg.py):
+# LegClearRobust + calf speed above 85 % of no-load charged from a 4.2 -> 5.0
+# m/s command, and lin_vel_z relaxed to 0.2 of its weight from 5.0 -> 5.5 m/s,
+# so the stride can speed up on the thighs. Trained beside LegClearRobust from
+# LegClear model_35900.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearRobustCalfH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_robust_calf_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_robust_calf_h12_env_cfg(play=True),
     rl_cfg=dhav1w_moe_stride_h12_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeStrideRunner,
 )

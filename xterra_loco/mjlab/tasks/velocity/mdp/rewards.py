@@ -2603,6 +2603,39 @@ def speed_gate(
     return torch.clamp((vx - v0) / max(v1 - v0, 1e-6), min=0.0, max=1.0)
 
 
+def track_yaw_at_speed(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    max_lat_acc: float = 3.0,
+    std: float = 0.3,
+    v0: float = 3.0,
+    v1: float = 4.0,
+    min_yaw_cmd: float = 0.1,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Turning at speed, toward a SAFE yaw rate: ``exp(-((wz - target) /
+    std)^2)`` with ``target = sign(wz_cmd) min(|wz_cmd|, max_lat_acc / |vx|)``
+    (``vx`` the body's forward speed), paid under :func:`speed_gate` and only
+    while ``|wz_cmd| >= min_yaw_cmd``.
+
+    A turn at speed ``v`` and rate ``wz`` needs a sideways acceleration
+    ``v wz``. The full command range (1.1 rad/s at 5.5 m/s = 6 m/s^2) is past
+    a static rollover bound of ``g x half-track / COM height`` (~4.3 m/s^2
+    nominal, ~3.3 with a payload 14 cm higher), so this term pays the largest
+    turn the robot can hold and no more; ``track_ang_vel_z`` still asks for the
+    full command. Its exp kernel (std 0.4 |cmd|) pays ~0.05 at a 0.77 rad/s
+    error, and the yaw barrier saturates at its cap, so neither moved
+    model_35900 off 0.33 rad/s on a 1.1 rad/s command at 5.1 m/s
+    (custom eval ``turn_at_speed``); this kernel keeps a gradient over that range."""
+    asset: Entity = env.scene[asset_cfg.name]
+    wz_cmd = env.command_manager.get_command(command_name)[:, 2]
+    vx = asset.data.root_link_lin_vel_b[:, 0].abs().clamp_min(0.5)
+    target = torch.sign(wz_cmd) * torch.minimum(wz_cmd.abs(), max_lat_acc / vx)
+    e = asset.data.root_link_ang_vel_b[:, 2] - target
+    pay = torch.exp(-torch.square(e / std)) * (wz_cmd.abs() >= min_yaw_cmd).float()
+    return speed_gate(env, command_name, v0, v1) * pay
+
+
 _SPEED_RELAXED_INNER: dict[str, object] = {}
 
 
@@ -3578,6 +3611,58 @@ def leg_torque_soft_limit(
         soft = soft + (float(relax_soft_limit) - float(soft_limit)) * gate.unsqueeze(1)
     over = torch.clamp(use - soft, min=0.0) / torch.clamp(1.0 - soft, min=1e-6)
     return torch.square(over).mean(dim=1)
+
+
+def calf_speed_soft_limit(
+    env: "ManagerBasedRlEnv",
+    no_load_speed: float,
+    soft_limit: float = 0.85,
+    command_name: str = "twist",
+    v0: float = 4.2,
+    v1: float = 5.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Calf speed above ``soft_limit`` of its no-load speed, as ``mean over
+    joints of (relu(|dq| / no_load_speed - soft) / (1 - soft))^2`` in [0, 1],
+    under :func:`speed_gate` (``v0 -> v1``). Use a negative weight.
+
+    At a 6.5 m/s command model_35900 ran its calves at p90 0.93 (stance) and
+    0.87 (swing) of 9.52 rad/s (``torque_speed_probe.py``): the front knees
+    flex and re-extend in stance to hold the body height (0.45 rad travel,
+    braking power), the rear knees push (+0.33 rad) and fold back 0.72 rad in a
+    0.12 s swing at 8.4 rad/s. The thighs ran 3.8-6.6 rad/s of 19. A faster
+    stride on the same gait needs ~10-12 rad/s of calf, past the motor, so this
+    term moves work from the calf to the thigh. It also keeps torque in
+    reserve: on the DC curve a calf near no-load speed has almost none left
+    for a landing or a push."""
+    asset: Entity = env.scene[asset_cfg.name]
+    frac = asset.data.joint_vel[:, asset_cfg.joint_ids].abs() / float(no_load_speed)
+    over = torch.clamp(frac - float(soft_limit), min=0.0) / max(1.0 - float(soft_limit), 1e-6)
+    return speed_gate(env, command_name, v0, v1) * torch.square(over).mean(dim=1)
+
+
+def speed_relaxed_two_stage(
+    env: "ManagerBasedRlEnv",
+    _inner: str,
+    _cmd: str = "twist",
+    _v0: float = 3.2,
+    _v1: float = 4.2,
+    _relax: float = 0.5,
+    _v2: float = 5.0,
+    _v3: float = 5.5,
+    _relax2: float = 0.0,
+    **inner_params,
+) -> torch.Tensor:
+    """:func:`speed_relaxed` with a second fade: ``inner * (1 - _relax *
+    gate(_v0, _v1) - _relax2 * gate(_v2, _v3))``, so a term relaxed over the
+    rolling-to-legs handover can be relaxed further at sprint speed only."""
+    fn = _SPEED_RELAXED_INNER.get(_inner)
+    if fn is None:
+        mod, name = _inner.rsplit(".", 1)
+        fn = getattr(importlib.import_module(mod), name)
+        _SPEED_RELAXED_INNER[_inner] = fn
+    scale = 1.0 - _relax * speed_gate(env, _cmd, _v0, _v1) - _relax2 * speed_gate(env, _cmd, _v2, _v3)
+    return fn(env, **inner_params) * scale
 
 
 def _terrain_mask(env: "ManagerBasedRlEnv", names: tuple[str, ...]) -> torch.Tensor:

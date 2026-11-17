@@ -227,6 +227,13 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         if getattr(cfg, "terrain_cap_metrics", False):
             for _k in ("tcap_err", "tcap_mag", "tcap_cnt"):
                 self.metrics[_k] = z()
+        # Condition headroom (``headroom_*_mps``): per-episode sums over settled
+        # steps of headroom envs whose command sits near their lowered ceiling.
+        # ``*_short`` is the one-sided shortfall max(0, cmd_x - v_x).
+        if self._headroom_on():
+            for _k in ("hroom_err", "hroom_short", "hroom_mag", "hroom_cnt", "hroom_cut",
+                       "hroom_pay_short", "hroom_pay_cnt", "hroom_row_short", "hroom_row_cnt"):
+                self.metrics[_k] = z()
         if float(getattr(cfg, "rel_probe_envs", 0.0)) > 0.0 and cfg.init_velocity_prob:
             # Desync: the probe (and the per-env rescale) rewrite vel_command_b
             # after super()._resample_command seeded the root velocity in sim.
@@ -259,7 +266,54 @@ class XTerraVelocityCommand(UniformVelocityCommand):
     def _resample_command(self, env_ids: torch.Tensor) -> None:
         self._resample_lanes(env_ids)
         self._apply_terrain_speed_caps(env_ids)
+        self._apply_headroom(env_ids, world_too=True)
         self._apply_lat_acc_limit(env_ids)
+
+    def _headroom_on(self) -> bool:
+        return float(getattr(self.cfg, "headroom_payload_mps", 0.0)) > 0.0 or float(
+            getattr(self.cfg, "headroom_row_mps", 0.0)
+        ) > 0.0
+
+    def _headroom(self, env_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """For ``env_ids``: (forward ceiling [m/s], env gets headroom, payload
+        [kg], row difficulty). Payload is 0 without a payload term."""
+        from .domain_randomization import (  # noqa: PLC0415
+            payload_kg,
+            speed_exam_env_mask,
+            terrain_column_mask,
+            terrain_difficulty,
+        )
+
+        cfg = self.cfg
+        cap = self._axis_caps()[0][env_ids]
+        kg_all = payload_kg(self._env, cfg.headroom_payload_event)
+        kg = kg_all[env_ids] if kg_all is not None else torch.zeros_like(cap)
+        d = terrain_difficulty(self._env, env_ids)
+        cut = float(cfg.headroom_payload_mps) * kg / float(cfg.headroom_payload_ref_kg) + float(cfg.headroom_row_mps) * d
+        ceil = (cap - cut).clamp_min(0.0)
+        on = terrain_column_mask(self._env, env_ids, tuple(cfg.headroom_terrains))
+        on &= ~speed_exam_env_mask(self._env, env_ids)
+        on &= ~self.is_sprint_env[env_ids] & ~self.is_probe_env[env_ids]
+        return ceil, on, kg, d
+
+    def _apply_headroom(self, env_ids: torch.Tensor | slice, world_too: bool) -> None:
+        """Scale ``cmd_xy`` so the forward command stays under the env's
+        condition ceiling (forward commands only). ``world_too`` also scales the
+        world-frame command (resample); per step only the body command is
+        clipped, since twist rebuilds it from the world frame every step."""
+        if not self._headroom_on():
+            return
+        if isinstance(env_ids, slice):
+            env_ids = torch.arange(self.num_envs, device=self.device)[env_ids]
+        if env_ids.numel() == 0:
+            return
+        ceil, on, _, _ = self._headroom(env_ids)
+        vx = self.vel_command_b[env_ids, 0]
+        over = on & (vx > ceil)
+        scale = torch.where(over, ceil / vx.clamp_min(1e-6), torch.ones_like(vx))
+        self.vel_command_b[env_ids, :2] *= scale.unsqueeze(1)
+        if world_too:
+            self.vel_command_w[env_ids, :2] *= scale.unsqueeze(1)
 
     def _apply_lat_acc_limit(self, env_ids: torch.Tensor | slice) -> None:
         """|wz| <= max_lat_acc / |vx|: a turn at speed v and rate wz needs a
@@ -334,6 +388,9 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         # Heading envs rewrite the yaw command every step (clipped to the cfg
         # range only), so the yaw limits must be re-applied here.
         self._apply_lat_acc_limit(slice(None))
+        # World-frame envs get their body command rebuilt above, and a continued
+        # episode may carry a command up to its previous one: clip every step.
+        self._apply_headroom(slice(None), world_too=False)
         table = self._terrain_cap_table()
         if table is None:
             return
@@ -393,6 +450,15 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 # its sampled lateral and yaw commands (the lat-acc limit runs
                 # after the lanes, so the turn stays feasible at speed).
                 straight = torch.rand(m, device=self.device) >= float(getattr(self.cfg, "sprint_turn_frac", 0.0))
+                # Turning sprints: |wz| at least ``sprint_turn_min_frac`` of the
+                # yaw cap, random sign (0 = keep the sampled yaw, which is
+                # mostly a small turn); the lat-acc limit still clips it.
+                tmin = float(getattr(self.cfg, "sprint_turn_min_frac", 0.0))
+                if tmin > 0.0:
+                    wcap = caps[2][ids]
+                    mag = wcap * (tmin + torch.rand(m, device=self.device) * (1.0 - tmin))
+                    sign = torch.where(torch.rand(m, device=self.device) < 0.5, -1.0, 1.0)
+                    self.vel_command_b[ids, 2] = torch.where(straight, self.vel_command_b[ids, 2], sign * mag)
                 self.vel_command_b[ids, 1] = torch.where(straight, 0.0, self.vel_command_b[ids, 1])
                 self.vel_command_b[ids, 2] = torch.where(straight, 0.0, self.vel_command_b[ids, 2])
                 self.vel_command_w[ids] = self.vel_command_b[ids]
@@ -563,6 +629,23 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 self.metrics["tcap_err"] += torch.where(band, err, zero)
                 self.metrics["tcap_mag"] += torch.where(band, cmd_n, zero)
                 self.metrics["tcap_cnt"] += band.float()
+        if "hroom_cnt" in self.metrics:
+            all_ids = torch.arange(self.num_envs, device=self.device)
+            ceil, on, kg, d = self._headroom(all_ids)
+            cmd_x = self.vel_command_b[:, 0]
+            cut = (cap_x - ceil).clamp_min(0.0)
+            band = on & certifies & (cut > 0.0) & (cmd_x > float(self.cfg.terrain_cap_band_frac) * ceil)
+            short = (cmd_x - v_xy[:, 0]).clamp_min(0.0)
+            ex = (cmd_x - v_xy[:, 0]).abs()
+            heavy = band & (kg >= float(self.cfg.headroom_heavy_kg))
+            hard = band & (d >= float(self.cfg.headroom_hard_row))
+            for k, sel, val in (
+                ("hroom_err", band, ex), ("hroom_short", band, short), ("hroom_mag", band, cmd_x),
+                ("hroom_cnt", band, torch.ones_like(ex)), ("hroom_cut", band, cut),
+                ("hroom_pay_short", heavy, short), ("hroom_pay_cnt", heavy, torch.ones_like(ex)),
+                ("hroom_row_short", hard, short), ("hroom_row_cnt", hard, torch.ones_like(ex)),
+            ):
+                self.metrics[k] += torch.where(sel, val, zero)
         for name, cmd_a, v_a, cap_a, ok in (
             ("x", self.vel_command_b[:, 0], v_xy[:, 0], cap_x, certifies),
             ("y", self.vel_command_b[:, 1], v_xy[:, 1], cap_y, certifies),
@@ -702,6 +785,10 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     sprint_turn_frac: float = 0.0
     """Share of sprint envs that keep their sampled lateral and yaw commands
     (clipped by ``max_lat_acc``) instead of running straight ahead."""
+    sprint_turn_min_frac: float = 0.0
+    """Turning sprint envs draw ``|wz|`` uniform on ``[f, 1] x`` the yaw cap
+    with a random sign (before ``max_lat_acc``). 0 (default) = keep the sampled
+    yaw command."""
     sprint_cap_margin: float | None = None
     """If set, the sprint range's top is ``min(cap_x + margin, sprint_range[1])``
     (never below ``sprint_range[0]``), so sprint commands follow the speed cap.
@@ -726,6 +813,23 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     error is ``||cmd_xy - v_xy||``. Read by the per-terrain speed-cap
     curriculum. False (default) = off."""
     terrain_cap_band_frac: float = 0.75
+    headroom_payload_mps: float = 0.0
+    """Condition headroom: on ``headroom_terrains``, the forward command of an
+    env is held at most at ``cap_x - headroom_payload_mps * payload_kg /
+    headroom_payload_ref_kg - headroom_row_mps * row_difficulty`` (xy scaled
+    together, at every resample and step), so envs under payload and harder
+    rows are asked, and scored, for a speed they can hold. Speed-exam, sprint
+    and probe envs are left alone. Payload is read from the
+    ``headroom_payload_event`` term (``whole_body_payload``), row difficulty
+    from :func:`terrain_difficulty`. Both 0 (default) = off."""
+    headroom_payload_ref_kg: float = 15.0
+    headroom_row_mps: float = 0.0
+    headroom_terrains: tuple[str, ...] = ("flat",)
+    headroom_payload_event: str = "payload"
+    headroom_heavy_kg: float = 10.0
+    """``hroom_pay_*`` metrics: steps of envs carrying at least this payload."""
+    headroom_hard_row: float = 0.5
+    """``hroom_row_*`` metrics: steps of envs at this row difficulty or above."""
 
     def build(self, env: ManagerBasedRlEnv) -> XTerraVelocityCommand:
         return XTerraVelocityCommand(self, env)

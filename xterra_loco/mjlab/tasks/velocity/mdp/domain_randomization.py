@@ -261,6 +261,8 @@ class horizontal_push_impulse(_apply_body_impulse):
         lateral_half_angle: float = math.pi / 6.0,
         level_scale: bool = False,
         exempt_speed_exam: bool = False,
+        exempt_sprint_terrains: tuple[str, ...] = (),
+        command_name: str = "twist",
     ) -> None:
         """``lateral_frac`` of the pushes are aimed within ``lateral_half_angle``
         [rad] of the body's left or right (50/50); the rest keep a uniform
@@ -272,7 +274,12 @@ class horizontal_push_impulse(_apply_body_impulse):
 
         ``exempt_speed_exam=True`` (with ``level_scale``): envs in the speed
         exam's group (:func:`speed_exam_env_mask`) push as row 0 whatever their
-        row, so the exam scores tracking under the base pushes only."""
+        row, so the exam scores tracking under the base pushes only.
+
+        ``exempt_sprint_terrains`` (with ``level_scale``): envs in the sprint
+        lane of ``command_name`` (``is_sprint_env``) standing on one of these
+        sub-terrain columns also push as row 0. The flag is read when the push
+        is drawn, so it is the current command segment's."""
         del env, env_ids, asset_cfg, cooldown_s  # cooldown is captured at init
         dt = self._step_dt
         # Before the timers move: a push acting during the step just simulated
@@ -299,6 +306,9 @@ class horizontal_push_impulse(_apply_body_impulse):
         span = terrain_difficulty(self._env, ids) if level_scale else torch.ones(n, device=self._device)
         if level_scale and exempt_speed_exam:
             span = torch.where(speed_exam_env_mask(self._env, ids), torch.zeros_like(span), span)
+        if level_scale and exempt_sprint_terrains:
+            sprint = sprint_env_mask(self._env, ids, command_name, exempt_sprint_terrains)
+            span = torch.where(sprint, torch.zeros_like(span), span)
         lo, hi = force_magnitude
         mag = lo + torch.rand(n, device=self._device) * (hi - lo) * span
         heading = torch.rand(n, device=self._device) * (2.0 * torch.pi)
@@ -557,6 +567,16 @@ class whole_body_payload:
         self.com_shift[env_ids] = delta
 
 
+def payload_kg(env: "ManagerBasedRlEnv", event_name: str = "payload") -> torch.Tensor | None:
+    """``[num_envs]`` payload [kg] of each env's last :class:`whole_body_payload`
+    draw; None when ``event_name`` is not such a term."""
+    try:
+        func = env.event_manager.get_term_cfg(event_name).func
+    except (KeyError, ValueError, AttributeError):
+        return None
+    return getattr(func, "payload_kg", None)
+
+
 # --------------------------------------------------------------------------- friction
 def friction_mix_values(
     n: int, n_geoms: int, ranges: tuple[float, float], per_geom_frac: float, device
@@ -619,6 +639,36 @@ def speed_exam_env_mask(env: "ManagerBasedRlEnv", env_ids: torch.Tensor) -> torc
     if exam is None or exam.shape != (env.num_envs,):
         return torch.zeros(ids.numel(), dtype=torch.bool, device=env.device)
     return exam.to(env.device)[ids]
+
+
+def terrain_column_mask(env: "ManagerBasedRlEnv", env_ids: torch.Tensor, names: tuple[str, ...]) -> torch.Tensor:
+    """``[len(env_ids)]`` bool: env stands on one of the sub-terrain columns
+    ``names``. All True without a curriculum terrain grid (play/eval: random
+    tiles, no column meaning)."""
+    ids = env_ids.to(env.device, dtype=torch.long)
+    terrain = getattr(env.scene, "terrain", None)
+    gen = getattr(getattr(env.cfg.scene, "terrain", None), "terrain_generator", None)
+    if terrain is None or gen is None or not gen.curriculum:
+        return torch.ones(ids.numel(), dtype=torch.bool, device=env.device)
+    cols = list(gen.sub_terrains.keys())
+    unknown = sorted(set(names) - set(cols))
+    if unknown:
+        raise ValueError(f"terrain names {unknown} not in sub_terrains {cols}")
+    allowed = torch.tensor([cols.index(n) for n in names], device=env.device)
+    return torch.isin(terrain.terrain_types[ids].long(), allowed)
+
+
+def sprint_env_mask(
+    env: "ManagerBasedRlEnv", env_ids: torch.Tensor, command_name: str, terrains: tuple[str, ...]
+) -> torch.Tensor:
+    """``[len(env_ids)]`` bool: env is in ``command_name``'s sprint lane and on
+    one of ``terrains``. All False when the command has no sprint lane."""
+    ids = env_ids.to(env.device, dtype=torch.long)
+    term = env.command_manager.get_term(command_name)
+    flag = getattr(term, "is_sprint_env", None)
+    if flag is None:
+        return torch.zeros(ids.numel(), dtype=torch.bool, device=env.device)
+    return flag[ids] & terrain_column_mask(env, ids, terrains)
 
 
 @requires_model_fields("geom_friction")
