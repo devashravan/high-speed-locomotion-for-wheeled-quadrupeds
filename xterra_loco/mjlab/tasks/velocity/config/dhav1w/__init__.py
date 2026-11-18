@@ -188,7 +188,7 @@ register_mjlab_task(
 )
 
 # Phase 2: stage 2, wheels unlocked; the wheels carry the command up to
-# 2.92 m/s, the legs the rest (target 6.5 m/s). Warm-start from Phase 1.
+# 2.58 m/s, the legs the rest (target 6.5 m/s). Warm-start from Phase 1.
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpies-Dhav1w-Phase2",
     env_cfg=dhav1w_phase2_split_vpies_env_cfg(),

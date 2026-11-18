@@ -16,7 +16,8 @@ Wheel path (the VPIES encoders f_S, f_L and estimator f_V of ``vpies.py``):
     frames:  the full 60-d frame, command vx replaced by v_wheels
     head:    MLP([h_short, h_long, o_t, v_body_hat]) -> 4 wheel residuals
              + the skid-steer feed-forward of ``wheel_ff_vpies.py`` on the
-             window mean of (v_wheels, wz)
+             window mean of (v_wheels, wz), the sum soft-limited to
+             ``wheel_target_max`` (:func:`soft_limit`)
     f_V:     body velocity (vx, vy, vz), label group ``vel_target``
 
 Leg path (its own encoders and estimator):
@@ -62,6 +63,14 @@ v the mean leg joint-speed norm over the last ``mirror_bias_window`` frames.
 At 4 rad/s: standing (v ~0.7) ~0.97 b, trotting (11-15 rad/s) ~0. b(s) is
 mirror-invariant, so the running policy is exactly equivariant.
 
+Wheel target limit: the cap bounds only the feed-forward's speed input; its
+loss compensation and the head's residual come on top, and the env clips
+only at +-45 rad/s. Stage 2 run 2026-11-17_22-12-58 (cap 34) commanded
+40-43 rad/s, so the wheels spun near no-load with their torque saturated and
+gave the legs nothing to push against. ``wheel_target_max`` (rad/s, 0 = off)
+bends the wheel targets smoothly above ``wheel_target_knee`` towards it: a
+hard clamp would pass no gradient to a head output above it.
+
 Export: ``as_jit`` -> ``_JitSplitVpiesActor``, the whole network. Input is
 the term-major actor vector deploy.yaml describes, output the 16 raw actions.
 """
@@ -105,6 +114,19 @@ def leg_frame_index() -> list[int]:
     return idx
 
 
+def soft_limit(t: torch.Tensor, knee: float, limit: float) -> torch.Tensor:
+    """Identity for |t| <= knee; above, sign(t) (knee + w u / sqrt(1 + u^2)),
+    u = (|t| - knee) / w, w = limit - knee: slope 1 at the knee, approaching
+    ``limit``. The slope (1 + u^2)^-1.5 falls off polynomially, not like
+    tanh's exponential tail (float32 tanh is flat ~5 widths out), so an
+    output pushed far past the limit still gets pulled back."""
+    width = limit - knee
+    a = t.abs()
+    u = (a - knee) / width
+    bent = torch.sign(t) * (knee + width * u * torch.rsqrt(1.0 + u * u))
+    return torch.where(a > knee, bent, t)
+
+
 def split_forward_command(vx: torch.Tensor, cap_speed: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """(v_wheels, v_legs) from vx (any shape), ``cap_speed`` = cap x R (m/s), Eqs. (1)-(2)."""
     v_wheels = torch.sign(vx) * torch.minimum(vx.abs(), cap_speed)
@@ -135,9 +157,21 @@ class SplitVpiesActor(WheelFFVpiesActor):
         mirror_bias_gate_speed: float = 0.0,
         mirror_bias_window: int = 5,
         joint_vel_obs_scale: float = 0.05,
+        wheel_target_max: float = 0.0,
+        wheel_target_knee: float = 0.0,
         **kwargs,
     ) -> None:
         super().__init__(obs, obs_groups, obs_set, output_dim, **kwargs)
+        if wheel_target_max < 0.0 or (wheel_target_max > 0.0 and not 0.0 < wheel_target_knee < wheel_target_max):
+            raise ValueError(
+                f"need wheel_target_max = 0 (off) or 0 < wheel_target_knee < wheel_target_max, "
+                f"got {wheel_target_knee}, {wheel_target_max}"
+            )
+        # In action units (rad/s / wheel action scale), as the head and the
+        # feed-forward produce them.
+        wheel_scale = float(kwargs.get("wheel_action_scale", 5.0))
+        self.wheel_target_max = float(wheel_target_max) / wheel_scale
+        self.wheel_target_knee = float(wheel_target_knee) / wheel_scale
         if output_dim != NUM_ACTIONS:
             raise ValueError(f"SplitVpiesActor needs {NUM_ACTIONS} actions, got {output_dim}")
         if self.obs_normalization:
@@ -323,7 +357,10 @@ class SplitVpiesActor(WheelFFVpiesActor):
         window = wheel_seq[:, -self.wheel_ff_window :]
         cmd = torch.stack([window[..., 0].mean(-1), window[..., self.wz_col].mean(-1)], dim=-1)
         ff = wheel_ff_actions(cmd, self.wheel_ff_weight, self.wheel_ff_side, self.wheel_ff_out_gain, self.wheel_ff_comp)
-        return res @ self.wheel_scatter + ff
+        out = res @ self.wheel_scatter + ff  # leg columns are 0 and stay 0
+        if self.wheel_target_max > 0.0:
+            out = soft_limit(out, self.wheel_target_knee, self.wheel_target_max)
+        return out
 
     def _mean(self, x: torch.Tensor) -> torch.Tensor:
         """16 mean actions for flat actor vectors (no mirror)."""
@@ -382,6 +419,8 @@ class _JitSplitVpiesActor(nn.Module):
         self.mirror_bias: float = m.mirror_bias
         self.mirror_bias_gate_obs: float = m.mirror_bias_gate_obs
         self.mirror_bias_window: int = m.mirror_bias_window
+        self.wheel_target_max: float = m.wheel_target_max
+        self.wheel_target_knee: float = m.wheel_target_knee
         self.register_buffer("leg_jv_idx", m.leg_jv_idx.clone())
         self.has_mirror: bool = bool(getattr(m, "mirror", False))
         if self.has_mirror:
@@ -421,7 +460,10 @@ class _JitSplitVpiesActor(nn.Module):
         window = wheel_seq[:, h - self.wheel_ff_window :]
         cmd = torch.stack([window[:, :, 0].mean(-1), window[:, :, self.wz_col].mean(-1)], dim=-1)
         ff = wheel_ff_actions(cmd, self.wheel_ff_weight, self.wheel_ff_side, self.wheel_ff_out_gain, self.wheel_ff_comp)
-        return out + res @ self.wheel_scatter + ff
+        wheel = res @ self.wheel_scatter + ff
+        if self.wheel_target_max > 0.0:
+            wheel = soft_limit(wheel, self.wheel_target_knee, self.wheel_target_max)
+        return out + wheel
 
     def _mirror_bias_weight(self, x: torch.Tensor) -> torch.Tensor:
         if self.mirror_bias_gate_obs <= 0.0:

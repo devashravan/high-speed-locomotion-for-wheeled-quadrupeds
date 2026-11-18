@@ -11,7 +11,7 @@ from stage 1 under the strict load):
     PPO: entropy 0.002, std cap 0.6, init std 0.6, lr 1e-3 (at 0.005 every
     leg std sat at the 0.6 cap from iteration ~600 on).
   - Stage 2, ``wheels_locked=False`` (warm start): the wheels take the forward
-    command up to ``split_cap`` (34 rad/s, 2.92 m/s) through the feed-forward
+    command up to ``split_cap`` through the feed-forward
     and the wheel head, the legs the rest; the runner sets the wheel std to
     ``unlock_wheel_std`` (0.2). PPO settings: ``split_vpies_unlocked_rl_cfg.py``.
 

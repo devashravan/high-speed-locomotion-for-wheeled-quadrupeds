@@ -7,10 +7,11 @@ Builds on :func:`.phase1_env_cfg_split_vpies.dhav1w_phase1_split_vpies_env_cfg`
 :func:`.split_vpies_unlocked_rl_cfg.dhav1w_split_vpies_unlocked_ppo_runner_cfg`,
 warm-started from Phase 1 (run 2026-11-17_03-52-53, ``model_4500.pt``).
 
-The split (``rl/split_vpies.py``): the wheels take min(|vx|, 34 rad/s x R =
-2.92 m/s) through the skid-steer feed-forward plus the wheel head, and turn
+The split (``rl/split_vpies.py``, ``split_vpies_unlocked_rl_cfg.py``): the
+wheels take min(|vx|, 30 rad/s x R = 2.58 m/s) through the skid-steer
+feed-forward plus the wheel head (targets soft-limited at 36 rad/s), and turn
 the robot; the leg head is commanded the rest of vx and all of vy. Below
-2.92 m/s the legs are told 0 and hold their stance on rolling wheels.
+2.58 m/s the legs are told 0 and hold their stance on rolling wheels.
 
 Wheels
   - Phase 1's ``wheel_lock`` event (frictionloss 14 N m) is removed, play
@@ -19,20 +20,26 @@ Simulation
   - 8 s episodes (base 10 s): at 6.5 m/s a 10 s run covers ~60 m, past the
     50 m from tile centre to edge, onto the next column's tile.
 Commands (Phase 1's lanes, lateral fade and turn-acceleration limit)
-  - Forward: the curriculum's cap up to 6.5 m/s on flat (uneven 5.2). The
-    legs carried 3.3-3.4 m/s alone in Phase 1, so ~6.2 m/s is the likely
-    top; the curriculum stops where tracking or falls stop it.
+  - Forward: the curriculum's cap up to 6.5 m/s on flat (uneven 5.2), a
+    ceiling, not a promise: the legs carried 3.3-3.4 m/s alone in Phase 1,
+    so ~5.9 m/s is the likely top; the curriculum stops where tracking or
+    falls stop it.
   - Obstacle ceilings blocks 1.2 -> 2.0, hurdles 1.5 -> 2.5 m/s, both under
     the split speed (legs commanded 0 there). Their rows still promote from
     1.2 / 1.5 m/s, so obstacle height climbs as in Phase 1 while the speed
     may climb further.
 Events
-  - Phase 1's, unchanged: the warm start resets the step counter, so the
-    payload hold and ramp, the push ramp and the friction floor schedule run
-    again from iteration 0 (very low friction now also spins rolling wheels).
+  - Phase 1's, except wheel friction: U(0.3, 1.5) for the whole run, no
+    floor schedule (Phase 1 lowered the floor to 0.04). Run
+    2026-11-17_22-12-58: below mu ~0.3 the sampled commands (3 m/s^2 turns,
+    standing-start dashes, 250 N push catches) are out of reach, those envs
+    held the flat column's error above the promotion bar, and the flat cap
+    fell from 5.3 to ~4.1 m/s as the floor went 0.12 -> 0.04.
+  - The warm start resets the step counter, so the payload hold and ramp and
+    the push ramp run again from iteration 0.
 Rewards (everything else as Phase 1)
   - Gait terms (``trot_gait``, ``wheel_air_time``, ``swing_clearance``) gated
-    on the legs' share of the command, ||(max(|vx| - 2.92, 0), vy)||
+    on the legs' share of the command, ||(max(|vx| - 2.58, 0), vy)||
     (``gate_on="legs"``), open from 0.1 to 0.3 m/s. On any motion command
     (Phase 1) they would pay a trot on rolling wheels at 2 m/s. Yaw is left
     out: the wheels turn the robot.
@@ -50,8 +57,10 @@ Rewards (everything else as Phase 1)
 Curriculum
   - Phase 1's ``speed_terrain_levels``, target 6.5. Every cap restarts at
     0.5 m/s, so the wheel head learns to roll before the legs rejoin above
-    2.92 m/s. Obstacle rows promote from 1.2 / 1.5 m/s (above).
-Watch: legs stepping below 2.92 m/s on flat, ``wheel_stall`` on blocks and
+    2.58 m/s. Obstacle rows promote from 1.2 / 1.5 m/s (above).
+  - No ``friction_floor`` (above).
+Watch: wheel speed at cruise (~30 rad/s, not 35-38), legs stepping below
+2.58 m/s on flat, ``wheel_stall`` on blocks and
 hurdles, where the flat cap stops, yaw at cruise (mirror bias 0).
 """
 
@@ -73,6 +82,9 @@ _SPLIT_SPEED = dhav1w_split_vpies_unlocked_ppo_runner_cfg().actor.split_cap * DH
 
 # ---- simulation ----
 _EPISODE_LENGTH_S = 8.0
+
+# ---- events ----
+_FRICTION = (0.3, 1.5)  # wheel mu, whole run (Phase 1's floor went to 0.04)
 
 # ---- commands and curriculum ----
 _TARGET = 6.5  # m/s flat ceiling
@@ -115,6 +127,11 @@ def dhav1w_phase2_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     # ================= simulation =================
     if not play:
         cfg.episode_length_s = _EPISODE_LENGTH_S
+
+    # ================= events: friction without the low tail =================
+    if not play:
+        cfg.curriculum.pop("friction_floor")
+        cfg.events["foot_friction"].params["ranges"] = _FRICTION
 
     # ================= rewards =================
     for name in _GAIT_TERMS:

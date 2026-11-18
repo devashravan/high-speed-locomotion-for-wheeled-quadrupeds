@@ -108,6 +108,11 @@ class SplitVpiesActorCfg(WheelFFVpiesActorCfg):
     joint_vel_obs_scale: float = 0.05
     """Scale of the actor's ``joint_vel`` term (env_cfgs.py), to read rad/s
     from the observation; the runner checks it against the env."""
+    wheel_target_max: float = 0.0
+    """Soft limit on each wheel target, feed-forward + head residual (rad/s);
+    0 = off. Identity up to ``wheel_target_knee``, then bends towards it."""
+    wheel_target_knee: float = 0.0
+    """Wheel target (rad/s) where the soft limit starts to bend."""
 
 
 @dataclass

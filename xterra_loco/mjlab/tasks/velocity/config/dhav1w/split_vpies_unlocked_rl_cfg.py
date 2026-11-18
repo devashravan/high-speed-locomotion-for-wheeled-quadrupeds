@@ -6,14 +6,22 @@ stage 1 checkpoint under the strict load.
 
 What unlocking does (``rl/split_vpies.py``):
   - The forward command splits on every history frame: the wheels take
-    min(vx, 34 rad/s x R = 2.92 m/s) through the skid-steer feed-forward plus
+    min(vx, 30 rad/s x R = 2.58 m/s) through the skid-steer feed-forward plus
     the wheel head; the leg head gets the rest, vx - v_wheels (0 up to
-    2.92 m/s). The wheel head's last layer starts at zero, so the wheel
+    2.58 m/s). The wheel head's last layer starts at zero, so the wheel
     targets start as the feed-forward alone.
   - The wheel path (encoders, head) trains; the runner sets the wheel action
     std to ``unlock_wheel_std`` (0.2 = 1 rad/s) on the warm start.
 
 Changes against stage 1:
+  - ``split_cap`` 34 -> 30 rad/s and wheel targets soft-limited at 36 rad/s
+    (identity up to 34): run 2026-11-17_22-12-58 (cap 34, no limit) commanded
+    40-43 rad/s (feed-forward +3.8 rad/s of loss compensation, then the
+    head's residual), so the wheels spun at 35-38 rad/s with their torque
+    saturated and the legs, sweeping only 2.1-2.4 m/s against the body,
+    topped out near 5.5 m/s. At 30 the feed-forward asks ~33.7 rad/s on a
+    straight run, leaving ~2.9 N m (34 N) per wheel to push with; the 2 rad/s
+    over the knee covers turning at speed and the head's corrections.
   - ``leg_lr_scale`` 0.1: the leg path trains at a tenth of the adaptive PPO
     rate. It comes trained; the wheel head starts from zero and the critic
     from locked-wheel values, so early advantages are noisy.
@@ -33,6 +41,9 @@ from xterra_loco.mjlab.rl.config import SplitVpiesActorCfg, SplitVpiesPpoCfg
 
 from .split_vpies_rl_cfg import dhav1w_split_vpies_ppo_runner_cfg
 
+_SPLIT_CAP = 30.0  # rad/s; stage 1's 34 never applied (wheels locked)
+_WHEEL_TARGET_MAX = 36.0  # rad/s, soft limit on feed-forward + head
+_WHEEL_TARGET_KNEE = 34.0  # rad/s, identity below
 _STD_CAP = 0.5
 _LEG_LR_SCALE = 0.1
 _MIRROR_BIAS = 0.0
@@ -55,5 +66,8 @@ def dhav1w_split_vpies_unlocked_ppo_runner_cfg(
     assert isinstance(cfg.actor, SplitVpiesActorCfg)
     assert isinstance(cfg.algorithm, SplitVpiesPpoCfg)
     cfg.actor.mirror_bias = _MIRROR_BIAS
+    cfg.actor.split_cap = _SPLIT_CAP
+    cfg.actor.wheel_target_max = _WHEEL_TARGET_MAX
+    cfg.actor.wheel_target_knee = _WHEEL_TARGET_KNEE
     cfg.algorithm.leg_lr_scale = float(leg_lr_scale)
     return cfg
