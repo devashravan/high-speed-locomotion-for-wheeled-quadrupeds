@@ -3665,6 +3665,100 @@ def speed_relaxed_two_stage(
     return fn(env, **inner_params) * scale
 
 
+def sprint_gate(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    v0: float,
+    v1: float,
+    terrains: tuple[str, ...] = ("flat",),
+) -> torch.Tensor:
+    """``[B]`` in [0, 1]: :func:`speed_gate` on the commanded vx, times the
+    ``terrains`` column mask (0 off those columns, and 0 without a curriculum
+    terrain, i.e. in play)."""
+    return speed_gate(env, command_name, v0, v1) * _terrain_mask(env, terrains).float()
+
+
+def speed_terrain_relaxed(
+    env: "ManagerBasedRlEnv",
+    _inner: str,
+    _cmd: str = "twist",
+    _v0: float = 4.5,
+    _v1: float = 5.5,
+    _relax: float = 1.0,
+    _terrains: tuple[str, ...] = ("flat",),
+    **inner_params,
+) -> torch.Tensor:
+    """``inner * (1 - _relax * sprint_gate)``: :func:`speed_relaxed`, but only on
+    the ``_terrains`` columns. ``_inner`` and the pass-through params work as in
+    :func:`speed_relaxed`."""
+    fn = _SPEED_RELAXED_INNER.get(_inner)
+    if fn is None:
+        mod, name = _inner.rsplit(".", 1)
+        fn = getattr(importlib.import_module(mod), name)
+        _SPEED_RELAXED_INNER[_inner] = fn
+    return fn(env, **inner_params) * (1.0 - _relax * sprint_gate(env, _cmd, _v0, _v1, _terrains))
+
+
+def sprint_stance_knee(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    target: float = -1.1,
+    std: float = 0.15,
+    v0: float = 4.5,
+    v1: float = 5.5,
+    terrains: tuple[str, ...] = ("flat",),
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Straighter stance knee at sprint: mean over the legs on the ground of
+    ``exp(-((q_calf - target) / std)^2)``, under :func:`sprint_gate`. 0 with no
+    leg down. ``asset_cfg`` names the 4 calf joints in FL, FR, RL, RR order
+    (the contact sensor's wheel order). In [0, 1].
+
+    A straighter knee shortens the knee's lever on the ground force (less calf
+    torque per newton of support: ~51 vs 64 N.m per stance leg at 7 m/s with
+    15 kg, -1.1 vs -1.44 rad) and lengthens hip-to-axle (0.40 vs 0.355 m), so
+    each rad/s of thigh moves the axle ~13 % faster. The calf was the joint at
+    its limit at model_35900 (torque p90 1.00, speed p90 0.93 in stance)."""
+    contact: ContactSensor = env.scene[sensor_name]
+    air = contact.data.current_air_time
+    assert air is not None
+    down = (air <= 0.0).float()
+    q = env.scene[asset_cfg.name].data.joint_pos[:, asset_cfg.joint_ids]
+    k = torch.exp(-torch.square((q - float(target)) / float(std)))
+    pay = (k * down).sum(dim=1) / down.sum(dim=1).clamp_min(1.0)
+    return sprint_gate(env, command_name, v0, v1, terrains) * pay
+
+
+def sprint_swing_fold(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    min_calf: float = -1.5,
+    scale: float = 0.2,
+    v0: float = 4.5,
+    v1: float = 5.5,
+    terrains: tuple[str, ...] = ("flat",),
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Knee folded past ``min_calf`` in swing at sprint: mean over the 4 legs of
+    ``(relu(min_calf - q_calf) / scale)^2`` for legs in the air, under
+    :func:`sprint_gate` (flat ground only: a lower swing trips on rough
+    ground). Use a negative weight.
+
+    model_35900 folded its calves 0.72 rad per swing in 0.12-0.18 s at up to
+    8.4 rad/s of 9.52. On flat ground the wheel only has to clear the floor; a
+    shallower fold leaves calf speed for a shorter swing, which a faster
+    stride needs."""
+    contact: ContactSensor = env.scene[sensor_name]
+    air = contact.data.current_air_time
+    assert air is not None
+    up = (air > 0.0).float()
+    q = env.scene[asset_cfg.name].data.joint_pos[:, asset_cfg.joint_ids]
+    over = torch.clamp(float(min_calf) - q, min=0.0) / max(float(scale), 1e-6)
+    return sprint_gate(env, command_name, v0, v1, terrains) * (torch.square(over) * up).mean(dim=1)
+
+
 def _terrain_mask(env: "ManagerBasedRlEnv", names: tuple[str, ...]) -> torch.Tensor:
     """``[B]`` bool: env is on one of the ``names`` sub-terrain columns. All
     False without a curriculum terrain or with no names."""

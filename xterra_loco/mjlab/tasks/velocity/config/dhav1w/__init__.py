@@ -67,6 +67,7 @@ from .sprint_trot_stride_leg_clear_floor_h12_env_cfg import dhav1w_sprint_trot_s
 from .sprint_trot_stride_leg_clear_speed_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_speed_h12_env_cfg
 from .sprint_trot_stride_leg_clear_robust_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_robust_h12_env_cfg
 from .sprint_trot_stride_leg_clear_robust_calf_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_robust_calf_h12_env_cfg
+from .sprint_trot_stride_leg_clear_gait_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_gait_h12_env_cfg
 from .sprint_trot_straight_env_cfg import dhav1w_sprint_trot_straight_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
@@ -522,6 +523,19 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearRobustCalfH12BlendXml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint_trot_stride_leg_clear_robust_calf_h12_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_robust_calf_h12_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_stride_h12_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClearGait (sprint_trot_stride_leg_clear_gait_h12_env_cfg.py):
+# LegClearRobust without the flat-sprint push exemption and the condition
+# headroom, the command's sideways-acceleration limit at track_yaw_at_speed's
+# 3 m/s^2, and a flat sprint gait from 4.5 -> 5.5 m/s: flight allowed, straighter
+# stance knee, shallower swing fold, shorter stride. Resumes Robust model_36500.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearGaitH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_gait_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_gait_h12_env_cfg(play=True),
     rl_cfg=dhav1w_moe_stride_h12_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeStrideRunner,
 )
