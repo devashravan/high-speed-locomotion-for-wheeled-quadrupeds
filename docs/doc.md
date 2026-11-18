@@ -3751,3 +3751,103 @@ Robust3 + three changes against the circling in C. Warm start Robust3 `model_149
   - B / D / F / G still pass;
   - held speed ≥ 7.6.
 - If C still circles: the next step is structural. A recurrent or longer-history actor (an integrator of the yaw error) plus a payload estimator head, trained from scratch. Adding an observation is not allowed (judge item 5).
+
+## 58. Robust4 results, and why 10 kg off-centre turns the robot (18 Nov)
+
+Runs: `highspeed_stride3_gait_sprint10_robust4/phase3/<TS>_s1` and `_s2` (seeds 1 and 2), warm start Robust3 `model_1499`, 1500 iterations each (~2 h). Changes: §57.4. Evaluated on the cluster with Deva's sweep (heading hold off, 10 kg cap, 3 seeds, 93 runs) at a 7.5 m/s / ±0.5 rad/s deploy copy, checkpoints 300 / 600 / 900 / 1200 / 1499 of both seeds. Helper scripts (cluster, not in git): `~/r4_sweep.sh` (deploy copy + sweep), `~/r4_profile.py` (classifies failures against Arpit's officially passed profile).
+
+### 58.1 Deva's sweep at 7.5 m/s
+
+"Hard" = in-spec fall, in-spec stuck run, or self-contact ≥ 0.1 s. "Beyond" = H, G latency 20 / 30 ms, Kp / Kd / torque, D `brake_front` / `max_back` (§54.3). Every row also has the 3 C failures (sideways / corner 10 kg) and the 9 beyond-spec failures.
+
+| checkpoint | passed | hard (in-spec) failures |
+|---|---|---|
+| s1 300 | 68 | dash_uneven, blocks, mixed, step ×3, uneven_8cm stuck |
+| s1 600 | 75 | blocks, step ×3, uneven_8cm |
+| s1 900 | 74 | dash_uneven, mixed ×2, uneven_8cm |
+| s1 1200 | 75 | dash_uneven, mixed, step ×3 (stuck at 80 m), drop_and_brake |
+| s1 1499 | 70 | backward stuck, blocks, mixed, step ×3, drop_and_brake |
+| s2 300 | 76 | step ×3 |
+| s2 600 | 74 | dash_uneven ×2, blocks ×3, mixed stuck |
+| s2 900 | 67 | random_cmds, bars ×3 (stuck, −9 m), blocks ×2, mixed, step ×3 |
+| **s2 1200** | 72 | **blocks s2 only** (+ 8 wheel brushes < 0.1 s) |
+| s2 1499 | 75 | bars ×3, blocks ×2 |
+| *Robust3 1499 (reference)* | 75 | *mixed s2 only* |
+| *Robust3 400* | 78 | *uneven_8cm ×2* |
+
+- **No Robust4 checkpoint beats Robust3 1499.** The best, s2 1200, ties it (one in-spec fall) with more brushes.
+- **E still fails and the failures move** between checkpoints and seeds (§56.4 again). The 10 cm step fails on 7 of 10 checkpoints.
+- **C fails on every checkpoint of both seeds**, the same 3 cases, lateral 40-68 m at the end.
+
+### 58.2 Training curves (s2, TensorBoard, first → last)
+
+| key | first | last |
+|---|---|---|
+| `robust_lanes/sev/payload` | 0.30 | 0.90 |
+| `robust_lanes/sev/grass, push, turn` | 0.30 | 1.00 |
+| `robust_lanes/fall/payload` | 0.25 | **0.49** |
+| `robust_lanes/fall/grass, push, turn` | 0.24-0.27 | 0.43-0.50 |
+| `robust_lanes/fall/speed` | 0.27 | 0.39 |
+| `robust_lanes/cap/payload, grass, push` | 6 / 6 / 7 | 6 / 6 / 7 (never moved) |
+| `target_caps/cap/curbs, obstacles, rough` | 3 / 4.5 / 5 | unchanged |
+| `target_caps/fall/curbs` | 0.29 | 0.67 |
+| `Episode_Reward/line_drift` | 0 | −1.15 |
+| `Episode_Reward/heading_hold` | 0 | −0.27 |
+
+The relative gate raised every severity to 0.9-1.0, so training got harder, but no lane learned to cope: fall shares doubled and no cap moved. `line_drift` cost only −1.15 per episode, too little to change behaviour.
+
+### 58.3 C: a steady yaw-rate bias, not circling and not a launch kick
+
+s2 1200 at 7.5: `m10_y+7` heading error 138° (peak = final), lateral 54 m, 16 m along the track; `m10_corner` 128°, 65 m, 20 m; `m10_none` 2.5°, 4 m, completed.
+
+Timeseries of `m10_y+7` (`timeseries.npz`):
+
+| t [s] | 0-1 | 1-2 | 2-4 | 4-7 | 7-10 | 10-14 | 14-20 |
+|---|---|---|---|---|---|---|---|
+| vx | 0.12 | 1.32 | 3.82 | 5.28 | 5.71 | 5.78 | 5.79 |
+| wz [rad/s] | −0.05 | −0.04 | **+0.24** | +0.18 | +0.19 | +0.19 | +0.20 |
+
+- While rolling on the wheels (vx < ~3.4 m/s) the payload causes no yaw. The bias appears with the gallop and stays at ~0.2 rad/s for the whole run (a circle of ~29 m radius at 5.8 m/s), towards the heavy side.
+- y+7 and y−7 are exact mirrors (±49.3 / ±54.0 m), and the no-payload run is straight: the bias comes from the load acting on the gallop (one wheel down at a time), not from an asymmetric policy.
+- The sweep's gyro is noise-free and the yaw command is 0, so the policy sees a 0.2 rad/s error for 18 s and does not correct it. Training gyro noise is ±0.2 rad/s, the size of the bias (hypothesis: the policy treats errors of that size as noise; the exponential yaw-tracking kernel pays almost nothing for them).
+- Finishing 100 m on the 4 m track needs a mean bias under ~0.01 rad/s. Arpit (51-72 m before stuck) had roughly 0.03-0.05 and passed officially.
+
+### 58.4 The turn does not depend on speed
+
+C only, s2 1200, seed 0:
+
+| limit | C | lateral at the end (y+7 / corner) |
+|---|---|---|
+| 5.5 | 4/7 | 49 / 55 m |
+| 6.5 | 4/7 | 54 / 61 m |
+| 7.5 | 4/7 | 54 / 65 m |
+
+The full sweep at 5.5 m/s is 73/93 and E is worse (8 failures: bars ×3, step ×3, blocks, uneven_4cm). A lower deploy limit fixes neither C nor E.
+
+### 58.5 With the line-holding driver, C still fails
+
+`HEADING_HOLD=line`, s2 1200, 7.5 m/s (the driver sends a corrective yaw command, clipped at the deploy ±0.5 rad/s):
+
+| case | heading hold off | line hold |
+|---|---|---|
+| m10_y+7 | 16 m along, lateral 54 m | 51 m along, lateral 91 m |
+| m10_y−7 | 17 m, −54 m | 50 m, −90 m |
+| m10_corner | 20 m, 65 m | 31 m, 75 m |
+
+- The driver gets it further along the track (16 → 51 m) but it still ends far off the line. Arpit's model passes all 7 C cases with the same driver (§56.2).
+- Reading: under a 10 kg load 23 cm off-centre, this gallop does not follow a corrective yaw command of up to 0.5 rad/s well enough to cancel a 0.2 rad/s bias. More robust-lane training of this model is unlikely to fix C; it is the gait (and its training) under asymmetric load. Not yet checked: `cmd_wz` against `wz` in the line-hold timeseries (how much of the command is followed).
+
+### 58.6 What worked, what failed
+
+| worked | failed |
+|---|---|
+| Robust3 1499 stays the best robust checkpoint (1 in-spec fall at 7.5) | Robust4 did not improve E or C on any checkpoint of 2 seeds |
+| B / D / F / G pass on almost every checkpoint | Harder lanes doubled the fall shares; no cap moved |
+| The diagnosis tools: profile classifier, C at three limits, timeseries, line-hold rerun | Full-severity payload and `line_drift` −2 did not reduce the yaw bias |
+| | Lower deploy limits do not fix C or E |
+
+### 58.7 Consequences for the plan
+
+- Backup submission: Robust3 1499 @ 7.5 (same failure pattern as Arpit's officially passed model, plus 1 mixed-terrain fall and an earlier C failure). Submitting is a team decision; check first whether a new submission replaces the ranked 5.54.
+- Stop adding robustness on top of the stride3 gallop: three Robust runs have not fixed E or C.
+- A new gait (from scratch) should see terrain to 10 cm and the 10 kg off-centre payload from the start through its curriculum, with a yaw-rate error penalty that is steep near zero (linear, not exponential).

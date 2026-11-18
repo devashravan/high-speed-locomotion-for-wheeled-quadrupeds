@@ -1391,3 +1391,36 @@ Reasons: `docs/doc.md` §52 and §55.
   - Deva's sweep at 7.5 m/s: Robust3 400 78/93, 1499 75/93, 1200 72/93. B / D / F / G pass on all three.
   - C circles with a sideways or corner 10 kg payload on every checkpoint (lateral up to 47 m).
   - Robust3 1499 @ 7.5 has 1 in-spec fall (mixed s2), short wheel brushes and the 3 C cases. That is close to Arpit's officially passed profile at 2 m/s more.
+
+## 49. Robust4 results, C diagnosis (18 Nov, documentation only, no code change)
+
+Details: `docs/doc.md` §58.
+
+- **Trained:** Robust4 (`...Robust4-Dhav1w-Phase3`), seeds 1 and 2, warm start Robust3 `model_1499`, 1500 iterations each.
+- **Evaluated:** Deva's sweep at 7.5 m/s on checkpoints 300 / 600 / 900 / 1200 / 1499 of both seeds; C only at 5.5 / 6.5; C with the line-holding driver; TensorBoard lane curves; `timeseries.npz` of `m10_y+7`.
+- **Cluster helpers (not in git):** `~/r4_sweep.sh` (writes a deploy copy at a given limit, ±0.5 rad/s, and runs the sweep), `~/r4_profile.py` (counts in-spec hard failures, C circling vs drift, brushes and beyond-spec failures; verdict against Arpit's profile).
+- **What worked:**
+  - nothing new in Robust4; Robust3 1499 stays the best robust checkpoint (1 in-spec fall at 7.5);
+  - B / D / F / G pass almost everywhere;
+  - the diagnosis located the C failure: a steady ~0.2 rad/s yaw-rate bias that starts with the gallop (vx > ~3.4 m/s) and is never corrected.
+- **What failed:**
+  - Robust4's best checkpoint (s2 1200) only ties Robust3 1499; E failures move between checkpoints, the 10 cm step fails on 7 of 10;
+  - C fails on all 10 checkpoints, at 5.5 / 6.5 / 7.5 m/s, and also with the line-holding driver (Arpit passes all 7 with it);
+  - lane severities rose to 0.9-1.0 while every lane's fall share doubled (payload 0.25 → 0.49) and no speed cap moved;
+  - `line_drift` −2 and the full-severity payload lane did not reduce the yaw bias.
+- **Decision:** no further Robust runs on the stride3 gallop. Backup candidate stays Robust3 1499 @ 7.5.
+
+## 50. Robust5 E / Y / EY / EYS (18 Nov, not trained)
+
+Reasons: `docs/doc.md` §58; project doc `claude/two-day-robust-plan.md`. Built on Robust3 (Robust4's changes dropped). Warm start Robust3 `model_1499`. Anchored runner, 1500 iterations, one experiment folder per variant (`..._robust5e`, `_robust5y`, `_robust5ey`, `_robust5eys`).
+
+- **`mdp/rewards.py`:** new `yaw_rate_bias` (class term): `|EMA_0.5s(wz − wz_cmd)|` on straight commands, clipped at 1 rad/s; linear, so a 0.05 rad/s bias is still charged; a stride-scale yaw oscillation averages out.
+- **`mdp/commands.py`:** `XTerraRobustVelocityCommandCfg.turn_lane_prob` (default `{}` = unchanged): per turn lane, the share of eligible dash segments that turn.
+- **`config/dhav1w/highspeed_stride3_gait_sprint10_robust5_env_cfg.py` (new):**
+  - E: terrain flat 0.62 → 0.50, obstacles / curbs / curbs_inv 0.08 → 0.12; curbs reward-side cap start 3 → 5 m/s;
+  - Y: `yaw_rate_bias` −5.0; payload lane joins the turn lanes on 40 % of its dash segments; `track_yaw_run` ×3 on the payload lane too;
+  - S: three leg-to-leg contact sensors (`leg_contact_rl` / `_rr` / `_fr`, all six leg pairs; mjlab allows one secondary subtree per sensor) and a termination on each (force > 1 N, as `self_contact`). The old `self_contact` sensor only matched legs against the trunk.
+- **`highspeed_stride3_gait_sprint10_robust_rl_cfg.py`:** `dhav1w_highspeed_stride3_gait_sprint10_robust5{e,y,ey,eys}_ppo_runner_cfg`.
+- **`__init__.py`:** registers `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Robust5{E,Y,EY,EYS}-Dhav1w-Phase3`.
+- **`tests/test_sprint10_robust5.py` (new):** cfg diffs against Robust3 (only the intended rewards / terminations / terrain / commands change; actor observations and actions identical), `yaw_rate_bias` (0.2 rad/s bias → 0.2; turning / standing exempt; a ±0.3 rad/s stride oscillation stays < 0.05).
+- **Checked (cloud CPU, mjlab 1.5.3):** new tests 2 passed; Robust / Robust3 tests 13 passed, 1 skipped; `train.py` 2 iterations on 48 CPU envs for E, Y, EY and EYS (no warm start).

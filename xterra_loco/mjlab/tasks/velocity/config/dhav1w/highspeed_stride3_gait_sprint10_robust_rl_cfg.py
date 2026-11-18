@@ -72,3 +72,29 @@ def dhav1w_highspeed_stride3_gait_sprint10_robust4_ppo_runner_cfg() -> RslRlOnPo
     cfg = dhav1w_highspeed_stride3_gait_sprint10_robust_ppo_runner_cfg()
     cfg.experiment_name = "mjlab/dhav1w_highspeed_stride3_gait_sprint10_robust4"
     return cfg
+
+
+def _robust5_runner_cfg(variant: str) -> RslRlOnPolicyRunnerCfg:
+    """Robust5 E / Y / EY / EYS (Robust3 + terrain at speed / yaw bias under load
+    / leg-to-leg contact termination): the anchored runner, own experiment
+    folder per variant; warm start Robust3 ``model_1499`` (the anchor's teacher
+    is then that policy)."""
+    cfg = dhav1w_highspeed_stride3_gait_sprint10_robust_ppo_runner_cfg()
+    cfg.experiment_name = f"mjlab/dhav1w_highspeed_stride3_gait_sprint10_robust5{variant}"
+    return cfg
+
+
+def dhav1w_highspeed_stride3_gait_sprint10_robust5e_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    return _robust5_runner_cfg("e")
+
+
+def dhav1w_highspeed_stride3_gait_sprint10_robust5y_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    return _robust5_runner_cfg("y")
+
+
+def dhav1w_highspeed_stride3_gait_sprint10_robust5ey_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    return _robust5_runner_cfg("ey")
+
+
+def dhav1w_highspeed_stride3_gait_sprint10_robust5eys_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    return _robust5_runner_cfg("eys")

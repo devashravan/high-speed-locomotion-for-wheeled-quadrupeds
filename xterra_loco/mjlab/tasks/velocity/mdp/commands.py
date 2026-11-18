@@ -1430,6 +1430,13 @@ class XTerraRobustVelocityCommand(XTerraSprint6VelocityCommand):
             in_lane |= lane[env_ids] == int(k)
         sel = in_lane & self.is_dash_env[env_ids] & ~self.is_heading_dash[env_ids]
         sel &= ~self.is_cruise_episode[env_ids] & ~self.is_evaldash_episode[env_ids]
+        if cfg.turn_lane_prob:
+            # Robust5: a lane may turn only a share of its segments (the payload
+            # lane keeps straight dashes, which is what Deva's C runs).
+            p = torch.ones(env_ids.numel(), device=self.device)
+            for k, pk in cfg.turn_lane_prob.items():
+                p = torch.where(lane[env_ids] == int(k), torch.full_like(p, float(pk)), p)
+            sel &= torch.rand(env_ids.numel(), device=self.device) < p
         ids = env_ids[sel]
         n = ids.numel()
         if n == 0:
@@ -1453,6 +1460,9 @@ class XTerraRobustVelocityCommandCfg(XTerraSprint6VelocityCommandCfg):
     """Lanes whose dash segments turn inside the yaw envelope."""
     turn_min_frac: float = 0.4
     """Smallest turn, as a share of the envelope."""
+    turn_lane_prob: dict[int, float] = field(default_factory=dict)
+    """Per lane in ``turn_lanes``: share of its eligible dash segments that
+    turn (default 1.0 = every one, the Robust7.7 behaviour)."""
 
     def build(self, env: ManagerBasedRlEnv) -> XTerraRobustVelocityCommand:
         return XTerraRobustVelocityCommand(self, env)

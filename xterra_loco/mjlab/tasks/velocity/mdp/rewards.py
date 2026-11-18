@@ -4498,3 +4498,45 @@ def line_drift(
     rel = p - p0
     lat = (rel[:, 0] * d0[:, 1] - rel[:, 1] * d0[:, 0]).abs()
     return torch.clamp(lat, max=max_dist) * straight.float()
+
+
+# --------------------------------------------------------------------------- #
+# Robust5                                                                      #
+# --------------------------------------------------------------------------- #
+class yaw_rate_bias:
+    """``|EMA(w_z - w_z,cmd)|`` (time constant ``tau_s``) on straight commands
+    (``|w_z,cmd| <= wz_max``, ``|v_xy,cmd| >= v_min``), clipped at ``max_err``.
+    Use with a negative weight.
+
+    Deva's C (10 kg, whole-robot COM at y +-7 cm): Robust3 / Robust4 run a
+    steady +0.18 to +0.24 rad/s yaw rate from the gallop onset to the end of
+    the dash and never correct it (docs/doc.md section 58). The stride's own
+    yaw oscillation averages out of the EMA and costs ~nothing; a constant bias
+    survives it and is charged LINEARLY, so a 0.05 rad/s bias still costs a
+    quarter of a 0.2 rad/s one (the exponential yaw-tracking kernels pay almost
+    nothing below ~0.2). Same EMA pattern as :class:`roll_lowpass`."""
+
+    def __init__(self, cfg: RewardTermCfg, env: "ManagerBasedRlEnv"):
+        self.ema = torch.zeros(env.num_envs, device=env.device)
+        self.alpha = min(1.0, env.step_dt / max(float(cfg.params.get("tau_s", 0.5)), 1e-6))
+
+    def reset(self, env_ids: torch.Tensor | slice | None = None) -> None:
+        self.ema[slice(None) if env_ids is None else env_ids] = 0.0
+
+    def __call__(
+        self,
+        env: "ManagerBasedRlEnv",
+        command_name: str,
+        tau_s: float = 0.5,
+        wz_max: float = 0.05,
+        v_min: float = 0.5,
+        max_err: float = 1.0,
+        asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+    ) -> torch.Tensor:
+        del tau_s  # read at construction
+        asset: Entity = env.scene[asset_cfg.name]
+        cmd = env.command_manager.get_command(command_name)
+        err = asset.data.root_link_ang_vel_b[:, 2] - cmd[:, 2]
+        self.ema = (1.0 - self.alpha) * self.ema + self.alpha * err
+        straight = (cmd[:, 2].abs() <= wz_max) & (torch.linalg.norm(cmd[:, :2], dim=1) >= v_min)
+        return torch.clamp(self.ema.abs(), max=max_err) * straight.float()

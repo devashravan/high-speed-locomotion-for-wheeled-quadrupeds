@@ -677,3 +677,37 @@ register_mjlab_task(
     rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust4_ppo_runner_cfg(),
     runner_cls=Dhav1wVelocityEstimatorRunner,
 )
+
+# Robust5 (18 Nov, repo docs/doc.md section 58, project doc
+# claude/two-day-robust-plan.md): Robust3 + E (terrain at speed) / Y (yaw bias
+# under load) / S (leg-to-leg contact termination). Warm start Robust3 model_1499.
+from .highspeed_stride3_gait_sprint10_robust5_env_cfg import (  # noqa: E402
+    dhav1w_highspeed_stride3_gait_sprint10_robust5e_env_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_robust5ey_env_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_robust5eys_env_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_robust5y_env_cfg,
+)
+from .highspeed_stride3_gait_sprint10_robust_rl_cfg import (  # noqa: E402
+    dhav1w_highspeed_stride3_gait_sprint10_robust5e_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_robust5ey_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_robust5eys_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_robust5y_ppo_runner_cfg,
+)
+
+for _suffix, _env_fn, _rl_fn in (
+    ("Robust5E", dhav1w_highspeed_stride3_gait_sprint10_robust5e_env_cfg,
+     dhav1w_highspeed_stride3_gait_sprint10_robust5e_ppo_runner_cfg),
+    ("Robust5Y", dhav1w_highspeed_stride3_gait_sprint10_robust5y_env_cfg,
+     dhav1w_highspeed_stride3_gait_sprint10_robust5y_ppo_runner_cfg),
+    ("Robust5EY", dhav1w_highspeed_stride3_gait_sprint10_robust5ey_env_cfg,
+     dhav1w_highspeed_stride3_gait_sprint10_robust5ey_ppo_runner_cfg),
+    ("Robust5EYS", dhav1w_highspeed_stride3_gait_sprint10_robust5eys_env_cfg,
+     dhav1w_highspeed_stride3_gait_sprint10_robust5eys_ppo_runner_cfg),
+):
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10{_suffix}-Dhav1w-Phase3",
+        env_cfg=_env_fn(),
+        play_env_cfg=_env_fn(play=True),
+        rl_cfg=_rl_fn(),
+        runner_cls=Dhav1wVelocityEstimatorRunner,
+    )
