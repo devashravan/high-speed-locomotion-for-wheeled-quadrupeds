@@ -4,11 +4,25 @@ Branch `Arpit_MoE` (from `main` 21d2684). Paper: He et al., *Front. Robot. AI*
 13:1788395 (2026). Design rationale and the audit behind it:
 [MOE_PHASE0_AUDIT.md](MOE_PHASE0_AUDIT.md).
 
-**Status.** The code is implemented and tested on CPU (section D). **No policy has
-been trained yet.** Every speed, tracking or robustness number for M0–M4 is
-*pending* until the GPU runs in section E finish.
+**Status (updated 2026-11-18).** The policy in `submission/` is **`model_35900`**
+of task `xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearH12BlendXml-Dhav1w-Phase1`,
+run `2026-11-16_18-54-10_m3bestv2conts6_sprinttrotstrideleglearh12blendxml`.
+It is the 21st training stage on top of the MoE study below. The `submission/`
+files are not committed yet.
+
+**How this report is organised**
+
+| Part | Sections | Content |
+|---|---|---|
+| I | A–G | The MoE actor and the original M0–M4 study, as built on 2026-11-07. The "pending" notes there are about that first study and are kept as written. |
+| II | H | Stage-by-stage history from the commit log: what each stage changed (exact terms, weights, ranges), why, which checkpoint it resumed, and what it produced. |
+| III | I | The submitted policy (`model_35900`): network, interface, lineage, config. |
+| IV | J | Evaluation results of 35900 and of the stages before it, side by side. |
+| V | K | What was tried after the submission (stages that did not beat 35900) and the open work. |
 
 ---
+
+# Part I: the MoE actor and the original study (2026-11-07)
 
 ## A. What was built
 
@@ -276,7 +290,7 @@ Runs land in `logs/him_rsl_rl/mjlab/dhav1w/moe_hybrid/phase1/<TS>_<run_name>/`.
 
 ```bash
 ssh vineet51005@192.168.104.73
-cd ~/high-speed-locomotion-for-wheeled-quadrupeds
+cd ~/arpit-hsl   # was ~/high-speed-locomotion-for-wheeled-quadrupeds when the study started
 git fetch origin
 git switch Arpit_MoE
 git pull --ff-only
@@ -445,3 +459,779 @@ effect on the MoE.
    Going past it is still a reward/exposure question (E6's CPG terms on
    `Arpit_RL`, the probe lane). MoE + CPG would be a later merge, once both
    have results.
+
+---
+
+# Part II: stage-by-stage history (commit log)
+
+## H. Stages from the study to the submission
+
+**Shared by every stage below.**
+- The robot, actuators, PD gains, action scales and clips, `clip_actions` 100,
+  joint order and the 50 Hz rate never change.
+- Actor observation terms and their order never change. The only actor
+  change is the history length, 6 → 12 frames, in H.20.
+- Experiment `mjlab/dhav1w_moe_hybrid`. Logs go to
+  `logs/him_rsl_rl/mjlab/dhav1w/moe_hybrid/phase1/<run>`.
+- Every stage from H.4 on is an env or RL-config change on the same network,
+  so it **resumes** the previous checkpoint with `--resume true --load_run
+  <run> --checkpoint model_<N>.pt`. From H.16 on it also passes
+  `--learning_rate 2e-5`, where the adaptive schedule sits for this policy.
+- Task IDs all start with `xTerra-Mjlab-Velocity-HighSpeedMoe` and end with
+  `-Dhav1w-Phase1`. The tables below give only the middle part, e.g.
+  `M3bEstV2ContS6SprintTrotXml`.
+
+**The lineage of `model_35900` at a glance.** Iteration numbers continue
+across resumes.
+
+| # | Commit | Task (middle part) | Starts from | Checkpoint kept | Outcome |
+|---|---|---|---|---|---|
+| H.1 | 1c259a0, f4fad81 | `M0` … `M4`, `M0Est`, `M3Est`, `M3bEst` | scratch | – | MoE actor + estimator built (Part I) |
+| H.2 | 4f1ffe5 | `M3bEstV2`, `M3bEstV2Cont`, `*Xml` | – | – | stable LR, terrain resume, fall penalty, episode continuation, XML wheel |
+| H.3 | ad7eb7b | `M3bEstV2ContS6` | scratch, seed 42 | `model_4999` | rolls to ~3.2 m/s, legs ≤ 8 % of the work |
+| H.4 | 08c8018 | `…S6SprintXml` | 4999 | `model_7500` | first leg-propelled gait (4.59 m/s at a 4.5 command) |
+| H.5 | 3704494 | (curriculum fix) | – | – | sprint falls no longer block the speed exam |
+| H.6 | 3675447 | `…Sprint5Xml` | 7500 | `model_8100` | one gait at 4.3–4.8 m/s for every command |
+| H.7 | 4147ed9 | `…Sprint5CapXml` | 8100 | `model_10000` | tracks within 0.08 m/s up to 4 m/s |
+| H.8 | c237893 | `…SprintTurnXml` | 10000 | `model_12900` | turning sprints; bounds above 4 m/s |
+| H.9 | 40315b0 | `…SprintTrotXml` | 12900 | `model_15800` | diagonal trot introduced |
+| H.10 | 14b07d4 | `…SprintTrotWideXml` | 15800 | `model_16200` | wider stance, stance-wheel headroom |
+| H.11 | 81f5a2d | `…SprintTrotBarrierXml` | 16200 | `model_19000` | 5.29 m/s at a 6 m/s command |
+| H.12 | 4226857 | `…SprintTrotExamXml` | 19000 | `model_21999` | noise-free speed exam |
+| H.13 | 54ee04d | `…SprintTrotSteadyXml` | 21999 | `model_24900` | side branch, not continued |
+| H.14 | 3f67e37, 5aef428 | `…SprintTrotStableXml`, `…StableRelaxXml` | 21999 | `model_25699` | 5.38 m/s at 6 m/s; turns on straight commands |
+| H.15 | db571bd | `…SprintTrotStraightXml` | 25699 | `model_27198` | persistent yaw / lateral offset charged |
+| H.16 | 3ebbe11 | `…SprintTrotLeanXml` | 27198 | `model_30197` | speed-supervised gate, mirror loss, 7 rewards removed |
+| H.17 | c966849, 589992e | `…SweepXml` / `…SweepBlendXml`, `…SweepWideXml` / `…SweepWideBlendXml` | 30197 | **`model_33196`** (dense) | custom eval 79.0; dense routing chosen |
+| H.18 | 9f9f816 | `…SprintTrotSpecBlendXml` | 33196 | stopped at ~34000 | problem-statement envelope; caps rose on noise |
+| H.19 | d064303 | `…SprintTrotSpecNoSlopeBlendXml` | 33196 | `model_36195` | robust but top speed 5.51 → 4.23 |
+| H.20 | 3ed4d9c | `…SprintTrotSpecNoSlopeH12BlendXml` | (widening code) | – | 12-frame history, checkpoints widened at load |
+| H.21 | ceb8336 | `…SprintTrotStrideH12BlendXml` | 33196 (widened) | `model_34800` | stride / torque terms; rear legs collide |
+| H.22 | efef37c | `…SprintTrotStrideLegClearH12BlendXml` | 34800 → 35500 | **`model_35900`** | **submitted** |
+
+---
+
+### H.1 MoE actor and velocity estimator (1c259a0, f4fad81)
+
+Part I describes both commits in full: the two-expert MoE actor with a gate,
+the `sparse` / `sparse_st` / `dense` routing modes and the M0–M4 rows, plus
+the concurrent velocity estimator (rows M0Est / M3Est / M3bEst). Every later
+stage uses **M3bEst**:
+- `sparse_st` routing, c_moe 0.01, 2 experts
+- the estimator's detached (vx, vy, vz) estimate appended to the gate and
+  expert input
+
+### H.2 Round 2: training fixes (4f1ffe5)
+
+No new behaviour target. Each change fixes a problem seen in the first wave:
+
+| Change | Detail |
+|---|---|
+| `MoePPO.kl_on_kept_routes` | The adaptive LR steps on the KL of states that kept their rollout expert. Re-routed states had pinned the LR at 1e-5. Logs `moe/kl_all`, `moe/kl_kept`, `moe/kept_frac`. |
+| `moe_stable_lr_rl_cfg` | `kl_on_kept_routes` on, `entropy_coef` 0.01 → 0.005 |
+| `TerrainCurriculumMixin` | Per-env terrain levels and columns are saved in the checkpoint and restored on `--resume`. |
+| `fall_penalty_env_cfg` | `is_terminated` penalty −200 × dt = −4 per failure. Before this, falling early paid when the per-step total was negative. |
+| `EpisodeContinuationCommand` (HOUND, arXiv 2312.17507) | 25 % of clean flat-column time-outs carry their exact state (qpos/qvel, obs history, last actions) into the next episode, with \|Δcmd\| ≤ 2 m/s. Other episodes ramp the command over 1 s. |
+| `xml_wheel_contact_env_cfg` | Wheel condim / friction / solimp / solref read from `dhav1w.xml`, the evaluator's wheel, instead of `FULL_COLLISION`'s condim 3. |
+
+Tasks added: `M3bEstV2` and `M3bEstV2Cont`, the same network as M3bEst.
+
+### H.3 6 m/s speed curriculum (ad7eb7b), trained from scratch → `model_4999`
+
+| Change | Detail |
+|---|---|
+| `speed_from_tracking` | Optional `max_abs_err_{up,down}_frac` scale the at-cap error bars with the cap: `max(bar, frac × cap)`. Below 3.5 m/s it is unchanged, with 0.10 / 0.15. |
+| `XTerraVelocityCommandCfg.max_lat_acc` | Yaw command clipped to a / \|vx\| at resample and every step (Margolis et al., RSS 2022). |
+| `tracking_weight_from_speed_cap` | Tracking weights × (1 + 0.5 p), with p = 0 at a 3.4 m/s cap and 1 at 6 m/s (HOUND) |
+| `speed6_env_cfg.apply_speed6` | `x_max` 6.0; bars 10 % / 15 % of the cap; `max_lat_acc` 4.0 m/s² (rollover ~5.5 m/s² for the 0.396 m track and 0.354 m CoM); tracking kernels and `directional_progress` sized for 6 m/s; play x to 6 |
+
+**Run:** `M3bEstV2ContS6`, seed 42, from scratch, to `model_4999`
+(`runs/m3bestv2conts6_scratch_s42`).
+
+**Result** (hybrid eval, flat, 12 s per command):
+
+| Command (m/s) | 3.0 | 3.4 | 3.6 | 4.0 | 4.5 |
+|---|---|---|---|---|---|
+| Achieved (m/s) | 3.09 | 3.20 | 3.21 | 3.17 | 3.06 |
+| Legs' share of positive work | 0.00 | 0.07 | 0.08 | 0.06 | 0.01 |
+
+The wheels run out of torque near their rolling limit, and the cap stuck at
+3.9 never commanded the speeds that would need the legs.
+
+The custom eval at `--vmax 4.5` scored 0: all 31 gated scenarios failed. That
+result was not investigated further; the stage was superseded by H.4.
+
+### H.4 Sprint lane (08c8018) → `model_7500`
+
+This ports the `soumil_old` Stage 5/5b sprint recipe onto the V2Cont S6 env.
+
+| Change | Detail |
+|---|---|
+| Sprint lane in `XTerraVelocityCommand` | 70 % of eligible flat / rough envs get a straight-ahead command at U(3.5, 6) m/s. These are never certified by the exam. Rough is capped at 4.5 m/s. Metrics `twist/sprint_v_sum`, `sprint_cnt`. |
+| New rewards | `sprint_speed`, `stance_retraction` (leg backward sweep while in stance), `wheel_air_time`, `bound_gait`, `wheel_overspeed` |
+| Speed-faded terms | Stride penalties and `energy_eff` fade with the commanded speed (gate 3.2 → 4.2 m/s). |
+| Wheel contact | XML (condim 6), as sim2sim and the evaluator use |
+| RL cfg (`moe_sprint_rl_cfg`) | Action std cap 0.5, `entropy_coef` 0.003 |
+| Eval tools | `scripts/eval_hybrid_dhav1w.py` (leg/wheel work split per speed), `mdp/cpg.py`, `_scene_load.py` |
+
+**Result (7500):**
+- At a 4.5 m/s command: 4.59 m/s with a leg share of 0.44. **This is the
+  first leg-propelled gait.**
+- At 3.5–4.0 m/s it only rolls (3.38–3.47 m/s, leg share 0.20).
+- At 6.0 m/s it falls back to 3.06 m/s with a leg share of 0.01.
+
+### H.5 Sprint-lane falls left out of the exam (3704494)
+
+`speed_from_tracking` used to count a fall against the cap whenever the
+episode had any at-cap step.
+- **Problem:** the flat exam column also carries the sprint lane, and falls
+  while exploring leg propulsion held the cap at 3.3 (`atcap_fall_frac`
+  0.09–0.16, vs ~0.03 without the lane).
+- **Fix:** a fall during a sprint segment is now left out of the gate and
+  logged as `atcap_sprint_fall_frac`. Falls at the cap still block promotion.
+
+### H.6 Sprint5: sprint range U(3.5, 5.0) (3675447) → `model_8100`
+
+The 7500 policy propelled with its legs only at 4.5–5.0 m/s, while the exam
+judged the cap at 3.5–4.2 m/s. Narrowing the sprint range to U(3.5, 5.0) put
+a third of the sprint commands in that gap.
+
+**Result (8100):** one leg-propelled gait for every command.
+
+| Command (m/s) | 3.5 | 4.0 | 4.5 | 5.0 |
+|---|---|---|---|---|
+| Achieved (m/s) | 4.33 | 4.72 | 4.78 | 4.74 |
+
+The policy overshoots the low commands.
+
+### H.7 Sprint5Cap: no pay for overshoot (4147ed9) → `model_10000`
+
+- **Cause:** `sprint_speed` paid v − 3.0 up to 6 m/s, so a 0.83 m/s overshoot
+  earned more than it cost in tracking.
+- **Fix:** new option `cap_at_command`, which pays min(v, cmd) − 3.0.
+
+**Result (10000):**
+
+| Command (m/s) | 3.0 | 3.5 | 4.0 | 4.5 | 5.0 |
+|---|---|---|---|---|---|
+| Achieved (m/s) | 3.05 | 3.58 | 4.03 | 4.34 | 4.54 |
+| Leg share | 0.25 | 0.31 | 0.35 | 0.40 | 0.43 |
+
+Straight-line tracking is within 0.08 m/s up to 4.0. Turning at speed is
+poor: yaw RMS 0.40–0.49 rad/s.
+
+### H.8 SprintTurn (c237893) → `model_12900`
+
+| Change | Detail |
+|---|---|
+| `sprint_turn_frac` 0.5 | Half the sprint envs keep their sampled vy / wz, clipped by `max_lat_acc`. |
+| `sprint_cap_margin` | Sprint range U(3.5, min(cap + 1, 6)): the top follows the cap. |
+| `track_lin_vel_x_fine` | Fixed std 0.3 m/s, weight 1.0, scaled with the cap. The old `track_lin_vel_x` (std 0.4·\|cmd\|) still paid 92–95 % at a 0.45 m/s error at 4–5 m/s. |
+
+**Result (12900):**
+- Custom eval (`view` suite, vmax 5): 100 m in 21.2 s, top 5.00 m/s, no falls.
+- Hybrid eval: 4.95 m/s at a 5.5 command.
+- It **bounds** above 4 m/s: airborne 24–39 %, CoT up to 0.64.
+- On 10 cm bumps and steps, one hit turns it 20–52°. It stays in the strip
+  only 27–47 % of the time, with yaw RMS at speed 0.41–0.56 rad/s.
+
+### H.9 SprintTrot: diagonal trot (40315b0) → `model_15800`
+
+| Change | Detail |
+|---|---|
+| Removed | `bound_gait`, `wheel_air_time` |
+| `trot_gait` +0.5 | Diagonal FL–RR / FR–RL kernel, speed-gated, std 0.05 |
+| `flight_penalty` −1.0 | Charges more than two wheels up. |
+| Speed fades | Flight and bounce penalties fade by half at speed, roll / pitch terms not at all, `energy_eff` by half. |
+| `heading_hold` | −2.0 |
+| Sprint lane | Obstacles join it (cap 4.0 m/s). |
+| Pushes | 150–300 N |
+| `MoePPO.project_std` | Clamps the std *parameter* into `std_range` after every step. rsl-rl clamps only in the forward pass, so the wheel dims had sat at 1.02–1.04 with no gradient once the 0.5 cap came in. |
+| `entropy_coef` | 0.001 |
+
+**Result (15800):**
+- Hybrid eval: 4.60 m/s at a 5.5 command.
+- Custom eval (`view`, vmax 5): 78.4, top 4.66 m/s.
+- Above 4.2 m/s, 3–4 wheels are up 72 % of the time.
+- The wheel track is 17–21 cm (default 39.5), with the hips 9–22° inward.
+- Stance wheels turn at 33–35 rad/s, which leaves only 3.1–3.5 of 14 N·m to
+  drive them.
+
+### H.10 SprintTrotWide (14b07d4) → `model_16200`
+
+| Change | Detail |
+|---|---|
+| `trot_gait` → `diagonal_swing` +1.0 | Per step, one diagonal pair is up (speed-gated). |
+| `non_diagonal_lift` −1.0 | Two wheels up that are not a diagonal pair (bound, gallop, pace) |
+| `flight_penalty` | −1 → −2 |
+| `stance_width` −0.2 | Axle closer than 15 cm to the centre line |
+| `stance_symmetry` | −0.2 |
+| `stance_wheel_headroom` +1.0 | Stance wheels' (1 − \|ω\|/ω_nl) × grip, speed-gated |
+| `stance_retraction` | 0.5 → 1.0 |
+| `ang_vel_xy` | −0.05 → −0.2 |
+| `MoePPO.wheel_std_max` 0.25 | `moe_sprint_wheel_std_rl_cfg` |
+
+**Result (16200):**
+- Hybrid eval: 4.92 m/s at a 5.5 command.
+- Custom eval: `view` 85.3, top 4.82 m/s; `terrain` 76.3.
+- 16400 was worse: terrain 63.2, stability 88.
+- The speed cap held 4.7 until iteration ~16600, then slid to 3.7, because
+  slowing down cost almost nothing.
+
+### H.11 SprintTrotBarrier (81f5a2d) → `model_19000` (resumes 16200)
+
+| Change | Detail |
+|---|---|
+| `track_lin_vel_x_barrier` −0.1 | Relaxed log barrier on the forward speed error, steeper behind the command than ahead; sprint lane exempt |
+| `stance_wheel_headroom` | × clip(vx/cmd, 0, 1)²: no pay for lagging |
+| `stance_symmetry` | Faded out between 3.2 and 4.2 m/s (it charged the trot). |
+| `flight_penalty` | −2 → −1 |
+| `max_drop_below_best` 0.2 m/s | Speed-cap floor under the best cap |
+| `entropy_coef` | 0.001 → 0.002 (leg stds were collapsing) |
+
+**Result (19000):**
+- Hybrid eval: 5.23 m/s at 5.5, 5.29 at 6.0.
+- Custom eval (full suite, 46 scenarios, vmax 5): 73.6, top 5.00 m/s (the
+  vmax), 100 m in 21.2 s. At vmax 6: top 5.37.
+- The cap sat at 5.0 for 1760 iterations: 178 of 196 exams failed on
+  stochastic rollouts (0.49–0.68 m/s error), while the mean policy tracked
+  5.0 within 0.06.
+
+### H.12 SprintTrotExam (4226857) → `model_21999`
+
+| Change | Detail |
+|---|---|
+| `exam_env_frac` 0.1 | A fixed group of flat-column envs acts with the policy **mean** (`MoePPO.set_mean_action_envs`, zero advantage), and only that group is examined. Fixed bars: 0.35 up / 0.5 down. |
+| `track_vel_barrier` | On yaw rate (−0.1) and lateral speed (−0.05), every env |
+| `off_direction` | −0.5 → −1.0 |
+| `track_lin_vel_x_barrier` | Gated from 0.5 to 1.5 m/s |
+| `stance_wheel_headroom` | ×2 |
+| `MoePPO.leg_std_max` 0.30 | `entropy_coef` back to 0.001 (`moe_sprint_leg_std_rl_cfg`) |
+
+**Result (21999):**
+- Custom eval (full, vmax 5): 74.8, top 4.70 m/s, tracking 73, terrain 60.
+- Hybrid eval: 4.79 m/s at 5.5.
+- The cap stuck at 4.9: the mean policy's at-cap error was 1.30 m/s in the
+  first second after a command change and 0.32 once settled.
+
+### H.13 SprintTrotSteady (54ee04d) → `model_24900`, side branch
+
+Settled exam:
+- `band_settle_s` 1 → 2 s; steps within 1 s of a push are not scored.
+- Bars up max(0.35, 0.08 cap) / down max(0.5, 0.14 cap).
+- An acceleration floor: after a ≥ 1 m/s command step, mean acceleration must
+  stay ≥ 75 % of its reference.
+
+Env:
+- Stairs removed; obstacles 4–20 cm; pushes 0.1–0.2 s.
+- New rewards `push_recovery_lateral`, `speed_gap_closing` and
+  `leg_power_low_speed`.
+
+MoE: per-state gate entropy loss 0.01 (`moe_gate_sharp_rl_cfg`). The gate
+entropy had sat at 0.691 of 0.693, with 35 % of states rerouted per update.
+
+Eval tools: course builder, `eval_course` scripts (`--dash`, `--step-test`).
+
+**Result:** at a 6 m/s command, 24900 stalled in the hybrid eval (mean vx −0.01 m/s). The branch was
+dropped; H.14 restarts from 21999 with none of the Steady terms.
+
+### H.14 SprintTrotStable + StableRelax (3f67e37, 5aef428) → `model_25699` (resumes 21999)
+
+Stable:
+
+| Change | Detail |
+|---|---|
+| `joint_limit_overrun` on the calves | −10, 0.05 rad inside the hard limit |
+| `hip_symmetry_avg` −1 | 1 s mean left/right hip mismatch on straight commands |
+| `stance_width` | Threshold 0.15 → 0.17 m half-width |
+| `terrain_scaled` wrapper | Yaw-rate barrier ×2 on non-flat columns and ×(1 + \|cmd_x\|/3) |
+| `track_lin_vel_x_transient` −0.5 | \|cmd_x − v_x\| for 2 s after a resample |
+| Speed exam | Settled 2 s, unpushed, with the acceleration floor (Steady's settings) |
+
+StableRelax: the exam's raise bar goes from max(0.35, **0.08** cap) to
+max(0.35, **0.10** cap).
+- **Evidence:** over iterations 21999–22672 the at-cap error was 0.43–0.63
+  m/s (8.8–12.8 % of the cap) with no trend, and every other raise gate
+  passed.
+- At 0.10 × cap, 4 of those 9 windows would have raised the cap.
+
+**Result (25699):**
+- Hybrid eval: 5.29 m/s at 5.5, 5.38 at 6.0, leg share 0.50–0.51.
+- Custom eval (full, vmax 5): 74.1, top 5.00; at vmax 5.5: 72.7, top 5.32.
+- **On straight commands it turns and side-slips:**
+
+  | Command vx (m/s) | 3 | 4 | 5 |
+  |---|---|---|---|
+  | wz (rad/s) | +0.106 | +0.066 | +0.028 |
+  | vy (m/s) | −0.078 | −0.140 | −0.173 |
+
+  A 3 m/s run turns 76° in 12 s.
+
+### H.15 SprintTrotStraight (db571bd) → `model_27198`
+
+`track_bias_yaw` and `track_bias_y` (−3 each) charge the 1 s mean of
+`wz − cmd_wz` beyond 0.01 rad/s and of `vy − cmd_vy` beyond 0.02 m/s, from 1 s
+after each resample. At 25699's offsets they cost 0.29 /s (yaw, 3 m/s) and
+0.46 /s (lateral, 5 m/s), against ~10 /s of positive reward.
+
+### H.16 SprintTrotLean (3ebbe11) → `model_30197`
+
+**Env: seven rewards removed.** The evidence is `reward_slope_probe.py` on
+`model_27198` (flat, mean policy, commands 1.5–6 m/s) plus the training
+averages:
+
+| Removed | Why |
+|---|---|
+| `riser_push`, `pair_double_lift`, `wheel_overspeed` | Never fire: 0.000 in the probe. The wheels peak at 42.5 of the 44 rad/s limit. |
+| `base_height` | −0.001 to −0.004: the pose command's ranges are all 0. |
+| `track_avg_lin_vel_xy` | The 1 s mean of what the per-step tracking terms already pay |
+| `stance_symmetry` | The largest cost at 3 m/s (−1.33 /s). It charges the per-step left/right difference, which a trot has by construction. |
+| `hip_symmetry_avg` | Replaced by the mirror loss |
+
+**RL: `MoeRoutePPO`** (`rl/moe_route_ppo.py`, `moe_route_rl_cfg.py`). Evidence
+from 25699 / 27198: the gate margin was 0.001–0.011, the mean policy ran
+expert 0 on 98–100 % of steps, and 29–43 % of each rollout changed expert
+within one update.
+- `upcycle_from` 0: expert 0, the deployed policy, is copied into expert 1
+  once at load.
+- Routing label: sigmoid((|v_x| − 3.8) / 0.2) on the measured speed, just
+  under the 3.87 m/s wheel rolling limit. Weight 0.5 → 0.05 over 1500
+  updates. `moe_aux_coef` 0.
+- `symmetry_coef` 0.1: mirror loss on the mean action (Yu et al.,
+  arXiv:1801.08093).
+
+**Result (30197):**
+- Custom eval (full, vmax 5.5): 74.2, top 5.25 m/s, 100 m in 20.4 s.
+- Hybrid eval: 5.23 at 5.5, 5.17 at 6.0.
+
+### H.17 SprintTrotSweep / SweepWide, top-1 vs dense (c966849, 589992e) → **`model_33196`**
+
+| Change | Detail |
+|---|---|
+| `stance_retraction.max_rate` 2.0 → 3.0 m/s | At 5.5–6 m/s commands, 22–95 % of 30197's stance samples already swept faster than 2.0 m/s, where the reward was clipped. Body speed = wheel rolling (~3.1 m/s, 36 rad/s) + leg sweep. The thigh's power peaks at a 3.47 m/s sweep. |
+| `stance_width` | −0.2 → −0.4. 30197's rear wheel track fell to 15.8 cm at 6 m/s (default 39.5), with a smallest wheel gap of 8.9 cm. |
+| Routing loss held at 0.5 (`moe_route_pin_rl_cfg`) | As in HANDOFF (arXiv:2606.06493). Annealed soft gates drift to uniform. |
+| Two arms | Top-1 (`…SweepWideXml`) vs **dense** (`…SweepWideBlendXml`, `moe_blend_rl_cfg`: μ = p0 E0 + p1 E1). `blend_probe.py` on 30197: the gate follows the label (p1 0.31 → 0.86 from 3.5 to 5.5 m/s); experts differ by 1.1–1.9 action std; blending keeps the speed and lowers the per-step action change where top-1 flips. |
+
+**Result (33196, run `2026-11-14_06-15-07_m3bestv2conts6_sprinttrotsweepwideblendxml`):**
+
+| | Dense | Top-1 |
+|---|---|---|
+| Hybrid eval at 5.5 / 6.0 / 6.5 m/s | 5.53 / 5.57 / 5.45 | 5.25 / 5.24 / 4.97 |
+| Leg share | 0.49–0.50 | – |
+
+- Dense custom eval (full, 46 scenarios, vmax 5.5): **79.0**, top 5.52 m/s,
+  100 m in 19.4 s, terrain 72.
+- **Dense routing was chosen.** The top-1 arm was discarded.
+
+### H.18 SprintTrotSpecBlend (9f9f816), resumes 33196, stopped at ~34000
+
+This stage trains on the problem statement's envelope (run
+`2026-11-15_03-04-52`):
+
+| Change | Detail |
+|---|---|
+| Terrain | Stairs removed; blocks and drop added (to 15 cm); uneven ground scaled with the row (1 → 10 cm); 25° slopes kept |
+| Commands | Sprint range, cap ceiling, progress / sprint rewards and the forward tracking std reach **6.5 m/s**. Lateral ±0.6 and yaw ±1.1 kept up to 4.5 m/s (`max_lat_acc` 4.95). |
+| Per-terrain speed caps | `terrain_speed_caps_from_tracking`, `tcap_*` metrics. Slopes / blocks / drop start at 3.0 m/s, then +0.25 per passed exam up to 5.0 (uneven / obstacles to 5.5). |
+| `whole_body_payload` | 25 % none, 75 % 10–20 kg placed so the **whole robot's** COM moves ±7 / ±7 / +14 cm. Speed-exam envs carry none. |
+| Pushes | 200–300 N for 0.1–0.2 s, 70 % within 30° of the body side. `push_recovery_lateral` −0.5. |
+| `wheel_friction_mix` | At reset and every 4–8 s, 25 % per-wheel draws |
+| `heading_hold` | × (1 + \|cmd_x\|/2) |
+| `track_lin_vel_y` | std 0.5 → 0.3 |
+| Mirror loss | 0.1 → 0.3 (`moe_blend_sym_rl_cfg`) |
+| Custom eval | New `payload_wb_*` scenarios with the whole-robot COM shift, giving 52 scenarios |
+
+**Result:** every hard column went from its start cap to its ceiling in ~780
+iterations, while its fall rate (0.13–0.14) sat above the 0.10 bar. Each
+decision judged one ~100-episode window on its point estimate, so a cap could
+only rise. The run was stopped.
+
+### H.19 SprintTrotSpecNoSlopeBlend (d064303) → `model_36195` (resumes 33196)
+
+| Change | Detail |
+|---|---|
+| Slope columns removed | The other columns keep their relative shares. |
+| `fall_conf_z` 1.645 | A cap rises only if the one-sided 95 % Wilson upper bound of the window fall rate is < 0.10 (≤ 13 falls in 200). It is cut if the lower bound is > 0.15 (≥ 39 in 200). |
+| Window | 100 → 200 episodes |
+
+**Result (36195, run `2026-11-15_05-18-45`):** robust but slow.
+- Custom eval (52 scenarios, vmax 6.5): 71.1.
+- Top speed **4.23 m/s** (33196: 5.51), 100 m in 24.6 s.
+- No falls under the whole-body payload (33196 fell in all 5 `payload_wb`
+  scenarios), and push 96.
+- It had **lost the leg push**: thigh torque use at 5.5 m/s p90 89 % → 64 %.
+
+### H.20 12-frame actor history (3ed4d9c)
+
+**`rl/history_widen.py`** does Net2Net-style input widening of a MoE
+checkpoint:
+- The old first-layer columns of the gate, experts and estimator move to the
+  newest frames. The added, older frames start at zero weight.
+- Adam first moments follow the weights. Added columns take the second moment
+  of the same component's oldest frame. With zero second moments, the added
+  columns moved 10× as fast as the old ones on the first step.
+
+**`XTerraMoeHistoryRunner`** widens inside `load()`. So `--resume` keeps the
+iteration, optimizer, curricula and route state.
+
+**Architecture change:** actor input 360 → **720**, and the gate speed column
+15 → 33. `deploy.yaml` records `history_size: 12`, and the hardware controller
+must stack 12 frames.
+
+### H.21 SprintTrotStride (ceb8336) → `model_34800` (resumes 33196 through the widening)
+
+Evidence: 33196 vs 36195, scored under the NoSlope reward set at 5.5 m/s.
+- Without payload, 33196's gait earns **more** (9.77 vs 8.30 /s).
+- With a 15 / 20 kg whole-body payload it earns less (2.88 vs 5.22, 0.74 vs
+  4.35 /s). The loss is mostly `heading_hold` (−1.06 /s at 15 kg, −2.46 at
+  20) after its speed scaling.
+- So this stage restarts from 33196, not 36195.
+
+| Change | Detail |
+|---|---|
+| `heading_hold` | Back to the unscaled SweepWide form |
+| `stride_stroke_length` +2.0 | Per metre of stance stroke above 0.20 m (33196's median), capped at 0.35 m, speed-gated 3.2 → 4.2 m/s |
+| `stride_frequency` +0.25 | Stride periods shorter than 0.32 s (33196's median) pay, with full pay at 0.21 s |
+| `base_height_moving` +1.0 | Base 0.48 m above the terrain while moving, std 0.05 |
+| `leg_torque_soft_limit` −4.0 | Thigh and calf torque use above **90 %** of the DC-motor torque-speed curve. 33196 ran them at p90 1.00. |
+| Removed (`term_audit_probe.py`, 1024 envs × 550 steps) | `track_lin_vel_y_lin` (r 0.96 with `track_lin_vel_y`), `track_lin_vel_y_barrier` (r 0.93), `track_ang_vel_z_lin` (r 0.88), `track_lin_vel_x_lin` (no variance), `riser_lift` and `terrain_rise` (no stairs), `joint_torques` (no variance) |
+| `track_lin_vel_y` | Weight 1.0 → 2.0 |
+| Terrain | Flat 30, blocks 15, obstacles 15, drop 10, random rough 15, **uneven** 15 % (Perlin, 2 → 12 cm). Blocks / obstacles / drop 10 → 15 cm with the row. |
+| Payload | 10–25 kg (25 % none), whole-robot COM shift as before |
+| Friction | 0.6–1.0 on row 0 → 0.25–1.5 with 25 % split wheels on the last row |
+| Pushes | 200 N / 0.1 s on row 0 → 200–300 N / 0.1–0.2 s on the last row |
+| Runner | `Dhav1wMoeStrideRunner`: terrain levels restored only when column names match |
+
+**Result** (run `2026-11-16_03-58-48`; custom eval, 52 scenarios, vmax 6.5):
+
+| Checkpoint | Total | Top speed (m/s) | Payload | Terrain | Self-collision |
+|---|---|---|---|---|---|
+| 34800 | 73.2 | 5.16 | 46 | 54 | **92** |
+| 35600 | 72.1 | 5.34 | 46 | 43 | 91 |
+| 35800 | 71.7 | 5.36 | 47 | 39 | 94 |
+
+- The payload is better than both 33196 (35) and 36195 (30).
+- **The rear legs hit each other** on 0.4–3.3 % of steps at speed (wheels and
+  calves, up to 617 N; 33196: none).
+- The rear axles run 0.091 / 0.079 m from the centre line at 5.5 / 6.5 m/s
+  (33196: 0.116 / 0.100).
+
+### H.22 SprintTrotStrideLegClear (efef37c) → **`model_35900`, submitted**
+
+**`leg_pair_clearance`** (weight −1.0) charges ((0.22 − gap) / 0.03)² per
+left-right pair, where gap is the axle-to-axle lateral distance in the base
+frame.
+- The 0.22 m margin sits just above 33196's fastest gait. 33196's rear pair
+  is 0.288 / 0.232 / 0.200 m apart at 4.5 / 5.5 / 6.5 m/s, so it pays only
+  0.44 /s at 6.5 m/s.
+- 34800's rear pair (0.240 / 0.182 / 0.158 m) pays ~1.9 /s at 5.5 m/s and
+  ~4.3 /s at 6.5 m/s.
+- Quadratic, so it is nearly free just under the margin and grows as the legs
+  close in.
+- `stance_width` (linear, −0.4) charged the same per cm at 15 cm as at 2 cm;
+  `self_collision` fires on too few steps (0.1–0.4 %) to shape the gait.
+
+**Runs:**
+1. `2026-11-16_13-42-28_m3bestv2conts6_sprinttrotstrideleglearh12blendxml`,
+   resumes 34800 → 35500.
+2. `2026-11-16_18-54-10_m3bestv2conts6_sprinttrotstrideleglearh12blendxml`,
+   resumes 35500 (`--learning_rate 2e-5`) → **35900**.
+
+35900 was picked from that run because it had the lowest at-cap error, the
+rear legs already apart, and the fastest custom eval. Self-collision is 97
+(34800: 92), and the top speed is back to 5.53 m/s.
+
+---
+
+# Part III: the submitted policy
+
+## I. `submission/` = `model_35900`
+
+| Item | Value |
+|---|---|
+| Task | `xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearH12BlendXml-Dhav1w-Phase1` |
+| Env cfg | `sprint_trot_stride_leg_clear_h12_env_cfg.py` (chain: … → `SweepWide` → `Spec` → `SpecNoSlope` → `…H12` → `Stride` → `LegClear`) |
+| RL cfg / runner | `dhav1w_moe_stride_h12_ppo_runner_cfg(**M3bEst)` / `Dhav1wMoeStrideRunner` |
+| Algorithm | `MoeRoutePPO`: route label at 3.8 m/s, coefficient 0.5 held; mirror loss 0.3; estimator Adam lr 1e-3; `project_std`, wheel std ≤ 0.25, leg std ≤ 0.30; `kl_on_kept_routes`; entropy 0.001 |
+| Actor | 2 experts [512, 256, 128] ELU, **dense** routing through gate [128, 64]; velocity estimator [256, 128] |
+| Actor input | 720 = 12 frames × 60, term-major, oldest first. The estimate is appended inside the JIT, so the gate and experts read 723. |
+| Critic | MLP [512, 256, 128] on 414 privileged inputs |
+| Files | `final.pt` (TorchScript, `model_35900_jit.pt`), `deploy.yaml`, `agent.yaml`, `MODEL_CARD.md`, all from run `2026-11-16_18-54-10_…` |
+| `deploy.yaml` command limits | vx −1.0 to 5.5, vy ±0.5, ωz ±1.0 (trained to 6.5 / ±0.6 / ±1.1) |
+| Curriculum state at 35900 | Fleet cap best 6.2, 6.1 at 35900. Per-terrain caps: blocks 2.0, drop 3.25, obstacles / rough / uneven 5.5. |
+
+**Lineage of the weights:**
+
+    scratch → 4999 → 7500 → 8100 → 10000 → 12900 → 15800 → 16200 → 19000 → 21999
+            → 25699 → 27198 → 30197 → 33196 → (widen 6 → 12 frames) → 34800 → 35500 → 35900
+
+---
+
+# Part IV: evaluation results
+
+## J. 35900 and the stages before it
+
+**Custom eval** (`scripts/custom_eval_dhav1w.py`, MuJoCo CPU, the evaluator's
+XML). The weighted total uses these category weights:
+
+| Category | Weight |
+|---|---|
+| speed | 25 |
+| stability | 12 |
+| efficiency | 11 |
+| control | 10 |
+| terrain | 10 |
+| tracking | 8 |
+| payload | 8 |
+| push | 7 |
+| sim2real | 5 |
+| self_collision | 4 |
+
+The suite changed over time, so only rows with the same settings compare:
+- 46 scenarios until H.17.
+- 52 from H.18, which added the whole-body payload scenarios.
+- `vmax` (the full-stick speed) was 5.0, 5.5, then 6.5.
+
+### J.1 Final eval of `model_35900`
+
+Settings: full suite, 52 scenarios, `--vmax 6.5 --ref-speed 4.0`
+(`runs/legclear_cands/ceval_model_35900`).
+
+**Total 72.4.** All gates passed.
+
+| Category | Score |
+|---|---|
+| speed | 100 |
+| efficiency | 21 |
+| tracking | 81 |
+| control | 44 |
+| push | 92 |
+| payload | 50 |
+| terrain | 42 |
+| sim2real | 76 |
+| stability | 98 |
+| self_collision | 97 |
+
+**Headline numbers:**
+- Top speed **5.53 m/s**.
+- 100 m dash in **19.3 s** (average 5.17 m/s), CoT 0.64 at top speed.
+- Dash from standing at full stick: max roll 3.5°, max pitch 12.9°.
+- Torque saturation on 98 % of steps.
+- Speed ladder tracks to 6 m/s. Payload dash 20.4 s (top 5.28); whole-body
+  payload dash 20.9 s (top 5.22).
+- One fall: `mixed_payload` at 10.7 s.
+
+**Straight top-speed check** (`eval_hybrid_dhav1w.py`, flat, 12 s, settled
+after 5 s; `runs/topspeed_check/L35900`):
+
+| Command (m/s) | Mean vx (m/s) | Top vx, 0.5 s mean (m/s) | Leg share | Heading at end |
+|---|---|---|---|---|
+| 5.5 | 5.49 | 5.52 | 0.51 | −2° |
+| 6.0 | 5.53 | 5.56 | 0.52 | +11° |
+
+It does not go faster at 6.0 than at 5.5: the policy plateaus at ~5.5 m/s.
+
+**`eval_policy_dhav1w.py`** (from `MODEL_CARD.md`; flat, 8 s per command):
+- `vx_err_rms` 0.053 m/s, no falls in 16 runs.
+- 5.437 m/s at a 5.5 command.
+- Lateral ±0.5 m/s gives 0.36–0.39 m/s.
+
+### J.2 Comparison, same settings (52 scenarios, vmax 6.5, ref 4.0)
+
+| Checkpoint (stage) | Total | Speed | Effic. | Track. | Control | Push | Payload | Terrain | Sim2real | Stab. | Self-coll. | Top m/s | 100 m s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 33196 (SweepWideBlend) | 71.8 | 100 | 21 | 78 | 45 | 88 | 35 | 66 | 69 | 90 | 100 | 5.51 | 20.0 |
+| 36195 (SpecNoSlope) | 71.1 | 100 | 23 | 78 | 35 | 96 | 30 | 55 | 69 | 100 | 98 | 4.23 | 24.6 |
+| 34800 (Stride) | 73.2 | 100 | 22 | 82 | 45 | 94 | 46 | 54 | 68 | 100 | 92 | 5.16 | 20.8 |
+| 35600 (Stride) | 72.1 | 100 | 21 | 83 | 45 | 93 | 46 | 43 | 68 | 100 | 91 | 5.34 | 20.2 |
+| 35800 (Stride) | 71.7 | 100 | 21 | 83 | 46 | 95 | 47 | 39 | 72 | 96 | 94 | 5.36 | 20.1 |
+| **35900 (LegClear)** | **72.4** | 100 | 21 | **81** | 44 | 92 | **50** | 42 | **76** | 98 | **97** | **5.53** | **19.3** |
+
+**What changed from stage to stage:**
+- **33196 → 36195** (Spec / NoSlope): payload falls gone and push 88 → 96, but
+  the top speed dropped 5.51 → 4.23 and control fell 45 → 35.
+- **33196 → 34800** (Stride from 33196):
+  - Payload 35 → 46: no whole-body-payload falls (33196 fell in all 5).
+  - Tracking 78 → 82.
+  - Top speed 5.51 → 5.16.
+  - Self-collision 100 → 92: the rear legs collide.
+- **34800 → 35900** (LegClear):
+  - Self-collision 92 → 97.
+  - Top speed 5.16 → 5.53; 100 m 20.8 → 19.3 s.
+  - Payload 46 → 50, sim2real 68 → 76, lateral tracking 53 → 71.
+  - Lost: terrain 54 → 42 (`steps_fast` 62 → 20, `mixed_payload` fall),
+    `push_top_speed` 92 → 81.
+
+**Per-scenario scores** (F = fell):
+
+| Scenario | 33196 | 36195 | 34800 | 35900 |
+|---|---|---|---|---|
+| lateral | 38 | 47 | 53 | **71** |
+| yaw_in_place | 85 | 76 | 84 | 75 |
+| stand_still | 98 | 94 | 100 | 88 |
+| turn_at_speed | 4 | 21 | 4 | 3 |
+| slalom_fast | 42 | 4 | 40 | 43 |
+| lateral_at_speed | 70 | 39 | 71 | 69 |
+| hard_stop | 8 | 9 | 8 | 5 |
+| push_top_speed | 93 | 96 | 92 | 81 |
+| push_payload_speed | 50 (no recovery) | 97 | 97 | 94 |
+| payload_com_fl / fr / rl / rr | 45 / 41 / 43 / 41 | 20 / 21 / 6 / 11 | 54 / 55 / 47 / 47 | 55 / 55 / 48 / 47 |
+| payload_15kg | 39 | 32 | 60 | 57 |
+| payload_lateral_yaw | 42 | 52 | 52 | 63 |
+| payload_wb_com_fl / fr / rl / rr | 0F / 0F / 0F / 0F | 6 / 10 / 14 / 13 | 21 / 26 / 4 / 7 | 34 / 29 / 23 / 15 |
+| payload_wb_20kg | 0F | 7 | 21 | 24 |
+| rough6_cruise | 99 | 95 | 56 | 79 |
+| rough10_cruise | 95 | 49 | 39 | 39 |
+| rough10_fast | 33 | 39 | 53 | 37 |
+| steps_cruise | 84 | 62 | 91 | 90 |
+| steps_fast | 51 | 54 | 62 | 20 |
+| mixed_payload | 49 | 47 | 36 | 0F |
+| rough_turning | 49 | 36 | 43 | 29 |
+| friction_low_turn | 33 | 22 | 24 | 37 |
+| obs_noise | 61 | 29 | 61 | 59 |
+| latency_20ms / 40ms | 51 / 37 | 65 / 61 | 55 / 57 | 54 / 59 |
+| combined_stress | 68 | 74 | 42 | **100** |
+| lateral_beyond / yaw_beyond | 39 / 72 | 57 / 55 | 39 / 72 | 55 / 71 |
+
+**Not listed above:**
+- 88–100 for all four checkpoints: both dashes, `speed_ladder`, `payload_dash`,
+  `payload_wb_dash`, the four `push_standing` / `push_cruise` scenarios,
+  `push_turning`, `friction_low_dash`, `friction_high_dash`, `weak_motors`,
+  `random_commands`.
+- `slow_fwd_back`: 94–95. `combined`: 74 / 77 / 78 / 79.
+- `cruise_1p5`: 43–45. `cruise_fast`: 0 for all four, the efficiency
+  category's weak point.
+
+### J.3 Earlier stages (46 scenarios; vmax 5.0 or 5.5)
+
+| Checkpoint (stage) | vmax | Total | Speed | Effic. | Track. | Control | Push | Payload | Terrain | Sim2real | Stab. | Top m/s | 100 m s |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 19000 (Barrier) | 5.0 | 73.6 | 100 | 20 | 49 | 69 | 88 | 54 | 58 | 65 | 100 | 5.00 | 21.2 |
+| 21999 (Exam) | 5.0 | 74.8 | 96 | 21 | 73 | 63 | 96 | 56 | 60 | 70 | 98 | 4.70 | 22.3 |
+| 24000 (StableRelax) | 5.0 | 73.3 | 99 | 23 | 67 | 67 | 87 | 53 | 45 | 69 | 98 | 4.93 | 21.6 |
+| 25699 (StableRelax) | 5.0 | 74.1 | 100 | 21 | 69 | 69 | 95 | 59 | 40 | 68 | 98 | 5.00 | 21.0 |
+| 25699 (StableRelax) | 5.5 | 72.7 | 100 | 21 | 69 | 63 | 91 | 56 | 33 | 68 | 100 | 5.32 | 20.2 |
+| 30197 (Lean) | 5.5 | 74.2 | 100 | 22 | 75 | 67 | 88 | 63 | 36 | 67 | 100 | 5.25 | 20.4 |
+| **33196 (SweepWideBlend)** | 5.5 | **79.0** | 100 | 21 | 79 | 71 | 94 | 61 | 72 | 70 | 100 | 5.52 | 19.4 |
+| 36195 (SpecNoSlope) | 5.5 | 74.2 | 96 | 23 | 78 | 48 | 96 | 58 | 56 | 73 | 100 | 4.73 | 22.2 |
+
+The 79.0 of 33196 is not comparable with J.2: that suite has no whole-body
+payload scenarios, and vmax is 5.5. On the J.2 settings 33196 scores 71.8.
+
+Partial suites before H.11 (`view` = speed / control / push / payload;
+`terrain` = terrain / sim2real), vmax 5.0:
+
+| Checkpoint | `view` total | Top m/s | `terrain` total |
+|---|---|---|---|
+| 12900 (SprintTurn) | 78.0 | 5.00 | 82.8 |
+| 15800 (SprintTrot) | 78.4 | 4.66 | 81.6 |
+| 16200 (Wide) | 85.3 | 4.82 | 76.3 |
+| 16400 (Wide) | 84.3 | 4.76 | 63.2 |
+| 19000 (Barrier) | 86.2 | 5.00 | 80.8 |
+| 19199 (Barrier) | 80.3 | 4.87 | 80.1 |
+
+### J.4 Speed and leg propulsion across all stages (hybrid eval, flat)
+
+Each cell is achieved vx (m/s) / legs' share of positive work. No run fell.
+
+| Checkpoint | 3.0 | 3.5 | 4.0 | 4.5 | 5.0 | 5.5 | 6.0 |
+|---|---|---|---|---|---|---|---|
+| 4999 (S6, scratch) | 3.09 / 0.00 | – | 3.17 / 0.06 | 3.06 / 0.01 | – | – | – |
+| 7500 (Sprint) | 3.14 / 0.08 | 3.47 / 0.21 | 3.38 / 0.20 | 4.59 / 0.44 | 4.25 / 0.39 | – | 3.06 / 0.01 |
+| 8100 (Sprint5) | – | 4.33 / 0.33 | 4.72 / 0.41 | 4.78 / 0.44 | 4.74 / 0.45 | – | – |
+| 10000 (Sprint5Cap) | 3.05 / 0.25 | 3.58 / 0.31 | 4.03 / 0.35 | 4.34 / 0.40 | 4.54 / 0.43 | – | – |
+| 12900 (SprintTurn) | 2.98 / 0.09 | 3.50 / 0.18 | 4.20 / 0.32 | – | 4.97 / 0.43 | 4.95 / 0.44 | – |
+| 15800 (SprintTrot) | 3.01 / 0.01 | 3.57 / 0.12 | 4.05 / 0.26 | – | 4.63 / 0.39 | 4.60 / 0.37 | – |
+| 16200 (Wide) | 2.89 / 0.00 | 3.47 / 0.12 | 4.00 / 0.23 | – | 4.81 / 0.40 | 4.92 / 0.41 | – |
+| 19000 (Barrier) | 3.21 / 0.13 | 3.70 / 0.23 | 4.07 / 0.29 | – | 4.98 / 0.44 | 5.23 / 0.47 | 5.29 / 0.48 |
+| 21999 (Exam) | 2.98 / 0.00 | 3.48 / 0.11 | 3.97 / 0.25 | – | 4.68 / 0.42 | 4.79 / 0.44 | 4.75 / 0.45 |
+| 24900 (Steady) | 2.84 / 0.00 | 3.40 / 0.17 | 3.94 / 0.30 | – | 4.73 / 0.44 | 4.90 / 0.46 | −0.01 (stalled) |
+| 25699 (StableRelax) | 3.06 / 0.07 | 3.58 / 0.19 | 4.10 / 0.31 | – | 4.99 / 0.46 | 5.29 / 0.50 | 5.38 / 0.51 |
+| 30197 (Lean) | 3.07 / 0.04 | – | 4.01 / 0.38 | 4.56 / 0.41 | 5.01 / 0.44 | 5.23 / 0.47 | 5.17 / 0.47 |
+| 33196 top-1 | 2.98 / 0.10 | – | 4.05 / 0.44 | 4.53 / 0.46 | 4.95 / 0.47 | 5.25 / 0.48 | 5.24 / 0.47 |
+| **33196 dense** | 2.96 / 0.06 | – | 4.03 / 0.41 | 4.65 / 0.47 | 5.20 / 0.48 | 5.53 / 0.50 | 5.57 / 0.50 |
+| **35900** | – | – | – | – | – | 5.49 / 0.51 | 5.53 / 0.52 |
+
+33196 dense also reached 5.45 m/s at a 6.5 command.
+
+From 7500 on, the legs do about half of the positive work above 5 m/s. The
+best stages (33196, 35900) top out at 5.5–5.6 m/s whatever the command.
+
+---
+
+# Part V: after the submission
+
+## K. Stages that did not beat 35900, and open work
+
+All of these resume `model_35900` (or a later checkpoint, as noted) with
+`--learning_rate 2e-5` and 1000 iterations. Evals use the J.2 settings.
+
+| Commit | Stage | Change (summary) | Best checkpoint: total / top m/s | Verdict |
+|---|---|---|---|---|
+| (none) | LegClear continued | Same task as 35900 | 36700: 71.9 / 4.80 | Speed slid with the flat-column row (5.53 → 4.80). |
+| 25dac16 | LegClearFloor | Cap floor at best − 0.4 (was 0.2) | not evaluated | Superseded by Speed |
+| 25dac16 | LegClearSpeed | Speed exam on row-0 friction and pushes; terrain-cap bars 0.12 / 0.20; `stride_stroke_length` removed; stride paid to 0.15 s; patch-slip-gated sweep to 3.5 m/s; 97 % torque limit on the flat sprint; payload 10–15 kg | 37200: 72.2 / **4.54** (terrain 69) | Terrain up; leg-propulsion pay cut ~1.0 → 0.35 /s, so speed lost |
+| 4db9ae8 | LegClearRobust | Floor's stride rewards + Speed's curriculum fixes; condition headroom on flat; flat-sprint push exemption; no cap floor; `track_yaw_at_speed` (3 m/s²) | 36300: 73.5 / 5.26; **36500: 72.0 / 5.27, no falls**; 36899: 73.2 / 5.27 | Push exemption cost `push_top_speed` (96 → 50); headroom gave no payload gain |
+| 4db9ae8 | LegClearRobustCalf | Robust + `calf_speed_soft_limit` −2.0 above 85 % of 9.52 rad/s from 4.2 → 5.0 m/s; `lin_vel_z` relaxed from 5.0 m/s | 36899: 73.3 / 4.95 | Slowed the stride |
+| ed241f3 | LegClearGait (resumes Robust 36500) | Push exemption and headroom removed; command lat-acc 3.0; flat sprint 4.5 → 5.5 m/s: `flight_penalty` off, stance calf → −1.2 rad, swing calf fold limit −1.6 rad, stride period 0.28 → 0.22 s | 36800: 73.0 / 5.06; 37200: 70.9 / 4.67; 37499: 71.4 / 4.77 | Knee reward stayed flat; front stance calf bent more (−1.58 vs −1.54 rad); +31 to +46° heading drift. Failed. |
+
+**Straight top-speed check** at 5.5 / 6.0 m/s commands (mean vx, m/s):
+
+| 35900 | Robust 36500 | Robust 36899 | Calf 36899 | Speed 37200 | LegClear 36700 |
+|---|---|---|---|---|---|
+| 5.49 / 5.53 | 5.33 / 5.33 | 5.36 / 5.34 | 5.17 / 5.08 | 4.90 / 4.76 | 4.99 / 4.93 |
+
+No checkpoint goes faster at 6.0 than at 5.5. **35900 is still the fastest
+policy, and stays the submission.**
+
+**Open work:**
+- **Feasibility of 6–7 m/s on this hardware** (`scripts/sprint_feasibility_to.py`,
+  results in `analysis/feasibility/`). The model:
+  - planar trajectory optimisation (CasADi + IPOPT, direct collocation) of
+    one periodic flying-trot half-cycle with a diagonal swap
+  - rolling wheel contact and a friction cone of μ 0.8
+  - each motor held to its DC torque-speed curve, scaled by the torque
+    fraction
+  - mass from the XML (22.9 kg) plus the payload on the trunk
+  - command `--gait trot --sweep 4.0 9.0 0.5 --n_stance 16 --n_flight 10`
+
+  Highest speed with a feasible periodic gait:
+
+  | Payload | Torque 100 % | Torque 90 % |
+  |---|---|---|
+  | 0 kg | 9.0 m/s (sweep top) | 8.6 m/s |
+  | 15 kg | 8.0 m/s | 7.4 m/s |
+
+  The optimal gait, no payload, 100 % torque:
+
+  | Speed (m/s) | Period (s) | Duty | Flight (s) | Thigh peak, of no-load | Calf peak, of no-load | Calf at touchdown, front / rear (rad) | Peak Fz (N) |
+  |---|---|---|---|---|---|---|---|
+  | 5.5 | 0.58 | 0.23 | 0.155 | 0.51 | 0.94 | −1.18 / −1.38 | 357 |
+  | 6.0 | 0.52 | 0.19 | 0.160 | 0.60 | 1.07 | −1.20 / −1.49 | 375 |
+  | 6.5 | 0.48 | 0.16 | 0.162 | 0.69 | 1.05 | −1.27 / −1.56 | 447 |
+  | 7.0 | 0.45 | 0.14 | 0.160 | 0.77 | 1.04 | −1.36 / −1.66 | 534 |
+
+  With 15 kg at 90 % torque, 7.0 m/s needs a 0.32 s period, duty 0.16 and a
+  0.11 s flight.
+
+  **What it shows:**
+  - 7 m/s is not ruled out by the motors or the friction.
+  - The optimal gait is a **long flying stride**: ~0.16 s of flight, short
+    stance (duty 0.14–0.19), and 0.45–0.52 s periods with no payload. The
+    trained policy instead runs ~0.28 s strides with most wheels in the air.
+  - The wheels sit at their 45 rad/s limit throughout.
+  - The calf is the binding joint in every solution: it uses all its torque
+    and swings slightly faster than its no-load speed, where the motor can
+    only brake.
+
+  **Limits of the study:**
+  - planar, so no roll, yaw or lateral balance
+  - one ideal periodic cycle, no disturbances
+  - no actuator delay or PD tracking
+  - rigid bodies and an exact contact model
+
+  So these numbers are upper bounds, not targets the policy can be expected
+  to reach as they stand.
+- **`deploy.yaml`** declares 5.5 / ±0.5 / ±1.0, while training reached
+  6.5 / ±0.6 / ±1.1. Decide the limits before the submission is committed.
