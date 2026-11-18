@@ -2888,9 +2888,17 @@ def diagonal_swing(
     command_name: str,
     v0: float = 3.2,
     v1: float = 4.2,
+    flight_terrains: tuple[str, ...] = (),
+    flight_v0: float = 4.5,
+    flight_v1: float = 5.5,
 ) -> torch.Tensor:
     """1 while exactly one diagonal pair (FL-RR or FR-RL) is in the air, paid in
     proportion to :func:`speed_gate`: the swing phase of a trot, scored per step.
+
+    ``flight_terrains``: on those columns, all four wheels up also pays, in
+    proportion to :func:`sprint_gate` (``flight_v0`` -> ``flight_v1``): the
+    flight phase of a flying trot, which otherwise scores 0 here. The default
+    ``()`` leaves the term unchanged.
 
     The per-step counterpart of :func:`trot_gait`, whose air/contact-time kernel
     pays only for an almost exact trot (``std`` 0.05): model_12900 and
@@ -2899,8 +2907,12 @@ def diagonal_swing(
     Here every step with a diagonal pair swinging pays. A bound (front or rear
     pair up), a pace, flight (all up) and rolling (all down) score 0. In [0, 1].
     """
-    _, diagonal = _wheels_up(env, sensor_name)
-    return speed_gate(env, command_name, v0, v1) * diagonal.float()
+    up, diagonal = _wheels_up(env, sensor_name)
+    pay = diagonal.float()
+    if flight_terrains:
+        flight = up.all(dim=1).float()
+        pay = pay + sprint_gate(env, command_name, flight_v0, flight_v1, flight_terrains) * flight
+    return speed_gate(env, command_name, v0, v1) * pay
 
 
 def non_diagonal_lift(env: "ManagerBasedRlEnv", sensor_name: str) -> torch.Tensor:
@@ -3757,6 +3769,165 @@ def sprint_swing_fold(
     q = env.scene[asset_cfg.name].data.joint_pos[:, asset_cfg.joint_ids]
     over = torch.clamp(float(min_calf) - q, min=0.0) / max(float(scale), 1e-6)
     return sprint_gate(env, command_name, v0, v1, terrains) * (torch.square(over) * up).mean(dim=1)
+
+
+# --------------------------------------------------------------------------- #
+# Flying-trot targets from the trajectory optimisation                        #
+# --------------------------------------------------------------------------- #
+def _interp_last(x: torch.Tensor, xs: torch.Tensor, ys: torch.Tensor) -> torch.Tensor:
+    """Piecewise-linear ``ys`` [K, N] at ``x`` [B] along ``xs`` [N] (ascending,
+    N >= 2), clamped at the ends: ``[B, K]``."""
+    x = torch.clamp(x, float(xs[0]), float(xs[-1]))
+    i = torch.searchsorted(xs, x.contiguous(), right=True).clamp(1, xs.numel() - 1)
+    x0, x1 = xs[i - 1], xs[i]
+    w = ((x - x0) / (x1 - x0)).unsqueeze(1)
+    return (ys[:, i - 1] * (1.0 - w.T) + ys[:, i] * w.T).T
+
+
+def to_gait_target(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    v_grid: tuple[float, ...],
+    kg_grid: tuple[float, ...],
+    grid: tuple[tuple[float, ...], ...],
+    payload_event: str = "payload",
+) -> torch.Tensor:
+    """``[B]``: a gait quantity of the trajectory optimisation
+    (``scripts/sprint_feasibility_to.py``), bilinear in the commanded |vx| and
+    the env's payload [kg], clamped to the grid. ``grid[k][j]`` is the value
+    at ``kg_grid[k]``, ``v_grid[j]`` (both ascending, >= 2 points). Payload
+    from :func:`payload_kg` (privileged; 0 without a payload term)."""
+    from .domain_randomization import payload_kg
+
+    dev = env.device
+    vs = torch.tensor(v_grid, dtype=torch.float32, device=dev)
+    ks = torch.tensor(kg_grid, dtype=torch.float32, device=dev)
+    g = torch.tensor(grid, dtype=torch.float32, device=dev)  # [K, V]
+    if g.shape != (ks.numel(), vs.numel()) or vs.numel() < 2 or ks.numel() < 2:
+        raise ValueError(f"grid {tuple(g.shape)} must be (len(kg_grid), len(v_grid)), each >= 2")
+    vx = env.command_manager.get_command(command_name)[:, 0].abs().float()
+    kg = payload_kg(env, payload_event)
+    kg = torch.zeros_like(vx) if kg is None else kg.to(dev).float()
+    along_v = _interp_last(vx, vs, g)  # [B, K]
+    k = torch.clamp(kg, float(ks[0]), float(ks[-1]))
+    i = torch.searchsorted(ks, k.contiguous(), right=True).clamp(1, ks.numel() - 1)
+    w = (k - ks[i - 1]) / (ks[i] - ks[i - 1])
+    rows = torch.arange(vx.numel(), device=dev)
+    return along_v[rows, i - 1] * (1.0 - w) + along_v[rows, i] * w
+
+
+def _flight_state(env: "ManagerBasedRlEnv", sensor_name: str, contact_force: float = 10.0) -> tuple[torch.Tensor, torch.Tensor]:
+    """``(ended [B] bool, duration [B] s)``: a flight (every wheel's force
+    history at or below ``contact_force``, as :func:`_stride_state` counts
+    contact) ended this step with a touchdown, and how long it lasted (0
+    elsewhere). Computed once per step; restarts at every episode start."""
+    step = int(env.common_step_counter)
+    cache = getattr(env, "_xt_flight_cache", None)
+    if cache is not None and cache["step"] == step:
+        return cache["out"]
+    sensor: ContactSensor = env.scene[sensor_name]
+    fh = sensor.data.force_history
+    assert fh is not None
+    up = ~(torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > contact_force).any(dim=1)  # [B]
+    run = getattr(env, "_xt_flight_run", None)
+    if run is None or run.shape != up.shape:
+        run = torch.zeros(up.shape, device=up.device)
+    run = torch.where(env.episode_length_buf <= 1, torch.zeros_like(run), run)
+    ended = ~up & (run > 0)
+    out = (ended, torch.where(ended, run * env.step_dt, torch.zeros_like(run)))
+    env._xt_flight_run = torch.where(up, run + 1.0, torch.zeros_like(run))
+    env._xt_flight_cache = {"step": step, "out": out}
+    return out
+
+
+def sprint_stride_period_to(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    command_name: str,
+    v_grid: tuple[float, ...],
+    kg_grid: tuple[float, ...],
+    period_grid: tuple[tuple[float, ...], ...],
+    ref_period: float,
+    min_stroke: float,
+    v0: float = 4.5,
+    v1: float = 5.5,
+    terrains: tuple[str, ...] = ("flat",),
+    payload_event: str = "payload",
+) -> torch.Tensor:
+    """Longer strides, up to the optimised period: at each touchdown (after a
+    stance of at least ``min_stroke``), ``clamp((period - ref_period) /
+    (T* - ref_period), 0, 1)`` summed over legs, divided by the step time,
+    under :func:`sprint_gate`. ``T*`` = :func:`to_gait_target` of
+    ``period_grid``.
+
+    Paid per stride, so the pay rate is ``gain x 4 / period``: it rises with
+    the period up to ``T*`` (``1 - ref / period`` grows) and falls past it
+    (fewer strides at full gain), so ``T*`` is the best period. The
+    counterpart of :func:`stride_frequency`, which pays shorter strides."""
+    s = _stride_state(env, sensor_name, site_cfg)
+    target = to_gait_target(env, command_name, v_grid, kg_grid, period_grid, payload_event)[:, None]
+    ok = s["touchdown"] & (s["prev_stroke"] >= min_stroke)
+    span = torch.clamp(target - float(ref_period), min=1e-3)
+    gain = torch.clamp((s["period"] - float(ref_period)) / span, min=0.0, max=1.0)
+    pay = (gain * ok.float()).sum(dim=1) / env.step_dt
+    return sprint_gate(env, command_name, v0, v1, terrains) * pay
+
+
+def sprint_flight_time_to(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    v_grid: tuple[float, ...],
+    kg_grid: tuple[float, ...],
+    flight_grid: tuple[tuple[float, ...], ...],
+    v0: float = 4.5,
+    v1: float = 5.5,
+    terrains: tuple[str, ...] = ("flat",),
+    payload_event: str = "payload",
+) -> torch.Tensor:
+    """Flight phases as long as the optimised gait's: at the touchdown that
+    ends a flight (all four wheels up), ``min(duration / T_fl*, 1)``, divided
+    by the step time, under :func:`sprint_gate`. ``T_fl*`` =
+    :func:`to_gait_target` of ``flight_grid``. Capped at ``T_fl*`` and paid
+    per flight, so a flight longer than the target earns no more and comes
+    less often."""
+    ended, dur = _flight_state(env, sensor_name)
+    target = to_gait_target(env, command_name, v_grid, kg_grid, flight_grid, payload_event)
+    gain = torch.clamp(dur / torch.clamp(target, min=1e-3), max=1.0) * ended.float()
+    return sprint_gate(env, command_name, v0, v1, terrains) * gain / env.step_dt
+
+
+def sprint_stance_knee_to(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    v_grid: tuple[float, ...],
+    kg_grid: tuple[float, ...],
+    front_grid: tuple[tuple[float, ...], ...],
+    rear_grid: tuple[tuple[float, ...], ...],
+    std: float = 0.4,
+    v0: float = 4.5,
+    v1: float = 5.5,
+    terrains: tuple[str, ...] = ("flat",),
+    payload_event: str = "payload",
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """:func:`sprint_stance_knee` with the optimised stance calf angle as the
+    target: front legs toward :func:`to_gait_target` of ``front_grid``, rear
+    legs toward ``rear_grid`` (``asset_cfg``: the 4 calf joints in FL, FR, RL,
+    RR order). In [0, 1]."""
+    contact: ContactSensor = env.scene[sensor_name]
+    air = contact.data.current_air_time
+    assert air is not None
+    down = (air <= 0.0).float()
+    f = to_gait_target(env, command_name, v_grid, kg_grid, front_grid, payload_event)
+    r = to_gait_target(env, command_name, v_grid, kg_grid, rear_grid, payload_event)
+    target = torch.stack((f, f, r, r), dim=1)
+    q = env.scene[asset_cfg.name].data.joint_pos[:, asset_cfg.joint_ids]
+    k = torch.exp(-torch.square((q - target) / float(std)))
+    pay = (k * down).sum(dim=1) / down.sum(dim=1).clamp_min(1.0)
+    return sprint_gate(env, command_name, v0, v1, terrains) * pay
 
 
 def _terrain_mask(env: "ManagerBasedRlEnv", names: tuple[str, ...]) -> torch.Tensor:

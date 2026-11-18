@@ -68,6 +68,7 @@ from .sprint_trot_stride_leg_clear_speed_h12_env_cfg import dhav1w_sprint_trot_s
 from .sprint_trot_stride_leg_clear_robust_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_robust_h12_env_cfg
 from .sprint_trot_stride_leg_clear_robust_calf_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_robust_calf_h12_env_cfg
 from .sprint_trot_stride_leg_clear_gait_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_gait_h12_env_cfg
+from .sprint_trot_stride_leg_clear_to_gait_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_to_gait_h12_env_cfg
 from .sprint_trot_straight_env_cfg import dhav1w_sprint_trot_straight_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
@@ -536,6 +537,21 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearGaitH12BlendXml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint_trot_stride_leg_clear_gait_h12_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_gait_h12_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_stride_h12_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClearToGait (sprint_trot_stride_leg_clear_to_gait_h12_env_cfg.py):
+# LegClearGait with its flat-sprint gait levers replaced by the trajectory
+# optimisation's flying trot (analysis/feasibility/): stride periods and
+# flights paid toward the optimum for the commanded speed and payload, shorter
+# strides no longer paid on flat sprints, flight counted as a trot phase, and
+# per-pair stance calf targets; swing fold limit removed. Resumes LegClear
+# model_35900.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearToGaitH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_to_gait_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_to_gait_h12_env_cfg(play=True),
     rl_cfg=dhav1w_moe_stride_h12_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeStrideRunner,
 )
