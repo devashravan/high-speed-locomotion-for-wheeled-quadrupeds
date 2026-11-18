@@ -69,6 +69,7 @@ from .sprint_trot_stride_leg_clear_robust_h12_env_cfg import dhav1w_sprint_trot_
 from .sprint_trot_stride_leg_clear_robust_calf_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_robust_calf_h12_env_cfg
 from .sprint_trot_stride_leg_clear_gait_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_gait_h12_env_cfg
 from .sprint_trot_stride_leg_clear_to_gait_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_to_gait_h12_env_cfg
+from .sprint_trot_stride_leg_clear_hw_safe_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_hw_safe_h12_env_cfg
 from .sprint_trot_straight_env_cfg import dhav1w_sprint_trot_straight_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
@@ -552,6 +553,18 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearToGaitH12BlendXml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint_trot_stride_leg_clear_to_gait_h12_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_to_gait_h12_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_stride_h12_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClearHwSafe (sprint_trot_stride_leg_clear_hw_safe_h12_env_cfg.py):
+# LegClear with the calf end stop priced to bind (calf_limit_overrun -10 -> -80)
+# and calf / wheel speeds past no-load charged (the sim2sim evaluator FAILs
+# model_35900 on both). Resumes LegClear model_35900.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearHwSafeH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_hw_safe_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_hw_safe_h12_env_cfg(play=True),
     rl_cfg=dhav1w_moe_stride_h12_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeStrideRunner,
 )

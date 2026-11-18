@@ -3653,6 +3653,39 @@ def calf_speed_soft_limit(
     return speed_gate(env, command_name, v0, v1) * torch.square(over).mean(dim=1)
 
 
+def joint_speed_over_no_load(
+    env: "ManagerBasedRlEnv",
+    scale: float = 0.1,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Joint speed past the motor's no-load speed, ``sum over joints of
+    (relu(|dq| / v_nl - 1) / scale)^2``, with ``v_nl`` each joint's actuator
+    ``velocity_limit``. Use a negative weight.
+
+    Unlike :func:`calf_speed_soft_limit` (85 % soft limit, which slowed the
+    stride in LegClearRobustCalf) this charges only speeds the motor cannot
+    reach under its own power: the joint is being back-driven. The sim2sim
+    evaluator FAILs model_35900 on it (rear calf 107-108 % of 9.52 rad/s), and
+    the training sim shows the same (rear calf peak 1.22, > 1.0 on 5-6 % of
+    steps at 6 m/s; rear wheel peak 1.12, 1.5-2 % of steps;
+    ``hw_margin_probe.py``)."""
+    asset: Entity = env.scene[asset_cfg.name]
+    jids = asset_cfg.joint_ids
+    key = tuple(jids) if not isinstance(jids, slice) else "all"
+    cache = env.__dict__.setdefault("_xt_vnl", {})  # one entry per joint set (calf and wheel terms)
+    if key not in cache:
+        n = asset.data.joint_vel.shape[1]
+        vnl = torch.full((n,), float("inf"), device=env.device)
+        for a in asset.actuators:
+            for jid in a.target_ids:
+                vnl[jid] = float(a.cfg.velocity_limit)
+        idx = torch.arange(n, device=env.device) if key == "all" else torch.as_tensor(jids, device=env.device)
+        cache[key] = vnl[idx]
+    frac = asset.data.joint_vel[:, jids].abs() / cache[key]
+    over = torch.clamp(frac - 1.0, min=0.0) / float(scale)
+    return torch.square(over).sum(dim=1)
+
+
 def speed_relaxed_two_stage(
     env: "ManagerBasedRlEnv",
     _inner: str,
