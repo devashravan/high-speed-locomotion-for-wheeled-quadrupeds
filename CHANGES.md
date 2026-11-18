@@ -1450,3 +1450,22 @@ Reasons: `docs/review_18nov.md`, `docs/judge_discord.md`, `docs/doc.md` §58. Ro
 - **`scripts/hw_ladder_dhav1w.sh` (new):** 100 m dashes at several stick limits (default 5.5 / 6.0 / 6.5 / 7.0) with motors ×0.85 / ×0.90, latency 20-40 ms, derating 0.05 rad / kp ×0.3, friction 0.5, 0 / 10 kg, flat / 6 cm uneven, N seeds; `--video` adds one 10 kg flat dash per limit.
 - **`scripts/_hw_ladder_summary.py` (new):** per limit: falls, self-contact, not completed, calf margin min, leg / thigh / calf torque p95, derated time, 10 kg dash time, lateral drift; PASS = 0 falls, 0 self-contact, all completed, calf margin > 0, leg torque p95 < 0.90; reports the highest passing limit.
 - **Checked (cloud CPU):** derating on (margin 0.9) gives `derate_frac` 1.0, off gives 0.0; metrics written; the ladder script ran 8 runs and the summary.
+
+## 53. Robust5, dense sweep, all-candidate comparison, first hardware-like ladder (18 Nov, documentation only, no code change)
+
+Details: `docs/doc.md` §59.
+
+- **What was run (cluster):** held speed and dense Deva sweeps (every 100 iterations, 7.5 m/s, 3 seeds) of Robust3, Robust4 s1 / s2 and Robust5 E / Y / EY / EYS; Robust3 1000 confirmation (A + E at 10 seeds, full sweep at 7.7, held speed); `motor_usage` ladder of Robust3 1000 (3-7 m/s, 0 / 10 kg); Deva sweep on 10 kept checkpoints plus Arpit's submission; A + E at 10 seeds on Arpit; one hardware-like ladder test (Robust3 1000, 5.5 m/s, 1 seed).
+- **Cluster helper scripts (not in git):** `~/r_sweep.sh`, `~/r4_profile.py`, `~/eval_all.sh`, `~/eval_models.txt`, `~/report_all.py`.
+- **What worked:**
+  - selection by evaluation: Robust3 1000 (never swept before) is the cleanest checkpoint: 81/93, 0 in-spec failures, 0 brushes at 7.5 and 7.7;
+  - against Arpit at 10 seeds: 67/71 vs 52/71, brushes 1 vs 17, falls 3 vs 1 + 1 stuck: at least his level, 2 m/s faster;
+  - speed kept in Robust5 EY / EYS (~7.75 mean held).
+- **What failed:**
+  - Robust5 Y: the yaw-bias penalty and payload steering did not change C (second failure);
+  - Robust5 EYS: leg-to-leg termination did not remove brushes;
+  - Robust3 1000's clean 3-seed result hides ~4 % terrain falls at 10 seeds;
+  - first hardware-like ladder test: a fall with 10 kg on uneven ground at 5.5 m/s, calf past its stop (−0.088 rad), thigh / calf torque p95 at the (×0.85) limit;
+  - `~/eval_all.sh` ran no ladders: `scripts/hw_ladder_dhav1w.sh` has no execute bit after `git pull` (Windows git), the error was hidden. Fix: `chmod +x scripts/hw_ladder_dhav1w.sh` (or call it with `bash`).
+- **Also recorded:** teammates' branches (`Arpit_MoE` `ed241f3`, `deva-split-arch` `914c70f`), the judge's Discord rulings (`docs/judge_discord.md`), the outside review (`docs/review_18nov.md`).
+- **Decision:** submission candidate Robust3 1000; deploy limit pending the full ladder; no more Robust runs on this gait.

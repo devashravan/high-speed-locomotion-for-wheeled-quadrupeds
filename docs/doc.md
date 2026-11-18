@@ -3851,3 +3851,114 @@ The full sweep at 5.5 m/s is 73/93 and E is worse (8 failures: bars ×3, step ×
 - Backup submission: Robust3 1499 @ 7.5 (same failure pattern as Arpit's officially passed model, plus 1 mixed-terrain fall and an earlier C failure). Submitting is a team decision; check first whether a new submission replaces the ranked 5.54.
 - Stop adding robustness on top of the stride3 gallop: three Robust runs have not fixed E or C.
 - A new gait (from scratch) should see terrain to 10 cm and the 10 kg off-centre payload from the start through its curriculum, with a yaw-rate error penalty that is steep near zero (linear, not exponential).
+
+## 59. Robust5, the dense checkpoint sweep, all candidates against Arpit, and the first hardware-like ladder (18 Nov)
+
+Code and tools: `CHANGES.md` §50-52. Judge's rulings collected in `docs/judge_discord.md`; outside review and checked claims in `docs/review_18nov.md`. Cluster helper scripts (not in git): `~/r_sweep.sh` (deploy copy at a limit + Deva sweep), `~/r4_profile.py` (in-spec hard / C turn / brush classification), `~/eval_all.sh` + `~/eval_models.txt` (Deva sweep + ladder for a list of models), `~/report_all.py` (combined report).
+
+### 59.1 Dense checkpoint sweep of Robust3 and Robust4 (Deva, 7.5 m/s, 3 seeds, every 100 iterations)
+
+Earlier sweeps used every 300 iterations; failures move between checkpoints, so selection by evaluation was tried first.
+
+| checkpoint | passed | in-spec hard | brushes |
+|---|---|---|---|
+| **Robust3 1000** | **81/93** | **0** | **0** |
+| Robust3 1400 | 74/93 | 1 | 6 |
+| Robust3 1499 | 75/93 | 1 | 5 |
+| Robust4 s1 1000 | 76/93 | 1 | 4 |
+| Robust4 s1 200 | 79/93 | 1 | 1 |
+| Robust4 s2 1100 | 79/93 | 1 | 1 |
+| Robust4 s2 1200 | 72/93 | 1 | 8 |
+
+Every checkpoint also has the 3 C turns and the 9 beyond-spec failures. Robust3 1000 was never swept before (it sits between the 300-iteration samples).
+
+### 59.2 Robust3 1000 confirmation
+
+| test | result |
+|---|---|
+| A + E, 10 seeds, 7.5 | 67/71: 3 falls (blocks s8 roll, blocks s9 trunk, mixed s6 trunk), 1 brush |
+| full sweep at a 7.7 limit, 3 seeds | 81/93: 0 in-spec failures, 0 brushes (only C and beyond-spec fail) |
+| held speed (`motor_usage`) | 7.51 at a 7.5 command, 7.75 at 8.5 |
+
+The clean 3-seed result was partly luck: ~4 % fall rate per terrain run on 10 cm blocks / mixed at 10 seeds.
+
+### 59.3 Robust5 results (E / Y / EY / EYS, warm start Robust3 1499, 1500 iterations each, ~2.2-2.4 h)
+
+Held speed at an 8.5 command, mean over checkpoints 100-1499: E 7.58, **Y 7.17** (model_900 stalled at 0.20), EY 7.73, EYS **7.76**. Dense Deva sweep at 7.5 (3 seeds), best checkpoints:
+
+| run | best checkpoints (in-spec hard / brushes) | C |
+|---|---|---|
+| E | 1100: 3 / 0; 1000: 2 / 1 | 3 turns |
+| Y | 100: 0 / 5; 700: 0 / 6 | 3 turns (4-20 m) |
+| EY | 800: 0 / 4; 200: 0 / 5; 1000: 0 / 8 | 3 turns |
+| EYS | 300: 0 / 4; 500: 1 / 1 | 3 turns |
+
+- **Y (yaw_rate_bias + steering under load) did not fix C** (second failure after Robust4). With §58.5's line-hold result, this gallop cannot steer against a 10 kg / 23 cm off-centre load.
+- **EYS (leg-to-leg contact termination at > 1 N) did not remove brushes** (0-7 per checkpoint). Likely the eval counts light touches the training threshold misses (not verified).
+- Speed kept (EY / EYS ~7.75). No Robust5 checkpoint beats Robust3 1000.
+
+### 59.4 Robust3 1000 across speeds (`motor_usage`, nominal motors)
+
+| command | held | leg P+ | thigh on curve | calf on curve | 10 kg: held / thigh / calf on curve |
+|---|---|---|---|---|---|
+| 3 | 2.75 | 273 W | 0 % | 0 % | 2.68 / 0 / 0 (wheels only) |
+| 4 | 4.19 | 428 W | 0 % | 0 % | 4.04 / 0 / 0 |
+| 5 | 4.91 | 577 W | 8 % | 27 % | 4.93 / 9 / 37 |
+| 6 | 6.35 | 670 W | 12 % | 32 % | 5.35 / 21 / 43 |
+| 7 | 7.31 | 827 W | **46 %** | 47 % | 5.47 / 27 / 41 |
+
+With nominal motors the saturation jumps between 6 and 7 m/s. Arpit's model did not load in `motor_usage` (no comparison).
+
+### 59.5 All candidates in Deva's sweep (3 seeds, each at its deploy limit: ours 7.5, Arpit 5.5)
+
+| model | passed | falls | stuck | brushes | C |
+|---|---|---|---|---|---|
+| **Robust3 1000** | **81/93** | **0** | **0** | **0** | 3 |
+| S9 2700 | 80/93 | 1 | 0 | 0 | 3 |
+| S6 1000 | 78/93 | 0 | 0 | 3 | 3 |
+| Robust5 EYS 300 / EY 800 | 77/93 | 0 | 0 | 4 | 3 |
+| S5 1499 | 77/93 | 4 | 0 | 0 | 3 |
+| Q1 1300 | 75/93 | 2 | 1 | 3 | 3 |
+| S4 1900 | 74/93 | 0 | 0 | 7 | 3 |
+| S3 500 | 73/93 | 0 | 0 | 8 | 3 |
+| **Arpit (official pass, 5.54)** | **73/93** | **0** | **1** | **5** | 3 |
+| Q1 400 | 72/93 | 6 | 0 | 3 | 3 |
+
+### 59.6 Arpit vs Robust3 1000, A + E at 10 seeds (71 runs)
+
+| | Arpit at 5.5 | Robust3 1000 at 7.5 |
+|---|---|---|
+| passed | 52/71 | **67/71** |
+| falls / stuck | 1 / 1 (both 10 cm blocks) | 3 / 0 (blocks ×2, mixed) |
+| brushes | **17** | **1** |
+
+- Both models fail occasionally on 10 cm blocks; 2 vs 3 in-spec failures is not a real difference at this sample size.
+- Arpit passed the official check with this hidden fall rate and 17 brushes: the judge's current scenarios (8 per the judge) are milder than 10-seed Deva on blocks, or do not hit those cases.
+- **On everything Deva measures, Robust3 1000 is at least at the level of the model that passed officially, and 2 m/s faster.**
+
+### 59.7 First hardware-like ladder (Robust3 1000, 5.5 m/s, 1 seed, 8 runs)
+
+Conditions (`scripts/hw_ladder_dhav1w.sh`): motors ×0.85 / ×0.90, latency 20-40 ms, kp ×0.3 within 0.05 rad of a joint limit, friction 0.5, 0 / 10 kg, flat / 6 cm uneven.
+
+| | result |
+|---|---|
+| 10 kg, uneven, motors ×0.85 | **fell** at 14 m (trunk contact) |
+| 0 kg, uneven | 0.02 s brush |
+| calf margin min | **−0.088 rad** (past the calf stop) |
+| derated time | 7.8 % |
+| torque p95 (thigh, calf, of the reduced limit) | **1.00 / 1.00** |
+| uneven run: legs / wheels saturated | 85 % / 98 % of the time; drift 26° / 37 m; dash 25.1 s |
+
+- With weaker motors, latency and derating, this gait runs out of margin already at a 5.5 stick. One seed, one speed, and a deliberately harsh test (all three degradations at once): not yet a verdict. The fair reference is the same ladder on Arpit's model (running).
+- The ladder inside `~/eval_all.sh` produced nothing twice: `scripts/hw_ladder_dhav1w.sh` came out of git without the execute bit (Windows git keeps no file mode), and the "Permission denied" was sent to /dev/null. Fix on the cluster: `chmod +x scripts/hw_ladder_dhav1w.sh`.
+
+### 59.8 Teammates' branches (read 18 Nov, nothing run)
+
+- **Arpit (`Arpit_MoE`, latest `ed241f3`):** MoE trot chain SprintTrotStride → LegClear → LegClearRobust → LegClearGait; top speed 5.3-5.5 m/s. Trains payload 10-25 kg (later 10-15 kg) with the whole-robot COM shift; heading hold unscaled plus yaw-rate kernel and barrier, 1 s yaw / lateral bias, off-direction; flight penalty for 3-4 wheels up and a non-diagonal-lift penalty; quadratic left-right `leg_pair_clearance` (0.22 m); `leg_torque_soft_limit` above 90 % of the motor curve; blocks / obstacles / drop 10-15 cm.
+- **Deva (`deva-split-arch`, latest `914c70f`, `docs/split_vpies_architecture.md`):** split-head VPIES actor (wheel head takes vx up to 2.58 m/s, legs the rest), 50-frame history with short / long conv encoders, wheel feed-forward and soft wheel-speed limit, mirror. Phase 1 legs only (wheels locked) 2.9-3.4 m/s; Phase 2 model_1500: 4.96 m/s at a 5 command, no falls; gait-limited (no wheel down 42 %, rear calves at their speed limit); heading drift under payload still open. Next: stance-duty floor 0.4.
+
+### 59.9 Decisions and open items
+
+- **Submission candidate: Robust3 1000** (best in Deva's sweep, at least Arpit's level at 10 seeds). Deploy limit: open until the full hardware-like ladder (Robust3 1000 at 5.5-7.0, Arpit at 5.5) and the videos are read.
+- **No more Robust runs on the stride3 gallop** (Robust3, 4, 5: speed, C, brushes and the terrain fall rate did not move).
+- **HW gait (`CHANGES.md` §51) implemented, not trained.** Sprint8 B 1200 (planned trot donor) is not on the cluster; candidates: S9 2700 (descends from B 1200) after a diagonal-correlation check. Proposed before launch (not implemented): payload lane 10-15 kg, penalty on 3+ wheels up and non-diagonal lifts, left-right leg clearance, unscaled heading hold (from Arpit's branch).
