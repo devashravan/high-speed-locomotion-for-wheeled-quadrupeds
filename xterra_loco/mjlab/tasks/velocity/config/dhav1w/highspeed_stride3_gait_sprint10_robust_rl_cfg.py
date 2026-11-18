@@ -98,3 +98,22 @@ def dhav1w_highspeed_stride3_gait_sprint10_robust5ey_ppo_runner_cfg() -> RslRlOn
 
 def dhav1w_highspeed_stride3_gait_sprint10_robust5eys_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
     return _robust5_runner_cfg("eys")
+
+
+def _hw_runner_cfg(variant: str) -> RslRlOnPolicyRunnerCfg:
+    """HW / HWStrong / HWScratch (hardware-safe gait): plain CaT runner (no
+    anchor: it would pull the policy back to the donor's gait), own
+    experiment folder per variant."""
+    return _robust_runner_cfg(f"highspeed_stride3_gait_sprint10_hw{variant}")
+
+
+def dhav1w_highspeed_stride3_gait_sprint10_hw_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    return _hw_runner_cfg("")
+
+
+def dhav1w_highspeed_stride3_gait_sprint10_hw_strong_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    return _hw_runner_cfg("_strong")
+
+
+def dhav1w_highspeed_stride3_gait_sprint10_hw_scratch_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    return _hw_runner_cfg("_scratch")

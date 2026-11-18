@@ -711,3 +711,34 @@ for _suffix, _env_fn, _rl_fn in (
         rl_cfg=_rl_fn(),
         runner_cls=Dhav1wVelocityEstimatorRunner,
     )
+
+# HW (18 Nov, repo docs/review_18nov.md and docs/judge_discord.md): a
+# hardware-safe gait on Robust5 EYS: flight penalty, trot reward, weaker
+# training motors, any self-contact ends the episode, envelope to 7.5 m/s.
+# Donor sprint8 B model_1200 or Robust3 model_1000; HwScratch from scratch.
+from .highspeed_stride3_gait_sprint10_hw_env_cfg import (  # noqa: E402
+    dhav1w_highspeed_stride3_gait_sprint10_hw_env_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_hw_scratch_env_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_hw_strong_env_cfg,
+)
+from .highspeed_stride3_gait_sprint10_robust_rl_cfg import (  # noqa: E402
+    dhav1w_highspeed_stride3_gait_sprint10_hw_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_hw_scratch_ppo_runner_cfg,
+    dhav1w_highspeed_stride3_gait_sprint10_hw_strong_ppo_runner_cfg,
+)
+
+for _suffix, _env_fn, _rl_fn in (
+    ("Hw", dhav1w_highspeed_stride3_gait_sprint10_hw_env_cfg,
+     dhav1w_highspeed_stride3_gait_sprint10_hw_ppo_runner_cfg),
+    ("HwStrong", dhav1w_highspeed_stride3_gait_sprint10_hw_strong_env_cfg,
+     dhav1w_highspeed_stride3_gait_sprint10_hw_strong_ppo_runner_cfg),
+    ("HwScratch", dhav1w_highspeed_stride3_gait_sprint10_hw_scratch_env_cfg,
+     dhav1w_highspeed_stride3_gait_sprint10_hw_scratch_ppo_runner_cfg),
+):
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10{_suffix}-Dhav1w-Phase3",
+        env_cfg=_env_fn(),
+        play_env_cfg=_env_fn(play=True),
+        rl_cfg=_rl_fn(),
+        runner_cls=Dhav1wVelocityEstimatorRunner,
+    )

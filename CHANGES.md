@@ -1424,3 +1424,29 @@ Reasons: `docs/doc.md` §58; project doc `claude/two-day-robust-plan.md`. Built 
 - **`__init__.py`:** registers `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Robust5{E,Y,EY,EYS}-Dhav1w-Phase3`.
 - **`tests/test_sprint10_robust5.py` (new):** cfg diffs against Robust3 (only the intended rewards / terminations / terrain / commands change; actor observations and actions identical), `yaw_rate_bias` (0.2 rad/s bias → 0.2; turning / standing exempt; a ±0.3 rad/s stride oscillation stays < 0.05).
 - **Checked (cloud CPU, mjlab 1.5.3):** new tests 2 passed; Robust / Robust3 tests 13 passed, 1 skipped; `train.py` 2 iterations on 48 CPU envs for E, Y, EY and EYS (no warm start).
+
+## 51. HW / HWStrong / HWScratch: a hardware-safe gait (18 Nov, not trained)
+
+Reasons: `docs/review_18nov.md`, `docs/judge_discord.md`, `docs/doc.md` §58. Robust5 results: no gain over Robust3 1000 (steering fix failed again; leg-contact termination did not remove brushes). Team decision: all new runs hardware-safe.
+
+- **`mdp/rewards.py`:** new `no_wheel_down`: 1 while no wheel touches the ground and `|v_xy,cmd| >= 0.5`.
+- **`config/dhav1w/highspeed_stride3_gait_sprint10_hw_env_cfg.py` (new),** built on Robust5 EYS:
+  - F: `no_wheel_down` −2.0 (HWStrong −4.0); `wheel_air_dwell` `speed_relax` 1.0 → 0.5;
+  - T: `diag_touchdown_sync_rate` 0.2 → 0.6;
+  - M: training motor torque ×0.95-1.05 → ×0.85-0.95 (lanes' hard end ×0.85-1.10 → ×0.80-1.00); `motor_operating_region` −0.5 → −2.0;
+  - C: `self_contact` and the three leg-to-leg terminations at force threshold 0 (any contact);
+  - V: envelope start 8.0 → 6.5 (HWScratch 2.0), max 9.0 → 7.5; `deploy.yaml` `lin_vel_x` max 7.5.
+- **`highspeed_stride3_gait_sprint10_robust_rl_cfg.py`:** `dhav1w_highspeed_stride3_gait_sprint10_hw{,_strong,_scratch}_ppo_runner_cfg` (plain CaT runner, no anchor).
+- **`__init__.py`:** registers `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10{Hw,HwStrong,HwScratch}-Dhav1w-Phase3`.
+- **`tests/test_sprint10_hw.py` (new):** cfg diffs against Robust5 EYS (only the four reward terms, motor ranges, termination thresholds and envelope change), `no_wheel_down`.
+- **Checked (cloud CPU):** new tests + Robust5 tests 4 passed; `train.py` 2 iterations for Hw and HwScratch; `deploy.yaml` `lin_vel_x` [-1, 7.5].
+- **Planned runs:** Hw and HWStrong from sprint8 B `model_1200` (12-frame trot), Hw from Robust3 `model_1000`, HWScratch from scratch.
+
+## 52. Hardware-like ladder: joint derating, stop margin and torque p95 in Deva's eval (18 Nov)
+
+- **`scripts/eval_scenario_dhav1w.py`** (all additions opt-in; every existing case is unchanged):
+  - `--derate-margin M` / `--derate-kp-scale S` (default 0 = off, 0.3): within `M` rad of a joint limit (official XML `jnt_range`), that joint's kp is multiplied by `S` (judge 10 / 17 Nov: hardware derates a joint at its limit; not simulated in the official eval yet);
+  - new metrics: `joint_margin_min_rad`, `calf_margin_min_rad` (closest approach to a joint limit, negative = past it), `leg_tau_p95_frac` / `thigh_tau_p95_frac` / `calf_tau_p95_frac` (95th percentile over the run of |torque| / stall torque, worst joint per step), `derate_frac` (share of steps with a derated joint).
+- **`scripts/hw_ladder_dhav1w.sh` (new):** 100 m dashes at several stick limits (default 5.5 / 6.0 / 6.5 / 7.0) with motors ×0.85 / ×0.90, latency 20-40 ms, derating 0.05 rad / kp ×0.3, friction 0.5, 0 / 10 kg, flat / 6 cm uneven, N seeds; `--video` adds one 10 kg flat dash per limit.
+- **`scripts/_hw_ladder_summary.py` (new):** per limit: falls, self-contact, not completed, calf margin min, leg / thigh / calf torque p95, derated time, 10 kg dash time, lateral drift; PASS = 0 falls, 0 self-contact, all completed, calf margin > 0, leg torque p95 < 0.90; reports the highest passing limit.
+- **Checked (cloud CPU):** derating on (margin 0.9) gives `derate_frac` 1.0, off gives 0.0; metrics written; the ladder script ran 8 runs and the summary.

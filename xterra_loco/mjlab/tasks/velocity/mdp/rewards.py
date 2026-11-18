@@ -4540,3 +4540,30 @@ class yaw_rate_bias:
         self.ema = (1.0 - self.alpha) * self.ema + self.alpha * err
         straight = (cmd[:, 2].abs() <= wz_max) & (torch.linalg.norm(cmd[:, :2], dim=1) >= v_min)
         return torch.clamp(self.ema.abs(), max=max_err) * straight.float()
+
+
+# --------------------------------------------------------------------------- #
+# HW (hardware-safe gait)                                                      #
+# --------------------------------------------------------------------------- #
+def no_wheel_down(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    v_min: float = 0.5,
+) -> torch.Tensor:
+    """1 while NO wheel touches the ground and the robot is commanded to move
+    (``|v_xy,cmd| >= v_min``). Use with a negative weight.
+
+    The stride3 gallop has no wheel down ~60 % of the time with ~37 ms stances
+    (fewer than two policy steps): little steering authority (the off-centre
+    10 kg yaw bias of docs/doc.md section 58 could not be trained away) and a
+    fall risk on hardware. ``wheel_air_dwell`` is per wheel and fully relaxed
+    above 3.5 m/s in the Speed / Robust line, so nothing charged a whole-robot
+    flight phase at speed."""
+    sensor: ContactSensor = env.scene[sensor_name]
+    con = sensor.data.current_contact_time
+    assert con is not None
+    airborne = ~(con > 0.0).any(dim=1)
+    cmd = env.command_manager.get_command(command_name)
+    moving = torch.linalg.norm(cmd[:, :2], dim=1) >= v_min
+    return (airborne & moving).float()
