@@ -3931,6 +3931,66 @@ def sprint_flight_time_to(
     return sprint_gate(env, command_name, v0, v1, terrains) * gain / env.step_dt
 
 
+def sprint_flight_time_long_to(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    v_grid: tuple[float, ...],
+    kg_grid: tuple[float, ...],
+    flight_grid: tuple[tuple[float, ...], ...],
+    min_flight: float = 0.03,
+    max_ratio: float = 2.0,
+    v0: float = 4.5,
+    v1: float = 5.5,
+    terrains: tuple[str, ...] = ("flat",),
+    payload_event: str = "payload",
+) -> torch.Tensor:
+    """Long flight phases only: at the touchdown that ends a flight (all four
+    wheels up), ``clamp((duration - min_flight) / (T_fl* - min_flight), 0, 1)``,
+    divided by the step time, under :func:`sprint_gate`; ``T_fl*`` as in
+    :func:`sprint_flight_time_to`.
+
+    :func:`sprint_flight_time_to` pays ``duration / T_fl*``, the same per
+    second of flight however it is split, so many one-step hops earn as much
+    as a few long flights. Here a flight of ``min_flight`` or less earns
+    nothing and the pay per second of flight grows with the duration up to
+    ``T_fl*``, so only lengthening the flight pays. A flight longer than
+    ``max_ratio x T_fl*`` earns nothing: the gait cannot fly that long, so it
+    is a contact the sensor missed, not a flight."""
+    ended, dur = _flight_state(env, sensor_name)
+    target = to_gait_target(env, command_name, v_grid, kg_grid, flight_grid, payload_event)
+    span = torch.clamp(target - float(min_flight), min=1e-3)
+    gain = torch.clamp((dur - float(min_flight)) / span, min=0.0, max=1.0)
+    gain = gain * (ended & (dur <= float(max_ratio) * target)).float()
+    return sprint_gate(env, command_name, v0, v1, terrains) * gain / env.step_dt
+
+
+def sprint_pitch_to(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    v_grid: tuple[float, ...],
+    kg_grid: tuple[float, ...],
+    pitch_grid: tuple[tuple[float, ...], ...],
+    band: float,
+    v0: float = 3.2,
+    v1: float = 4.2,
+    terrains: tuple[str, ...] = ("flat",),
+    payload_event: str = "payload",
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Trunk pitch near the optimised gait's at speed: ``relu(|pitch - P*| -
+    band)^2`` [rad^2], under :func:`sprint_gate`. ``pitch`` is the nose-down
+    pitch from the projected gravity (MuJoCo sign: + nose down), ``P*`` =
+    :func:`to_gait_target` of ``pitch_grid`` [rad] (the grid's mean pitch over a
+    stride). Use as a penalty (negative weight)."""
+    asset: Entity = env.scene[asset_cfg.name]
+    g = asset.data.projected_gravity_b
+    pitch = torch.atan2(g[:, 0], -g[:, 2])
+    target = to_gait_target(env, command_name, v_grid, kg_grid, pitch_grid, payload_event)
+    excess = torch.clamp((pitch - target).abs() - float(band), min=0.0)
+    return sprint_gate(env, command_name, v0, v1, terrains) * excess.square()
+
+
 def sprint_stance_knee_to(
     env: "ManagerBasedRlEnv",
     sensor_name: str,

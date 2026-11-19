@@ -72,6 +72,12 @@ from .sprint_trot_stride_leg_clear_to_gait_h12_env_cfg import dhav1w_sprint_trot
 from .sprint_trot_stride_leg_clear_hw_safe_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_hw_safe_h12_env_cfg
 from .sprint_trot_stride_leg_clear_fly_trot_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_fly_trot_h12_env_cfg
 from .moe_fly_trot_explore_rl_cfg import dhav1w_moe_fly_trot_explore_ppo_runner_cfg
+from .sprint_trot_stride_leg_clear_fly_trot_long_flight_h12_env_cfg import (
+    dhav1w_sprint_trot_stride_leg_clear_fly_trot_long_flight_h12_env_cfg,
+)
+from .sprint_trot_stride_leg_clear_fly_trot_long_flight_pitch_hw_safe_h12_env_cfg import (
+    dhav1w_sprint_trot_stride_leg_clear_fly_trot_long_flight_pitch_hw_safe_h12_env_cfg,
+)
 from .sprint_trot_straight_env_cfg import dhav1w_sprint_trot_straight_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
@@ -580,6 +586,32 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotH12BlendXml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_h12_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_h12_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_fly_trot_explore_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClearFlyTrotLongFlight
+# (sprint_trot_stride_leg_clear_fly_trot_long_flight_h12_env_cfg.py): FlyTrot with
+# sprint_flight_time_to paying only flights longer than 30 ms (linear up to the TO
+# flight time, 0 past 2x it), so one-step hops no longer pay. Same network and RL
+# cfg as FlyTrot.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotLongFlightH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_long_flight_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_long_flight_h12_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_fly_trot_explore_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClearFlyTrotLongFlightPitchHwSafe
+# (sprint_trot_stride_leg_clear_fly_trot_long_flight_pitch_hw_safe_h12_env_cfg.py):
+# LongFlight + sprint_pitch (trunk pitch toward the TO gait's, 3 deg band, from
+# 3.2 -> 4.2 m/s) + HwSafe's calf end stop and no-load speed terms. Same network
+# and RL cfg as FlyTrot.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotLongFlightPitchHwSafeH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_long_flight_pitch_hw_safe_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_long_flight_pitch_hw_safe_h12_env_cfg(play=True),
     rl_cfg=dhav1w_moe_fly_trot_explore_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeStrideRunner,
 )
