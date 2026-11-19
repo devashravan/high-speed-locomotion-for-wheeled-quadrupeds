@@ -3965,6 +3965,104 @@ def sprint_flight_time_long_to(
     return sprint_gate(env, command_name, v0, v1, terrains) * gain / env.step_dt
 
 
+def _to_table(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    v_grid: tuple[float, ...],
+    kg_grid: tuple[float, ...],
+    table: tuple,
+    payload_event: str = "payload",
+) -> torch.Tensor:
+    """``[B, ...]``: :func:`to_gait_target` for a table of values per grid
+    point (``table[k][i]`` any shape at ``kg_grid[k]``, ``v_grid[i]``), bilinear
+    in the commanded |vx| and the payload, clamped to the grid."""
+    from .domain_randomization import payload_kg
+
+    dev = env.device
+    t = torch.tensor(table, dtype=torch.float32, device=dev)  # [K, V, ...]
+    vs = torch.tensor(v_grid, dtype=torch.float32, device=dev)
+    ks = torch.tensor(kg_grid, dtype=torch.float32, device=dev)
+    if tuple(t.shape[:2]) != (ks.numel(), vs.numel()) or vs.numel() < 2 or ks.numel() < 2:
+        raise ValueError(f"table {tuple(t.shape)} must start with (len(kg_grid), len(v_grid)), each >= 2")
+    vx = env.command_manager.get_command(command_name)[:, 0].abs().float()
+    kg = payload_kg(env, payload_event)
+    kg = torch.zeros_like(vx) if kg is None else kg.to(dev).float()
+
+    def bracket(x, g):
+        x = torch.clamp(x, float(g[0]), float(g[-1]))
+        i = torch.searchsorted(g, x.contiguous(), right=True).clamp(1, g.numel() - 1)
+        return i - 1, i, (x - g[i - 1]) / (g[i] - g[i - 1])
+
+    k0, k1, wk = bracket(kg, ks)
+    i0, i1, wv = bracket(vx, vs)
+    tail = (1,) * (t.dim() - 2)
+    wk, wv = wk.view(-1, *tail), wv.view(-1, *tail)
+    lo = t[k0, i0] * (1.0 - wv) + t[k0, i1] * wv
+    hi = t[k1, i0] * (1.0 - wv) + t[k1, i1] * wv
+    return lo * (1.0 - wk) + hi * wk
+
+
+def sprint_joint_ref_to(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    asset_cfg: SceneEntityCfg,
+    command_name: str,
+    v_grid: tuple[float, ...],
+    kg_grid: tuple[float, ...],
+    joint_ref: tuple,
+    period_grid: tuple[tuple[float, ...], ...],
+    std: float,
+    v0: float = 4.5,
+    v1: float = 5.5,
+    terrains: tuple[str, ...] = ("flat",),
+    payload_event: str = "payload",
+) -> torch.Tensor:
+    """Each leg's thigh and calf on the optimised gait's trajectory, timed from
+    that leg's own last touchdown: ``mean over legs of exp(-(dq_thigh^2 +
+    dq_calf^2) / std^2)``, under :func:`sprint_gate`.
+
+    ``joint_ref[k][i]`` is ``[4, P]`` (front thigh, front calf, rear thigh,
+    rear calf) over one cycle from touchdown at phases ``p / P``
+    (``config/dhav1w/to_joint_reference.py``); the cycle is
+    :func:`to_gait_target` of ``period_grid``. A leg's phase is the time since
+    its last touchdown (:func:`_stride_state`, ``site_cfg`` sites in
+    ``asset_cfg`` leg order FL, FR, RL, RR) over that period, held at the end
+    of the cycle once it runs past it (the reference is then the pose just
+    before the next touchdown). Legs that have not touched down yet this
+    episode earn nothing.
+
+    ``asset_cfg`` names the 8 joints as (thigh, calf) per leg in that order.
+    Unlike the period and flight terms, which pay only at the end of a stride
+    that already has the right timing, this pays at every step for how close
+    the legs are to the gait, so a partial move toward it already earns."""
+    _stride_state(env, sensor_name, site_cfg)
+    st = env._xt_stride
+    asset: Entity = env.scene[asset_cfg.name]
+    q = asset.data.joint_pos[:, asset_cfg.joint_ids].view(-1, 4, 2)  # [B, leg, (thigh, calf)]
+    now = (env.episode_length_buf.float() * env.step_dt)[:, None]
+    tau = now - st["td_t"]  # [B, 4], nan before the first touchdown
+    period = to_gait_target(env, command_name, v_grid, kg_grid, period_grid, payload_event)[:, None]
+    ref = _to_table(env, command_name, v_grid, kg_grid, joint_ref, payload_event)  # [B, 4, P]
+    P = ref.shape[-1]
+    pos = torch.clamp(torch.nan_to_num(tau, nan=0.0) / torch.clamp(period, min=1e-3), 0.0, 1.0) * P  # [B, 4]
+    pos = torch.clamp(pos, max=P - 1.0)  # past the cycle: hold the last sample (just before touchdown)
+    j0 = pos.floor().long()
+    j1 = torch.clamp(j0 + 1, max=P - 1)
+    w = pos - j0.float()
+    row = torch.tensor([0, 0, 2, 2], device=q.device)  # front legs use joints 0-1, rear 2-3
+    out = []
+    for j in range(2):
+        r = ref[:, row + j, :]  # [B, 4 legs, P]
+        a = torch.gather(r, 2, j0[..., None])[..., 0]
+        b = torch.gather(r, 2, j1[..., None])[..., 0]
+        out.append(a * (1.0 - w) + b * w)
+    err = (q[..., 0] - out[0]).square() + (q[..., 1] - out[1]).square()
+    valid = torch.isfinite(tau).float()
+    k = torch.exp(-err / float(std) ** 2) * valid
+    return sprint_gate(env, command_name, v0, v1, terrains) * k.sum(dim=1) / 4.0
+
+
 def sprint_pitch_to(
     env: "ManagerBasedRlEnv",
     command_name: str,

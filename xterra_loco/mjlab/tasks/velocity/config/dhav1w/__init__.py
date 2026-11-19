@@ -78,6 +78,9 @@ from .sprint_trot_stride_leg_clear_fly_trot_long_flight_h12_env_cfg import (
 from .sprint_trot_stride_leg_clear_fly_trot_long_flight_pitch_hw_safe_h12_env_cfg import (
     dhav1w_sprint_trot_stride_leg_clear_fly_trot_long_flight_pitch_hw_safe_h12_env_cfg,
 )
+from .sprint_trot_stride_leg_clear_fly_trot_joint_ref_h12_env_cfg import (
+    dhav1w_sprint_trot_stride_leg_clear_fly_trot_joint_ref_h12_env_cfg,
+)
 from .sprint_trot_straight_env_cfg import dhav1w_sprint_trot_straight_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
@@ -612,6 +615,19 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotLongFlightPitchHwSafeH12BlendXml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_long_flight_pitch_hw_safe_h12_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_long_flight_pitch_hw_safe_h12_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_fly_trot_explore_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClearFlyTrotJointRef
+# (sprint_trot_stride_leg_clear_fly_trot_joint_ref_h12_env_cfg.py): LongFlightPitchHwSafe
+# + sprint_joint_ref, a dense reward for each leg's thigh and calf following the
+# trajectory optimisation's flying trot (to_joint_reference.py), timed from the
+# leg's own touchdown, at sprint commands. Same network and RL cfg as FlyTrot.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotJointRefH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_joint_ref_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_joint_ref_h12_env_cfg(play=True),
     rl_cfg=dhav1w_moe_fly_trot_explore_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeStrideRunner,
 )
