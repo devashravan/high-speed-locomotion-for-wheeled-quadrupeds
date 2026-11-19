@@ -8,10 +8,10 @@ Builds on :func:`.phase1_env_cfg_split_vpies.dhav1w_phase1_split_vpies_env_cfg`
 warm-started from Phase 1 (run 2026-11-17_03-52-53, ``model_4500.pt``).
 
 The split (``rl/split_vpies.py``, ``split_vpies_unlocked_rl_cfg.py``): the
-wheels take min(|vx|, 30 rad/s x R = 2.58 m/s) through the skid-steer
+wheels take min(|vx|, 32 rad/s x R = 2.75 m/s) through the skid-steer
 feed-forward plus the wheel head (targets soft-limited at 36 rad/s), and turn
 the robot; the leg head is commanded the rest of vx and all of vy. Below
-2.58 m/s the legs are told 0 and hold their stance on rolling wheels.
+2.75 m/s the legs are told 0 and hold their stance on rolling wheels.
 
 Wheels
   - Phase 1's ``wheel_lock`` event (frictionloss 14 N m) is removed, play
@@ -39,7 +39,7 @@ Events
     the push ramp run again from iteration 0.
 Rewards (everything else as Phase 1)
   - Gait terms (``trot_gait``, ``wheel_air_time``, ``swing_clearance``) gated
-    on the legs' share of the command, ||(max(|vx| - 2.58, 0), vy)||
+    on the legs' share of the command, ||(max(|vx| - 2.75, 0), vy)||
     (``gate_on="legs"``), open from 0.1 to 0.3 m/s. On any motion command
     (Phase 1) they would pay a trot on rolling wheels at 2 m/s. Yaw is left
     out: the wheels turn the robot.
@@ -57,10 +57,20 @@ Rewards (everything else as Phase 1)
 Curriculum
   - Phase 1's ``speed_terrain_levels``, target 6.5. Every cap restarts at
     0.5 m/s, so the wheel head learns to roll before the legs rejoin above
-    2.58 m/s. Obstacle rows promote from 1.2 / 1.5 m/s (above).
+    2.75 m/s. Obstacle rows promote from 1.2 / 1.5 m/s (above).
   - No ``friction_floor`` (above).
-Watch: wheel speed at cruise (~30 rad/s, not 35-38), legs stepping below
-2.58 m/s on flat, ``wheel_stall`` on blocks and
+  - Speed caps judged on relative error alone (the base's absolute bars,
+    0.35 m/s up / 0.5 m/s down, are off). Run 2026-11-18_22-16-01: the flat
+    cap stopped at 4.8-5.1 m/s with a relative error of ~0.08 (passing)
+    and an absolute one of 0.34-0.45 m/s, pooled over payload, pushes and
+    friction, against the 0.35 bar, so commands above ~5.1 m/s were only
+    probes and the policy slowed down above 5 m/s. Below ~3.5 m/s the
+    relative test was already the stricter one, so this changes only the
+    high speeds; a cap above what the robot can track still stops itself
+    (relative error over 10 %).
+Watch: the flat cap past 5.1 m/s, stance rim speed (~2.8 m/s) against the
+axle (slip under 0.2 m/s), rear-knee saturation in swing, legs stepping
+below 2.75 m/s on flat, ``wheel_stall`` on blocks and
 hurdles, where the flat cap stops, yaw at cruise (mirror bias 0).
 """
 
@@ -158,5 +168,8 @@ def dhav1w_phase2_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
 
     params = cfg.curriculum["speed_terrain_levels"].params
     params["row_promote_cap_by_column"] = dict(_ROW_PROMOTE_CAPS)
+    # Relative error alone decides the speed caps (see the docstring).
+    params["max_abs_err_up"] = None
+    params["max_abs_err_down"] = None
 
     return cfg

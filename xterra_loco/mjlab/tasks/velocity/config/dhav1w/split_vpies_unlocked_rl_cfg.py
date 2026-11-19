@@ -6,9 +6,9 @@ stage 1 checkpoint under the strict load.
 
 What unlocking does (``rl/split_vpies.py``):
   - The forward command splits on every history frame: the wheels take
-    min(vx, 30 rad/s x R = 2.58 m/s) through the skid-steer feed-forward plus
+    min(vx, 32 rad/s x R = 2.75 m/s) through the skid-steer feed-forward plus
     the wheel head; the leg head gets the rest, vx - v_wheels (0 up to
-    2.58 m/s). The wheel head's last layer starts at zero, so the wheel
+    2.75 m/s). The wheel head's last layer starts at zero, so the wheel
     targets start as the feed-forward alone.
   - The wheel path (encoders, head) trains; the runner sets the wheel action
     std to ``unlock_wheel_std`` (0.2 = 1 rad/s) on the warm start.
@@ -22,9 +22,16 @@ Changes against stage 1:
     topped out near 5.5 m/s. At 30 the feed-forward asks ~33.7 rad/s on a
     straight run, leaving ~2.9 N m (34 N) per wheel to push with; the 2 rad/s
     over the knee covers turning at speed and the head's corrections.
-  - ``leg_lr_scale`` 0.1: the leg path trains at a tenth of the adaptive PPO
-    rate. It comes trained; the wheel head starts from zero and the critic
-    from locked-wheel values, so early advantages are noisy.
+    Then 30 -> 32: run 2026-11-18_22-16-01 (30) never saturated the wheels,
+    but at 4.5-5 m/s the stance axles moved 0.3-0.55 m/s faster than the
+    rims (~2.5 m/s), so every stance braked the robot. At 32 the feed-forward
+    asks ~35.7 rad/s (soft-limited to ~35.3), the rims run ~2.8 m/s and
+    ~1.9 N m (21 N) per wheel is left at 33 rad/s.
+  - ``leg_lr_scale`` 0.3: the leg path trains at 0.3 x the adaptive PPO rate.
+    It comes trained; the wheel head starts from zero and the critic from
+    locked-wheel values, so early advantages are noisy. 0.1 at first; 0.3
+    so the legs can learn a faster stroke once the speed cap passes 5 m/s
+    (run 2026-11-18_22-16-01 ran 0.3 without the gait breaking down).
   - std cap 0.6 -> 0.5: the legs mostly hold their stance under the wheels.
     The warm start projects the donor's leg std (0.6) onto the cap.
   - ``mirror_bias`` 0.05 -> 0: the bias is gated off by leg joint speed only,
@@ -41,11 +48,11 @@ from xterra_loco.mjlab.rl.config import SplitVpiesActorCfg, SplitVpiesPpoCfg
 
 from .split_vpies_rl_cfg import dhav1w_split_vpies_ppo_runner_cfg
 
-_SPLIT_CAP = 30.0  # rad/s; stage 1's 34 never applied (wheels locked)
+_SPLIT_CAP = 32.0  # rad/s; stage 1's 34 never applied (wheels locked)
 _WHEEL_TARGET_MAX = 36.0  # rad/s, soft limit on feed-forward + head
 _WHEEL_TARGET_KNEE = 34.0  # rad/s, identity below
 _STD_CAP = 0.5
-_LEG_LR_SCALE = 0.1
+_LEG_LR_SCALE = 0.3
 _MIRROR_BIAS = 0.0
 
 
