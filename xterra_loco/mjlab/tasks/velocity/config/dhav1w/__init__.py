@@ -70,6 +70,8 @@ from .sprint_trot_stride_leg_clear_robust_calf_h12_env_cfg import dhav1w_sprint_
 from .sprint_trot_stride_leg_clear_gait_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_gait_h12_env_cfg
 from .sprint_trot_stride_leg_clear_to_gait_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_to_gait_h12_env_cfg
 from .sprint_trot_stride_leg_clear_hw_safe_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_hw_safe_h12_env_cfg
+from .sprint_trot_stride_leg_clear_fly_trot_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_fly_trot_h12_env_cfg
+from .moe_fly_trot_explore_rl_cfg import dhav1w_moe_fly_trot_explore_ppo_runner_cfg
 from .sprint_trot_straight_env_cfg import dhav1w_sprint_trot_straight_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
@@ -566,5 +568,18 @@ register_mjlab_task(
     env_cfg=dhav1w_sprint_trot_stride_leg_clear_hw_safe_h12_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_hw_safe_h12_env_cfg(play=True),
     rl_cfg=dhav1w_moe_stride_h12_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClearFlyTrot (sprint_trot_stride_leg_clear_fly_trot_h12_env_cfg.py,
+# moe_fly_trot_explore_rl_cfg.py): ToGait with flight no longer charged at
+# sprint speed (wheel_air_dwell, wheel_contact_cycles, lin_vel_z), its flying-trot
+# terms on every sprint terrain and paid twice as much, and leg std cap
+# 0.30 -> 0.40 with entropy 0.002. Resumes LegClear model_35900.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_h12_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_fly_trot_explore_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeStrideRunner,
 )
