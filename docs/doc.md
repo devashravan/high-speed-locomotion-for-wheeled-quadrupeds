@@ -3962,3 +3962,41 @@ Conditions (`scripts/hw_ladder_dhav1w.sh`): motors ×0.85 / ×0.90, latency 20-4
 - **Submission candidate: Robust3 1000** (best in Deva's sweep, at least Arpit's level at 10 seeds). Deploy limit: open until the full hardware-like ladder (Robust3 1000 at 5.5-7.0, Arpit at 5.5) and the videos are read.
 - **No more Robust runs on the stride3 gallop** (Robust3, 4, 5: speed, C, brushes and the terrain fall rate did not move).
 - **HW gait (`CHANGES.md` §51) implemented, not trained.** Sprint8 B 1200 (planned trot donor) is not on the cluster; candidates: S9 2700 (descends from B 1200) after a diagonal-correlation check. Proposed before launch (not implemented): payload lane 10-15 kg, penalty on 3+ wheels up and non-diagonal lifts, left-right leg clearance, unscaled heading hold (from Arpit's branch).
+
+### 59.10 Full hardware-like ladder: Robust3 1000 (5.5-7.0) vs Arpit (5.5), 3 seeds, 24 runs per limit
+
+| model @ limit | falls | self-contact (duration) | stuck | calf margin min | torque p95 (thigh / calf) | derated time max | lateral max |
+|---|---|---|---|---|---|---|---|
+| Robust3 1000 @ 5.5 | 1 | 3 (0.01-0.02 s) | 0 | −0.088 | 1.00 / 1.00 | 8.9 % | 48 m |
+| Robust3 1000 @ 6.0 | 4 | 0 | 0 | −0.084 | 1.00 / 1.00 | 25.2 % | 45 m |
+| Robust3 1000 @ 6.5 | 1 | 2 (0.01 s) | 0 | −0.087 | 1.00 / 1.00 | 20.7 % | 76 m |
+| Robust3 1000 @ 7.0 | 1 | 0 | 0 | −0.084 | 1.00 / 1.00 | 20.1 % | 56 m |
+| **Arpit @ 5.5** (official pass) | **4** | **24 of 24 (0.3-1.8 s)** | **12** | −0.097 | 1.00 / 0.94 | 39.9 % | 199 m |
+
+- **Every Robust3 1000 fall is on the 6 cm uneven track** (none of the 48 flat runs fell), most at 6-7 m from the start (seed 1 track, during the launch). With 10 kg on flat ground it finishes 100 m in 21.4-21.7 s at every limit.
+- **Under the same conditions Arpit's officially passed model is clearly worse:** self-contact in every run (up to 1.8 s), 12 stuck runs, drift up to 199 m, 4 falls at its own 5.5 limit.
+- **Neither model passes** the ladder's rule. Both press past the calf stop (−0.08 to −0.10 rad) and run at the (×0.85-0.90) torque limit; with all three degradations at once (weak motors, 20-40 ms, derating) the test is harsher than what separated the official pass from the fall. Used as a comparison, not as a pass / fail gate.
+- Not monotonic in speed (6.0 has the most falls; 7.0 no worse than 5.5), as in Deva's sweep: the deploy limit does not buy safety for this gait.
+
+**Decision:** submit Robust3 1000. It is better than Arpit's officially passed model in Deva's sweep (3 and 10 seeds) and in the hardware-like ladder, and 2 m/s faster. Deploy limit 7.5 (Deva-clean at 7.5 and 7.7; the ladder shows no gain from lowering it). The known weak spots for the next training (HW gait): the launch onto uneven ground with weak motors and latency, and riding the calf stop.
+
+### 59.11 Hardware-like ladder on all candidates (96 runs each at 5.5-7.0; Arpit 24 runs at 5.5)
+
+| model | Deva (3 seeds): passed / falls / stuck / brushes | ladder falls | ladder self-contact | worst calf margin |
+|---|---|---|---|---|
+| **Robust3 1000** | **81/93 / 0 / 0 / 0** | 7 | 5 (≤ 0.02 s) | −0.088 |
+| Q1 1300 | 75/93 / 2 / 1 / 3 | **4** | **2** | −0.083 |
+| S3 500 | 73/93 / 0 / 0 / 8 | 3 | 5 | −0.089 |
+| S4 1900 | 74/93 / 0 / 0 / 7 | 3 | 7 | −0.111 |
+| S9 2700 | 80/93 / 1 / 0 / 0 | 3 | 19 | −0.086 |
+| Q1 400 | 72/93 / 6 / 0 / 3 | 5 | 7 | −0.089 |
+| Robust5 EYS 300 | 77/93 / 0 / 0 / 4 | 7 | 10 | −0.088 |
+| Robust5 EY 800 | 77/93 / 0 / 0 / 4 | 8 | 12 | −0.087 |
+| S6 1000 | 78/93 / 0 / 0 / 3 | 9 | 14 | −0.090 |
+| S5 1499 | 77/93 / 4 / 0 / 0 | 12 | 9 | −0.092 |
+| **Arpit** (24 runs only) | 73/93 / 0 / 1 / 5 | 4 (of 24) | **24 (of 24)** | −0.097 |
+
+- No model passes; every one (Arpit included) runs at the torque limit (p95 1.00) and past the calf stop under derating. Under nominal motors the same checkpoints stay inside the stop, so the derating itself (kp ×0.3 at the stop) lets the calf overshoot: a property of the test as much as of the policies.
+- Ladder falls are 3-12 per 96 runs for every model; with numbers this small, differences of 2-4 falls are not significant. Per run, Arpit at his own 5.5 limit falls as often as the worst of ours and self-collides in every run.
+- No checkpoint beats Robust3 1000 on both evals: Q1 1300 has fewer ladder falls but 2 falls, 1 stuck and 3 brushes in Deva's sweep; S3 500 / S4 1900 are clean of falls in Deva but brush 7-8 times.
+- **Decision unchanged: Robust3 1000 at 7.5.**

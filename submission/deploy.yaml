@@ -308,8 +308,8 @@ observations:
 policy_dt: 0.02
 decimation: 4
 sim_dt: 0.005
-history_size: 6
-history_length: 5
+history_size: 12
+history_length: 11
 history_layout: term_major_oldest_first
 history_backfill_first_frame: true
 num_one_step_obs: 60
@@ -317,18 +317,18 @@ raw_action_clip: 100.0
 pose_command:
   nominal_height: 0.44049
   height_range:
-  - -0.3
-  - 0.05
+  - 0.0
+  - 0.0
   pitch_range:
-  - -0.3
-  - 0.3
+  - 0.0
+  - 0.0
   roll_range:
-  - -0.2
-  - 0.2
+  - 0.0
+  - 0.0
 twist_command:
   lin_vel_x:
   - -1.0
-  - 0.5
+  - 7.5
   lin_vel_y:
   - -0.5
   - 0.5

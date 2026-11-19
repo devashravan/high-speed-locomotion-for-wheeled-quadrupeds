@@ -1469,3 +1469,4 @@ Details: `docs/doc.md` §59.
   - `~/eval_all.sh` ran no ladders: `scripts/hw_ladder_dhav1w.sh` has no execute bit after `git pull` (Windows git), the error was hidden. Fix: `chmod +x scripts/hw_ladder_dhav1w.sh` (or call it with `bash`).
 - **Also recorded:** teammates' branches (`Arpit_MoE` `ed241f3`, `deva-split-arch` `914c70f`), the judge's Discord rulings (`docs/judge_discord.md`), the outside review (`docs/review_18nov.md`).
 - **Decision:** submission candidate Robust3 1000; deploy limit pending the full ladder; no more Robust runs on this gait.
+- **Addendum (18 Nov, after the full ladder; `docs/doc.md` §59.10):** hardware-like ladder, 24 runs per limit: Robust3 1000 1 / 4 / 1 / 1 falls at 5.5 / 6.0 / 6.5 / 7.0 (all on 6 cm uneven, none on flat), 0-3 brushes ≤ 0.02 s; Arpit at 5.5: 4 falls, self-contact in 24 / 24 runs (0.3-1.8 s), 12 stuck. Decision: submit Robust3 1000 at a 7.5 limit.
