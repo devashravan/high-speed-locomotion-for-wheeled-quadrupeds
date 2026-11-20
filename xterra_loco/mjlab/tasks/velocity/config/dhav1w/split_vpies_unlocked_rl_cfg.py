@@ -27,6 +27,17 @@ Changes against stage 1:
     rims (~2.5 m/s), so every stance braked the robot. At 32 the feed-forward
     asks ~35.7 rad/s (soft-limited to ~35.3), the rims run ~2.8 m/s and
     ~1.9 N m (21 N) per wheel is left at 33 rad/s.
+  - Soft limit 34 / 36 -> 38 / 40 rad/s (knee / max). On a rolling wheel a
+    leg pushes only through wheel torque, 0.5 x (target - omega) from the
+    velocity loop: run 2026-11-19_20-02-23 at 5 m/s had stance targets at
+    ~35.3 (soft-limited) against ~29.8 rad/s, ~2.75 N m (~32 N) per wheel,
+    where the motor gives ~4.7 N m. Pushing harder only slowed the wheel,
+    and the stroke shrank (~9 cm at 5 Hz against stage 1's ~16 cm at
+    4 Hz). The straight-run feed-forward (~35.7) now sits under the knee,
+    so the room above is the wheel head's: ~+4 rad/s while a wheel is down
+    is ~4.5 N m (~52 N). The same room in swing spins a lifted wheel past
+    its axle speed, which brakes it at touchdown; Phase 2's
+    ``wheel_contact_slip`` -1 charges that.
   - ``leg_lr_scale`` 0.3: the leg path trains at 0.3 x the adaptive PPO rate.
     It comes trained; the wheel head starts from zero and the critic from
     locked-wheel values, so early advantages are noisy. 0.1 at first; 0.3
@@ -49,8 +60,8 @@ from xterra_loco.mjlab.rl.config import SplitVpiesActorCfg, SplitVpiesPpoCfg
 from .split_vpies_rl_cfg import dhav1w_split_vpies_ppo_runner_cfg
 
 _SPLIT_CAP = 32.0  # rad/s; stage 1's 34 never applied (wheels locked)
-_WHEEL_TARGET_MAX = 36.0  # rad/s, soft limit on feed-forward + head
-_WHEEL_TARGET_KNEE = 34.0  # rad/s, identity below
+_WHEEL_TARGET_MAX = 40.0  # rad/s, soft limit on feed-forward + head
+_WHEEL_TARGET_KNEE = 38.0  # rad/s, identity below
 _STD_CAP = 0.5
 _LEG_LR_SCALE = 0.3
 _MIRROR_BIAS = 0.0
