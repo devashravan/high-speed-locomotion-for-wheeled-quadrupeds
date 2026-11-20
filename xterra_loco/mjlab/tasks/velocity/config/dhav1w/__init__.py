@@ -742,3 +742,29 @@ for _suffix, _env_fn, _rl_fn in (
         rl_cfg=_rl_fn(),
         runner_cls=Dhav1wVelocityEstimatorRunner,
     )
+
+# Estimator probe (20 Nov, repo docs/research_workflow.md): not a training
+# task. scripts/mjlab/estimator_probe_record.py drives a donor's _jit.pt in
+# its play env with a 0-10 kg whole-robot-COM payload and Robust3's terrain,
+# and records a 50-frame actor history plus true payload, contacts, wheel
+# heights and ground plane; scripts/mjlab/estimator_probe_fit.py scores which
+# estimator heads the actor's inputs can support. The rl_cfg is the donor's
+# (unused for recording).
+from .estimator_probe_env_cfg import (  # noqa: E402
+    dhav1w_estimator_probe_robust3_env_cfg,
+    dhav1w_estimator_probe_sprint8_hist12_env_cfg,
+)
+
+for _suffix, _env_fn, _rl_fn in (
+    ("EstimatorProbeRobust3", dhav1w_estimator_probe_robust3_env_cfg,
+     dhav1w_highspeed_stride3_gait_sprint10_robust3_ppo_runner_cfg),
+    ("EstimatorProbeSprint8Hist12", dhav1w_estimator_probe_sprint8_hist12_env_cfg,
+     dhav1w_highspeed_stride3_gait_sprint8_hist12_ppo_runner_cfg),
+):
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-{_suffix}-Dhav1w-Phase3",
+        env_cfg=_env_fn(),
+        play_env_cfg=_env_fn(play=True),
+        rl_cfg=_rl_fn(),
+        runner_cls=Dhav1wVelocityEstimatorRunner,
+    )

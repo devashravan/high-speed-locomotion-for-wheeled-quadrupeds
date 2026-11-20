@@ -395,3 +395,78 @@ def anchor_mask(
             col |= terrain.terrain_types == names.index(c)
         m &= col
     return m.float().unsqueeze(-1)
+
+
+# --------------------------------------------------------------------------
+# Estimator-probe labels (privileged; recorded by
+# scripts/mjlab/estimator_probe_record.py, read by no network).
+# --------------------------------------------------------------------------
+
+
+def payload_label(env: "ManagerBasedRlEnv") -> torch.Tensor:
+    """``[B, 4]`` true payload: added mass (kg) and the WHOLE robot's COM shift
+    (m, base frame x / y / z) that :func:`payload_whole_body_com` placed.
+
+    Read from ``env._xt_payload_kg`` / ``env._xt_payload_shift``, which that
+    event writes; zeros until it has run (or if the env has no such event).
+    """
+    kg = getattr(env, "_xt_payload_kg", None)
+    shift = getattr(env, "_xt_payload_shift", None)
+    if kg is None or shift is None:
+        return torch.zeros(env.num_envs, 4, device=env.device)
+    return torch.cat((kg.unsqueeze(-1), shift), dim=-1)
+
+
+def wheel_clearance_label(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str = "foot_terrain_patch",
+    wheel_radius: float = 0.086,
+    max_clearance: float = 0.5,
+) -> torch.Tensor:
+    """``[B, F]`` height of each wheel's rim above the ground under its axle
+    (m): the centre-cell clearance of a per-axle ``TerrainHeightSensor``
+    (``reduction="none"``, frames FL / FR / RL / RR) minus the wheel radius.
+    About 0 in stance, positive in swing. Ray misses read ``max_clearance``;
+    the value is clipped to ``[-wheel_radius, max_clearance]``."""
+    sensor = env.scene[sensor_name]
+    heights = sensor.data.heights                         # [B, F, P] frame_z - hit_z
+    centre = heights.shape[-1] // 2
+    clr = heights[:, :, centre] - wheel_radius
+    miss = (sensor.data.distances < 0).view_as(heights)[:, :, centre]
+    clr = torch.where(miss, torch.full_like(clr, max_clearance), clr)
+    return clr.clamp(min=-wheel_radius, max=max_clearance)
+
+
+def terrain_plane_label(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str = "terrain_scan",
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """``[B, 3]`` the ground under the robot as a plane, from a body-attached
+    ``RayCastSensor``: least-squares fit ``z = a + sx·x + sy·y`` over the hit
+    points in the robot's yaw frame (x forward, y left). Returns
+    ``[sx, sy, roughness]``: forward and leftward ground slope (dz/dx, dz/dy;
+    positive = ground rising ahead / to the left) and the RMS residual (m),
+    which is large on steps, curbs, blocks and rough ground. Missed rays are
+    left out of the fit."""
+    sensor = env.scene[sensor_name]
+    data = sensor.data
+    asset: Entity = env.scene[asset_cfg.name]
+    hit = data.hit_pos_w                                    # [B, N, 3]
+    w = (data.distances >= 0).float()                       # [B, N]
+    rel = hit - asset.data.root_link_pos_w.unsqueeze(1)
+    q = asset.data.root_link_quat_w                         # (w, x, y, z)
+    yaw = torch.atan2(2.0 * (q[:, 0] * q[:, 3] + q[:, 1] * q[:, 2]),
+                      1.0 - 2.0 * (q[:, 2] ** 2 + q[:, 3] ** 2))
+    c, s = torch.cos(yaw).unsqueeze(-1), torch.sin(yaw).unsqueeze(-1)
+    x = c * rel[..., 0] + s * rel[..., 1]
+    y = -s * rel[..., 0] + c * rel[..., 1]
+    z = rel[..., 2]
+    A = torch.stack((torch.ones_like(x), x, y), dim=-1)     # [B, N, 3]
+    Aw = A * w.unsqueeze(-1)
+    ata = Aw.transpose(1, 2) @ A + 1e-6 * torch.eye(3, device=A.device)
+    atz = (Aw * z.unsqueeze(-1)).sum(dim=1)                 # [B, 3]
+    coef = torch.linalg.solve(ata, atz)                     # [B, 3]
+    res = z - (A * coef.unsqueeze(1)).sum(dim=-1)
+    rough = torch.sqrt((w * res * res).sum(dim=1) / w.sum(dim=1).clamp(min=1.0))
+    return torch.stack((coef[:, 1], coef[:, 2], rough), dim=-1)
