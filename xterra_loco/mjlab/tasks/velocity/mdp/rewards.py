@@ -4069,6 +4069,84 @@ def sprint_joint_ref_to(
     return sprint_gate(env, command_name, v0, v1, terrains) * k.sum(dim=1) / 4.0
 
 
+def sprint_trunk_ref_to(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    command_name: str,
+    v_grid: tuple[float, ...],
+    kg_grid: tuple[float, ...],
+    base_ref: tuple,
+    period_grid: tuple[tuple[float, ...], ...],
+    std_pitch: float,
+    std_height: float,
+    v0: float = 4.5,
+    v1: float = 5.5,
+    terrains: tuple[str, ...] = ("flat",),
+    payload_event: str = "payload",
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Trunk height and pitch on the optimised gait's trajectory (DeepMimic's
+    root terms): ``exp(-(dpitch / std_pitch)^2 - (dz / std_height)^2)``, under
+    :func:`sprint_gate`.
+
+    ``base_ref[k][i]`` is ``[C, P]`` with rows (height above ground [m], pitch
+    [rad, + nose down], ...) over one cycle from the FL touchdown
+    (``config/dhav1w/to_rsi_reference.py`` ``BASE``). The trunk repeats every
+    half cycle (one diagonal pair's stance each), so its phase is the time
+    since the latest touchdown of any leg (:func:`_stride_state`) over the
+    period, held at the half cycle once it runs past it. Height is the root
+    above the env origin, so use it on flat columns only. Nothing is paid
+    before the first touchdown of the episode (or the reference start's
+    seeded one)."""
+    _stride_state(env, sensor_name, site_cfg)
+    st = env._xt_stride
+    asset: Entity = env.scene[asset_cfg.name]
+    now = (env.episode_length_buf.float() * env.step_dt)[:, None]
+    tau = torch.nan_to_num(now - st["td_t"], nan=float("inf")).min(dim=1)[0]  # [B]
+    valid = torch.isfinite(tau)
+    period = to_gait_target(env, command_name, v_grid, kg_grid, period_grid, payload_event)
+    ref = _to_table(env, command_name, v_grid, kg_grid, base_ref, payload_event)  # [B, C, P]
+    P = ref.shape[-1]
+    pos = torch.clamp(torch.where(valid, tau, 0.0) / torch.clamp(period, min=1e-3), 0.0, 0.5) * P
+    pos = torch.clamp(pos, max=P - 1.0)
+    j0 = pos.floor().long()
+    j1 = torch.clamp(j0 + 1, max=P - 1)
+    w = pos - j0.float()
+
+    def at(c: int) -> torch.Tensor:
+        a = torch.gather(ref[:, c, :], 1, j0[:, None])[:, 0]
+        b = torch.gather(ref[:, c, :], 1, j1[:, None])[:, 0]
+        return a * (1.0 - w) + b * w
+
+    g = asset.data.projected_gravity_b
+    pitch = torch.atan2(g[:, 0], -g[:, 2])
+    height = asset.data.root_link_pos_w[:, 2] - env.scene.env_origins[:, 2]
+    err = ((pitch - at(1)) / float(std_pitch)).square() + ((height - at(0)) / float(std_height)).square()
+    k = torch.exp(-err) * valid.float()
+    return sprint_gate(env, command_name, v0, v1, terrains) * k
+
+
+def sprint_joint_level(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    target: float,
+    std: float,
+    asset_cfg: SceneEntityCfg,
+    v0: float = 4.5,
+    v1: float = 5.5,
+    terrains: tuple[str, ...] = ("flat",),
+) -> torch.Tensor:
+    """Joints held at a fixed angle at speed: ``mean over asset_cfg's joints of
+    exp(-((q - target) / std)^2)``, under :func:`sprint_gate`. In [0, 1].
+
+    For joints the optimised gait keeps still, e.g. the hips (the trajectory
+    optimisation is planar: hips at 0)."""
+    q = env.scene[asset_cfg.name].data.joint_pos[:, asset_cfg.joint_ids]
+    k = torch.exp(-((q - float(target)) / float(std)).square()).mean(dim=1)
+    return sprint_gate(env, command_name, v0, v1, terrains) * k
+
+
 def sprint_pitch_to(
     env: "ManagerBasedRlEnv",
     command_name: str,
