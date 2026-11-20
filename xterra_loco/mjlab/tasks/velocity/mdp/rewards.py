@@ -2972,8 +2972,18 @@ def stance_thigh_power(
     max_power: float = 150.0,
     contact_force: float = 10.0,
     margin: float = 0.2,
+    slip_site_cfg: SceneEntityCfg | None = None,
+    slip_wheel_body_cfg: SceneEntityCfg | None = None,
+    max_slip: float = 0.2,
+    wheel_radius: float = 0.086,
 ) -> torch.Tensor:
-    """Thigh motors driving the stance sweep [W]: ``sum over the legs in
+    """Optional no-slip gate (``slip_site_cfg`` = the four axle sites and
+    ``slip_wheel_body_cfg`` = the four wheel bodies, FL FR RL RR; None = off):
+    each leg's power is scaled by ``clamp(1 - s / max_slip, 0, 1)``, with ``s``
+    its wheel's contact-point sliding speed (as :func:`wheel_contact_slip`),
+    so thigh work that only spins a slipping wheel earns nothing.
+
+    Thigh motors driving the stance sweep [W]: ``sum over the legs in
     ``wheels`` of contact x clamp(tau_thigh * w_thigh, -max_power, max_power)``,
     x :func:`speed_gate`, x :func:`stance_retraction_to_command`'s fade past
     the command. ``joint_cfg`` holds the four thigh joints in wheel order
@@ -2998,6 +3008,13 @@ def stance_thigh_power(
     tau = asset.data.qfrc_actuator[:, joint_ids][:, idx]
     omega = asset.data.joint_vel[:, joint_ids][:, idx]
     power = torch.clamp(tau * omega, min=-max_power, max=max_power) * in_contact.float()
+    if slip_site_cfg is not None and slip_wheel_body_cfg is not None:
+        v = asset.data.site_lin_vel_w[:, slip_site_cfg.site_ids, :][:, idx]
+        w = asset.data.body_link_ang_vel_w[:, slip_wheel_body_cfg.body_ids, :][:, idx]
+        sx = v[..., 0] - wheel_radius * w[..., 1]
+        sy = v[..., 1] + wheel_radius * w[..., 0]
+        slip = torch.sqrt(sx * sx + sy * sy)
+        power = power * torch.clamp(1.0 - slip / max_slip, min=0.0, max=1.0)
     cmd = env.command_manager.get_command(command_name)[:, 0]
     vx = asset.data.root_link_lin_vel_b[:, 0]
     room = torch.clamp((cmd + margin - vx) / (2.0 * margin), min=0.0, max=1.0)
@@ -3015,6 +3032,7 @@ def wheel_air_time(
     gate_on: str = "vx",
     split_speed: float = 0.0,
     stall_cfg: dict | None = None,
+    stall_max_air: float | None = None,
 ) -> torch.Tensor:
     """Swing time paid once per touchdown, x :func:`speed_gate`: sum over the
     wheels landing this step of ``clamp(last_air_time - min_air, 0,
@@ -3023,14 +3041,40 @@ def wheel_air_time(
     swing half of a stride, the counterpart of :func:`stance_retraction`.
     With ``stall_cfg`` (the params of :func:`wheel_stall`), a swing that
     started from a stall is paid in full whatever the gate.
+    ``stall_max_air`` (needs ``stall_cfg``; None = ``max_air``): the cap for
+    those stall swings only, so ordinary swings can be capped short while a
+    lift over an obstacle edge keeps its longer pay.
     In [0, 4 (max_air - min_air)] on a touchdown step, else 0."""
     sensor: ContactSensor = env.scene[sensor_name]
     last_air = sensor.data.last_air_time
     assert last_air is not None
     landed = sensor.compute_first_contact(env.step_dt).float()
     paid = torch.clamp(last_air - min_air, min=0.0, max=max_air - min_air) * landed
+    if stall_max_air is not None and stall_cfg is not None:
+        _, from_stall = _wheel_stall_state(env, **stall_cfg)
+        paid_stall = torch.clamp(last_air - min_air, min=0.0, max=stall_max_air - min_air) * landed
+        paid = torch.where(from_stall, paid_stall, paid)
     gate = speed_gate(env, command_name, v0, v1, gate_on, split_speed=split_speed)
     return (_stall_open_gate(env, gate, stall_cfg) * paid).sum(dim=1)
+
+
+def _terrain_column_value(env: "ManagerBasedRlEnv", default: float, by_column: dict[str, float] | None) -> torch.Tensor:
+    """``[B]`` per-env value: ``by_column[name]`` for envs spawned on the
+    curriculum terrain column ``name``, ``default`` elsewhere (and everywhere
+    when the terrain has no curriculum columns, e.g. play)."""
+    out = torch.full((env.num_envs,), float(default), device=env.device)
+    if not by_column:
+        return out
+    terrain = getattr(env.scene, "terrain", None)
+    gen = getattr(getattr(env.cfg.scene, "terrain", None), "terrain_generator", None)
+    types = getattr(terrain, "terrain_types", None)
+    if terrain is None or gen is None or types is None or not gen.curriculum:
+        return out
+    names = list(gen.sub_terrains.keys())
+    for name, value in by_column.items():
+        if name in names:
+            out = torch.where(types == names.index(name), torch.full_like(out, float(value)), out)
+    return out
 
 
 
@@ -3047,8 +3091,15 @@ def swing_clearance(
     gate_on: str = "vx",
     split_speed: float = 0.0,
     stall_cfg: dict | None = None,
+    stall_max_height: float | None = None,
+    max_height_by_column: dict[str, float] | None = None,
 ) -> torch.Tensor:
     """Peak swing height paid once per touchdown, x :func:`speed_gate`.
+
+    Optional (both None = unchanged): ``max_height_by_column`` sets the cap
+    per curriculum terrain column (``{"flat": 0.04, "uneven": 0.08}``; other
+    columns keep ``max_height``); ``stall_max_height`` (needs ``stall_cfg``)
+    is the cap for swings that started from a stall.
 
     Lift = the axle's clearance above the terrain under it (centre ray of
     ``height_sensor_name``, one frame per axle site) minus ``wheel_radius``.
@@ -3075,7 +3126,16 @@ def swing_clearance(
     swinging = air > 0.0
     peak = torch.where(swinging, torch.maximum(peak, lift), peak)
     landed = contact.compute_first_contact(env.step_dt)
-    paid = torch.clamp(peak, min=0.0, max=max_height) * landed.float()
+    if stall_max_height is None and max_height_by_column is None:
+        paid = torch.clamp(peak, min=0.0, max=max_height) * landed.float()
+    else:
+        cap = _terrain_column_value(env, max_height, max_height_by_column).unsqueeze(1)
+        lift = torch.clamp(peak, min=0.0)
+        paid = torch.minimum(lift, cap)
+        if stall_max_height is not None and stall_cfg is not None:
+            _, from_stall = _wheel_stall_state(env, **stall_cfg)
+            paid = torch.where(from_stall, torch.clamp(lift, max=stall_max_height), paid)
+        paid = paid * landed.float()
     # Reset on touchdown, on stance and on episode reset.
     keep = swinging & (env.episode_length_buf > 0).unsqueeze(1)
     env._xt_swing_peak = torch.where(keep, peak, torch.zeros_like(peak))
@@ -3293,8 +3353,14 @@ def wheel_braking_slip(
     wheel_radius: float = 0.086,
     contact_force: float = 10.0,
     max_slip: float = 5.0,
+    absolute_spin: bool = False,
 ) -> torch.Tensor:
-    """Power lost to braking skid [W], x :func:`speed_gate`.
+    """``absolute_spin`` (default False = joint speed, as before): measure
+    ``omega`` as the wheel body's spin in the world (:func:`wheel_spin_speed`),
+    so a leg sweeping back, which carries the wheel round with it, is not
+    counted as skid.
+
+    Power lost to braking skid [W], x :func:`speed_gate`.
 
     ``sum over contact wheels of F_n * max(0, s * sign(v_fwd))``, with
     ``s = v_fwd - omega R`` the contact patch's speed along base x and
@@ -3309,7 +3375,10 @@ def wheel_braking_slip(
     assert force is not None
     in_contact, v_b = _grounded_axles(env, sensor_name, site_cfg, contact_force)
     v_fwd = v_b[..., 0]
-    omega = asset.data.joint_vel[:, wheel_cfg.joint_ids]
+    if absolute_spin:
+        omega = wheel_spin_speed(asset, wheel_cfg, absolute=True)
+    else:
+        omega = asset.data.joint_vel[:, wheel_cfg.joint_ids]
     slip = torch.clamp((v_fwd - omega * wheel_radius) * torch.sign(v_fwd), min=0.0, max=max_slip)
     f_n = torch.abs(force[..., 2])
     return speed_gate(env, command_name, v0, v1) * torch.sum(f_n * slip * in_contact.float(), dim=1)
@@ -3400,3 +3469,187 @@ def command_overspeed(
     cmd = env.command_manager.get_command(command_name)[:, 0]
     over = torch.clamp(asset.data.root_link_lin_vel_b[:, 0] - cmd - allowance, min=0.0)
     return speed_gate(env, command_name, v0, v1) * over
+
+
+# ---------------------------------------------------------------------------
+# Split-VPIES stroke stage (phase2_env_cfg_split_vpies_stroke.py)
+# ---------------------------------------------------------------------------
+
+_WHEEL_LEG_JOINT_IDS: dict = {}
+
+
+def wheel_spin_speed(asset: Entity, wheel_cfg: SceneEntityCfg, absolute: bool = True) -> torch.Tensor:
+    """Wheel spin about its axle [rad/s], ``[B, W]`` in ``wheel_cfg`` order.
+
+    ``absolute=False``: the wheel JOINT speed (wheel relative to its calf), what
+    the wheel motor's velocity loop and torque-speed curve see.
+
+    ``absolute=True``: the spin of the wheel body in the world, which is what
+    rolls on the ground: ``qd_wheel + qd_thigh + qd_calf + w_base . axle``. The
+    wheel motor sits on the calf, so a leg sweeping back at ``w`` rad/s carries
+    the wheel round with it and the rim gains ``w R`` over the joint speed
+    (0.86 m/s at 10 rad/s). The thigh, calf and wheel axes are the axle; the
+    hip (abduction) axis only tilts it: ``axle = (0, cos q_hip, sin q_hip)`` in
+    the base frame. Ported from branch rith-run (checked there against
+    ``mj_objectVelocity``; a plain-MuJoCo check on dhav1w.xml agreed to ~1 %).
+
+    Joints must be named ``<LEG>_wheel_joint`` with ``<LEG>_hip_joint``,
+    ``<LEG>_thigh_joint`` and ``<LEG>_calf_joint`` on the same leg."""
+    wheel_ids = wheel_cfg.joint_ids
+    qd = asset.data.joint_vel
+    if not absolute:
+        return qd[:, wheel_ids]
+    names = list(asset.joint_names)
+    wheel_names = names[wheel_ids] if isinstance(wheel_ids, slice) else [names[i] for i in wheel_ids]
+    key = (id(asset), tuple(wheel_names))
+    ids = _WHEEL_LEG_JOINT_IDS.get(key)
+    if ids is None:
+        assert all(n.endswith("_wheel_joint") for n in wheel_names), wheel_names
+        legs = [n[: -len("_wheel_joint")] for n in wheel_names]
+        ids = tuple([names.index(f"{leg}_{j}_joint") for leg in legs] for j in ("hip", "thigh", "calf"))
+        _WHEEL_LEG_JOINT_IDS[key] = ids
+    hip_ids, thigh_ids, calf_ids = ids
+    a = asset.data.joint_pos[:, hip_ids]
+    w_b = asset.data.root_link_ang_vel_b
+    carried = w_b[:, 1:2] * torch.cos(a) + w_b[:, 2:3] * torch.sin(a)
+    return qd[:, wheel_ids] + qd[:, thigh_ids] + qd[:, calf_ids] + carried
+
+
+def touchdown_rim_match(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    site_cfg: SceneEntityCfg,
+    wheel_cfg: SceneEntityCfg,
+    wheel_radius: float = 0.086,
+    max_mismatch: float = 2.0,
+    height_sensor_name: str | None = None,
+    pre_contact_height: float = 0.0,
+    pre_weight: float = 0.0,
+    v0: float = 0.1,
+    v1: float = 0.3,
+    gate_on: str = "vx",
+    split_speed: float = 0.0,
+    absolute_spin: bool = True,
+    one_sided: bool = True,
+) -> torch.Tensor:
+    """Rim speed against the axle's forward ground speed at each wheel's first
+    contact [m/s], summed over wheels, x :func:`speed_gate`. Use with a
+    negative weight. Ported from branch rith-run (``touchdown_rim_match``).
+
+    ``one_sided`` (default): only a rim SLOWER than the ground is charged,
+    ``clamp(v_axle - omega R, 0, max_mismatch)``: the landing that brakes the
+    robot. A rim faster than the ground spends the wheel's spin as forward
+    thrust and is free (rith-run: a symmetric version taught the front wheels
+    to land at 22 instead of 39 rad/s and cost 0.67 m/s per front stance;
+    one-sided gave +0.36 m/s front, +0.17 m/s rear). ``absolute_spin``
+    (default): ``omega`` is the wheel body's world spin
+    (:func:`wheel_spin_speed`), so a leg already retracting at ground speed
+    as it lands is not charged. ``pre_contact_height`` > 0 adds the same
+    mismatch x ``pre_weight`` for airborne wheels closer than that to the
+    terrain (centre ray of ``height_sensor_name``, one frame per axle site,
+    as :func:`swing_clearance`), so the signal arrives before the skid.
+    ``site_cfg``: the axle sites; ``wheel_cfg``: the wheel joints; both in
+    the contact sensor's order (FL, FR, RL, RR)."""
+    asset: Entity = env.scene[site_cfg.name]
+    contact: ContactSensor = env.scene[sensor_name]
+    heading = asset.data.heading_w
+    fwd = torch.stack((torch.cos(heading), torch.sin(heading)), dim=-1)
+    v_axle = torch.sum(asset.data.site_lin_vel_w[:, site_cfg.site_ids, :2] * fwd.unsqueeze(1), dim=-1)
+    rim = wheel_spin_speed(asset, wheel_cfg, absolute=absolute_spin) * wheel_radius
+    if one_sided:
+        mis = torch.clamp(v_axle - rim, min=0.0, max=max_mismatch)
+    else:
+        mis = torch.clamp(torch.abs(rim - v_axle), max=max_mismatch)
+    first = contact.compute_first_contact(env.step_dt).float()
+    cost = torch.sum(mis * first, dim=1)
+    if pre_weight > 0.0 and pre_contact_height > 0.0 and height_sensor_name:
+        hs = env.scene[height_sensor_name]
+        heights = hs.data.heights.view(env.num_envs, len(site_cfg.site_ids), -1)
+        centre = heights[:, :, heights.shape[-1] // 2]
+        miss = (hs.data.distances < 0).view_as(heights)[:, :, heights.shape[-1] // 2]
+        air = contact.data.current_air_time
+        assert air is not None
+        near = (air > 0.0) & ~miss & ((centre - wheel_radius) < pre_contact_height)
+        cost = cost + pre_weight * torch.sum(mis * near.float(), dim=1)
+    return speed_gate(env, command_name, v0, v1, gate_on, split_speed=split_speed) * cost
+
+
+def stance_duty_floor(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    split_speed: float,
+    k: float = 0.75,
+    floor_min: float = 0.20,
+    floor_max: float = 0.40,
+    tau: float = 0.5,
+    contact_force: float = 10.0,
+    v0: float = 0.1,
+    v1: float = 0.3,
+) -> torch.Tensor:
+    """Per-wheel ground-contact fraction held above a floor that falls with
+    the legs' share of the command: ``sum_i max(0, floor - d_i)^2``, x the
+    legs-share :func:`speed_gate`. Use with a negative weight.
+
+    ``d_i``: exponential moving average (time constant ``tau`` s) of wheel i
+    being grounded (force above ``contact_force`` N at a substep of the sensor
+    history); starts at 1 (standing on four wheels) and resets to 1 on
+    episode reset.
+
+    ``floor = clip(k / v_legs, floor_min, floor_max)``, ``v_legs =
+    ||(max(|vx| - split_speed, 0), vy)||``. Why it falls with speed: with the
+    wheels rolling, the legs add ``v_sweep = S f / duty`` (stroke S, stride
+    rate f), so ``duty = S f / v_sweep``; S f is bounded by the leg (Phase 1
+    reached 0.16 m x 4 Hz = 0.64 m/s), so a fixed floor would ask for a
+    stroke the leg cannot make at high speed. ``k`` is that bound
+    (0.75 m/s ~ 19 cm at 4 Hz). Phase 2 model_1500 at 5 m/s: duty 0.19-0.23,
+    no wheel down 42 % of the time (docs/split_vpies_architecture.md §7)."""
+    contact: ContactSensor = env.scene[sensor_name]
+    fh = contact.data.force_history
+    assert fh is not None
+    down = (torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > contact_force).float()  # [B, W]
+    d = getattr(env, "_xt_duty_mean", None)
+    if d is None or d.shape != down.shape:
+        d = torch.ones_like(down)
+    fresh = (env.episode_length_buf <= 1).unsqueeze(1)
+    d = torch.where(fresh, torch.ones_like(d), d)
+    d = d + min(env.step_dt / tau, 1.0) * (down - d)
+    env._xt_duty_mean = d
+    cmd = env.command_manager.get_command(command_name)
+    leg_vx = torch.clamp(cmd[:, 0].abs() - split_speed, min=0.0)
+    v_legs = torch.sqrt(leg_vx * leg_vx + cmd[:, 1] * cmd[:, 1])
+    floor = torch.clamp(k / torch.clamp(v_legs, min=1.0e-3), min=floor_min, max=floor_max)
+    deficit = torch.clamp(floor.unsqueeze(1) - d, min=0.0)
+    gate = speed_gate(env, command_name, v0, v1, "legs", split_speed=split_speed)
+    return gate * torch.square(deficit).sum(dim=1)
+
+
+def leg_negative_power(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    split_speed: float,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+    max_power: float = 200.0,
+    v0: float = 0.1,
+    v1: float = 0.3,
+) -> torch.Tensor:
+    """Braking (negative) mechanical power of the selected joints [W]:
+    ``sum_j min(max(-tau_j qd_j, 0), max_power)``, x the legs-share
+    :func:`speed_gate` (0 while the wheels carry the robot and when the
+    command drops, so ordinary slowing down is free). Use with a negative
+    weight.
+
+    Prices torque spent stopping the legs: the swinging parts (thigh + calf +
+    wheel, 2.76 kg per leg, 11 kg in all, about half the robot) must be
+    stopped and reversed every stride, and a back-driven calf past its
+    no-load speed can only brake. Pushes toward a lower cadence, a smaller
+    swing, and limb timing that passes swing energy through the body (Tao,
+    Jin et al., arXiv 2609.13290, 2026: their power term charges negative
+    power 5x more steeply than positive). ``max_power`` clips each joint so a
+    landing spike cannot dominate the term."""
+    asset: Entity = env.scene[asset_cfg.name]
+    tau = asset.data.qfrc_actuator[:, asset_cfg.joint_ids]
+    w = asset.data.joint_vel[:, asset_cfg.joint_ids]
+    neg = torch.clamp(-tau * w, min=0.0, max=max_power).sum(dim=1)
+    return speed_gate(env, command_name, v0, v1, "legs", split_speed=split_speed) * neg

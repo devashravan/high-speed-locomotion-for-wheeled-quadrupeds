@@ -1134,6 +1134,9 @@ def build_context(args):
     _last_contact_w = np.zeros((len(FOOT_GEOM_NAMES), 3))
     _NAN_SLIP = np.full(len(FOOT_GEOM_NAMES), np.nan)
     analytics = None
+    # Only built with --analyze, but _rollout takes them as keywords either way
+    # (every use inside it is behind `analytics is not None`).
+    contact_probe = self_probe = None
     if args.analyze:
         # Unlimited joints (the wheels spin continuously) carry a meaningless
         # jnt_range of [0, 0]; report them unbounded so the margin-to-hard-stop
@@ -1398,6 +1401,7 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
     ps = 0
     step = 0
     debug_dump_remaining = 5
+    _run_state: dict = {}   # live speed log (see the ps % 25 print)
     while True:
         if max_steps is not None and step >= max_steps:
             break
@@ -1408,6 +1412,7 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
             wall_start = _time.perf_counter()
             sim_anchor = data.time
             obs_history = np.zeros(num_obs_history, dtype=np.float32)
+            _run_state.clear()
             history_primed = False
             last_action = np.zeros(NUM_JOINTS, dtype=np.float32)
             targets = default_joint_pos.copy()
@@ -1608,6 +1613,17 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
                     float(cmd_vel[0]), _pitch,
                     float(np.mean(np.abs(jvel[WHEEL_COLUMN_IDX]))), float(min(_wz)),
                 ))
+            # Live speed log: forward speed every policy step, its 1 s moving
+            # average (50 steps at 50 Hz) and the best 1 s average so far (the
+            # proxy's "top speed"), plus distance from the start.
+            _vx_now = float(root_link_lin_vel_b(data, base_id, rot)[0])
+            _spd = _run_state.setdefault("vx_win", [])
+            _spd.append(_vx_now)
+            if len(_spd) > 50:
+                _spd.pop(0)
+            if len(_spd) == 50:
+                _run_state["top1s"] = max(_run_state.get("top1s", 0.0), sum(_spd) / 50.0)
+            _run_state.setdefault("x0", float(data.xpos[base_id][0]))
             if ps % 25 == 0:
                 lin_vel = root_link_lin_vel_b(data, base_id, rot).astype(np.float32)
                 h = float(data.xpos[base_id][2])
@@ -1615,6 +1631,8 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
                 print(
                     f"ps={ps} t={data.time:.2f} h={h:.3f} "
                     f"vel=[{lin_vel[0]:.2f},{lin_vel[1]:.2f}] "
+                    f"v1s={sum(_spd) / len(_spd):.2f} top1s={_run_state.get('top1s', 0.0):.2f} "
+                    f"x={float(data.xpos[base_id][0]) - _run_state['x0']:.1f}m "
                     f"yaw_rate={ang_vel[2]:.2f} wheel|w|={wheel_speed_mean:.2f} "
                     f"act=[{actions.min():.2f},{actions.max():.2f}]"
                 )

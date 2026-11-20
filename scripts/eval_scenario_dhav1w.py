@@ -337,13 +337,18 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
                  "ref_vx", "ref_vy", "ref_wz", "cmd_vx", "cmd_vy", "cmd_wz", "heading_ref",
                  "progress", "pushing", "mu", "target_clipped", "latency_ms")
     win_keys = ("power", "power_pos", "leg_sat", "wheel_sat", "grf_total", "grf_foot_max",
-                "self_contacts", "body_contacts")
+                "self_contacts", "body_contacts", "derated")
     log = {k: [] for k in tick_keys + win_keys}
     jpos_hist, jvel_hist, act_hist, tau_hist = [], [], [], []
     tau_peak = np.zeros(NUM_JOINTS)
     dq_peak = np.zeros(NUM_JOINTS)
     win = {k: 0.0 for k in ("power", "power_pos", "leg_sat", "wheel_sat", "grf_total",
-                            "self_contacts", "body_contacts")}
+                            "self_contacts", "body_contacts", "derated")}
+    # Hardware joint derating (judge, 10 / 17 Nov: a joint at its limit has its
+    # kp reduced until it is back in the normal zone). Off unless --derate-margin > 0.
+    derate_m = float(getattr(rt, "derate_margin", 0.0) or 0.0)
+    if derate_m > 0:
+        j_lo, j_hi, j_lim = rt.joint_lo, rt.joint_hi, rt.joint_limited
     win_foot_max, win_n = 0.0, 0
 
     origin_x = None                   # track position when the command profile starts
@@ -511,8 +516,13 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
             ctrl_targets = pending.popleft()[1]
         q_step = data.qpos[qpos_idx]
         dq_step = data.qvel[dof_idx]
+        kp_step = rt.kp
+        if derate_m > 0:
+            near = j_lim & (((q_step - j_lo) < derate_m) | ((j_hi - q_step) < derate_m))
+            kp_step = np.where(near, rt.kp * rt.derate_kp_scale, rt.kp)
+            win["derated"] += float(near.any())
         tau_des = np.where(pos_mask,
-                           rt.kp * (ctrl_targets - q_step) + rt.kd * (-dq_step),
+                           kp_step * (ctrl_targets - q_step) + rt.kd * (-dq_step),
                            rt.kd * (ctrl_targets - dq_step))
         tau_step, tau_lo, tau_hi = rt.actuator.clip(tau_des, dq_step)
         data.ctrl[act_idx] = np.nan_to_num(tau_step)
@@ -744,6 +754,30 @@ def summarize(log: dict, case: Case, rt: PolicyRuntime, mass_total: float, mass_
     m["leg_tau_peak"] = float(ev["tau_peak"][LEG_COLS].max())
     m["wheel_tau_peak"] = float(ev["tau_peak"][WHEEL_COLS].max())
     m["leg_sat_frac"] = float(log["leg_sat"][prof].mean())
+    # Stop margin and torque use (hardware-like checks; NaN when not measurable).
+    m["joint_margin_min_rad"] = m["calf_margin_min_rad"] = nan
+    m["leg_tau_p95_frac"] = m["thigh_tau_p95_frac"] = m["calf_tau_p95_frac"] = nan
+    m["derate_frac"] = float(log["derated"][prof].mean()) if "derated" in log and len(log["derated"]) else nan
+    j_lo = getattr(rt, "joint_lo", None)
+    if j_lo is not None and log["jpos"].size and prof.any():
+        n = min(len(log["jpos"]), len(prof))
+        q = log["jpos"][:n][prof[:n]]
+        lim = np.flatnonzero(rt.joint_limited)
+        marg = np.minimum(q[:, lim] - rt.joint_lo[lim], rt.joint_hi[lim] - q[:, lim])
+        m["joint_margin_min_rad"] = float(marg.min())
+        calf = [k for k, j in enumerate(lim) if "calf" in drv.POLICY_JOINT_NAMES[j]]
+        if calf:
+            m["calf_margin_min_rad"] = float(marg[:, calf].min())
+    if log["tau"].size and prof.any():
+        n = min(len(log["tau"]), len(prof))
+        eff = np.abs(np.asarray(rt.actuator.effort, dtype=float))
+        frac = np.abs(log["tau"][:n][prof[:n]]) / np.where(eff > 0, eff, np.inf)
+        def _p95(cols):
+            cols = list(cols)
+            return float(np.percentile(frac[:, cols].max(axis=1), 95)) if cols else nan
+        m["leg_tau_p95_frac"] = _p95(LEG_COLS)
+        m["thigh_tau_p95_frac"] = _p95(c for c in LEG_COLS if "thigh" in drv.POLICY_JOINT_NAMES[c])
+        m["calf_tau_p95_frac"] = _p95(c for c in LEG_COLS if "calf" in drv.POLICY_JOINT_NAMES[c])
     m["wheel_sat_frac"] = float(log["wheel_sat"][prof].mean())
     v_nl = rt.actuator.v_nl[LEG_COLS]
     with np.errstate(invalid="ignore"):
@@ -1059,6 +1093,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--kp-scale", type=float, default=1.0, help="Leg position gain multiplier.")
     g.add_argument("--kd-scale", type=float, default=1.0, help="Damping gain multiplier (legs and wheels).")
     g.add_argument("--torque-scale", type=float, default=1.0, help="Motor torque limit multiplier.")
+    g.add_argument("--derate-margin", type=float, default=0.0,
+                   help="Hardware joint derating: within this distance [rad] of a joint limit the joint's kp "
+                        "is multiplied by --derate-kp-scale (0 = off).")
+    g.add_argument("--derate-kp-scale", type=float, default=0.3, help="kp multiplier while derated.")
     g.add_argument("--sim-timestep", type=float, default=None, help="Override the physics timestep [s].")
     g.add_argument("--fall-tilt-deg", type=float, default=70.0, help="Roll / pitch that counts as a fall.")
 
@@ -1217,6 +1255,13 @@ def main():
     rt.kd = rt.kd * args.kd_scale
     rt.actuator.effort = rt.actuator.effort * args.torque_scale
     rt.actuator.sat = rt.actuator.sat * args.torque_scale
+    # Joint ranges of the policy joints (for derating and the stop-margin metrics).
+    _jid = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, nm) for nm in drv.POLICY_JOINT_NAMES]
+    rt.joint_lo = np.array([model.jnt_range[j][0] if j >= 0 else -np.inf for j in _jid])
+    rt.joint_hi = np.array([model.jnt_range[j][1] if j >= 0 else np.inf for j in _jid])
+    rt.joint_limited = np.array([bool(j >= 0 and model.jnt_limited[j]) for j in _jid])
+    rt.derate_margin = float(args.derate_margin)
+    rt.derate_kp_scale = float(args.derate_kp_scale)
     bias = np.zeros(NUM_JOINTS, dtype=np.float32)
     if args.encoder_bias > 0:
         bias[LEG_COLS] = rng.uniform(-args.encoder_bias, args.encoder_bias, len(LEG_COLS))

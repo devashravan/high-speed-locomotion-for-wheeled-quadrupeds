@@ -131,6 +131,15 @@ class SplitVpiesPpoCfg(VpiesPpoCfg):
     rest (wheel path, std, critic). 1 = one shared rate."""
 
 
+@dataclass
+class SplitVpiesCatPpoCfg(SplitVpiesPpoCfg):
+    """Split-head VPIES PPO + Constraints as Terminations (``rl/split_vpies_cat_ppo.py``)."""
+
+    class_name: str = "xterra_loco.mjlab.rl.split_vpies_cat_ppo:SplitVpiesCatPPO"
+    cat_group: str = "cat"
+    """Obs group holding the per-step CaT termination probability (read by no network)."""
+
+
 # --- Velocity estimator (concurrent body-velocity estimator, IROS 2025) -------
 @dataclass
 class VelocityEstimatorModelCfg(RslRlModelCfg):

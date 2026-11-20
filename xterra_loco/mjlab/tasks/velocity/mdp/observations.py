@@ -285,3 +285,84 @@ def payload_system_privileged(
     inertia = model.body_inertia[:, row, :] / inertia_norm
 
     return torch.cat((payload, system_mass, com, inertia), dim=1)
+
+
+def cat_constraint_delta(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    split_speed: float,
+    p_max: float = 0.05,
+    ramp_steps: int = 0,
+    calf_u0: float = 0.9,
+    use_calf_speed: bool = True,
+    use_wheel_gap: bool = True,
+    wheel_radius: float = 0.086,
+    wheel_gap_margin: float = 0.03,
+    wheel_gap_lookahead: float = 0.03,
+    gate_v0: float = 0.1,
+    gate_v1: float = 0.3,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """``[B, 1]`` termination probability for Constraints as Terminations
+    (CaT; Chane-Sane et al., IROS 2024): ``delta = p * clip(max_i c_i, 0, 1)``
+    over normalised violations ``c_i``; read by ``rl/split_vpies_cat_ppo.py``
+    from its own observation group, by no network and not by deploy.yaml.
+
+    * calf speed (``use_calf_speed``), x the legs-share speed gate:
+      ``(|qd_calf| / w_nl - calf_u0) / (1 - calf_u0)``, w_nl the calf
+      actuator's no-load speed (its ``velocity_limit``, 9.52 rad/s). Above
+      0.9 w_nl less than 10 % of the knee's torque is left, and past w_nl it
+      can only brake.
+    * wheel gap (``use_wheel_gap``, not gated): for every pair of wheels, the
+      centre distance predicted ``wheel_gap_lookahead`` s ahead
+      (``d + min(dd/dt, 0) * lookahead``, so the action latency cannot close
+      it unseen) inside ``2 wheel_radius + wheel_gap_margin``, over
+      ``wheel_gap_margin`` (1 = rims touching). Same-side wheels run in one
+      line on DHAV-1W, so a long stroke can bring them together.
+
+    ``p = p_max * min(step / ramp_steps, 1)`` (``ramp_steps`` 0 = no ramp),
+    on the env's common step counter (it restarts at 0 on a warm start).
+    Ported from branch rith-run's ``cat_constraint_delta`` (calf-speed and
+    wheel-gap parts only). Joint and body names ``<LEG>_calf_joint`` /
+    ``<LEG>_wheel``, legs FL, FR, RL, RR."""
+    from .rewards import speed_gate
+
+    asset: Entity = env.scene[asset_cfg.name]
+    legs = ("FL", "FR", "RL", "RR")
+    c = []
+    if use_calf_speed:
+        cache = getattr(env, "_xt_cat_calf", None)
+        if cache is None:
+            names = list(asset.joint_names)
+            calf = [names.index(f"{leg}_calf_joint") for leg in legs]
+            vnl = torch.zeros(len(calf), device=env.device)
+            for a in asset.actuators:
+                tids = [int(t) for t in a.target_ids]
+                for k, j in enumerate(calf):
+                    if j in tids:
+                        vnl[k] = float(a.cfg.velocity_limit)
+            assert bool((vnl > 0).all()), "cat_constraint_delta: calf velocity limits not found"
+            cache = (calf, vnl)
+            env._xt_cat_calf = cache
+        calf, vnl = cache
+        u = asset.data.joint_vel[:, calf].abs() / vnl
+        gate = speed_gate(env, command_name, gate_v0, gate_v1, "legs", split_speed=split_speed)
+        c.append(gate * ((u - calf_u0) / (1.0 - calf_u0)).max(dim=1).values)
+    if use_wheel_gap:
+        bodies = list(asset.body_names)
+        wid = [bodies.index(f"{leg}_wheel") for leg in legs]
+        p = asset.data.body_link_pos_w[:, wid]
+        v = asset.data.body_link_lin_vel_w[:, wid]
+        iu = torch.triu_indices(4, 4, offset=1, device=p.device)
+        dp = p[:, iu[0]] - p[:, iu[1]]
+        dv = v[:, iu[0]] - v[:, iu[1]]
+        d = dp.norm(dim=-1).clamp(min=1e-6)
+        closing = torch.clamp((dp * dv).sum(dim=-1) / d, max=0.0)
+        d_pred = d + closing * wheel_gap_lookahead
+        lim = 2.0 * wheel_radius + wheel_gap_margin
+        c.append(((lim - d_pred) / wheel_gap_margin).max(dim=1).values)
+    if not c:
+        return torch.zeros(env.num_envs, 1, device=env.device)
+    viol = torch.stack(c, dim=1).max(dim=1).values
+    scale = 1.0 if ramp_steps <= 0 else min(float(env.common_step_counter) / float(ramp_steps), 1.0)
+    return (p_max * scale * torch.clamp(viol, min=0.0, max=1.0)).unsqueeze(1)

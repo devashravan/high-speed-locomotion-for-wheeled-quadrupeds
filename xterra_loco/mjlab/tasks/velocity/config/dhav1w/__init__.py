@@ -45,6 +45,8 @@ from .phase1_env_cfg_split_vpies import dhav1w_phase1_split_vpies_env_cfg
 from .phase2_env_cfg_split_vpies import dhav1w_phase2_split_vpies_env_cfg
 from .split_vpies_rl_cfg import Dhav1wSplitVpiesRunner, dhav1w_split_vpies_ppo_runner_cfg
 from .split_vpies_unlocked_rl_cfg import dhav1w_split_vpies_unlocked_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_stroke import dhav1w_phase2_split_vpies_stroke_env_cfg
+from .split_vpies_stroke_rl_cfg import dhav1w_split_vpies_stroke_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -194,5 +196,16 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_unlocked_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "stroke": Phase 2 with a longer, thigh-driven stroke, more ground
+# contact (speed-scaled duty floor), CaT on calf speed and wheel gap, and
+# no braking landings. Warm-start from a Phase 2 checkpoint.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesStroke-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_stroke_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_stroke_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_stroke_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )
