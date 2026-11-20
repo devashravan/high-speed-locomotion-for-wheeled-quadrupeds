@@ -4000,3 +4000,71 @@ Conditions (`scripts/hw_ladder_dhav1w.sh`): motors ×0.85 / ×0.90, latency 20-4
 - Ladder falls are 3-12 per 96 runs for every model; with numbers this small, differences of 2-4 falls are not significant. Per run, Arpit at his own 5.5 limit falls as often as the worst of ours and self-collides in every run.
 - No checkpoint beats Robust3 1000 on both evals: Q1 1300 has fewer ladder falls but 2 falls, 1 stuck and 3 brushes in Deva's sweep; S3 500 / S4 1900 are clean of falls in Deva but brush 7-8 times.
 - **Decision unchanged: Robust3 1000 at 7.5.**
+
+## 60. Estimator probe on Robust3 1000: which estimator heads the actor's inputs support (20 Nov)
+
+Code: `CHANGES.md` §54. Question (before the from-scratch run planned on 20 Nov: payload head, 50-frame actor, minimum-stance trot): can an estimator head recover the payload, the wheel contacts, the wheel heights and the ground under the robot from the actor's own inputs, and does a 50-frame history beat 12 frames? No policy was trained.
+
+### 60.1 Setup
+
+- Donor: Robust3 `model_1000` (`submission/final.pt`, 12-frame actor, gallop) in `xTerra-Mjlab-Velocity-EstimatorProbeRobust3-Dhav1w-Phase3`: actor noise on as in training; payload 0-10 kg on every reset with the whole-robot COM box (±7 cm x / y, 0..+14 cm z; 15 % empty, 30 % corners); Robust3's training terrain, every env on a random row (0-19); commands 0-7.5 m/s forward (half straight, vy ±0.3, wz ±0.5, 5 % standing, resampled 3-6 s); 20 s episodes.
+- Recorded (cluster GPU 0, `scripts/estimator_probe.sh`): training set seed 0, 1024 envs × 60 s; test set seed 1, 256 envs × 60 s (72,133 samples, 193 falls, 605 time-outs, mean vx 2.78 m/s). One sample every 0.2 s per env, only once the 50-frame history lies inside the current episode (≥ 1 s after a reset). Split 259,859 train / 28,769 validation (held-out envs) / 72,133 test (other seed, other rollouts). About 800 payload episodes in the test set.
+- Regressors on the last h frames: `ridge12` (linear), `mlp12`, `mlp50` (h×60 → 512 → 256 → 18, ELU).
+- Pass rule, set before the run: R2 > 0.7; wheel contact balanced accuracy > 0.9. COM scored on loaded samples (≥ 2 kg).
+- Cluster notes: the home quota (320 GB, shared account) was full, so the recordings went to `/tmp/$USER/estimator_probe/` (only `fit/` and the logs copied to `analysis/estimator_probe/robust3_1000/`); `xterra_loco` is not installed in `dhav`, so the scripts need `PYTHONPATH=$PWD` (fixed in the scripts afterwards).
+
+### 60.2 Results (test set)
+
+| head | ridge12 | mlp12 | mlp50 | verdict |
+|---|---|---|---|---|
+| velocity vx (positive control) | 0.95 | **0.98** | 0.98 | PASS |
+| velocity vy | 0.54 | **0.85** | 0.82 | PASS |
+| payload mass | 0.61 | 0.89 | **0.94** | PASS |
+| payload COM x (loaded) | 0.80 | 0.94 | **0.96** | PASS |
+| payload COM y (loaded) | 0.95 | 0.98 | **0.99** | PASS |
+| payload COM z (loaded) | −0.05 | 0.45 | 0.50 | FAIL |
+| wheel contact (balanced accuracy) | 0.87 | **0.91** | 0.88 | PASS (barely) |
+| wheel height | 0.80 | **0.90** | 0.88 | PASS |
+| ground slope forward | 0.50 | 0.76 | **0.77** | PASS (borderline) |
+| ground slope sideways | 0.21 | 0.44 | 0.48 | FAIL |
+| ground roughness | 0.26 | 0.68 | 0.68 | FAIL |
+
+Breakdown, best model per head (R2 within each subset; contact: balanced accuracy):
+
+| head | all | rolling (vx < 3.4) | legged (vx ≥ 3.4) | < 3 s after reset | later | flat | not flat |
+|---|---|---|---|---|---|---|---|
+| velocity vx (mlp12) | 0.98 | 0.97 | 0.89 | 0.98 | 0.98 | 0.98 | 0.99 |
+| velocity vy (mlp12) | 0.85 | 0.82 | 0.86 | 0.85 | 0.85 | 0.85 | 0.84 |
+| payload mass (mlp50) | 0.94 | 0.95 | 0.93 | 0.94 | 0.94 | 0.93 | 0.94 |
+| payload COM x (mlp50) | 0.96 | 0.96 | 0.97 | 0.96 | 0.96 | 0.96 | 0.96 |
+| payload COM y (mlp50) | 0.99 | 0.99 | 0.99 | 0.99 | 0.99 | 0.99 | 0.99 |
+| payload COM z (mlp50) | 0.50 | 0.35 | 0.72 | 0.50 | 0.50 | 0.47 | 0.51 |
+| wheel contact (mlp12) | 0.91 | 0.86 | 0.93 | 0.92 | 0.90 | 0.91 | 0.91 |
+| wheel height (mlp12) | 0.90 | 0.84 | 0.89 | 0.92 | 0.89 | 0.89 | 0.90 |
+| ground slope forward (mlp50) | 0.77 | 0.81 | 0.63 | 0.84 | 0.75 | 0.75 | 0.77 |
+| ground slope sideways (mlp50) | 0.48 | 0.54 | 0.35 | 0.22 | 0.49 | 0.56 | 0.45 |
+| ground roughness (mlp50) | 0.68 | 0.70 | 0.62 | 0.70 | 0.68 | 0.71 | 0.67 |
+
+### 60.3 What it shows
+
+1. **The payload is in the actor's inputs.** Mass and the whole-robot COM x / y are recovered at R2 0.93-0.99 in every subset, already from 12 frames (mlp12: 0.89 / 0.94 / 0.98). COM z is not (0.50; 0.72 only at legged speed).
+2. **The off-centre payload turn (group C, §58) is not a sensing problem.** COM y reads 0.99 while rolling (vx < 3.4), where this policy does not circle (the yaw bias starts with the gallop, §58.3): the sideways shift is read from how the load spreads over the legs, not from the drift it causes. With §58.5 (a line-holding driver's corrective yaw command is not followed under the load), the cause is the gait's steering authority under asymmetric load. A payload head alone is unlikely to fix C.
+3. **The estimate is available within about a second.** Samples 1-3 s after a reset score the same as later ones.
+4. **50 frames add little over 12:** mass +0.05, COM x +0.02, COM y +0.01; contact and wheel height are slightly worse. A linear model is not enough (mass 0.61): a head has to be a small MLP.
+5. **Terrain under the robot only partly.** Wheel height (0.90) and contact (0.93 at legged speed; 0.86 while rolling, where lift-offs are rare) pass; forward slope passes overall but drops to 0.63 at speed; sideways slope and roughness fail.
+6. Velocity, the positive control, behaves as expected (vx 0.98; 0.89 at legged speed).
+
+Limits: one donor (the gallop); a trot donor (sprint8 B `model_1200`, not on the PC or the cluster) would show whether a gait with more stance gives the same or a clearer signal. These are offline regressors on recorded data, not a head trained inside PPO.
+
+### 60.4 Consequence for the from-scratch plan
+
+| idea | verdict |
+|---|---|
+| payload head (mass, COM x / y) | keep: the information is there |
+| payload COM z | leave out |
+| 50-frame history | drop for Step 1: at most +0.05; keeps the actor a plain MLP (no non-MLP export) |
+| contact / wheel-height head | usable at speed; optional |
+| ground slope / roughness head | leave out |
+| fix for the group C turn | the gait (steering authority under load), not sensing |
+
+Revised Step 1 grid (12-frame actors, from scratch): factor 1 = payload head off / on; factor 2 = the current reward set vs the minimum-stance trot with a linear yaw-bias penalty (replaces 12 vs 50 frames).
