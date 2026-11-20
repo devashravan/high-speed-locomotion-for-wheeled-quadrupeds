@@ -30,13 +30,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import time
 from pathlib import Path
 
 import torch
 
-import mjlab.tasks  # noqa: F401
-import xterra_loco.mjlab.tasks  # noqa: F401
+# Import xterra_loco from this repo (it is not an installed package), as train.py does.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+import mjlab.tasks  # noqa: F401, E402
+import xterra_loco.mjlab.tasks  # noqa: F401, E402
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.tasks.registry import load_env_cfg, load_rl_cfg

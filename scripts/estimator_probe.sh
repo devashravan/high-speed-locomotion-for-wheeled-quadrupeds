@@ -20,6 +20,8 @@ TRAIN_ENVS=${TRAIN_ENVS:-1024}; TEST_ENVS=${TEST_ENVS:-256}
 DURATION_S=${DURATION_S:-60}; EVERY=${EVERY:-10}
 MODELS=${MODELS:-ridge12,mlp12,mlp50}; EPOCHS=${EPOCHS:-40}
 cd "$(dirname "$0")/.."
+# xterra_loco is imported from the repo, not an installed package (train.py does the same).
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 mkdir -p "$OUT"
 
 python scripts/mjlab/estimator_probe_record.py --task "$TASK" --policy "$POLICY" \
