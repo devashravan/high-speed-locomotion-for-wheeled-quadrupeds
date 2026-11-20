@@ -3447,6 +3447,12 @@ def _stride_state(
         st[k] = torch.where(fresh, nan, st[k])
     st["swing"] = torch.where(fresh, torch.zeros_like(contact), st["swing"])
     st["air"] = torch.where(fresh, zero, st["air"])
+    # An episode started mid-stride from a reference (commands.ReferenceStateInitCommand)
+    # carries each leg's time since its reference touchdown: the stride clock
+    # starts there (touchdown at t = -age) instead of waiting for a touchdown.
+    seed = getattr(env, "_xt_rsi_td_age", None)
+    if seed is not None and seed.shape == x.shape:
+        st["td_t"] = torch.where(fresh & torch.isfinite(seed), -seed, st["td_t"])
 
     air = torch.where(contact, zero, st["air"] + 1.0)
     liftoff = ~st["swing"] & (air >= min_air_steps)

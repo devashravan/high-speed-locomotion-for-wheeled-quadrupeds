@@ -1134,3 +1134,287 @@ class EpisodeContinuationCommandCfg(CommandTermCfg):
 
     def build(self, env: ManagerBasedRlEnv) -> EpisodeContinuationCommand:
         return EpisodeContinuationCommand(self, env)
+
+
+class ReferenceStateInitCommand(CommandTerm):
+    """Reference-state initialisation (RSI; Peng et al., DeepMimic, SIGGRAPH 2018, Sec. 7).
+
+    DeepMimic starts each episode at a state sampled from the reference motion
+    instead of a fixed pose: a policy that always starts from rest has to
+    discover the high-reward states of a fast, dynamic motion by itself before
+    it can learn to stay in them, and it rarely does. Here a share of the
+    flat-ground resets start mid-stride in the trajectory optimisation's
+    flying trot (``reference_module``, e.g. ``to_rsi_reference.py``) at a speed
+    drawn from ``v_range``, and are commanded straight ahead at that speed.
+
+    For a starting env, at a cycle phase ``p`` uniform on [0, 1) and the
+    reference bilinear in (speed, the env's payload) on the module's grid:
+
+    * trunk: the reset event's xy position is kept; yaw along the terrain
+      column toward its far end (``heading_along_column``) or the reset
+      event's; height above the env origin, pitch, forward / vertical velocity
+      (rotated by the yaw) and pitch rate come from the reference; roll,
+      lateral and yaw rates are 0;
+    * joints: thigh and calf angles and speeds, and wheel speeds, from the
+      reference; hips at their default angle, at rest; wheel angles unchanged;
+    * twist: ``(v, 0, 0)`` in the body frame, flagged as a sprint-lane env (it
+      does not certify the speed exam and the under-speed barrier exempts it);
+      the continuation term's start ramp is cancelled (the robot is already
+      at speed);
+    * the action manager's last actions: the actions that put each joint's
+      target on the reference (legs: angle; wheels: speed), so the ``actions``
+      observation and the action-rate penalties start consistent;
+    * ``env._xt_rsi_td_age`` ``[N, 4]``: each leg's time since its touchdown in
+      the reference (FL, FR, RL, RR; NaN for other envs), which
+      ``rewards._stride_state`` uses to seed the stride clock, so the
+      joint-reference reward is in phase from the first step.
+
+    Not started from the reference: envs off ``terrain_names``, envs that
+    continue their previous episode (``continuation_command_name``) and the
+    speed exam's group. Must come after ``twist`` (and the continuation term)
+    in ``cfg.commands``: mjlab resets commands after the reset events and the
+    action reset, in dict order. ``command`` is ``[N, 1]``: 1 while the
+    episode started from the reference; no obs term reads it, and with no
+    ``ranges`` it never reaches deploy.yaml.
+    """
+
+    cfg: ReferenceStateInitCommandCfg
+
+    def __init__(self, cfg: ReferenceStateInitCommandCfg, env: ManagerBasedRlEnv) -> None:
+        import importlib  # noqa: PLC0415
+
+        super().__init__(cfg, env)
+        self.robot: Entity = env.scene[cfg.entity_name]
+        n, dev = self.num_envs, self.device
+        ref = importlib.import_module(cfg.reference_module)
+        self._v = torch.tensor(ref.V_GRID, dtype=torch.float32, device=dev)
+        self._kg = torch.tensor(ref.KG_GRID, dtype=torch.float32, device=dev)
+        self._period = torch.tensor(ref.PERIOD, dtype=torch.float32, device=dev)  # [K, V]
+        self._base = torch.tensor(ref.BASE, dtype=torch.float32, device=dev)  # [K, V, 5, P]
+        self._legs = torch.tensor(ref.LEGS, dtype=torch.float32, device=dev)  # [K, V, 4, 5, P]
+        lo, hi = cfg.v_range
+        if not (float(self._v[0]) <= lo <= hi <= float(self._v[-1])):
+            raise ValueError(f"v_range {cfg.v_range} outside the reference grid {ref.V_GRID}")
+        names = list(self.robot.joint_names)
+        legs = ("FL", "FR", "RL", "RR")
+        self._hip = torch.tensor([names.index(f"{g}_hip_joint") for g in legs], device=dev)
+        self._thigh = torch.tensor([names.index(f"{g}_thigh_joint") for g in legs], device=dev)
+        self._calf = torch.tensor([names.index(f"{g}_calf_joint") for g in legs], device=dev)
+        self._wheel = torch.tensor([names.index(f"{g}_wheel_joint") for g in legs], device=dev)
+        self._active = torch.zeros(n, dtype=torch.bool, device=dev)
+        env._xt_rsi_td_age = torch.full((n, 4), float("nan"), device=dev)
+        self._checked = False
+        self.metrics["rsi"] = torch.zeros(n, device=dev)
+        self.metrics["rsi_v"] = torch.zeros(n, device=dev)
+
+    def __str__(self) -> str:
+        c = self.cfg
+        return (
+            "ReferenceStateInitCommand:\n"
+            f"\tprob: {c.prob}, speed: {c.v_range} m/s, terrains: {c.terrain_names}\n"
+            f"\treference: {c.reference_module}"
+        )
+
+    @property
+    def command(self) -> torch.Tensor:
+        return self._active.float().unsqueeze(-1)
+
+    @property
+    def twist(self) -> XTerraVelocityCommand:
+        return self._env.command_manager.get_term(self.cfg.twist_command_name)
+
+    def _check_order(self) -> None:
+        """Once: this term resets after twist and the continuation term."""
+        if self._checked:
+            return
+        cm = self._env.command_manager
+        names = list(cm.active_terms)
+        mine = next(k for k in names if cm.get_term(k) is self)
+        for before in (self.cfg.twist_command_name, self.cfg.continuation_command_name):
+            if before is not None and before in names and names.index(before) > names.index(mine):
+                raise ValueError(f"the RSI command term must come after {before!r} in cfg.commands")
+        self._checked = True
+
+    # ---------------------------------------------------------- reference
+    def lookup(
+        self, v: torch.Tensor, kg: torch.Tensor, phase: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Reference at speed ``v``, payload ``kg`` and cycle ``phase`` (each
+        ``[M]``): bilinear in (kg, v) on the grid (clamped), linear in phase
+        (wrapping). Returns (period [M], base [M, 5], legs [M, 4, 5])."""
+
+        def bracket(x, g):
+            x = torch.clamp(x, float(g[0]), float(g[-1]))
+            i = torch.searchsorted(g, x.contiguous(), right=True).clamp(1, g.numel() - 1)
+            return i - 1, i, (x - g[i - 1]) / (g[i] - g[i - 1])
+
+        k0, k1, wk = bracket(kg, self._kg)
+        i0, i1, wv = bracket(v, self._v)
+        P = self._base.shape[-1]
+        pos = torch.remainder(phase, 1.0) * P
+        p0 = pos.floor().long() % P
+        p1 = (p0 + 1) % P
+        wp = pos - pos.floor()
+
+        def at_phase(a: torch.Tensor) -> torch.Tensor:  # [M, ..., P] -> [M, ...]
+            shape = (-1,) + (1,) * (a.dim() - 2)
+            g0 = a.gather(-1, p0.view(shape + (1,)).expand(*a.shape[:-1], 1))[..., 0]
+            g1 = a.gather(-1, p1.view(shape + (1,)).expand(*a.shape[:-1], 1))[..., 0]
+            return g0 * (1.0 - wp.view(shape)) + g1 * wp.view(shape)
+
+        def blend(t: torch.Tensor) -> torch.Tensor:  # [K, V, ..., P] -> [M, ...]
+            shape = (-1,) + (1,) * (t.dim() - 3)
+            wk_, wv_ = wk.view(shape), wv.view(shape)
+            lo_k = at_phase(t[k0, i0]) * (1.0 - wv_) + at_phase(t[k0, i1]) * wv_
+            hi_k = at_phase(t[k1, i0]) * (1.0 - wv_) + at_phase(t[k1, i1]) * wv_
+            return lo_k * (1.0 - wk_) + hi_k * wk_
+
+        pr = self._period
+        per = (pr[k0, i0] * (1.0 - wv) + pr[k0, i1] * wv) * (1.0 - wk) + (pr[k1, i0] * (1.0 - wv) + pr[k1, i1] * wv) * wk
+        return per, blend(self._base), blend(self._legs)
+
+    # -------------------------------------------------------------- reset
+    def reset(self, env_ids: torch.Tensor | slice | None) -> dict[str, float]:
+        extras = super().reset(env_ids)  # metrics + timer; _resample_command is a no-op
+        self._check_order()
+        if not isinstance(env_ids, torch.Tensor):
+            env_ids = torch.arange(self.num_envs, device=self.device)[env_ids if env_ids is not None else slice(None)]
+        from .domain_randomization import speed_exam_env_mask, terrain_column_mask  # noqa: PLC0415
+
+        self._active[env_ids] = False
+        self._env._xt_rsi_td_age[env_ids] = float("nan")
+        self.metrics["rsi"][env_ids] = 0.0
+        self.metrics["rsi_v"][env_ids] = 0.0
+        if env_ids.numel() == 0 or self.cfg.prob <= 0.0:
+            return extras
+        ok = terrain_column_mask(self._env, env_ids, tuple(self.cfg.terrain_names))
+        ok &= ~speed_exam_env_mask(self._env, env_ids)
+        cm = self._env.command_manager
+        cont_name = self.cfg.continuation_command_name
+        cont = cm.get_term(cont_name) if cont_name is not None and cont_name in cm.active_terms else None
+        if cont is not None:
+            ok &= ~cont._continued[env_ids]
+        ok &= torch.rand(env_ids.numel(), device=self.device) < self.cfg.prob
+        ids = env_ids[ok]
+        if ids.numel() > 0:
+            self._start(ids, cont)
+        return extras
+
+    @torch.no_grad()
+    def _start(self, ids: torch.Tensor, cont: EpisodeContinuationCommand | None) -> None:
+        from mjlab.utils.lab_api.math import quat_apply, quat_mul, yaw_quat  # noqa: PLC0415
+
+        from .domain_randomization import payload_kg  # noqa: PLC0415
+
+        m, dev = ids.numel(), self.device
+        lo, hi = self.cfg.v_range
+        v = lo + torch.rand(m, device=dev) * (hi - lo)
+        kg_all = payload_kg(self._env, self.cfg.payload_event)
+        kg = kg_all[ids].to(dev).float() if kg_all is not None else torch.zeros(m, device=dev)
+        phase = torch.rand(m, device=dev)
+        period, base, legs = self.lookup(v, kg, phase)  # [M], [M, 5], [M, 4, 5]
+
+        # trunk: the reset event's xy; height, pitch and velocities from the reference
+        data = self.robot.data
+        zero = torch.zeros_like(v)
+        yaw = yaw_quat(data.root_link_quat_w[ids])
+        gen = getattr(getattr(self._env.cfg.scene, "terrain", None), "terrain_generator", None)
+        if self.cfg.heading_along_column and gen is not None and gen.curriculum:
+            # Rows (difficulty levels) run along world x, so a column is a strip along x:
+            # head toward its far end, so the sprint stays on the start column.
+            rows = self._env.scene.terrain.terrain_levels[ids].float()
+            ang = torch.where(rows < 0.5 * (gen.num_rows - 1), zero, torch.full_like(v, math.pi))
+            ang = ang + (2.0 * torch.rand(m, device=dev) - 1.0) * self.cfg.heading_jitter
+            yaw = torch.stack([torch.cos(0.5 * ang), zero, zero, torch.sin(0.5 * ang)], -1)
+        half = 0.5 * base[:, 1]
+        pitch_q = torch.stack([torch.cos(half), zero, torch.sin(half), zero], -1)
+        quat = quat_mul(yaw, pitch_q)
+        pos = data.root_link_pos_w[ids].clone()
+        pos[:, 2] = self._env.scene.env_origins[ids, 2] + base[:, 0]
+        lin = quat_apply(yaw, torch.stack([base[:, 2], zero, base[:, 3]], -1))
+        ang = quat_apply(yaw, torch.stack([zero, base[:, 4], zero], -1))
+        self.robot.write_root_state_to_sim(torch.cat([pos, quat, lin, ang], -1), env_ids=ids)
+
+        jp = data.joint_pos[ids].clone()
+        jv = torch.zeros_like(jp)
+        jp[:, self._hip] = data.default_joint_pos[ids][:, self._hip]
+        jp[:, self._thigh] = legs[:, :, 0]
+        jp[:, self._calf] = legs[:, :, 1]
+        jv[:, self._thigh] = legs[:, :, 2]
+        jv[:, self._calf] = legs[:, :, 3]
+        jv[:, self._wheel] = legs[:, :, 4]
+        self.robot.write_joint_state_to_sim(jp, jv, env_ids=ids)
+
+        # last actions: the targets on the reference (legs: angle, wheels: speed)
+        target = jp.clone()
+        target[:, self._wheel] = jv[:, self._wheel]
+        am = self._env.action_manager
+        raw = []
+        for name in am.active_terms:
+            term = am.get_term(name)
+            off, sc = term._offset, term._scale
+            off = off[ids] if torch.is_tensor(off) and off.dim() == 2 else off
+            sc = sc[ids] if torch.is_tensor(sc) and sc.dim() == 2 else sc
+            raw.append((target[:, term._target_ids] - off) / sc)
+        a = torch.cat(raw, -1)
+        for buf in (am._action, am._prev_action, am._prev_prev_action):
+            buf[ids] = a
+
+        # command: straight ahead at the reference speed, in the sprint lane
+        tw = self.twist
+        cmd = torch.stack([v, zero, zero], -1)
+        tw.vel_command_b[ids] = cmd
+        tw.vel_command_w[ids] = cmd
+        for flag in ("is_standing_env", "is_heading_env", "is_world_env", "is_probe_env", "is_atcap_env",
+                     "is_lowspeed_env", "is_axis_only_env"):
+            buf = getattr(tw, flag, None)
+            if buf is not None:
+                buf[ids] = False
+        tw.is_sprint_env[ids] = True
+        if cont is not None:
+            cont._ramp_active[ids] = False
+
+        # stride clock: FL / RR touched down phase x period ago, FR / RL half a cycle earlier
+        age_a = phase * period
+        age_b = torch.remainder(phase + 0.5, 1.0) * period
+        self._env._xt_rsi_td_age[ids] = torch.stack([age_a, age_b, age_b, age_a], -1)
+        self._active[ids] = True
+        self.metrics["rsi"][ids] = 1.0
+        self.metrics["rsi_v"][ids] = v
+
+    def _resample_command(self, env_ids: torch.Tensor) -> None:
+        pass
+
+    def _update_command(self) -> None:
+        pass
+
+    def _update_metrics(self) -> None:
+        pass
+
+
+@dataclass(kw_only=True)
+class ReferenceStateInitCommandCfg(CommandTermCfg):
+    """Config for :class:`ReferenceStateInitCommand`."""
+
+    resampling_time_range: tuple[float, float] = (1.0e9, 1.0e9)
+    entity_name: str = "robot"
+    twist_command_name: str = "twist"
+    continuation_command_name: str | None = "continuation"
+    reference_module: str = "xterra_loco.mjlab.tasks.velocity.config.dhav1w.to_rsi_reference"
+    prob: float = 0.5
+    """Probability that an eligible reset starts from the reference."""
+    v_range: tuple[float, float] = (5.0, 7.5)
+    """Speed [m/s] of a reference start, uniform; inside the module's ``V_GRID``."""
+    terrain_names: tuple[str, ...] = ("flat",)
+    """Sub-terrain columns whose resets may start from the reference (the
+    reference is a planar gait on level ground at the env origin's height)."""
+    heading_along_column: bool = True
+    """Point a reference start along its terrain column (world +x or -x, toward
+    the column's far end) instead of the reset event's yaw, so a run at 5-7.5 m/s
+    stays on the start column; off without a curriculum terrain grid."""
+    heading_jitter: float = 0.15
+    """Uniform yaw jitter [rad] around the column direction."""
+    payload_event: str = "payload"
+
+    def build(self, env: ManagerBasedRlEnv) -> ReferenceStateInitCommand:
+        return ReferenceStateInitCommand(self, env)
