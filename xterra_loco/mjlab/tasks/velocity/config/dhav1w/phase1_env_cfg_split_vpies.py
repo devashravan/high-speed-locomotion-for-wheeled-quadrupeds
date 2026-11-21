@@ -72,8 +72,9 @@ Rewards
       last run held the flat cap at 2.8 m/s on a 14 % error.
       ``flat_orientation`` -2.5 -> -5, ``ang_vel_xy`` -0.05 -> -0.1: roll
       swung +-3-5 deg per stride on flat and reached 18 deg on blocks.
-      ``heading_hold`` -0.5 -> -2, stage 2's weight, so the critic sees no
-      jump at the unlock.
+      ``heading_hold`` -0.5, ramped to -2 (stage 2's weight, so the critic
+      sees no jump at the unlock) over iterations 800 -> 2800 with the lock
+      (``heading_hold_ramp``).
   - Gait, all gated on ANY motion command (``gate_on="moving"``, open from
     0.1 to 0.3 m/s, a turn counted at |wz| x 0.3 m), so pure lateral and
     pure yaw commands step too:
@@ -92,7 +93,11 @@ Rewards
       free; a hip-pose term gated on the command was rejected: vy / wz are
       non-zero on almost every command here, and straight running uses the
       hips too (COM shift, push recovery).
-  - ``wheel_contact_slip`` -4: contact-point sliding speed of the grounded
+  - ``wheel_contact_slip`` -0.5, ramped to -4 over iterations 800 -> 2800
+    with the lock (``wheel_contact_slip_ramp``); run 2026-11-21_19-13-19 at
+    -4 (and heading -2) from the start stood still to iteration 255 (trot
+    ~0.005, std falling): the strict weights priced the first clumsy steps.
+    Contact-point sliding speed of the grounded
     wheels, from the wheel body's world rotation (which includes the
     calf's), so rolling (on the rim as the calf rotates, or the soft lock
     giving way) is not slip. Each wheel weighted by its load (clamp(F /
@@ -121,7 +126,8 @@ Curriculum
     absolute error of 0.37-0.38 against the 0.35 bar). Rows promote from
     2.0 (uneven), 1.2 (blocks), 1.5 (hurdles) m/s, so obstacle height climbs
     as before while the speed may climb further.
-  - ``payload`` envelope ramp, ``push_ramp``, ``wheel_lock_ramp`` (above).
+  - ``payload`` envelope ramp, ``push_ramp``, ``wheel_lock_ramp``,
+    ``wheel_contact_slip_ramp``, ``heading_hold_ramp`` (above).
 Watch: the flat cap (where legs-only speed stops), ``trot_gait``,
 ``wheel_air_time``, ``Episode_Termination/fell_over``,
 ``Curriculum/payload/envelope`` against the flat cap.
@@ -140,6 +146,7 @@ from xterra_loco.mjlab.tasks.velocity.mdp.commands import XTerraVelocityCommandC
 from xterra_loco.mjlab.tasks.velocity.mdp.curriculums import (
     event_range_ramp,
     payload_envelope,
+    reward_weight_ramp,
 )
 
 from .base_env_cfg_split_vpies import dhav1w_base_split_vpies_env_cfg, with_speed_target
@@ -151,6 +158,7 @@ _STEPS_PER_ITER = 24  # rollout length of the split runner cfg
 _WHEEL_LOCK_START = 14.0  # N m, the wheel motor's stall torque: rigid
 _WHEEL_LOCK_END = 3.0  # N m, ~35 N at the contact before the wheel turns
 _WHEEL_LOCK_RAMP_ITERS = (800, 2800)  # trot learned by ~500, pushes full at 800
+_PENALTY_RAMP_ITERS = _WHEEL_LOCK_RAMP_ITERS  # slip and heading weights, same window
 
 # ---- commands ----
 _TARGET = 3.5  # m/s flat ceiling (uneven too)
@@ -218,7 +226,8 @@ _TRACK_K = 0.3  # base 0.4: per-command std = k |cmd|, std_max = k x target
 # Torso: roll swung +-3-5 deg per stride on flat and to 18 deg on blocks.
 _FLAT_ORIENTATION_WEIGHT = -5.0  # base -2.5
 _ANG_VEL_XY_WEIGHT = -0.1  # base -0.05
-_HEADING_HOLD_WEIGHT = -2.0  # base -0.5; stage 2's weight
+# Ramped with the wheel lock (see _PENALTY_RAMP_ITERS): light while the gait forms.
+_HEADING_HOLD_WEIGHT = (-0.5, -2.0)  # start (the base's), end (stage 2's)
 
 # ---- rewards: gait ----
 _GAIT_GATE = {"v0": 0.1, "v1": 0.3, "gate_on": "moving"}
@@ -243,7 +252,7 @@ _TRACK_WIDTH_BAND = 0.03  # m
 _TRACK_WIDTH_TAU = 0.4  # s
 # ---- rewards: other ----
 _CONTACT_FORCE = 10.0  # N, a wheel counts as grounded
-_CONTACT_SLIP_WEIGHT = -4.0  # per m/s of load-weighted contact-point sliding
+_CONTACT_SLIP_WEIGHT = (-0.5, -4.0)  # per m/s of load-weighted sliding: start, end
 _CONTACT_SLIP_LOAD_REF = 100.0  # N, a wheel at this load counts fully
 _CONTACT_SLIP_DEAD_ZONE = 0.05  # m/s
 _STANCE_STILL_WEIGHT = -0.5
@@ -334,7 +343,7 @@ def _phase1_split_vpies_rewards() -> dict[str, RewardTermCfg]:
         # calf's, so a locked wheel rocking on its rim is not slip).
         "wheel_contact_slip": R(
             func=xr.wheel_contact_slip,
-            weight=_CONTACT_SLIP_WEIGHT,
+            weight=_CONTACT_SLIP_WEIGHT[0],
             params={
                 "sensor_name": "wheels_ground_contact",
                 "site_cfg": axles,
@@ -502,7 +511,7 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     cfg.rewards["track_avg_lin_vel_xy"].weight = _TRACK_AVG_XY_WEIGHT
     cfg.rewards["flat_orientation"].weight = _FLAT_ORIENTATION_WEIGHT
     cfg.rewards["ang_vel_xy"].weight = _ANG_VEL_XY_WEIGHT
-    cfg.rewards["heading_hold"].weight = _HEADING_HOLD_WEIGHT
+    cfg.rewards["heading_hold"].weight = _HEADING_HOLD_WEIGHT[0]
     cfg.rewards.update(_phase1_split_vpies_rewards())
 
     # ================= commands: twist =================
@@ -581,5 +590,16 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
             "end_step": _WHEEL_LOCK_RAMP_ITERS[1] * _STEPS_PER_ITER,
         },
     )
+    for name, (w0, w1) in (("wheel_contact_slip", _CONTACT_SLIP_WEIGHT), ("heading_hold", _HEADING_HOLD_WEIGHT)):
+        cfg.curriculum[f"{name}_ramp"] = CurriculumTermCfg(
+            func=reward_weight_ramp,
+            params={
+                "term_name": name,
+                "start_weight": w0,
+                "end_weight": w1,
+                "start_step": _PENALTY_RAMP_ITERS[0] * _STEPS_PER_ITER,
+                "end_step": _PENALTY_RAMP_ITERS[1] * _STEPS_PER_ITER,
+            },
+        )
 
     return cfg

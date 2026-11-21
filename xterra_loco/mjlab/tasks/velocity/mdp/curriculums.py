@@ -594,3 +594,34 @@ def event_range_ramp(
     lo, hi = lo0 + (lo1 - lo0) * frac, hi0 + (hi1 - hi0) * frac
     env.event_manager.get_term_cfg(event_name).params[param_name] = (lo, hi)
     return {"scale": torch.tensor(frac), "lo": torch.tensor(lo), "hi": torch.tensor(hi)}
+
+
+def reward_weight_ramp(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    term_name: str,
+    start_weight: float,
+    end_weight: float,
+    start_step: int = 0,
+    end_step: int = 19200,
+) -> dict[str, torch.Tensor]:
+    """Move a reward term's weight linearly from ``start_weight`` to
+    ``end_weight`` between env steps ``start_step`` and ``end_step``
+    (``env.common_step_counter``; 24 per iteration at the default rollout),
+    fleet-wide. The reward manager reads the weight every step, so the next
+    step uses it.
+
+    E.g. strict penalties (contact slip, heading hold) that would price the
+    first clumsy steps of a from-scratch gait: light while it learns to step,
+    full by the end of the soft-lock ramp. A warm start restarts at
+    ``start_weight``; ``--resume`` restores the step counter and so the
+    weight. If no reward term is named ``term_name``, nothing happens.
+    """
+    del env_ids  # fleet-wide
+    if term_name not in env.reward_manager.active_terms:
+        return {}
+    span = max(int(end_step) - int(start_step), 1)
+    frac = min(max((float(env.common_step_counter) - start_step) / span, 0.0), 1.0)
+    weight = float(start_weight) + (float(end_weight) - float(start_weight)) * frac
+    env.reward_manager.get_term_cfg(term_name).weight = weight
+    return {"weight": torch.tensor(weight)}
