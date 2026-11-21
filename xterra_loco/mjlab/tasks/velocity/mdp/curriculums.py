@@ -472,6 +472,42 @@ def tracking_weight_from_speed_cap(
     return {"weight_scale": torch.tensor(scale)}
 
 
+def cost_weight_curriculum(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    k0: float = 0.3,
+    kd: float = 0.997,
+    steps_per_update: int = 24,
+    exclude: tuple[str, ...] = ("fall_penalty",),
+) -> dict[str, torch.Tensor]:
+    """Scale every cost (negative-weight reward term) by a factor that grows
+    from ``k0`` to 1 over training (Hwangbo et al., Science Robotics 2019,
+    "Learning agile and dynamic motor skills for legged robots", Sec. 4: the
+    curriculum factor ``k_c``, ``k_{j+1} = k_j ** k_d`` per update, 0.3 and
+    0.997 there).
+
+    Why: from scratch, the full costs of a policy that already runs make
+    standing still the best return (the RefScratch run: tracking error equal to
+    the command for 470 iterations); scaled down, moving pays before the costs
+    shape how. ``k = k0 ** (kd ** j)`` with ``j`` = env steps / ``steps_per_update``
+    (the runner's ``num_steps_per_env``): 0.94 at update 1000, 0.997 at 2000. A
+    function of the env step counter alone, which a resume restores. The terms
+    in ``exclude`` (the fall penalty) keep their full weight; the weights are
+    read once, on the first call, so other curricula must not touch these terms.
+    """
+    rm = env.reward_manager
+    if not hasattr(env, "_xt_costw_base"):
+        env._xt_costw_base = {
+            n: float(rm.get_term_cfg(n).weight)
+            for n in rm.active_terms
+            if rm.get_term_cfg(n).weight < 0.0 and n not in exclude
+        }
+    k = float(k0) ** (float(kd) ** (env.common_step_counter / float(steps_per_update)))
+    for n, w in env._xt_costw_base.items():
+        rm.get_term_cfg(n).weight = w * k
+    return {"cost_scale": torch.tensor(k)}
+
+
 def _fresh_tcap_state(start: float) -> dict[str, float]:
     return {"cap": float(start), "last": 0.0, "err": 0.0, "mag": 0.0, "cnt": 0.0,
             "eps": 0.0, "falls": 0.0, "rel_err": float("nan"), "fall_frac": float("nan"),

@@ -191,3 +191,57 @@ def test_wheel_friction_and_external_wrench_terms():
     # a world +x push on a trunk yawed +90 deg is a push to its right (-y body)
     torch.testing.assert_close(w[0], torch.tensor([0.0, -1.0, 0.0, 0.0, 0.0, 1.0]), atol=1e-5, rtol=0)
     assert torch.equal(w[1], torch.zeros(6))
+
+
+# ------------------------------------------------------------------ RefScratchExplore
+EXPLORE = "xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstSprintTrotRefScratchExploreH30PhaseBlendXml-Dhav1w-Phase1"
+
+
+def test_explore_adds_the_cost_curriculum_lin_tracking_and_phase1_exploration():
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w import moe_ref_scratch_explore_h30_phase_rl_cfg as erl
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w import sprint_trot_ref_scratch_explore_h30_phase_env_cfg as ex
+    from xterra_loco.mjlab.tasks.velocity.mdp import curriculums
+
+    env, par = load_env_cfg(EXPLORE), load_env_cfg(SCRATCH)
+    for k in ("observations", "actions", "terminations", "events", "scene", "sim", "commands"):
+        assert _norm(getattr(env, k)) == _norm(getattr(par, k)), k
+    assert set(env.rewards) == set(par.rewards) | {"track_lin_vel_x_lin"}
+    for n in par.rewards:
+        assert _norm(env.rewards[n]) == _norm(par.rewards[n]), n
+    lin = env.rewards["track_lin_vel_x_lin"]
+    assert lin.func is xr.track_lin_vel_x_lin and lin.weight == ex.LIN_TRACK_WEIGHT
+    assert lin.params["scale"] >= env.curriculum["speed_levels"].params["x_max"]
+    assert list(env.curriculum) == list(par.curriculum) + ["cost_weights"]
+    cw = env.curriculum["cost_weights"]
+    assert cw.func is curriculums.cost_weight_curriculum and cw.params["exclude"] == ("fall_penalty",)
+    assert not load_env_cfg(EXPLORE, play=True).curriculum
+    rl, prl = load_rl_cfg(EXPLORE), load_rl_cfg(SCRATCH)
+    assert rl.algorithm.entropy_coef == erl.ENTROPY_COEF and prl.algorithm.entropy_coef == 0.002
+    assert (rl.algorithm.wheel_std_max, rl.algorithm.leg_std_max) == (None, None)
+    assert rl.actor.distribution_cfg["std_range"] == erl.STD_RANGE and prl.actor.distribution_cfg["std_range"] == (1e-6, 0.5)
+    a, b = dataclasses.asdict(rl), dataclasses.asdict(prl)
+    for d in (a, b):
+        for k in ("entropy_coef", "wheel_std_max", "leg_std_max"):
+            d["algorithm"].pop(k)
+        d["actor"]["distribution_cfg"].pop("std_range")
+    assert _norm(a) == _norm(b)
+    assert load_runner_cls(EXPLORE) is load_runner_cls(SCRATCH)
+
+
+def test_cost_weight_curriculum_schedule():
+    from xterra_loco.mjlab.tasks.velocity.mdp import curriculums
+
+    cfgs = {"track": SimpleNamespace(weight=1.0), "fall_penalty": SimpleNamespace(weight=-200.0),
+            "slip": SimpleNamespace(weight=-0.05), "bias": SimpleNamespace(weight=-3.0)}
+    rm = SimpleNamespace(active_terms=list(cfgs), get_term_cfg=lambda n: cfgs[n])
+    env = SimpleNamespace(reward_manager=rm, common_step_counter=0)
+    out = curriculums.cost_weight_curriculum(env, None)
+    assert out["cost_scale"].item() == pytest.approx(0.3)
+    assert (cfgs["slip"].weight, cfgs["bias"].weight) == pytest.approx((-0.015, -0.9))
+    assert (cfgs["track"].weight, cfgs["fall_penalty"].weight) == (1.0, -200.0)
+    env.common_step_counter = 24 * 1000
+    k = curriculums.cost_weight_curriculum(env, None)["cost_scale"].item()
+    assert k == pytest.approx(0.3 ** (0.997 ** 1000)) and 0.93 < k < 0.95
+    assert cfgs["bias"].weight == pytest.approx(-3.0 * k)  # from the stored base, not compounded
+    env.common_step_counter = 24 * 2000
+    assert curriculums.cost_weight_curriculum(env, None)["cost_scale"].item() > 0.99

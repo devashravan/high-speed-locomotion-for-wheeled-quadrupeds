@@ -102,6 +102,8 @@ from .sprint_trot_stride_leg_clear_fly_trot_rsi_wide_h30_phase_env_cfg import (
 )
 from .sprint_trot_ref_scratch_h30_phase_env_cfg import dhav1w_sprint_trot_ref_scratch_h30_phase_env_cfg
 from .moe_ref_scratch_h30_phase_rl_cfg import dhav1w_moe_ref_scratch_h30_phase_ppo_runner_cfg
+from .sprint_trot_ref_scratch_explore_h30_phase_env_cfg import dhav1w_sprint_trot_ref_scratch_explore_h30_phase_env_cfg
+from .moe_ref_scratch_explore_h30_phase_rl_cfg import dhav1w_moe_ref_scratch_explore_h30_phase_ppo_runner_cfg
 from .sprint_trot_straight_env_cfg import dhav1w_sprint_trot_straight_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
@@ -731,5 +733,19 @@ register_mjlab_task(
     env_cfg=dhav1w_sprint_trot_ref_scratch_h30_phase_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_ref_scratch_h30_phase_env_cfg(play=True),
     rl_cfg=dhav1w_moe_ref_scratch_h30_phase_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoePhaseRunner,
+)
+
+# SprintTrotRefScratchExploreH30Phase
+# (sprint_trot_ref_scratch_explore_h30_phase_env_cfg.py, moe_ref_scratch_explore_h30_phase_rl_cfg.py):
+# RefScratchH30Phase, whose run stood still for 470 iterations, with Phase1's exploration
+# (entropy 0.01, no wheel / leg std caps, std up to 4.0), Phase1's linear forward-tracking
+# term and Hwangbo et al.'s cost curriculum (costs 0.3x -> 1x over ~2000 updates, fall penalty
+# in full). Same actor, critic and deploy contract as RefScratchH30Phase.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstSprintTrotRefScratchExploreH30PhaseBlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_ref_scratch_explore_h30_phase_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_ref_scratch_explore_h30_phase_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_ref_scratch_explore_h30_phase_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoePhaseRunner,
 )
