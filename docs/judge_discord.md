@@ -1,4 +1,4 @@
-# xTerra (judge) on Discord: everything said so far (to 18 Nov)
+# xTerra (judge) on Discord: everything said so far (to 21 Nov)
 
 The judge is **Aerofreak** (xTerra, PoC for this problem statement). Other posters are participants or the organising committee (Garv, lly, Amar Krish). Dates are message dates. Quotes are shortened; the meaning is kept.
 
@@ -56,12 +56,91 @@ The judge is **Aerofreak** (xTerra, PoC for this problem statement). Other poste
 - 9 Nov: hide personal information in the fork; the OC may disqualify a team that reveals its identity.
 - Doubts: ask in the channel or the team's private thread; the judge answers in batches.
 
+### Leg actuator torque–speed curve, measured on a dyno (announced 18 Nov, received 21 Nov)
+
+![Leg actuator torque-speed, P50 fit](figures/leg_actuator_torque_speed_p50.png)
+
+The judge's message, as given:
+
+> 1. τ(ω) = min( 38.71 , 53.34 − 0.9759·ω − 0.04997·ω² ) 0 ≤ ω ≤ 24.3 rad/s
+>
+> This is the speed torque curve for the motoring side of leg actuators (hip and thigh), for knee just multiply the torques by two and divide speed by 2
+>
+> We don't have data for the braking side yet; The blue dots are actual data points and the orange line is a fit at the p50 points in the data
+>
+> You can ignore the physics model.
+>
+> 2. This is no-load of course
+
+Figure title: "o40 actuator (G = 10) — generic P50 torque–speed line from the torque sensor; plateau 38.7 Nm · corner 9.9 rad/s · zero torque 24.3 rad/s"; torque sensor on the joint side, all 12 units. The 18 Nov announcement: "I will be giving the rudimentary curve for speed torque, actually tested on a dyno. This will be for the leg actuators, not the wheel ones."
+
+What the curve says (joint side, motoring only):
+
+- hip / thigh: flat 38.7 N·m from 0 to 9.9 rad/s (the corner), then a quadratic fall to 0 N·m at 24.3 rad/s (the no-load speed);
+- knee (2:1): torque ×2, speed ÷2: 77.4 N·m to 4.95 rad/s, 0 at 12.15 rad/s;
+- P50 = the line through the median of the measured points; the units scatter about ±3 N·m around it;
+- braking side (negative power): no data; the dotted mirror in the figure is the judge's assumption;
+- the dashed "physics model at 27.5 V" is to be ignored.
+
+Against our model (`dhav1w_constants.py`: linear droop, 40 N·m at 0 to 0 at 19.03 rad/s; knee 80 N·m to 0 at 9.52 rad/s):
+
+| speed (rad/s) | hip / thigh, ours | hip / thigh, measured | knee speed (rad/s) | knee, ours | knee, measured |
+|---|---|---|---|---|---|
+| 0 | 40.0 | 38.7 | 0 | 80.0 | 77.4 |
+| 5 | 29.5 | 38.7 | 2.5 | 59.0 | 77.4 |
+| 10 | 19.0 | 38.6 | 5 | 38.0 | 77.2 |
+| 15 | 8.5 | 27.5 | 7 | 21.2 | 59.8 |
+| 19 | 0.1 | 16.8 | 9.5 | 0.2 | 33.5 |
+| 23 | 0.0 | 4.5 | 11 | 0.0 | 15.4 |
+
+Peak mechanical power per hip / thigh motor: about 190 W in our model, about 420 W measured. At standstill the real motor is ~3 % weaker (38.7 vs 40); at speed it is 2-4× stronger, and its no-load speed is 24.3 rad/s, not 19.03 (the README called 19.03 a real endpoint).
+
+### Compute and history on the robot (received 21 Nov)
+
+> A policy needs to run within 0.02s for actual 50Hz control (with other bare minimum stuff running on the robot). And there is a limit of RAM on the rpi, teams have a tried upto a history length of 50.
+
+One policy call must fit well inside the 20 ms control period on a Raspberry-Pi-class CPU, with RAM limited; a 50-frame history is what teams have run so far (the practical ceiling). Our 12-frame actor (~0.6 M parameters, mirror wrapper = two passes) is far inside it.
+
+### Privileged information in deploy.yaml (21 Nov, 19:38, @everyone)
+
+> I am noticing that a few teams are using privileged information in deploy.yaml
+>
+> Since there is no point in cheating in these evals, I think these are genuine mistakes, I perhaps haven't cleared up enough
+>
+> I will be making it stricter from the next time, expect some guidelines soon.
+> The num_one_step_obs should be 60
+>
+> If you are closely following the example policy deploy.yaml you shouldn't have any issue with this
+
+What it means: the actor's single-frame observation must be exactly the 60 values of xTerra's example `deploy.yaml` (velocity command 3, base angular velocity 3, projected gravity 3, joint positions 16, joint velocities 16, last action 16, pose command 3). Some teams fed extra signals (e.g. true base velocity, contacts, terrain) that the real robot does not have. Only the history length may differ (judge item 7). Stricter checks and guidelines are coming.
+
+Our submission (Robust3 1000, checked 21 Nov): `num_one_step_obs: 60`, the same seven observation terms, noise, scales and clips as the example `deploy.yaml` on `main`; only `history_size` differs (12 frames vs the example's 6, allowed). The velocity estimate and the payload head are computed inside the network from those 60 × 12 inputs, not fed in, so nothing privileged reaches the policy.
+
+### Leaderboard on 21 Nov (no fall / no self-collision for every team listed)
+
+| team | max vx (m/s) | | team | max vx (m/s) |
+|---|---|---|---|---|
+| 6522 | 8.59 | | 9786 | 6.90 |
+| IIT_8511 | 8.34 | | 2792 | 6.90 |
+| 7669 | 8.20 | | 6621 | 6.84 |
+| 1960 | 7.86 | | 7882 | 6.56 |
+| **4389 (us, 5th)** | **7.66** | | 7532 | 6.52 |
+| 7114 | 7.65 | | 9309 | 6.38 |
+| 5624 | 7.42 | | 2152 | 6.11 |
+| 5709 | 7.28 | | 3089 | 5.67 |
+| 2259 | 7.04 | | xTerra baseline | 5.54 |
+
+Ours: Robust3 1000 at the 7.5 m/s deploy limit. Given the message above, some of the higher numbers may rest on observations the real robot does not have; the stricter check may move them.
+
 ## 2. Still not answered (ask in the private thread)
 
 1. Where is the payload mounted (position and height on the trunk)?
 2. How is "max vx" on the leaderboard measured: instantaneous, or averaged over a window?
 3. Is a new submission's leaderboard result replacing the previous one, or does the best count?
 4. Which 8 scenarios run now, and when do the new ones arrive?
+5. (21 Nov) Will the hidden sim eval and the final eval use the measured leg curve, and will `dhav1w_constants` / the repo be updated (when)?
+6. (21 Nov) At what supply voltage was the dyno run (battery sag over a 100 m run)?
+7. (21 Nov) Is braking-side data, or guidance for it, coming?
 
 (Answered 14 Nov: the ±7 cm x / y, +14 cm z COM shift is the **whole robot's**.)
 
@@ -74,3 +153,5 @@ The judge is **Aerofreak** (xTerra, PoC for this problem statement). Other poste
 - **Actor size cap ~1 M parameters** for the fresh-start architecture choice.
 - **The whole-robot COM shift is confirmed** (14 Nov). Deva's group C and our training payload (`payload_whole_body_com`: 10 kg placed up to ~23 cm off the robot's COM) model the right case, so C (the off-centre turn) is an in-spec failure to fix, not a stricter reading of the spec.
 - **Policy review in the public meet:** the judge offered to review our policy; bring the submission candidate (Robust3 1000 or the best Robust5) and its Deva-sweep summary.
+- **The leg motors are much stronger at speed than our simulator assumes** (21 Nov curve). Every margin we measured (ladder torque p95 at 100 %, the knee "near stall", the calf as the binding joint) was against a curve that is far too low above ~5 rad/s (knee) / ~10 rad/s (hip, thigh). Robust3 1000 and the deploy limit must be re-checked under the measured curve before relying on them: more torque also means harder, faster leg motion than the policy learned. New training should use the measured curve, randomised around it (the units scatter ±3 N·m), with braking mirrored until data arrive.
+- **Inference budget** (21 Nov): stay within ~50 frames of history and ~1 M parameters, stateless; add a CPU latency / RAM measurement to the pre-submission check.
