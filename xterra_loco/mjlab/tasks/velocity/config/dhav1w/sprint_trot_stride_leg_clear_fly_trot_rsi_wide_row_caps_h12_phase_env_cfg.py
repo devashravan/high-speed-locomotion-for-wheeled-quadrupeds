@@ -72,19 +72,30 @@ def dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_wide_row_caps_h12_phase_env
     assert cfg.observations["critic"].terms["command"].func is mjlab_mdp.generated_commands  # scores the cap
     cmd_obs.func = xobs.generated_commands
 
-    if cfg.curriculum is not None and "terrain_speed_caps" in cfg.curriculum:  # training only
-        rows = cfg.scene.terrain.terrain_generator.num_rows
-        assert 0 < ROW_EDGES[0] and list(ROW_EDGES) == sorted(ROW_EDGES) and ROW_EDGES[-1] < rows, (ROW_EDGES, rows)
-        col = cfg.curriculum.pop("terrain_speed_caps")
-        assert col.func is curriculums.terrain_speed_caps_from_tracking, col.func
-        col.func = curriculums.terrain_band_speed_caps_from_tracking
-        col.params = {**col.params, "row_edges": ROW_EDGES}
-        cfg.curriculum["terrain_band_speed_caps"] = col
-
-        twist = cfg.commands["twist"]
-        banded = col.params["caps"]
-        twist.terrain_cap_row_edges = ROW_EDGES
-        twist.terrain_band_speed_caps = {n: (start,) * (len(ROW_EDGES) + 1) for n, (start, _ceil) in banded.items()}
-        twist.terrain_speed_caps = {n: c for n, c in twist.terrain_speed_caps.items() if n not in banded}
-        twist.terrain_cap_overask_frac = OVERASK_FRAC
+    if apply_row_band_caps(cfg, ROW_EDGES):  # training only
+        cfg.commands["twist"].terrain_cap_overask_frac = OVERASK_FRAC
     return cfg
+
+
+def apply_row_band_caps(cfg: ManagerBasedRlEnvCfg, row_edges: tuple[int, ...]) -> bool:
+    """Turn the per-column ``terrain_speed_caps`` curriculum into
+    :func:`curriculums.terrain_band_speed_caps_from_tracking` (one cap per band
+    of ``row_edges`` rows on each capped column, same starts, ceilings and
+    thresholds) and give the twist command the matching bands. Returns False,
+    changing nothing, when the config has no such curriculum (play)."""
+    if cfg.curriculum is None or "terrain_speed_caps" not in cfg.curriculum:
+        return False
+    rows = cfg.scene.terrain.terrain_generator.num_rows
+    assert 0 < row_edges[0] and list(row_edges) == sorted(row_edges) and row_edges[-1] < rows, (row_edges, rows)
+    col = cfg.curriculum.pop("terrain_speed_caps")
+    assert col.func is curriculums.terrain_speed_caps_from_tracking, col.func
+    col.func = curriculums.terrain_band_speed_caps_from_tracking
+    col.params = {**col.params, "row_edges": row_edges}
+    cfg.curriculum["terrain_band_speed_caps"] = col
+
+    twist = cfg.commands["twist"]
+    banded = col.params["caps"]
+    twist.terrain_cap_row_edges = row_edges
+    twist.terrain_band_speed_caps = {n: (start,) * (len(row_edges) + 1) for n, (start, _ceil) in banded.items()}
+    twist.terrain_speed_caps = {n: c for n, c in twist.terrain_speed_caps.items() if n not in banded}
+    return True

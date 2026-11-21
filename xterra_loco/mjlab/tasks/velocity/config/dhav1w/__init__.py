@@ -117,6 +117,8 @@ from .moe_ref_scratch_explore_h30_phase_rl_cfg import dhav1w_moe_ref_scratch_exp
 from .moe_ref_scratch_explore_capped_h30_phase_rl_cfg import (
     dhav1w_moe_ref_scratch_explore_capped_h30_phase_ppo_runner_cfg,
 )
+from .sprint_trot_ref_scratch_row_caps_h30_phase_env_cfg import dhav1w_sprint_trot_ref_scratch_row_caps_h30_phase_env_cfg
+from .moe_ref_scratch_settle_h30_phase_rl_cfg import dhav1w_moe_ref_scratch_settle_h30_phase_ppo_runner_cfg
 from .sprint_trot_straight_env_cfg import dhav1w_sprint_trot_straight_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
@@ -815,5 +817,19 @@ register_mjlab_task(
     env_cfg=dhav1w_sprint_trot_ref_scratch_explore_h30_phase_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_ref_scratch_explore_h30_phase_env_cfg(play=True),
     rl_cfg=dhav1w_moe_ref_scratch_explore_capped_h30_phase_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoePhaseRunner,
+)
+
+# SprintTrotRefScratchRowCapsSettleH30Phase
+# (sprint_trot_ref_scratch_row_caps_h30_phase_env_cfg.py, moe_ref_scratch_settle_h30_phase_rl_cfg.py):
+# RefScratchExploreCapped with one speed cap per band of terrain rows (as RowCaps; the blocks
+# column sat at its 2.0 m/s floor on its hard rows' falls) and the action noise brought down
+# toward the MoE line's (wheel std cap 1.0 -> 0.5, leg 0.5 -> 0.40, entropy 0.005 -> 0.002).
+# Same actor, critic and deploy contract; resumes RefScratchExploreCapped checkpoints.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstSprintTrotRefScratchRowCapsSettleH30PhaseBlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_ref_scratch_row_caps_h30_phase_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_ref_scratch_row_caps_h30_phase_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_ref_scratch_settle_h30_phase_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoePhaseRunner,
 )
