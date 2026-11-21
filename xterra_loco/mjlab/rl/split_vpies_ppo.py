@@ -22,6 +22,14 @@ range, so a std that steps past the cap stays there for good: in run
 2026-11-17_03-52-53 (init std 0.6 = cap 0.6) seven leg dims went to
 0.601-0.607 at iteration ~4 and sat at 0.6 for 5000 iterations, whatever the
 entropy coefficient. Projected, a std at the cap still gets PPO's gradient.
+
+``leg_std_floor`` (floor, hold_until, zero_at) raises the lower end of that
+projection for the 12 leg dims: ``floor`` up to update ``hold_until``, then
+linearly down to 0 at ``zero_at``. The fixed projection let the thigh and
+calf stds fall to ~0.3 by iteration 500 (run 2026-11-21_19-48-06), where the
+old run's bug held five leg dims at 0.6, and the gait formed ~400 iterations
+later; the floor keeps leg exploration up while the trot forms. The update
+count is saved in the checkpoint, so ``--resume`` keeps the schedule.
 """
 
 from __future__ import annotations
@@ -59,6 +67,7 @@ class SplitVpiesPPO(VpiesPPO):
         storage,
         est_learning_rate: float = 1.0e-3,
         leg_lr_scale: float = 1.0,
+        leg_std_floor: tuple[float, int, int] = (0.0, 0, 0),
         **kwargs,
     ) -> None:
         super().__init__(actor, critic, storage, est_learning_rate=est_learning_rate, **kwargs)
@@ -67,6 +76,11 @@ class SplitVpiesPPO(VpiesPPO):
         if not 0.0 < leg_lr_scale <= 1.0:
             raise ValueError(f"leg_lr_scale must be in (0, 1], got {leg_lr_scale}")
         self.leg_lr_scale = float(leg_lr_scale)
+        floor, hold_until, zero_at = leg_std_floor
+        if floor < 0.0 or (floor > 0.0 and not 0 <= hold_until < zero_at):
+            raise ValueError(f"leg_std_floor needs floor 0 (off) or 0 <= hold_until < zero_at, got {leg_std_floor}")
+        self.leg_std_floor = (float(floor), int(hold_until), int(zero_at))
+        self.num_updates = 0
 
         # Rebuild both optimizers: PPO over the trainable actor + critic minus
         # BOTH estimators, the estimator Adam over both estimators.
@@ -95,7 +109,43 @@ class SplitVpiesPPO(VpiesPPO):
     def update(self) -> dict[str, float]:
         loss_dict = super().update()
         project_std_into_range(self._raw_actor)
+        floor = self.current_leg_std_floor()
+        if floor > 0.0:
+            self._apply_leg_std_floor(floor)
+        self.num_updates += 1
+        if self.leg_std_floor[0] > 0.0:
+            loss_dict["leg_std_floor"] = floor
         return loss_dict
+
+    def current_leg_std_floor(self) -> float:
+        """The leg std floor for the update about to finish."""
+        floor, hold_until, zero_at = self.leg_std_floor
+        if floor <= 0.0 or self.num_updates >= zero_at:
+            return 0.0
+        if self.num_updates <= hold_until:
+            return floor
+        return floor * (zero_at - self.num_updates) / (zero_at - hold_until)
+
+    def _apply_leg_std_floor(self, floor: float) -> None:
+        actor = self._raw_actor
+        p = actor._std_tensor()
+        legs = ~actor.wheel_action_mask
+        lo = floor if actor.distribution.std_type == "scalar" else float(torch.log(torch.tensor(floor)))
+        with torch.no_grad():
+            p[legs] = torch.clamp(p[legs], min=lo)
+
+    def save(self) -> dict:
+        saved = super().save()
+        saved["vpies_state"]["num_updates"] = self.num_updates
+        return saved
+
+    def load(self, loaded_dict: dict, load_cfg: dict | None, strict: bool) -> bool:
+        load_iteration = super().load(loaded_dict, load_cfg, strict)
+        cfg = load_cfg if load_cfg is not None else {"optimizer": True, "iteration": True}
+        state = loaded_dict.get("vpies_state") or {}
+        if cfg.get("iteration") and "num_updates" in state:
+            self.num_updates = int(state["num_updates"])
+        return load_iteration
 
     def _estimator_step(self, obs) -> float:
         self.est_optimizer.zero_grad(set_to_none=True)

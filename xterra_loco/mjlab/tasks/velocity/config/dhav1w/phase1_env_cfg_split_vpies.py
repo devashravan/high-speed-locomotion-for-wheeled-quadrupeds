@@ -29,16 +29,13 @@ Commands
   - Forward: the curriculum's cap up to 3.5 m/s on flat and uneven, 2.0 on
     blocks, 2.5 on hurdles (the last run held uneven and hurdles at their
     2.8 / 1.5 ceilings); reverse 1 m/s.
-  - Over-cap lane: 20 % of the envs on each rough column (uneven, blocks,
-    hurdles) commanded forward between their column's cap and the flat
-    cap; the rewards and the row exam score them at the column's cap, so
-    the policy learns to slow down on rough ground under a fast command.
-    They replace the probe lane on those columns.
   - Lateral +-0.8 m/s, fading with forward speed to 30 % at 2.5 m/s.
   - Yaw +-1.5 rad/s with |vx * wz| <= 3 m/s^2 (0.86 rad/s at 3.5 m/s).
-  - Lanes: 5 % standing, 25 % at the cap, 10 % axis-only (pure lateral or
-    pure yaw, 40-100 % of its range), 15 % probes above the cap (flat only,
-    see the over-cap lane).
+  - Lanes: 12 % standing (5 % in run 2026-11-21_19-48-06 gave rough,
+    jerky starts: starts and stops were rarely practised), 25 % at the cap,
+    10 % axis-only (pure lateral or pure yaw, 40-100 % of its range), 15 %
+    probes above the cap. No over-cap lane (tried in that run, dropped with
+    the restart).
 Events (payload and pushes ramp in, see below; play keeps the nominal robot)
   - Payload: a 0-15 kg box on the trunk (20 % of envs unloaded), placed so
     the WHOLE robot's COM moves U(+-7 cm) in x / y and U(0, +14 cm) in z
@@ -61,9 +58,14 @@ Events (payload and pushes ramp in, see below; play keeps the nominal robot)
   - Encoder bias +-0.015 rad. Actuator delay and actor noise are inherited.
 Rewards
   - Base terms changed here:
-      ``action_rate`` -0.08 -> -0.01 and ``smoothness`` -0.04 -> -0.005: at
-      the base weights they mostly priced the exploration noise, so the
-      first run cut its std and stood still. Raise them in a later phase.
+      ``action_rate`` -0.08 -> -0.01, ramped back to -0.08 over iterations
+      800 -> 2800 with the lock (``action_rate_ramp``), and ``smoothness``
+      -0.04 -> -0.005: at the base weights from the start they mostly
+      priced the exploration noise, so the first run cut its std and stood
+      still; run 2026-11-21_19-48-06 left at -0.01 was jerky by 1900.
+      ``base_height`` ``over_height_gain`` 1.0 (per m above the commanded
+      height, on top of the square): in run 2026-11-21_19-48-06 the base
+      rode ~3 cm high for ~0.005/s while the swing terms paid for the lift.
       ``track_lin_vel_x_lin`` 0.3 / scale 5 -> 1.0 / scale 1.5: the
       per-command exp kernel has no slope from standing still, so this is
       the only forward pull until the legs move.
@@ -82,7 +84,9 @@ Rewards
       contact times, full pay from 0.05 s of air.
       ``wheel_air_time`` +15 per s of swing past 0.05 s (up to 0.25 s), paid
       at touchdown. Phase-3's 0.12 s floor would pay nothing at 3 m/s.
-      ``swing_clearance`` +20 per m of peak lift, capped at 8 cm.
+      ``swing_clearance`` +12 per m of peak lift, capped at 5 cm (20 / 8 cm
+      in run 2026-11-21_19-48-06 paid ~0.28/s for high swings and a high
+      base).
   - Stance, both on 0.4 s averages so strides, lateral steps, turns and push
     catches are free (run 2026-11-16_15-46-19 drew the track in from
     0.395 m to 0.236 front / 0.174 rear and tucked the front wheels 8 cm
@@ -93,10 +97,11 @@ Rewards
       free; a hip-pose term gated on the command was rejected: vy / wz are
       non-zero on almost every command here, and straight running uses the
       hips too (COM shift, push recovery).
-  - ``wheel_contact_slip`` -0.5, ramped to -4 over iterations 800 -> 2800
+  - ``wheel_contact_slip`` -0.5, ramped to -2 over iterations 800 -> 2800
     with the lock (``wheel_contact_slip_ramp``); run 2026-11-21_19-13-19 at
     -4 (and heading -2) from the start stood still to iteration 255 (trot
     ~0.005, std falling): the strict weights priced the first clumsy steps.
+    End -2, not -4: lifting a leg is the cheapest way to cut grounded slip.
     Contact-point sliding speed of the grounded
     wheels, from the wheel body's world rotation (which includes the
     calf's), so rolling (on the rim as the calf rotates, or the soft lock
@@ -127,7 +132,8 @@ Curriculum
     2.0 (uneven), 1.2 (blocks), 1.5 (hurdles) m/s, so obstacle height climbs
     as before while the speed may climb further.
   - ``payload`` envelope ramp, ``push_ramp``, ``wheel_lock_ramp``,
-    ``wheel_contact_slip_ramp``, ``heading_hold_ramp`` (above).
+    ``wheel_contact_slip_ramp``, ``heading_hold_ramp``, ``action_rate_ramp``
+    (above).
 Watch: the flat cap (where legs-only speed stops), ``trot_gait``,
 ``wheel_air_time``, ``Episode_Termination/fell_over``,
 ``Curriculum/payload/envelope`` against the flat cap.
@@ -158,20 +164,19 @@ _STEPS_PER_ITER = 24  # rollout length of the split runner cfg
 _WHEEL_LOCK_START = 14.0  # N m, the wheel motor's stall torque: rigid
 _WHEEL_LOCK_END = 3.0  # N m, ~35 N at the contact before the wheel turns
 _WHEEL_LOCK_RAMP_ITERS = (800, 2800)  # trot learned by ~500, pushes full at 800
-_PENALTY_RAMP_ITERS = _WHEEL_LOCK_RAMP_ITERS  # slip and heading weights, same window
+_PENALTY_RAMP_ITERS = _WHEEL_LOCK_RAMP_ITERS  # slip, heading and action-rate weights, same window
 
 # ---- commands ----
 _TARGET = 3.5  # m/s flat ceiling (uneven too)
 _UNEVEN_FRAC = 1.0  # uneven ceiling / target (base 0.8)
 _OBSTACLE_SPEED_CAPS = {"blocks": 2.0, "hurdles": 2.5}  # m/s ceilings (base 1.2 / 1.5)
-_OVERCAP_TERRAINS = {"uneven": 0.2, "blocks": 0.2, "hurdles": 0.2}  # share of each column's envs
 _X_REVERSE = 1.0  # m/s
 _Y_MAX = 0.8  # m/s
 _LATERAL_FADE_SPEED = 2.5  # m/s of vx at which the lateral cap is down to ...
 _LATERAL_FADE_MIN_FRAC = 0.3  # ... this fraction
 _WZ_MAX = 1.5  # rad/s
 _MAX_TURN_ACCEL = 3.0  # m/s^2, |vx * wz|
-_STANDING_ENVS = 0.05
+_STANDING_ENVS = 0.12
 _ATCAP_ENVS = 0.25
 _AXIS_ONLY_ENVS = 0.10
 _AXIS_ONLY_MIN_FRAC = 0.4
@@ -209,7 +214,7 @@ _PAYLOAD_RAMP_ITERS = 500
 # Random leg noise is what these two mostly price (at std 0.47 noise alone
 # costs ~-0.4/s each); a deliberate 2 Hz trot costs ~0.06/s. At the base's
 # -0.08 / -0.04 they drove the std down instead of pricing out steps.
-_ACTION_RATE_WEIGHT = -0.01
+_ACTION_RATE_WEIGHT = (-0.01, -0.08)  # start, end (the base's), ramped with the lock
 _SMOOTHNESS_WEIGHT = -0.005
 # The per-command exp kernel pays ~0.002 standing on ANY forward command (its
 # std scales with the command), so it has no slope from standing still. The
@@ -228,6 +233,7 @@ _FLAT_ORIENTATION_WEIGHT = -5.0  # base -2.5
 _ANG_VEL_XY_WEIGHT = -0.1  # base -0.05
 # Ramped with the wheel lock (see _PENALTY_RAMP_ITERS): light while the gait forms.
 _HEADING_HOLD_WEIGHT = (-0.5, -2.0)  # start (the base's), end (stage 2's)
+_OVER_HEIGHT_GAIN = 1.0  # base_height: per m above the commanded height
 
 # ---- rewards: gait ----
 _GAIT_GATE = {"v0": 0.1, "v1": 0.3, "gate_on": "moving"}
@@ -236,8 +242,8 @@ _TROT_MIN_AIR = 0.05  # s of swing for full trot pay
 _WHEEL_AIR_TIME_WEIGHT = 15.0  # per s of swing past the floor, per touchdown
 _WHEEL_AIR_TIME_MIN = 0.05  # s
 _WHEEL_AIR_TIME_MAX = 0.25  # s
-_SWING_CLEARANCE_WEIGHT = 20.0  # per m of peak lift, per touchdown
-_SWING_CLEARANCE_MAX = 0.08  # m
+_SWING_CLEARANCE_WEIGHT = 12.0  # per m of peak lift, per touchdown
+_SWING_CLEARANCE_MAX = 0.05  # m
 _AXLE_NOMINAL_X = (0.2291, 0.2291, -0.3077, -0.3077)  # m, FL FR RL RR, default pose
 # At -2 the first run's front wheels drifted 8 cm back under the body for
 # ~0.16/s; -5 makes that ~0.4/s.
@@ -252,7 +258,7 @@ _TRACK_WIDTH_BAND = 0.03  # m
 _TRACK_WIDTH_TAU = 0.4  # s
 # ---- rewards: other ----
 _CONTACT_FORCE = 10.0  # N, a wheel counts as grounded
-_CONTACT_SLIP_WEIGHT = (-0.5, -4.0)  # per m/s of load-weighted sliding: start, end
+_CONTACT_SLIP_WEIGHT = (-0.5, -2.0)  # per m/s of load-weighted sliding: start, end
 _CONTACT_SLIP_LOAD_REF = 100.0  # N, a wheel at this load counts fully
 _CONTACT_SLIP_DEAD_ZONE = 0.05  # m/s
 _STANCE_STILL_WEIGHT = -0.5
@@ -502,7 +508,7 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     cfg.events["wheel_lock"] = _wheel_lock_event(_WHEEL_LOCK_END if play else _WHEEL_LOCK_START)
 
     # ================= rewards =================
-    cfg.rewards["action_rate"].weight = _ACTION_RATE_WEIGHT
+    cfg.rewards["action_rate"].weight = _ACTION_RATE_WEIGHT[0]
     cfg.rewards["smoothness"].weight = _SMOOTHNESS_WEIGHT
     x_lin = cfg.rewards["track_lin_vel_x_lin"]
     x_lin.weight = _TRACK_X_LIN_WEIGHT
@@ -512,6 +518,8 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     cfg.rewards["flat_orientation"].weight = _FLAT_ORIENTATION_WEIGHT
     cfg.rewards["ang_vel_xy"].weight = _ANG_VEL_XY_WEIGHT
     cfg.rewards["heading_hold"].weight = _HEADING_HOLD_WEIGHT[0]
+    base_height = cfg.rewards["base_height"]
+    base_height.params = {**base_height.params, "over_height_gain": _OVER_HEIGHT_GAIN}
     cfg.rewards.update(_phase1_split_vpies_rewards())
 
     # ================= commands: twist =================
@@ -544,7 +552,6 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     twist.rel_axis_only_envs = _AXIS_ONLY_ENVS
     twist.axis_only_min_frac = _AXIS_ONLY_MIN_FRAC
     twist.rel_probe_envs = _PROBE_ENVS
-    twist.overcap_terrains = dict(_OVERCAP_TERRAINS)
 
     # ================= events: randomisation and pushes =================
     cfg.events.update(_phase1_split_vpies_events())
@@ -590,7 +597,11 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
             "end_step": _WHEEL_LOCK_RAMP_ITERS[1] * _STEPS_PER_ITER,
         },
     )
-    for name, (w0, w1) in (("wheel_contact_slip", _CONTACT_SLIP_WEIGHT), ("heading_hold", _HEADING_HOLD_WEIGHT)):
+    for name, (w0, w1) in (
+        ("wheel_contact_slip", _CONTACT_SLIP_WEIGHT),
+        ("heading_hold", _HEADING_HOLD_WEIGHT),
+        ("action_rate", _ACTION_RATE_WEIGHT),
+    ):
         cfg.curriculum[f"{name}_ramp"] = CurriculumTermCfg(
             func=reward_weight_ramp,
             params={

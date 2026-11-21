@@ -12,7 +12,11 @@ Stage 1, :func:`dhav1w_split_vpies_softlock_ppo_runner_cfg` (from scratch,
 whole forward command goes to the leg head and the wheel targets are 0. The
 env holds the wheels with a joint frictionloss that it lowers during training
 (the soft lock). PPO: entropy 0.002, std cap 0.6, init std 0.6, lr 1e-3 (at
-0.005 every leg std sat at the 0.6 cap from iteration ~600 on).
+0.005 every leg std sat at the 0.6 cap from iteration ~600 on). Leg std
+floor 0.45 up to iteration 1000, down to 0 by 1500 (``leg_std_floor``, see
+rl/split_vpies_ppo.py): with the std projection fixed, the thigh and calf
+stds fell to ~0.3 by iteration 500 (run 2026-11-21_19-48-06) and the trot
+formed ~400 iterations later than in the run whose bug held them at 0.6.
 
 Stage 2, :func:`dhav1w_split_vpies_unlocked_ppo_runner_cfg` (warm start,
 ``wheels_locked=False``): the forward command splits on every history frame,
@@ -31,7 +35,7 @@ the wheel action std to ``unlock_wheel_std`` (0.2 = 1 rad/s). Against stage 1:
   - ``leg_lr_scale`` 0.3: the leg path trains at 0.3 x the adaptive PPO rate
     while the wheel head and the critic catch up.
   - std cap 0.6 -> 0.5 (init 0.5); the warm start projects the donor's leg
-    std onto the cap.
+    std onto the cap. No leg std floor.
 
 Symmetry breaking (both stages): ``diagonal_obs_offset`` 0.005 rad on the
 FL / RR thigh and calf joint_pos inputs, before the mirror, instead of
@@ -63,6 +67,7 @@ _DIAGONAL_OBS_OFFSET = 0.005  # rad, FL / RR thigh and calf joint_pos
 # ---- stage 1 ----
 # The soft-lock ramp ends at iteration 2800; ~3200 more at the final lock.
 _SOFTLOCK_MAX_ITERATIONS = 6000
+_LEG_STD_FLOOR = (0.45, 1000, 1500)  # floor, held until iteration, 0 at iteration
 
 # ---- stage 2 (unused in stage 1: cap 0 with the wheels locked) ----
 _SPLIT_CAP = 32.0  # rad/s
@@ -101,7 +106,10 @@ def dhav1w_split_vpies_softlock_ppo_runner_cfg(
         mirror_bias=_MIRROR_BIAS,
         diagonal_obs_offset=_DIAGONAL_OBS_OFFSET,
     )
-    cfg.algorithm = SplitVpiesPpoCfg(**{k: v for k, v in vars(cfg.algorithm).items() if k != "class_name"})
+    cfg.algorithm = SplitVpiesPpoCfg(
+        **{k: v for k, v in vars(cfg.algorithm).items() if k != "class_name"},
+        leg_std_floor=_LEG_STD_FLOOR,
+    )
     cfg.experiment_name = "mjlab/dhav1w_split_vpies"
     cfg.max_iterations = _SOFTLOCK_MAX_ITERATIONS
     return cfg
@@ -127,4 +135,5 @@ def dhav1w_split_vpies_unlocked_ppo_runner_cfg(
     cfg.actor.wheel_target_max = _WHEEL_TARGET_MAX
     cfg.actor.wheel_target_knee = _WHEEL_TARGET_KNEE
     cfg.algorithm.leg_lr_scale = float(leg_lr_scale)
+    cfg.algorithm.leg_std_floor = (0.0, 0, 0)
     return cfg

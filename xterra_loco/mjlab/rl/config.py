@@ -133,6 +133,10 @@ class SplitVpiesPpoCfg(VpiesPpoCfg):
     leg_lr_scale: float = 1.0
     """PPO rate of the leg path (leg encoders and leg head) relative to the
     rest (wheel path, std, critic). 1 = one shared rate."""
+    leg_std_floor: tuple[float, int, int] = (0.0, 0, 0)
+    """(floor, hold_until, zero_at): minimum action std of the 12 leg dims,
+    held at ``floor`` up to PPO update ``hold_until``, then lowered linearly
+    to 0 at update ``zero_at`` (one update per iteration). floor 0 = off."""
 
 
 # --- Velocity estimator (concurrent body-velocity estimator, IROS 2025) -------
