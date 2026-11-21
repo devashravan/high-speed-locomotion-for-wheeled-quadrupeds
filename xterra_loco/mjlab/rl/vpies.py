@@ -212,10 +212,14 @@ class VpiesActor(MLPModel):
 
     def frames(self, obs: TensorDict, mirrored: bool = False) -> torch.Tensor:
         """Actor history as (B, H, F), oldest first, after the actor normalizer."""
-        x = torch.cat([obs[g] for g in self.obs_groups], dim=-1)
+        x = self._actor_input(obs)
         if mirrored:
             x = self.mirror_obs(x)
         return self._frames_flat(x)
+
+    def _actor_input(self, obs: TensorDict) -> torch.Tensor:
+        """Flat term-major actor vector, before the mirror (a subclass may offset it)."""
+        return torch.cat([obs[g] for g in self.obs_groups], dim=-1)
 
     def _frames_flat(self, x: torch.Tensor) -> torch.Tensor:
         x = self.obs_normalizer(x)
@@ -254,7 +258,7 @@ class VpiesActor(MLPModel):
         # MLPModel.forward with, under ``mirror``, the mean made left/right
         # equivariant (one batched pass over s and M_s s).
         obs = unpad_trajectories(obs, masks) if masks is not None and not self.is_recurrent else obs
-        x = torch.cat([obs[g] for g in self.obs_groups], dim=-1)
+        x = self._actor_input(obs)
         if self.mirror:
             n = x.shape[0]
             both = self._mean(torch.cat([x, self.mirror_obs(x)], dim=0))

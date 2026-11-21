@@ -64,7 +64,7 @@ Commands
     ``env_cfgs.py`` builds it). Keep it that way.
 Observations
   - Actor: phase1's terms, history = the model's ``history_long`` (50), read
-    from ``dhav1w_split_vpies_ppo_runner_cfg`` so the two cannot drift (the
+    from ``dhav1w_split_vpies_softlock_ppo_runner_cfg`` so the two cannot drift (the
     runner also checks it at startup).
   - Critic: phase1's.
   - Training-only labels: ``vel_target`` (body linear velocity, the wheel
@@ -149,7 +149,7 @@ from .env_cfgs import (
     WHEEL_JOINT_NAMES,
 )
 from .phase1_env_cfg import dhav1w_phase1_env_cfg
-from .split_vpies_rl_cfg import dhav1w_split_vpies_ppo_runner_cfg
+from .split_vpies_rl_cfg import dhav1w_split_vpies_softlock_ppo_runner_cfg
 
 _EPISODE_LENGTH_S = 10.0
 
@@ -180,7 +180,7 @@ _HURDLE_SPACING = (1.8, 2.4)  # m between rings, drawn per ring
 _HURDLES_MAX_RADIUS = 12.0  # m half-side of the outermost ring
 
 # The actor model's W_l: the env must hand it exactly this many frames.
-_ACTOR_HISTORY = dhav1w_split_vpies_ppo_runner_cfg(wheels_locked=True).actor.history_long
+_ACTOR_HISTORY = dhav1w_split_vpies_softlock_ppo_runner_cfg(wheels_locked=True).actor.history_long
 
 # ---- commands and curriculum ----
 _TWIST_RESAMPLE_S = (4.0, 5.0)

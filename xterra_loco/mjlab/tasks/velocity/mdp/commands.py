@@ -206,6 +206,16 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self.is_atcap_env = torch.zeros(
             self.num_envs, dtype=torch.bool, device=self.device
         )
+        # OVER-CAP lane (``overcap_terrains``): envs on a rough column commanded
+        # forward between their column's cap and the fleet's top cap. The actor
+        # sees that command; the rewards and the row exam score them against
+        # ``overcap_ref_xy`` (the command clipped to the column's cap, set at
+        # each resample), so the best return is the terrain's own speed. They
+        # never certify a cap.
+        self.is_overcap_env = torch.zeros(
+            self.num_envs, dtype=torch.bool, device=self.device
+        )
+        self.overcap_ref_xy = torch.zeros(self.num_envs, 2, device=self.device)
         self.is_axis_only_env = torch.zeros(
             self.num_envs, dtype=torch.bool, device=self.device
         )
@@ -282,6 +292,36 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self._resample_lanes(env_ids)
         self._apply_speed_coupling(env_ids)
         self._apply_terrain_speed_caps(env_ids)
+        self._set_overcap_reference(env_ids)
+
+    @property
+    def reward_command(self) -> torch.Tensor:
+        """``[N, 3]`` twist the velocity rewards score against: the command,
+        with an over-cap env's xy replaced by its reference (the command
+        clipped to its column's cap). The command itself when the lane is off."""
+        if not bool(getattr(self.cfg, "overcap_terrains", None)):
+            return self.vel_command_b
+        xy = torch.where(self.is_overcap_env.unsqueeze(1), self.overcap_ref_xy, self.vel_command_b[:, :2])
+        return torch.cat([xy, self.vel_command_b[:, 2:]], dim=1)
+
+    def _set_overcap_reference(self, env_ids: torch.Tensor) -> None:
+        """Reference xy of the over-cap envs among ``env_ids``: forward clipped
+        to the column's cap, then ``||xy||`` to the column's
+        ``terrain_speed_caps`` entry, i.e. what the env would have been
+        commanded outside the lane. Fixed until the next resample."""
+        ids = env_ids[self.is_overcap_env[env_ids]]
+        if ids.numel() == 0:
+            return
+        xy = self.vel_command_b[ids, :2].clone()
+        col_cap = self._env_column_cap_x()
+        if col_cap is not None:
+            xy[:, 0] = torch.minimum(xy[:, 0], col_cap[ids])
+        table = self._terrain_cap_table()
+        if table is not None:
+            cap = table[self._env.scene.terrain.terrain_types[ids].long(), 0]
+            mag = torch.linalg.norm(xy, dim=1)
+            xy = xy * torch.where(mag > cap, cap / mag.clamp_min(1e-6), torch.ones_like(mag)).unsqueeze(1)
+        self.overcap_ref_xy[ids] = xy
 
     def _turn_rate_limit(self, vx: torch.Tensor) -> torch.Tensor | None:
         """``max_turn_accel / |vx|`` (None when unset): the yaw rate whose
@@ -371,6 +411,8 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         xy = self.vel_command_b[env_ids, :2]
         mag = torch.linalg.norm(xy, dim=1)
         scale = torch.where(mag > cap, cap / mag.clamp_min(1e-6), torch.ones_like(mag))
+        # Over-cap envs keep their command; their reference gets the cap.
+        scale = torch.where(self.is_overcap_env[env_ids], torch.ones_like(scale), scale)
         self.vel_command_b[env_ids, :2] = xy * scale.unsqueeze(1)
         # World-frame envs rebuild the body command from vel_command_w every
         # step; a rotation keeps the norm, so the same factor applies.
@@ -402,23 +444,30 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         Columns are the generator's sub-terrains in order (curriculum mode
         only), so play/eval never sprints.
         """
-        fracs = getattr(self.cfg, "sprint_terrains", None) or {}
+        return self._column_fracs(env_ids, "sprint_terrains")
+
+    def _column_fracs(self, env_ids: torch.Tensor, cfg_field: str) -> torch.Tensor | None:
+        """``[len(env_ids)]`` lane probability from each env's terrain column,
+        read from the ``{sub_terrain name: fraction}`` cfg field ``cfg_field``;
+        None when the field is empty or outside curriculum mode."""
+        fracs = getattr(self.cfg, cfg_field, None) or {}
         if not fracs:
             return None
-        if getattr(self, "_sprint_table", None) is None:
+        tables = self.__dict__.setdefault("_column_frac_tables", {})
+        if cfg_field not in tables:
             gen = getattr(getattr(self._env.cfg.scene, "terrain", None), "terrain_generator", None)
             if gen is None or not gen.curriculum:
                 return None
             names = list(gen.sub_terrains.keys())
             unknown = sorted(set(fracs) - set(names))
             if unknown:
-                raise ValueError(f"sprint_terrains {unknown} not in sub_terrains {names}")
+                raise ValueError(f"{cfg_field} {unknown} not in sub_terrains {names}")
             table = torch.zeros(len(names), device=self.device)
             for name, frac in fracs.items():
                 table[names.index(name)] = float(frac)
-            self._sprint_table = table
+            tables[cfg_field] = table
         cols = self._env.scene.terrain.terrain_types[env_ids].long()
-        return self._sprint_table[cols]
+        return tables[cfg_field][cols]
 
     def _resample_lanes(self, env_ids: torch.Tensor) -> None:
         super()._resample_command(env_ids)
@@ -450,6 +499,28 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 self.vel_command_w[ids] = cmd
                 self.is_sprint_env[ids] = True
 
+        # ---- over-cap lane ----
+        # On a rough column the policy is otherwise only ever commanded up to
+        # that column's cap, so it never learns to hold a terrain's speed under
+        # a faster command (flat cruise into uneven ground). A per-column share
+        # of non-standing envs is commanded forward uniformly on [column cap,
+        # top cap]; y and yaw keep their sampled values. Rewards score them
+        # against the command clipped to the column's cap
+        # (``_set_overcap_reference``). Disjoint from every other lane; never
+        # certifies.
+        self.is_overcap_env[env_ids] = False
+        oc_frac = self._column_fracs(env_ids, "overcap_terrains")
+        if oc_frac is not None:
+            sel = torch.rand(n, device=self.device) < oc_frac
+            sel &= ~self.is_standing_env[env_ids] & ~self.is_sprint_env[env_ids]
+            ids = env_ids[sel]
+            if ids.numel() > 0:
+                lo = caps[0][ids]
+                hi = torch.clamp(torch.full_like(lo, float(self.cfg.ranges.lin_vel_x[1])), min=lo)
+                self.vel_command_b[ids, 0] = lo + torch.rand_like(lo) * (hi - lo)
+                self.vel_command_w[ids] = self.vel_command_b[ids]
+                self.is_overcap_env[ids] = True
+
         # ---- at-cap lane ----
         # Uniform sampling on (-x_reverse_abs, +cap_x) barely reaches the forward
         # edge the promotion gate certifies: at cap 5 with reverse 2 only ~7% of
@@ -466,7 +537,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             sel = (
                 torch.rand(n, device=self.device) <= cap_frac
             ) & ~self.is_standing_env[env_ids]
-            sel &= ~self.is_sprint_env[env_ids]  # lanes are disjoint
+            sel &= ~self.is_sprint_env[env_ids] & ~self.is_overcap_env[env_ids]  # lanes are disjoint
             ids = env_ids[sel]
             if ids.numel() > 0:
                 cap_ids = caps[0][ids]
@@ -492,6 +563,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 env_ids
             ]
             sel &= ~self.is_atcap_env[env_ids] & ~self.is_sprint_env[env_ids]
+            sel &= ~self.is_overcap_env[env_ids]
             ids = env_ids[sel]
             if ids.numel() > 0:
                 xy = self.vel_command_b[ids, :2]
@@ -515,7 +587,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             sel &= ~self.is_standing_env[env_ids] & ~self.is_heading_env[env_ids]
             sel &= ~self.is_forward_env[env_ids]  # forward-only envs keep y = yaw = 0
             sel &= ~self.is_atcap_env[env_ids] & ~self.is_lowspeed_env[env_ids]
-            sel &= ~self.is_sprint_env[env_ids]
+            sel &= ~self.is_sprint_env[env_ids] & ~self.is_overcap_env[env_ids]
             ids = env_ids[sel]
             if ids.numel() > 0:
                 m = ids.numel()
@@ -542,6 +614,9 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         sel &= ~self.is_atcap_env[env_ids]
         sel &= ~self.is_axis_only_env[env_ids]
         sel &= ~self.is_sprint_env[env_ids]
+        # Columns with an over-cap lane get no probes: it is their probe.
+        if oc_frac is not None:
+            sel &= oc_frac <= 0.0
         axis = torch.randint(0, 3, (n,), device=self.device)
         # Forward-only envs zero y and yaw, so only an x probe survives them.
         sel &= ~(self.is_forward_env[env_ids] & (axis != 0))
@@ -573,7 +648,9 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         super()._update_metrics()
         yaw = self.robot.data.heading_w
         c, s = torch.cos(yaw), torch.sin(yaw)
-        vx, vy = self.vel_command_b[:, 0], self.vel_command_b[:, 1]
+        # The row exam's expected displacement: over-cap envs at their reference.
+        ref = self.reward_command
+        vx, vy = ref[:, 0], ref[:, 1]
         dt = self._env.step_dt
         self.metrics["expected_net_dx"] += (c * vx - s * vy) * dt
         self.metrics["expected_net_dy"] += (s * vx + c * vy) * dt
@@ -594,7 +671,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         settle = float(getattr(self.cfg, "band_settle_s", 0.0))
         self.metrics["sprint_v_sum"] += torch.where(self.is_sprint_env, v_xy[:, 0], zero)
         self.metrics["sprint_cnt"] += self.is_sprint_env.float()
-        off_cap = self.is_probe_env | self.is_sprint_env
+        off_cap = self.is_probe_env | self.is_sprint_env | self.is_overcap_env
         certifies = ~off_cap & (self.time_since_resample >= settle)
         # ``band_*_seen`` ignores the settle; standing envs are excluded
         # explicitly because right after a reset their sampled command is
@@ -666,6 +743,15 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     Curriculum mode only; empty (default) disables the lane."""
     sprint_range: tuple[float, float] = (3.5, 5.5)
     """Forward command range [m/s] of the sprint lane."""
+
+    overcap_terrains: dict[str, float] = field(default_factory=dict)
+    """``{sub_terrain name: fraction}`` of each column's non-standing envs
+    commanded forward uniformly on [column cap, top cap] (the over-cap lane):
+    the actor sees the command, the velocity rewards and the row exam score
+    against it clipped to the column's cap (``reward_command``), so the policy
+    learns to hold a rough terrain's speed under a faster command. They never
+    certify, and their columns get no probes. Curriculum mode only; empty
+    (default) disables the lane."""
 
     rel_atcap_envs: float = 0.0
     """Fraction of non-standing envs pinned to the TOP of the forward envelope

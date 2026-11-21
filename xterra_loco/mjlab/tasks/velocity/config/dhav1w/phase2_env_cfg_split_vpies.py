@@ -4,10 +4,10 @@ rest, up to 6.5 m/s.
 
 Builds on :func:`.phase1_env_cfg_split_vpies.dhav1w_phase1_split_vpies_env_cfg`
 (terrain, commands, events and rewards as Phase 1 unless listed). Train with
-:func:`.split_vpies_unlocked_rl_cfg.dhav1w_split_vpies_unlocked_ppo_runner_cfg`,
+:func:`.split_vpies_rl_cfg.dhav1w_split_vpies_unlocked_ppo_runner_cfg`,
 warm-started from Phase 1 (run 2026-11-17_03-52-53, ``model_4500.pt``).
 
-The split (``rl/split_vpies.py``, ``split_vpies_unlocked_rl_cfg.py``): the
+The split (``rl/split_vpies.py``, ``split_vpies_rl_cfg.py``): the
 wheels take min(|vx|, 32 rad/s x R = 2.75 m/s) through the skid-steer
 feed-forward plus the wheel head (targets soft-limited at 40 rad/s), and turn
 the robot; the leg head is commanded the rest of vx and all of vy. Below
@@ -89,7 +89,7 @@ from xterra_loco.mjlab.tasks.velocity.mdp.commands import XTerraVelocityCommandC
 from .base_env_cfg_split_vpies import with_speed_target
 from .env_cfgs import AXLE_SITES
 from .phase1_env_cfg_split_vpies import dhav1w_phase1_split_vpies_env_cfg
-from .split_vpies_unlocked_rl_cfg import dhav1w_split_vpies_unlocked_ppo_runner_cfg
+from .split_vpies_rl_cfg import dhav1w_split_vpies_unlocked_ppo_runner_cfg
 
 # ---- split: the leg head's share of vx starts here (m/s), from the actor ----
 _SPLIT_SPEED = dhav1w_split_vpies_unlocked_ppo_runner_cfg().actor.split_cap * DHAV1W_WHEEL_RADIUS
@@ -145,7 +145,7 @@ def dhav1w_phase2_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
 
     # ================= events: friction without the low tail =================
     if not play:
-        cfg.curriculum.pop("friction_floor")
+        cfg.curriculum.pop("friction_floor", None)  # gone from Phase 1 (soft-lock ladder)
         cfg.events["foot_friction"].params["ranges"] = _FRICTION
 
     # ================= rewards =================

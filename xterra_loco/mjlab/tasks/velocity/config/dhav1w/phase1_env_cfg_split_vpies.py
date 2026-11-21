@@ -1,5 +1,6 @@
-"""dhav1w split-head VPIES ladder, stage 1 / Phase 1: walk and run on locked
-wheels, trot, under the problem statement's randomisation, from scratch.
+"""dhav1w split-head VPIES ladder, stage 1 (soft-locked wheels) / Phase 1:
+walk and run on held wheels, trot, under the problem statement's
+randomisation, from scratch; the wheel lock softens from rigid to ~35 N.
 
 Builds on :func:`.base_env_cfg_split_vpies.dhav1w_base_split_vpies_env_cfg`
 and changes only commands, events, rewards and curriculum settings, so the
@@ -13,18 +14,31 @@ Goal: the legs learn a trot and track as fast as they can, at least
 of knee against its 9.5 rad/s no-load speed, so the thigh carries most of
 the swing). Where the flat cap stops is what stage 2 needs from the wheels.
 
-Wheels
-  - Locked: ``frictionloss`` 14 N m (the motor's stall torque) on the four
-    wheel joints, set at startup, play included. The wheel's velocity loop
-    alone (kd 0.5, target 0) is a damper, not a brake: it would roll at
-    ~3.4 rad/s under a 20 N push. Training only; stage 2 drops it.
+Wheels (the soft lock)
+  - ``frictionloss`` on the four wheel joints, drawn at every reset:
+    14 N m (the motor's stall torque, a rigid foot up to ~163 N at the
+    contact) until iteration 800, then down linearly to 3 N m by iteration
+    2800 and held (``wheel_lock_ramp``). Rigid first, so a trot can be
+    learned from scratch; 3 N m holds ~35 N at the contact, then the wheel
+    turns, damped by its velocity loop (kd 0.5, target 0): about the force
+    budget a rolling stage 2 wheel has (~2.75-4.5 N m of stance torque). The
+    stage 1 gait (run 2026-11-17_03-52-53) used -124 N braking and +59 N
+    push on the rigid lock, which a rolling wheel cannot give. Play holds
+    3 N m. Stage 2 drops the event.
 Commands
-  - Forward: the curriculum's cap up to 3.5 m/s on flat (uneven 2.8, blocks
-    1.2, hurdles 1.5); reverse 1 m/s.
+  - Forward: the curriculum's cap up to 3.5 m/s on flat and uneven, 2.0 on
+    blocks, 2.5 on hurdles (the last run held uneven and hurdles at their
+    2.8 / 1.5 ceilings); reverse 1 m/s.
+  - Over-cap lane: 20 % of the envs on each rough column (uneven, blocks,
+    hurdles) commanded forward between their column's cap and the flat
+    cap; the rewards and the row exam score them at the column's cap, so
+    the policy learns to slow down on rough ground under a fast command.
+    They replace the probe lane on those columns.
   - Lateral +-0.8 m/s, fading with forward speed to 30 % at 2.5 m/s.
   - Yaw +-1.5 rad/s with |vx * wz| <= 3 m/s^2 (0.86 rad/s at 3.5 m/s).
   - Lanes: 5 % standing, 25 % at the cap, 10 % axis-only (pure lateral or
-    pure yaw, 40-100 % of its range), 15 % probes above the cap.
+    pure yaw, 40-100 % of its range), 15 % probes above the cap (flat only,
+    see the over-cap lane).
 Events (payload and pushes ramp in, see below; play keeps the nominal robot)
   - Payload: a 0-15 kg box on the trunk (20 % of envs unloaded), placed so
     the WHOLE robot's COM moves U(+-7 cm) in x / y and U(0, +14 cm) in z
@@ -40,9 +54,10 @@ Events (payload and pushes ramp in, see below; play keeps the nominal robot)
     iteration 300 to full at 800: a 250 N x 0.2 s push gives a locked-wheel
     robot ~2 m/s, which it can only answer by stepping.
   - Yaw moment +-1.5 N m per episode (0 in 30 % of envs).
-  - Wheel friction 0.04-1.5, the same on all four wheels, re-drawn every
-    reset. The floor starts at 0.3 (a locked wheel must push off through
-    friction) and reaches 0.04 between iterations 300 and 1300.
+  - Wheel friction U(0.3, 1.5), the same on all four wheels, re-drawn every
+    reset. No slippery tail: below ~0.3 the sampled commands are out of
+    reach (stage 2 run 2026-11-17_22-12-58), and at mu 0.04 a soft-locked
+    wheel slides before it turns.
   - Encoder bias +-0.015 rad. Actuator delay and actor noise are inherited.
 Rewards
   - Base terms changed here:
@@ -57,6 +72,8 @@ Rewards
       last run held the flat cap at 2.8 m/s on a 14 % error.
       ``flat_orientation`` -2.5 -> -5, ``ang_vel_xy`` -0.05 -> -0.1: roll
       swung +-3-5 deg per stride on flat and reached 18 deg on blocks.
+      ``heading_hold`` -0.5 -> -2, stage 2's weight, so the critic sees no
+      jump at the unlock.
   - Gait, all gated on ANY motion command (``gate_on="moving"``, open from
     0.1 to 0.3 m/s, a turn counted at |wz| x 0.3 m), so pure lateral and
     pure yaw commands step too:
@@ -75,10 +92,14 @@ Rewards
       free; a hip-pose term gated on the command was rejected: vy / wz are
       non-zero on almost every command here, and straight running uses the
       hips too (COM shift, push recovery).
-  - ``wheel_contact_slip`` -0.5: contact-point sliding speed of the grounded
+  - ``wheel_contact_slip`` -4: contact-point sliding speed of the grounded
     wheels, from the wheel body's world rotation (which includes the
-    calf's). Replaces ``wheel_slip``, whose joint-speed-only slip charged a
-    locked wheel rocking on its rim as the calf rotates.
+    calf's), so rolling (on the rim as the calf rotates, or the soft lock
+    giving way) is not slip. Each wheel weighted by its load (clamp(F /
+    100 N, 0, 1), ~110 N per stance wheel in a trot), 0.05 m/s dead zone.
+    At -0.5 the last run slid ~0.5 m/s summed over its grounded wheels the
+    whole run; with mu >= 0.3 and a 35 N lock a stroke inside the force
+    budget has no reason to slide.
   - ``stance_contact_when_still`` -0.5: all four wheels down when standing.
   - ``joint_pos_penalty`` -0.3 (x3 standing): a light pose term; stiff
     stance terms would price the stride out.
@@ -93,10 +114,14 @@ Rewards
     stepping shaping (added if the blocks rows stall).
 Curriculum
   - The base's ``speed_terrain_levels`` with target 3.5 and a fall gate of
-    6 % up / 15 % down (randomisation from the start makes falls common);
-    uneven rows promote once its cap reaches 2 m/s.
-  - ``payload`` envelope ramp, ``push_ramp`` and ``friction_floor``
-    schedule (above).
+    6 % up / 15 % down (randomisation from the start makes falls common).
+    Caps judged on relative error: up below 12 %, down above 20 % (the
+    base's 0.15 / 0.30 m/s absolute escapes kept, so low caps can move);
+    no absolute bars (the last run's flat cap sat at 3.3 m/s with an
+    absolute error of 0.37-0.38 against the 0.35 bar). Rows promote from
+    2.0 (uneven), 1.2 (blocks), 1.5 (hurdles) m/s, so obstacle height climbs
+    as before while the speed may climb further.
+  - ``payload`` envelope ramp, ``push_ramp``, ``wheel_lock_ramp`` (above).
 Watch: the flat cap (where legs-only speed stops), ``trot_gait``,
 ``wheel_air_time``, ``Episode_Termination/fell_over``,
 ``Curriculum/payload/envelope`` against the flat cap.
@@ -113,7 +138,6 @@ from xterra_loco.mjlab.tasks.velocity.mdp import go2_parity_rewards as gpr
 from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
 from xterra_loco.mjlab.tasks.velocity.mdp.commands import XTerraVelocityCommandCfg
 from xterra_loco.mjlab.tasks.velocity.mdp.curriculums import (
-    event_range_floor_schedule,
     event_range_ramp,
     payload_envelope,
 )
@@ -123,11 +147,16 @@ from .env_cfgs import AXLE_SITES, LEG_JOINT_NAMES, LEG_ORDER, WHEEL_JOINT_NAMES
 
 _STEPS_PER_ITER = 24  # rollout length of the split runner cfg
 
-# ---- wheels ----
-_WHEEL_LOCK_FRICTIONLOSS = 14.0  # N m, the wheel motor's stall torque
+# ---- wheels: the soft lock ----
+_WHEEL_LOCK_START = 14.0  # N m, the wheel motor's stall torque: rigid
+_WHEEL_LOCK_END = 3.0  # N m, ~35 N at the contact before the wheel turns
+_WHEEL_LOCK_RAMP_ITERS = (800, 2800)  # trot learned by ~500, pushes full at 800
 
 # ---- commands ----
-_TARGET = 3.5  # m/s flat ceiling
+_TARGET = 3.5  # m/s flat ceiling (uneven too)
+_UNEVEN_FRAC = 1.0  # uneven ceiling / target (base 0.8)
+_OBSTACLE_SPEED_CAPS = {"blocks": 2.0, "hurdles": 2.5}  # m/s ceilings (base 1.2 / 1.5)
+_OVERCAP_TERRAINS = {"uneven": 0.2, "blocks": 0.2, "hurdles": 0.2}  # share of each column's envs
 _X_REVERSE = 1.0  # m/s
 _Y_MAX = 0.8  # m/s
 _LATERAL_FADE_SPEED = 2.5  # m/s of vx at which the lateral cap is down to ...
@@ -142,9 +171,7 @@ _PROBE_ENVS = 0.15
 
 # ---- events ----
 _WHEEL_GEOMS = tuple(f"{leg}_wheel_collision" for leg in LEG_ORDER)
-_FRICTION = (0.3, 1.5)  # the floor is then lowered by the friction_floor schedule
-_FRICTION_FLOOR_END = 0.04
-_FRICTION_FLOOR_ITERS = (300, 1300)
+_FRICTION = (0.3, 1.5)  # wheel mu, whole run
 _ENCODER_BIAS = (-0.015, 0.015)
 _PUSH_FORCE_N = (50.0, 250.0)  # full range; the push_ramp schedule scales it
 _PUSH_RAMP_ITERS = (300, 800)  # no pushes before, full after
@@ -191,6 +218,7 @@ _TRACK_K = 0.3  # base 0.4: per-command std = k |cmd|, std_max = k x target
 # Torso: roll swung +-3-5 deg per stride on flat and to 18 deg on blocks.
 _FLAT_ORIENTATION_WEIGHT = -5.0  # base -2.5
 _ANG_VEL_XY_WEIGHT = -0.1  # base -0.05
+_HEADING_HOLD_WEIGHT = -2.0  # base -0.5; stage 2's weight
 
 # ---- rewards: gait ----
 _GAIT_GATE = {"v0": 0.1, "v1": 0.3, "gate_on": "moving"}
@@ -215,7 +243,9 @@ _TRACK_WIDTH_BAND = 0.03  # m
 _TRACK_WIDTH_TAU = 0.4  # s
 # ---- rewards: other ----
 _CONTACT_FORCE = 10.0  # N, a wheel counts as grounded
-_CONTACT_SLIP_WEIGHT = -0.5  # per m/s of contact-point sliding, summed over grounded wheels
+_CONTACT_SLIP_WEIGHT = -4.0  # per m/s of load-weighted contact-point sliding
+_CONTACT_SLIP_LOAD_REF = 100.0  # N, a wheel at this load counts fully
+_CONTACT_SLIP_DEAD_ZONE = 0.05  # m/s
 _STANCE_STILL_WEIGHT = -0.5
 _POSE_WEIGHT = -0.3
 _OFF_DIRECTION_WEIGHT = -1.0
@@ -231,8 +261,10 @@ _TORQUE_RATE_WEIGHT = -5.0e-8
 
 # ---- curriculum ----
 _MAX_FALL_FRAC_UP = 0.06
-_UNEVEN_ROW_PROMOTE_CAP = 2.0  # m/s
 _MIN_FALL_FRAC_DOWN = 0.15
+_PROMOTE_ERR = 0.12  # relative; base 0.10 (demote stays at the base's 0.20)
+# Rows promote once the column's cap reaches these (the previous ceilings).
+_ROW_PROMOTE_CAPS = {"uneven": 2.0, "blocks": 1.2, "hurdles": 1.5}
 
 
 def _phase1_split_vpies_rewards() -> dict[str, RewardTermCfg]:
@@ -308,6 +340,8 @@ def _phase1_split_vpies_rewards() -> dict[str, RewardTermCfg]:
                 "site_cfg": axles,
                 "wheel_body_cfg": wheel_bodies,
                 "contact_force": _CONTACT_FORCE,
+                "load_ref": _CONTACT_SLIP_LOAD_REF,
+                "dead_zone": _CONTACT_SLIP_DEAD_ZONE,
             },
         ),
         # ---- standing and pose ----
@@ -438,15 +472,16 @@ def _phase1_split_vpies_events() -> dict[str, EventTermCfg]:
     }
 
 
-def _wheel_lock_event() -> EventTermCfg:
-    """Hold the wheels still: dry friction up to the motor's stall torque."""
+def _wheel_lock_event(frictionloss: float) -> EventTermCfg:
+    """Hold the wheels with dry joint friction [N m], written at every reset
+    (``wheel_lock_ramp`` moves the value)."""
     return EventTermCfg(
         func=dr.joint_friction,
-        mode="startup",
+        mode="reset",
         params={
             "asset_cfg": SceneEntityCfg("robot", joint_names=WHEEL_JOINT_NAMES),
             "operation": "abs",
-            "ranges": (_WHEEL_LOCK_FRICTIONLOSS, _WHEEL_LOCK_FRICTIONLOSS),
+            "ranges": (frictionloss, frictionloss),
         },
     )
 
@@ -454,8 +489,8 @@ def _wheel_lock_event() -> EventTermCfg:
 def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     cfg = dhav1w_base_split_vpies_env_cfg(play=play)
 
-    # ================= wheels: locked (play too) =================
-    cfg.events["wheel_lock"] = _wheel_lock_event()
+    # ================= wheels: soft lock (play at its end value) =================
+    cfg.events["wheel_lock"] = _wheel_lock_event(_WHEEL_LOCK_END if play else _WHEEL_LOCK_START)
 
     # ================= rewards =================
     cfg.rewards["action_rate"].weight = _ACTION_RATE_WEIGHT
@@ -467,6 +502,7 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     cfg.rewards["track_avg_lin_vel_xy"].weight = _TRACK_AVG_XY_WEIGHT
     cfg.rewards["flat_orientation"].weight = _FLAT_ORIENTATION_WEIGHT
     cfg.rewards["ang_vel_xy"].weight = _ANG_VEL_XY_WEIGHT
+    cfg.rewards["heading_hold"].weight = _HEADING_HOLD_WEIGHT
     cfg.rewards.update(_phase1_split_vpies_rewards())
 
     # ================= commands: twist =================
@@ -477,6 +513,13 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     twist.max_turn_accel = _MAX_TURN_ACCEL
     twist.lateral_fade_speed = _LATERAL_FADE_SPEED
     twist.lateral_fade_min_frac = _LATERAL_FADE_MIN_FRAC
+
+    if not play:
+        # Ceilings, before with_speed_target: it sizes the obstacle columns
+        # from terrain_speed_caps and keeps the other fractions.
+        twist.terrain_speed_caps = {**twist.terrain_speed_caps, **_OBSTACLE_SPEED_CAPS}
+        params = cfg.curriculum["speed_terrain_levels"].params
+        params["column_fracs"] = {**params["column_fracs"], "uneven": _UNEVEN_FRAC}
 
     # Speed target: curriculum ceiling, x / averaged-xy kernels (k 0.3).
     with_speed_target(cfg, _TARGET, k=_TRACK_K)
@@ -492,6 +535,7 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     twist.rel_axis_only_envs = _AXIS_ONLY_ENVS
     twist.axis_only_min_frac = _AXIS_ONLY_MIN_FRAC
     twist.rel_probe_envs = _PROBE_ENVS
+    twist.overcap_terrains = dict(_OVERCAP_TERRAINS)
 
     # ================= events: randomisation and pushes =================
     cfg.events.update(_phase1_split_vpies_events())
@@ -500,9 +544,13 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     params = cfg.curriculum["speed_terrain_levels"].params
     params["max_fall_frac_up"] = _MAX_FALL_FRAC_UP
     params["min_fall_frac_down"] = _MIN_FALL_FRAC_DOWN
-    # Uneven rows climb once its cap reaches 2 m/s, not its 2.8 m/s ceiling
-    # (last run: rows stayed at 0 until well past iteration 1000).
-    params["row_promote_cap_by_column"] = {"uneven": _UNEVEN_ROW_PROMOTE_CAP}
+    params["promote_err"] = _PROMOTE_ERR
+    params["max_abs_err_up"] = None
+    params["max_abs_err_down"] = None
+    # Rows climb from the previous ceilings, so obstacle height climbs as before
+    # while the cap may go higher (uneven: rows stayed at 0 until well past
+    # iteration 1000 when they waited for the ceiling).
+    params["row_promote_cap_by_column"] = dict(_ROW_PROMOTE_CAPS)
     cfg.curriculum["payload"] = CurriculumTermCfg(
         func=payload_envelope,
         params={
@@ -522,14 +570,15 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
             "end_step": _PUSH_RAMP_ITERS[1] * _STEPS_PER_ITER,
         },
     )
-    cfg.curriculum["friction_floor"] = CurriculumTermCfg(
-        func=event_range_floor_schedule,
+    cfg.curriculum["wheel_lock_ramp"] = CurriculumTermCfg(
+        func=event_range_ramp,
         params={
-            "event_name": "foot_friction",
-            "start_floor": _FRICTION[0],
-            "end_floor": _FRICTION_FLOOR_END,
-            "start_step": _FRICTION_FLOOR_ITERS[0] * _STEPS_PER_ITER,
-            "end_step": _FRICTION_FLOOR_ITERS[1] * _STEPS_PER_ITER,
+            "event_name": "wheel_lock",
+            "param_name": "ranges",
+            "start_range": (_WHEEL_LOCK_START, _WHEEL_LOCK_START),
+            "full_range": (_WHEEL_LOCK_END, _WHEEL_LOCK_END),
+            "start_step": _WHEEL_LOCK_RAMP_ITERS[0] * _STEPS_PER_ITER,
+            "end_step": _WHEEL_LOCK_RAMP_ITERS[1] * _STEPS_PER_ITER,
         },
     )
 

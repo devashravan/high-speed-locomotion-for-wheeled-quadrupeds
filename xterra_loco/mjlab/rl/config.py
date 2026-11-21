@@ -105,6 +105,10 @@ class SplitVpiesActorCfg(WheelFFVpiesActorCfg):
     frames. 0 = no gate (constant b)."""
     mirror_bias_window: int = 5
     """Frames the gate's joint speed is averaged over."""
+    diagonal_obs_offset: float = 0.0
+    """Constant added to the FL and RR thigh and calf ``joint_pos`` inputs
+    [rad], every history frame, before the mirror, so a symmetric standing
+    state picks a first diagonal (0 = off). Replaces ``mirror_bias``."""
     joint_vel_obs_scale: float = 0.05
     """Scale of the actor's ``joint_vel`` term (env_cfgs.py), to read rad/s
     from the observation; the runner checks it against the env."""

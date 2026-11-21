@@ -567,21 +567,30 @@ def event_range_ramp(
     full_range: tuple[float, float],
     start_step: int = 0,
     end_step: int = 19200,
+    start_range: tuple[float, float] | None = None,
 ) -> dict[str, torch.Tensor]:
-    """Scale an event's ``params[param_name]`` = (lo, hi) from 0 to
-    ``full_range`` linearly between env steps ``start_step`` and ``end_step``
-    (``env.common_step_counter``; 24 per iteration at the default rollout).
-    Both bounds are scaled, so the range is (0, 0) before ``start_step``.
+    """Move an event's ``params[param_name]`` = (lo, hi) linearly from
+    ``start_range`` (default (0, 0)) to ``full_range`` between env steps
+    ``start_step`` and ``end_step`` (``env.common_step_counter``; 24 per
+    iteration at the default rollout). Both bounds move; before
+    ``start_step`` the range is ``start_range``.
 
     E.g. push force (``horizontal_push_impulse``, which reads
     ``force_magnitude`` on every call): no pushes while a locked-wheel robot
-    learns to step, full pushes once it walks. Writes the event term's params
-    in place, so the next draw uses it. A warm start restarts at 0;
-    ``--resume`` restores the step counter and so the scale.
+    learns to step, full pushes once it walks. Or a soft wheel lock
+    (``dr.joint_friction`` in reset mode): frictionloss (14, 14) -> (3, 3).
+    Writes the event term's params in place, so the next draw uses it. A warm
+    start restarts at ``start_range``; ``--resume`` restores the step counter
+    and so the value. If no event is named ``event_name`` (a later phase
+    removed it), nothing happens.
     """
     del env_ids  # fleet-wide
+    if not any(event_name in names for names in env.event_manager.active_terms.values()):
+        return {}
     span = max(int(end_step) - int(start_step), 1)
     frac = min(max((float(env.common_step_counter) - start_step) / span, 0.0), 1.0)
-    lo, hi = (float(v) for v in full_range)
-    env.event_manager.get_term_cfg(event_name).params[param_name] = (lo * frac, hi * frac)
-    return {"scale": torch.tensor(frac)}
+    lo1, hi1 = (float(v) for v in full_range)
+    lo0, hi0 = (0.0, 0.0) if start_range is None else (float(v) for v in start_range)
+    lo, hi = lo0 + (lo1 - lo0) * frac, hi0 + (hi1 - hi0) * frac
+    env.event_manager.get_term_cfg(event_name).params[param_name] = (lo, hi)
+    return {"scale": torch.tensor(frac), "lo": torch.tensor(lo), "hi": torch.tensor(hi)}

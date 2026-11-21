@@ -230,6 +230,15 @@ def _axis_band_k(env, axis: str, mag: torch.Tensor):
     return (1.0 - u) * k_lo + u * k_hi
 
 
+def _twist_reference(env: "ManagerBasedRlEnv", command_name: str) -> torch.Tensor:
+    """``[N, 3]`` twist the velocity rewards score against: the command term's
+    ``reward_command`` (over-cap envs scored at their terrain column's cap,
+    see ``XTerraVelocityCommand``) when it has one, else the command itself."""
+    term = env.command_manager.get_term(command_name)
+    ref = getattr(term, "reward_command", None)
+    return ref if ref is not None else env.command_manager.get_command(command_name)
+
+
 def _percmd_err2(
     env: "ManagerBasedRlEnv",
     cmd: torch.Tensor,
@@ -330,7 +339,7 @@ def track_avg_lin_vel_xy_percmd_exp(
     per env to ``||cmd_xy||`` exactly as :func:`track_lin_vel_xy_percmd_exp`.
     """
     asset: Entity = env.scene[asset_cfg.name]
-    cmd = env.command_manager.get_command(command_name)[:, :2]
+    cmd = _twist_reference(env, command_name)[:, :2]
     v = asset.data.root_link_lin_vel_b[:, :2]
     alpha = min(float(env.step_dt) / max(float(window_s), 1e-3), 1.0)
     ema = getattr(env, "_xt_avgvel_ema", None)
@@ -419,7 +428,7 @@ def track_lin_vel_x_percmd_exp(
     curriculum publishes one.
     """
     asset: Entity = env.scene[asset_cfg.name]
-    cmd_x = env.command_manager.get_command(command_name)[:, 0]
+    cmd_x = _twist_reference(env, command_name)[:, 0]
     return torch.exp(
         -_percmd_axis_err2(
             env, "x", cmd_x, asset.data.root_link_lin_vel_b[:, 0],
@@ -445,7 +454,7 @@ def track_lin_vel_y_percmd_exp(
     essentially free.
     """
     asset: Entity = env.scene[asset_cfg.name]
-    cmd_y = env.command_manager.get_command(command_name)[:, 1]
+    cmd_y = _twist_reference(env, command_name)[:, 1]
     return torch.exp(
         -_percmd_axis_err2(
             env, "y", cmd_y, asset.data.root_link_lin_vel_b[:, 1],
@@ -1157,7 +1166,7 @@ def track_lin_vel_x_lin(
     band uniformly; pair it with a tight exp term to get both.
     """
     asset: Entity = env.scene[asset_cfg.name]
-    command = env.command_manager.get_command(command_name)
+    command = _twist_reference(env, command_name)
     err = torch.abs(command[:, 0] - asset.data.root_link_lin_vel_b[:, 0])
     return torch.clamp(1.0 - err / scale, min=0.0, max=1.0)
 
@@ -1196,7 +1205,7 @@ def track_lin_vel_y_lin(
     ``std_max`` produces in the exp kernels.
     """
     asset: Entity = env.scene[asset_cfg.name]
-    command = env.command_manager.get_command(command_name)
+    command = _twist_reference(env, command_name)
     err = torch.abs(command[:, 1] - asset.data.root_link_lin_vel_b[:, 1])
     return torch.clamp(1.0 - err / scale, min=0.0, max=1.0)
 
@@ -2816,6 +2825,8 @@ def wheel_contact_slip(
     wheel_radius: float = 0.086,
     contact_force: float = 10.0,
     max_slip: float = 5.0,
+    load_ref: float | None = None,
+    dead_zone: float = 0.0,
 ) -> torch.Tensor:
     """Sliding speed of the wheels' contact points [m/s], summed over the
     wheels in contact: the horizontal part of
@@ -2833,19 +2844,32 @@ def wheel_contact_slip(
     its rim as the calf rotates through stance, so its axle moves while the
     contact point stays put. Correct for locked and rolling wheels alike. The
     contact point is taken straight below the axle (exact on flat ground).
+
+    ``dead_zone`` [m/s] is subtracted from each wheel's slip first (the
+    straight-below contact point is slightly off on bumps and edges).
+    ``load_ref`` [N] (None = off) weights each wheel by ``clamp(F / load_ref,
+    0, 1)``, F its contact force averaged over the sensor history, instead of
+    counting it in full: a wheel carrying its share of the body (~110 N per
+    stance wheel of the nominal robot in a trot) counts fully, a touchdown or
+    lift-off grazing at 10-50 N, whose grip mu F moves almost nothing, counts
+    in proportion. Clamped, so payload does not scale the penalty.
     Use with a negative weight."""
     asset: Entity = env.scene[site_cfg.name]
     sensor: ContactSensor = env.scene[sensor_name]
     fh = sensor.data.force_history
     assert fh is not None
-    in_contact = torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > contact_force  # [B, W]
+    f_norm = torch.norm(fh, dim=-1)  # [B, W, H]
+    in_contact = torch.max(f_norm, dim=-1)[0] > contact_force  # [B, W]
+    weight = in_contact.float()
+    if load_ref is not None:
+        weight = weight * torch.clamp(f_norm.mean(dim=-1) / float(load_ref), 0.0, 1.0)
     v = asset.data.site_lin_vel_w[:, site_cfg.site_ids, :]  # [B, W, 3]
     w = asset.data.body_link_ang_vel_w[:, wheel_body_cfg.body_ids, :]  # [B, W, 3]
     # omega x (0, 0, -R) = (-R w_y, R w_x, 0)
     vx = v[..., 0] - wheel_radius * w[..., 1]
     vy = v[..., 1] + wheel_radius * w[..., 0]
-    slip = torch.clamp(torch.sqrt(vx * vx + vy * vy), max=max_slip)
-    return torch.sum(slip * in_contact.float(), dim=1)
+    slip = torch.clamp(torch.sqrt(vx * vx + vy * vy) - dead_zone, min=0.0, max=max_slip)
+    return torch.sum(slip * weight, dim=1)
 
 
 def _grounded_axles(
@@ -3397,6 +3421,6 @@ def command_overspeed(
     riding above it (the stride's speed dips then stay over the cap). The
     sixth Phase 3 run's model_800 ran 4.86 m/s on a 4.5 m/s command."""
     asset: Entity = env.scene[asset_cfg.name]
-    cmd = env.command_manager.get_command(command_name)[:, 0]
+    cmd = _twist_reference(env, command_name)[:, 0]
     over = torch.clamp(asset.data.root_link_lin_vel_b[:, 0] - cmd - allowance, min=0.0)
     return speed_gate(env, command_name, v0, v1) * over
