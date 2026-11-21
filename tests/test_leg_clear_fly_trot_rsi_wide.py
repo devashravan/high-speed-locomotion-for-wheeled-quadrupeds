@@ -245,3 +245,21 @@ def test_cost_weight_curriculum_schedule():
     assert cfgs["bias"].weight == pytest.approx(-3.0 * k)  # from the stored base, not compounded
     env.common_step_counter = 24 * 2000
     assert curriculums.cost_weight_curriculum(env, None)["cost_scale"].item() > 0.99
+
+
+CAPPED = "xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstSprintTrotRefScratchExploreCappedH30PhaseBlendXml-Dhav1w-Phase1"
+
+
+def test_capped_changes_only_the_noise_caps_and_entropy():
+    from xterra_loco.mjlab.tasks.velocity.config.dhav1w import moe_ref_scratch_explore_capped_h30_phase_rl_cfg as crl
+
+    assert _norm(load_env_cfg(CAPPED)) == _norm(load_env_cfg(EXPLORE))
+    rl, prl = load_rl_cfg(CAPPED), load_rl_cfg(EXPLORE)
+    assert (rl.algorithm.wheel_std_max, rl.algorithm.leg_std_max) == (crl.WHEEL_STD_MAX, crl.LEG_STD_MAX)
+    assert rl.algorithm.entropy_coef == crl.ENTROPY_COEF and rl.algorithm.project_std
+    a, b = dataclasses.asdict(rl), dataclasses.asdict(prl)
+    for d in (a, b):
+        for k in ("entropy_coef", "wheel_std_max", "leg_std_max"):
+            d["algorithm"].pop(k)
+    assert _norm(a) == _norm(b)  # same experiment, network and everything else: --resume works
+    assert load_runner_cls(CAPPED) is load_runner_cls(EXPLORE)
