@@ -266,3 +266,78 @@ def payload_system_privileged(
     inertia = model.body_inertia[:, row, :] / inertia_norm
 
     return torch.cat((payload, system_mass, com, inertia), dim=1)
+
+
+def wheel_friction_privileged(
+    env: ManagerBasedRlEnv,
+    asset_cfg: SceneEntityCfg,
+    norm: float = 1.0,
+) -> torch.Tensor:
+    """Sliding friction coefficient of each ``asset_cfg.geom_names`` geom / ``norm``
+    (CRITIC only; the actor cannot measure it). Read off the live per-env model,
+    so it follows :func:`..domain_randomization.wheel_friction_by_level` resets
+    and mid-episode friction changes."""
+    asset: Entity = env.scene[asset_cfg.name]
+    geoms = asset.indexing.geom_ids[asset_cfg.geom_ids]
+    return env.sim.model.geom_friction[:, geoms, 0] / norm
+
+
+def base_external_wrench_privileged(
+    env: ManagerBasedRlEnv,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=("base",)),
+    force_norm: float = 300.0,
+    torque_norm: float = 1.5,
+) -> torch.Tensor:
+    """External force / ``force_norm`` and torque / ``torque_norm`` on the body
+    ``asset_cfg.body_names[0]``, in its own frame (CRITIC only, 6 values): the
+    push and yaw-moment events' ``xfrc_applied``, which is world frame and stays
+    set until the event clears it. Zero between pushes."""
+    from mjlab.utils.lab_api.math import quat_apply_inverse  # noqa: PLC0415
+
+    asset: Entity = env.scene[asset_cfg.name]
+    name = asset_cfg.body_names[0] if asset_cfg.body_names else "base"
+    local = list(asset.body_names).index(name)
+    xfrc = env.sim.data.xfrc_applied[:, int(asset.indexing.body_ids[local]), :]  # [B, 6] world
+    quat = asset.data.body_link_quat_w[:, local]
+    f = quat_apply_inverse(quat, xfrc[:, :3]) / force_norm
+    t = quat_apply_inverse(quat, xfrc[:, 3:]) / torque_norm
+    return torch.cat((f, t), dim=1)
+
+
+def gait_phase_target(
+    env: ManagerBasedRlEnv,
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    tau_max: float = 0.75,
+    contact_force: float = 10.0,
+) -> torch.Tensor:
+    """Gait-phase label for the actor's phase estimator (training only, 8 values).
+
+    ``[contact x 4, tau / tau_max x 4]``, legs in ``site_cfg`` order (FL, FR,
+    RL, RR):
+
+    * ``contact``: 1 if any force-history sample of the wheel is above
+      ``contact_force`` [N] this step (the stride rewards' contact test);
+    * ``tau``: seconds since that leg's last touchdown (the stride clock of
+      :func:`..rewards._stride_state`, which ``sprint_joint_ref_to`` divides by
+      the reference period), clamped to ``[0, tau_max]``; a leg that has not
+      touched down yet this episode reads ``tau_max`` ("long ago").
+
+    Both are functions of the simulator's contacts, which the actor does not
+    observe, so this group may only be a REGRESSION TARGET (``MoeActor``'s
+    ``phase_target_group``), never an actor input. ``tau`` is the physical time,
+    not ``tau / period``: the estimator reads the command-free history, so it
+    cannot know the commanded period; the actor's gate and experts see the
+    command and can combine the two.
+    """
+    from .rewards import _stride_state  # noqa: PLC0415  (rewards imports this module's package)
+
+    _stride_state(env, sensor_name, site_cfg, contact_force=contact_force)
+    st = env._xt_stride
+    fh = env.scene[sensor_name].data.force_history
+    assert fh is not None
+    contact = (torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > contact_force).float()  # [B, 4]
+    now = (env.episode_length_buf.float() * env.step_dt)[:, None]
+    tau = torch.nan_to_num(now - st["td_t"], nan=float(tau_max))
+    tau = torch.clamp(tau, 0.0, float(tau_max)) / float(tau_max)
+    return torch.cat((contact, tau), dim=1)

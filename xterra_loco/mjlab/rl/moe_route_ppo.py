@@ -45,6 +45,14 @@ the exported policy are unchanged):
    surrogate passes them no gradient (logged mirrored surrogate 0.29 =
    0.8 E|A-|); the mirror loss has a gradient at any distance.
 
+4. ``tie_until_fast_share`` (from scratch): the high-speed side gets no samples
+   until the speed curriculum reaches it, so a fresh run's second expert would
+   take over the first fast states with its random init. Until this share of a
+   batch moves faster than ``route_v0 - route_width``, expert ``upcycle_from``
+   is copied into the others after every update (their Adam moments dropped),
+   i.e. 1. done at the moment the fast regime appears; then never again
+   (``moe/tied`` 1 -> 0, saved with the route state).
+
 Logged as ``Loss/moe/route_*`` and ``Loss/moe/sym_loss`` (mean squared mirror
 mismatch of the action mean, in action units).
 """
@@ -87,6 +95,7 @@ class MoeRoutePPO(MoePPO):
         route_high_expert: int = 1,
         upcycle_from: int | None = 0,
         symmetry_coef: float = 0.0,
+        tie_until_fast_share: float | None = None,
         **kwargs,
     ) -> None:
         super().__init__(actor, critic, storage, **kwargs)
@@ -99,6 +108,8 @@ class MoeRoutePPO(MoePPO):
             raise ValueError("route_high_expert must be 0 or 1")
         if upcycle_from is not None and upcycle_from not in (0, 1):
             raise ValueError("upcycle_from must be 0, 1 or None")
+        if tie_until_fast_share is not None and (upcycle_from is None or not 0.0 < tie_until_fast_share < 1.0):
+            raise ValueError("tie_until_fast_share needs upcycle_from and must be in (0, 1)")
         if route_width <= 0 or min(route_coef_start, route_coef_end, symmetry_coef) < 0:
             raise ValueError("route_width must be > 0; coefficients must be >= 0")
         self.route_v0, self.route_width = float(route_v0), float(route_width)
@@ -108,6 +119,8 @@ class MoeRoutePPO(MoePPO):
         self.upcycle_from = None if upcycle_from is None else int(upcycle_from)
         self.symmetry_coef = float(symmetry_coef)
         self._route_iter = 0
+        self.tie_until_fast_share = tie_until_fast_share
+        self._tied = tie_until_fast_share is not None
         self._acc: dict[str, float] = {}
         if self.symmetry_coef > 0.0:
             oi, os_, ai, as_ = mirror_maps(a.obs_dim)
@@ -117,8 +130,18 @@ class MoeRoutePPO(MoePPO):
     # ------------------------------------------------------------- update
     def update(self) -> dict[str, float]:
         self._acc = {}
+        self._fast, self._seen = 0.0, 0
         out = super().update()
         self._route_iter += 1
+        if self._tied:
+            if self._seen and self._fast / self._seen >= self.tie_until_fast_share:
+                self._tied = False
+                print(f"[INFO] MoeRoutePPO: fast share {self._fast / self._seen:.4f} >= "
+                      f"{self.tie_until_fast_share}; experts untied at update {self._route_iter}")
+            else:
+                self._copy_experts(reset_gate=False)
+        if self.tie_until_fast_share is not None:
+            out["moe/tied"] = float(self._tied)
         return out
 
     def _add(self, key: str, value: float) -> None:
@@ -141,6 +164,8 @@ class MoeRoutePPO(MoePPO):
             self._add("route_p_high_fast", p_hi[hi].mean() if hi.any() else 0.0)
             self._add("route_p_high_slow", p_hi[lo].mean() if lo.any() else 0.0)
             self._add("route_fast_share", hi.float().mean())
+            self._fast += float((vx.abs() > self.route_v0 - self.route_width).float().sum())
+            self._seen += vx.numel()
         loss = coef * bce if coef > 0.0 else None
         # 3. Mirror loss on the mean action (actor only). ``output_mean`` is this
         # minibatch's mean from the PPO pass; the mirrored pass comes last.
@@ -167,6 +192,8 @@ class MoeRoutePPO(MoePPO):
     def save(self) -> dict:
         saved = super().save()
         saved[_STATE_KEY] = {"iter": self._route_iter}
+        if self.tie_until_fast_share is not None:
+            saved[_STATE_KEY]["tied"] = self._tied
         return saved
 
     def load(self, loaded_dict: dict, load_cfg: dict | None, strict: bool) -> bool:
@@ -174,23 +201,30 @@ class MoeRoutePPO(MoePPO):
         state = loaded_dict.get(_STATE_KEY)
         if state is not None:
             self._route_iter = int(state.get("iter", 0))
+            self._tied = self._tied and bool(state.get("tied", False))
         elif self.upcycle_from is not None:
             self._upcycle()
         return resume
 
     @torch.no_grad()
-    def _upcycle(self) -> None:
+    def _copy_experts(self, reset_gate: bool) -> None:
         """Copy expert ``upcycle_from`` into the others; fresh Adam moments for
-        the copies and the gate."""
+        the copies (and the gate)."""
         head = self._raw_actor.mlp
         src = head.experts[self.upcycle_from]
-        fresh = list(head.gate.parameters())
+        fresh = list(head.gate.parameters()) if reset_gate else []
         for i, expert in enumerate(head.experts):
             if i != self.upcycle_from:
                 expert.load_state_dict(src.state_dict())
                 fresh += list(expert.parameters())
         for p in fresh:
             self.optimizer.state.pop(p, None)
+
+    @torch.no_grad()
+    def _upcycle(self) -> None:
+        """Copy expert ``upcycle_from`` into the others; fresh Adam moments for
+        the copies and the gate."""
+        self._copy_experts(reset_gate=True)
         self._route_iter = 0
         print(f"[INFO] MoeRoutePPO: checkpoint has no {_STATE_KEY!r}; copied expert {self.upcycle_from} "
               f"into the other expert(s) and reset their and the gate's optimizer state")

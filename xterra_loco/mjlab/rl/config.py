@@ -77,6 +77,11 @@ class MoeActorCfg(RslRlModelCfg):
     """Concurrent velocity estimator (None = off); its v_hat feeds gate and experts."""
     estimator_activation: str = "elu"
     estimator_target_group: str = "estimator_target"
+    phase_hidden_dims: tuple[int, ...] | None = None
+    """Gait-phase estimator (None = off): per-leg contact and time since touchdown,
+    regressed against ``phase_target_group``; its estimate feeds gate and experts."""
+    phase_activation: str = "elu"
+    phase_target_group: str = "phase_target"
 
 
 @dataclass
@@ -88,6 +93,7 @@ class MoePpoCfg(RslRlPpoAlgorithmCfg):
     speed_band_edges: tuple[float, ...] = ()
     """|vx_cmd| edges (m/s) of the routing-per-speed-band log."""
     estimator_learning_rate: float = 1.0e-3  # only used with an actor estimator
+    phase_learning_rate: float = 1.0e-3  # only used with an actor phase estimator
     kl_on_kept_routes: bool = False
     """Step the adaptive LR on the KL of states that kept their rollout expert."""
     project_std: bool = False
@@ -118,5 +124,10 @@ class MoeRoutePpoCfg(MoePpoCfg):
     upcycle_from: int | None = 0
     """One-shot, on loading a checkpoint from before this algorithm: copy this
     expert into the others (None = off)."""
+    tie_until_fast_share: float | None = None
+    """From scratch: after every update copy expert ``upcycle_from`` into the
+    others until this share of the batch moves faster than route_v0 -
+    route_width, then stop for good (None = off). The high expert would
+    otherwise start the high-speed regime untrained."""
     symmetry_coef: float = 0.0
     """Weight of the left/right mirror loss on the mean action (0 = off)."""

@@ -191,6 +191,8 @@ def solve(args, v_fixed=None, init=None):
                 opti.subject_to(t >= -f * S)
                 opti.subject_to(t <= f * S * (1 - w / W))
                 opti.subject_to(t >= -f * S * (1 + w / W))
+                if args.speed_frac is not None:  # the sim2sim evaluator fails a joint past its no-load speed
+                    opti.subject_to(opti.bounded(-W * args.speed_frac, w, W * args.speed_frac))
         opti.subject_to(opti.bounded(-0.35, Q[2, k], 0.35))  # pitch
     # trapezoidal collocation
     for k in range(N - 1):
@@ -332,6 +334,8 @@ def main():
     ap.add_argument("--payload_z", type=float, default=0.05)
     ap.add_argument("--torque_frac", type=float, default=1.0, help="scale the whole motor curve (0.9 = training's soft limit)")
     ap.add_argument("--mu", type=float, default=0.8)
+    ap.add_argument("--speed_frac", type=float, default=None,
+                    help="bound every joint speed by this fraction of its no-load speed (1.0 = runs/to_speedcap)")
     ap.add_argument("--clearance", type=float, default=0.005, help="[m] swing wheel above the floor")
     ap.add_argument("--min_stance", type=float, default=0.03)
     ap.add_argument("--n_stance", type=int, default=20)

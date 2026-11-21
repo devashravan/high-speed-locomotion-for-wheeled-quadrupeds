@@ -477,6 +477,14 @@ class XTerraMoeRunner(TerrainCurriculumMixin, XTerraOnPolicyRunner):
             tgt = actor.estimator_target_group
             if tgt not in om.active_terms or sum(int(d[0]) for d in om.group_obs_term_dim[tgt]) != 3:
                 raise SystemExit(f"[ERROR] MoE velocity estimator needs a 3-d '{tgt}' obs group in the env")
+        if getattr(actor, "phase_estimator", None) is not None:
+            from xterra_loco.mjlab.rl.moe import PHASE_OUTPUT_DIM
+
+            tgt = actor.phase_target_group
+            if tgt in ("actor", "critic") or tgt not in om.active_terms:
+                raise SystemExit(f"[ERROR] MoE phase estimator needs its own '{tgt}' obs group in the env")
+            if sum(int(d[0]) for d in om.group_obs_term_dim[tgt]) != PHASE_OUTPUT_DIM:
+                raise SystemExit(f"[ERROR] '{tgt}' obs group must be {PHASE_OUTPUT_DIM}-d (mdp.gait_phase_target)")
         if actor.speed_obs_index is not None and actor.speed_obs_index != vx_index:
             raise SystemExit(
                 f"[ERROR] MoE speed_obs_index={actor.speed_obs_index} but the newest commanded vx "
@@ -488,7 +496,8 @@ class XTerraMoeRunner(TerrainCurriculumMixin, XTerraOnPolicyRunner):
             f"[INFO] MoE actor OK: input {actor.obs_dim} ({history} frames, term-major), "
             f"{actor.num_experts} experts x {n_exp:,} params, gate {n_gate:,} params, "
             f"top_k={actor.top_k}, routing={actor.routing}, speed column {actor.speed_obs_index}, "
-            f"velocity estimator {'on (v_hat -> gate + experts)' if actor.estimator is not None else 'off'}"
+            f"velocity estimator {'on (v_hat -> gate + experts)' if actor.estimator is not None else 'off'}, "
+            f"phase estimator {'on (phase_hat -> gate + experts)' if getattr(actor, 'phase_estimator', None) is not None else 'off'}"
         )
 
     def _attach_terrain_columns(self) -> None:
@@ -575,16 +584,23 @@ class XTerraMoeHistoryRunner(XTerraMoeRunner):
 
     def load(self, path: str, load_cfg: dict | None = None, strict: bool = True,
              map_location: str | None = None) -> dict:
-        from xterra_loco.mjlab.rl.history_widen import checkpoint_history, widen_moe_checkpoint
+        from xterra_loco.mjlab.rl.history_widen import (
+            checkpoint_has_phase,
+            checkpoint_history,
+            widen_moe_checkpoint,
+        )
         from xterra_loco.mjlab.rl.velocity_estimator import ONE_STEP_WIDTH
 
         actor = self.alg._raw_actor
         new_hist = actor.obs_dim // ONE_STEP_WIDTH
         ckpt = torch.load(path, map_location="cpu", weights_only=False)
         old_hist = checkpoint_history(ckpt["actor_state_dict"])
-        if old_hist == new_hist:
+        add_phase = getattr(actor, "phase_estimator", None) is not None and not checkpoint_has_phase(
+            ckpt["actor_state_dict"]
+        )
+        if old_hist == new_hist and not add_phase:
             return super().load(path, load_cfg, strict, map_location)
-        if self.widen_from is None or old_hist != self.widen_from:
+        if old_hist != new_hist and (self.widen_from is None or old_hist != self.widen_from):
             raise SystemExit(
                 f"[ERROR] {os.path.basename(path)} has a {old_hist}-frame actor; this task's actor has "
                 f"{new_hist} frames and widens only from {self.widen_from}"
@@ -599,6 +615,7 @@ class XTerraMoeHistoryRunner(XTerraMoeRunner):
             widened = widen_moe_checkpoint(
                 ckpt, new_hist, {k: tuple(v.shape) for k, v in actor.state_dict().items()},
                 params(self.alg.optimizer), params(est_opt) if est_opt is not None else None,
+                fresh_actor_sd=actor.state_dict(),
             )
         except (KeyError, ValueError) as e:
             raise SystemExit(f"[ERROR] cannot widen {path} to {new_hist} frames: {e}") from e
@@ -607,7 +624,8 @@ class XTerraMoeHistoryRunner(XTerraMoeRunner):
         stem = os.path.splitext(os.path.basename(path))[0]
         out = os.path.join(out_dir, f"widened_{stem}_h{new_hist}.pt")
         torch.save(widened, out)
-        print(f"[INFO] actor history {old_hist} -> {new_hist} frames: widened "
+        phase_txt = " + gait-phase estimator added (fresh init, its head columns at zero)" if add_phase else ""
+        print(f"[INFO] actor history {old_hist} -> {new_hist} frames{phase_txt}: widened "
               f"{', '.join(widened['xt_history_widened']['keys'])} (added frames start at zero weight, Adam second moments copied; "
               f"policy unchanged at load) -> {out}")
         return super().load(out, load_cfg, strict, map_location)

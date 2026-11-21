@@ -1169,6 +1169,26 @@ class ReferenceStateInitCommand(CommandTerm):
       ``rewards._stride_state`` uses to seed the stride clock, so the
       joint-reference reward is in phase from the first step.
 
+    Options (all off by default):
+
+    * ``z_margin``: per terrain name, extra start height [m] at the hardest row
+      (scaled by the env's row / (rows - 1)), for terrains whose surface is not
+      at the env origin's height (heightfield bumps): the robot is dropped onto
+      the terrain instead of being started inside it;
+    * ``perturb_*``: uniform noise on the start state's body-frame linear and
+      angular velocity and its roll / pitch, so the policy also learns to get
+      back onto the gait from states a push would leave it in (DeepMimic's
+      perturbation training);
+    * ``lag_frac``: that share of the starts is commanded faster than it starts
+      (``lag_dv`` above the start speed, up to ``lag_v_max`` and, with
+      ``respect_terrain_caps``, the column cap: such starts begin lower), so it
+      has to accelerate from the gait instead of only holding it;
+    * ``roll_frac``: that share rolls on the wheels instead (default stance,
+      wheels at ``v / wheel_radius``), for speeds below the reference grid where
+      the robot should drive, not step (the trajectory optimisation's own
+      wheels-only solution parks the calves on their hard stop, so it is not
+      used as a reference).
+
     Not started from the reference: envs off ``terrain_names``, envs that
     continue their previous episode (``continuation_command_name``) and the
     speed exam's group. Must come after ``twist`` (and the continuation term)
@@ -1206,12 +1226,23 @@ class ReferenceStateInitCommand(CommandTerm):
         self._checked = False
         self.metrics["rsi"] = torch.zeros(n, device=dev)
         self.metrics["rsi_v"] = torch.zeros(n, device=dev)
+        self.metrics["rsi_lag"] = torch.zeros(n, device=dev)
+        self.metrics["rsi_roll"] = torch.zeros(n, device=dev)
+        gen = getattr(getattr(env.cfg.scene, "terrain", None), "terrain_generator", None)
+        cols = list(gen.sub_terrains) if gen is not None else []
+        unknown = (set(cfg.terrain_names) | set(cfg.z_margin) | set(cfg.roll_terrain_names)) - set(cols)
+        if cols and unknown:
+            raise ValueError(f"RSI terrains {sorted(unknown)} not in the terrain grid {cols}")
+        self._z_margin_col = torch.tensor([float(cfg.z_margin.get(c, 0.0)) for c in cols] or [0.0], device=dev)
+        self._num_rows = int(gen.num_rows) if gen is not None else 1
 
     def __str__(self) -> str:
         c = self.cfg
         return (
             "ReferenceStateInitCommand:\n"
             f"\tprob: {c.prob}, speed: {c.v_range} m/s, terrains: {c.terrain_names}\n"
+            f"\tz margin: {c.z_margin}, lag: {c.lag_frac} (+{c.lag_dv} up to {c.lag_v_max} m/s)\n"
+            f"\tperturb lin {c.perturb_lin_vel} ang {c.perturb_ang_vel} roll/pitch {c.perturb_roll_pitch}\n"
             f"\treference: {c.reference_module}"
         )
 
@@ -1273,6 +1304,27 @@ class ReferenceStateInitCommand(CommandTerm):
         per = (pr[k0, i0] * (1.0 - wv) + pr[k0, i1] * wv) * (1.0 - wk) + (pr[k1, i0] * (1.0 - wv) + pr[k1, i1] * wv) * wk
         return per, blend(self._base), blend(self._legs)
 
+    def _v_hi(self, ids: torch.Tensor) -> torch.Tensor:
+        """``[M]`` top start speed: ``v_range``'s, or with ``respect_terrain_caps``
+        the lowest of it, the fleet's forward cap (the speed curriculum's
+        ``twist.ranges.lin_vel_x``) and the env's column cap from the terrain
+        speed-cap curriculum (``env._xt_speed_tcap``; columns it does not track
+        have none)."""
+        hi = torch.full((ids.numel(),), float(self.cfg.v_range[1]), device=self.device)
+        if not self.cfg.respect_terrain_caps:
+            return hi
+        hi = hi.clamp(max=float(self.twist.cfg.ranges.lin_vel_x[1]))
+        tcap = getattr(self._env, "_xt_speed_tcap", None)
+        terrain = getattr(self._env.scene, "terrain", None)
+        if not tcap or getattr(terrain, "terrain_types", None) is None:
+            return hi
+        names = list(self._env.cfg.scene.terrain.terrain_generator.sub_terrains)
+        col = torch.full((len(names),), float(self.cfg.v_range[1]), device=self.device)
+        for name, st in tcap.items():
+            if name in names:
+                col[names.index(name)] = float(st["cap"])
+        return torch.minimum(hi, col[terrain.terrain_types[ids].long()])
+
     # -------------------------------------------------------------- reset
     def reset(self, env_ids: torch.Tensor | slice | None) -> dict[str, float]:
         extras = super().reset(env_ids)  # metrics + timer; _resample_command is a no-op
@@ -1285,6 +1337,8 @@ class ReferenceStateInitCommand(CommandTerm):
         self._env._xt_rsi_td_age[env_ids] = float("nan")
         self.metrics["rsi"][env_ids] = 0.0
         self.metrics["rsi_v"][env_ids] = 0.0
+        self.metrics["rsi_lag"][env_ids] = 0.0
+        self.metrics["rsi_roll"][env_ids] = 0.0
         if env_ids.numel() == 0 or self.cfg.prob <= 0.0:
             return extras
         ok = terrain_column_mask(self._env, env_ids, tuple(self.cfg.terrain_names))
@@ -1294,28 +1348,54 @@ class ReferenceStateInitCommand(CommandTerm):
         cont = cm.get_term(cont_name) if cont_name is not None and cont_name in cm.active_terms else None
         if cont is not None:
             ok &= ~cont._continued[env_ids]
-        ok &= torch.rand(env_ids.numel(), device=self.device) < self.cfg.prob
-        ids = env_ids[ok]
+        trot_ok = ok & (self._v_hi(env_ids) >= self.cfg.v_range[0])
+        roll_ok = torch.zeros_like(ok)
+        if self.cfg.roll_frac > 0.0:
+            roll_ok = ok & terrain_column_mask(self._env, env_ids, tuple(self.cfg.roll_terrain_names))
+        n = env_ids.numel()
+        go = (trot_ok | roll_ok) & (torch.rand(n, device=self.device) < self.cfg.prob)
+        roll = roll_ok & ((torch.rand(n, device=self.device) < self.cfg.roll_frac) | ~trot_ok)
+        ids = env_ids[go]
         if ids.numel() > 0:
-            self._start(ids, cont)
+            self._start(ids, cont, roll[go])
         return extras
 
     @torch.no_grad()
-    def _start(self, ids: torch.Tensor, cont: EpisodeContinuationCommand | None) -> None:
+    def _start(self, ids: torch.Tensor, cont: EpisodeContinuationCommand | None,
+               roll: torch.Tensor | None = None) -> None:
         from mjlab.utils.lab_api.math import quat_apply, quat_mul, yaw_quat  # noqa: PLC0415
 
         from .domain_randomization import payload_kg  # noqa: PLC0415
 
         m, dev = ids.numel(), self.device
-        lo, hi = self.cfg.v_range
-        v = lo + torch.rand(m, device=dev) * (hi - lo)
+        lo = self.cfg.v_range[0]
+        v_hi = self._v_hi(ids)
+        # lagging starts: commanded dv faster than they start, the command no faster than the cap
+        lag = torch.rand(m, device=dev) < self.cfg.lag_frac
+        dv = self.cfg.lag_dv[0] + torch.rand(m, device=dev) * (self.cfg.lag_dv[1] - self.cfg.lag_dv[0])
+        top = torch.where(lag, torch.clamp(v_hi - dv, min=lo), v_hi)
+        v = lo + torch.rand(m, device=dev) * (top - lo)
         kg_all = payload_kg(self._env, self.cfg.payload_event)
         kg = kg_all[ids].to(dev).float() if kg_all is not None else torch.zeros(m, device=dev)
         phase = torch.rand(m, device=dev)
         period, base, legs = self.lookup(v, kg, phase)  # [M], [M, 5], [M, 4, 5]
+        data = self.robot.data
+        if roll is not None and bool(roll.any()):
+            # wheels-only rolling: default stance and height, level, wheels at v / r, legs still
+            # no faster than the column cap either (a scratch run starts at a 0.5 m/s cap)
+            r_lo = torch.clamp(v_hi, max=float(self.cfg.roll_v_range[0]))
+            r_hi = torch.clamp(torch.where(lag, torch.maximum(v_hi - dv, r_lo), v_hi), max=float(self.cfg.roll_v_range[1]))
+            v = torch.where(roll, r_lo + torch.rand(m, device=dev) * (r_hi - r_lo), v)
+            dflt = data.default_joint_pos[ids]
+            stance = torch.stack([dflt[:, self._thigh], dflt[:, self._calf]], -1)  # [M, 4, 2]
+            leg_roll = torch.cat([stance, torch.zeros_like(stance),
+                                  (v / self.cfg.wheel_radius)[:, None, None].expand(m, 4, 1)], -1)
+            base_roll = torch.stack([data.default_root_state[ids, 2], torch.zeros_like(v), v,
+                                     torch.zeros_like(v), torch.zeros_like(v)], -1)
+            legs = torch.where(roll[:, None, None], leg_roll, legs)
+            base = torch.where(roll[:, None], base_roll, base)
 
         # trunk: the reset event's xy; height, pitch and velocities from the reference
-        data = self.robot.data
         zero = torch.zeros_like(v)
         yaw = yaw_quat(data.root_link_quat_w[ids])
         gen = getattr(getattr(self._env.cfg.scene, "terrain", None), "terrain_generator", None)
@@ -1326,13 +1406,27 @@ class ReferenceStateInitCommand(CommandTerm):
             ang = torch.where(rows < 0.5 * (gen.num_rows - 1), zero, torch.full_like(v, math.pi))
             ang = ang + (2.0 * torch.rand(m, device=dev) - 1.0) * self.cfg.heading_jitter
             yaw = torch.stack([torch.cos(0.5 * ang), zero, zero, torch.sin(0.5 * ang)], -1)
-        half = 0.5 * base[:, 1]
+        c = self.cfg
+
+        def noise(half_range: float) -> torch.Tensor:
+            return (2.0 * torch.rand(m, device=dev) - 1.0) * float(half_range)
+
+        half = 0.5 * (base[:, 1] + noise(c.perturb_roll_pitch[1]))
         pitch_q = torch.stack([torch.cos(half), zero, torch.sin(half), zero], -1)
-        quat = quat_mul(yaw, pitch_q)
+        half = 0.5 * noise(c.perturb_roll_pitch[0])
+        roll_q = torch.stack([torch.cos(half), torch.sin(half), zero, zero], -1)
+        quat = quat_mul(quat_mul(yaw, pitch_q), roll_q)
         pos = data.root_link_pos_w[ids].clone()
         pos[:, 2] = self._env.scene.env_origins[ids, 2] + base[:, 0]
-        lin = quat_apply(yaw, torch.stack([base[:, 2], zero, base[:, 3]], -1))
-        ang = quat_apply(yaw, torch.stack([zero, base[:, 4], zero], -1))
+        terrain = getattr(self._env.scene, "terrain", None)
+        if getattr(terrain, "terrain_types", None) is not None and self._num_rows > 1:
+            frac = terrain.terrain_levels[ids].float() / float(self._num_rows - 1)
+            pos[:, 2] += self._z_margin_col[terrain.terrain_types[ids]] * frac
+        dl, da = c.perturb_lin_vel, c.perturb_ang_vel
+        lin_b = torch.stack([base[:, 2] + noise(dl[0]), noise(dl[1]), base[:, 3] + noise(dl[2])], -1)
+        ang_b = torch.stack([noise(da[0]), base[:, 4] + noise(da[1]), noise(da[2])], -1)
+        lin = quat_apply(yaw, lin_b)
+        ang = quat_apply(yaw, ang_b)
         self.robot.write_root_state_to_sim(torch.cat([pos, quat, lin, ang], -1), env_ids=ids)
 
         jp = data.joint_pos[ids].clone()
@@ -1362,7 +1456,8 @@ class ReferenceStateInitCommand(CommandTerm):
 
         # command: straight ahead at the reference speed, in the sprint lane
         tw = self.twist
-        cmd = torch.stack([v, zero, zero], -1)
+        v_cmd = torch.where(lag, torch.minimum(torch.clamp(v + dv, max=c.lag_v_max), torch.maximum(v_hi, v)), v)
+        cmd = torch.stack([v_cmd, zero, zero], -1)
         tw.vel_command_b[ids] = cmd
         tw.vel_command_w[ids] = cmd
         for flag in ("is_standing_env", "is_heading_env", "is_world_env", "is_probe_env", "is_atcap_env",
@@ -1377,10 +1472,15 @@ class ReferenceStateInitCommand(CommandTerm):
         # stride clock: FL / RR touched down phase x period ago, FR / RL half a cycle earlier
         age_a = phase * period
         age_b = torch.remainder(phase + 0.5, 1.0) * period
-        self._env._xt_rsi_td_age[ids] = torch.stack([age_a, age_b, age_b, age_a], -1)
+        age = torch.stack([age_a, age_b, age_b, age_a], -1)
+        if roll is not None:  # rolling: every wheel down, no stride to seed
+            age = torch.where(roll[:, None], torch.full_like(age, float("nan")), age)
+        self._env._xt_rsi_td_age[ids] = age
         self._active[ids] = True
         self.metrics["rsi"][ids] = 1.0
         self.metrics["rsi_v"][ids] = v
+        self.metrics["rsi_lag"][ids] = (v_cmd - v).clamp_min(0.0)
+        self.metrics["rsi_roll"][ids] = roll.float() if roll is not None else 0.0
 
     def _resample_command(self, env_ids: torch.Tensor) -> None:
         pass
@@ -1415,6 +1515,38 @@ class ReferenceStateInitCommandCfg(CommandTermCfg):
     heading_jitter: float = 0.15
     """Uniform yaw jitter [rad] around the column direction."""
     payload_event: str = "payload"
+    z_margin: dict[str, float] = field(default_factory=dict)
+    """Per terrain name: extra start height [m] at the hardest row, scaled by
+    row / (rows - 1); for heightfields whose surface is off the origin's height."""
+    perturb_lin_vel: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    """Half-ranges [m/s] of uniform noise on the body-frame x, y, z start velocity."""
+    perturb_ang_vel: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    """Half-ranges [rad/s] of uniform noise on the roll, pitch, yaw rates."""
+    perturb_roll_pitch: tuple[float, float] = (0.0, 0.0)
+    """Half-ranges [rad] of uniform noise on the start roll and pitch."""
+    lag_frac: float = 0.0
+    """Share of the starts commanded faster than their start speed (never above
+    ``lag_v_max`` or, with ``respect_terrain_caps``, the column cap)."""
+    lag_dv: tuple[float, float] = (0.5, 1.5)
+    """Command minus start speed [m/s] of a lagging start, uniform."""
+    lag_v_max: float = 7.5
+    """Highest command [m/s] of a lagging start."""
+    roll_frac: float = 0.0
+    """Share of the starts (where both apply) that roll on the wheels instead of
+    starting on the reference gait: default stance and height, level, wheels at
+    ``v / wheel_radius``, legs still, ``v`` uniform on ``roll_v_range`` (clipped to
+    the column cap). Envs on ``roll_terrain_names`` that cannot start on the gait
+    (off ``terrain_names``, or capped below ``v_range``) always roll. Lagging starts
+    apply to them too (a 3 m/s roll commanded 4.5 m/s practises the roll-to-trot
+    change). No stride clock is seeded (every wheel is down)."""
+    roll_v_range: tuple[float, float] = (1.0, 3.4)
+    roll_terrain_names: tuple[str, ...] = ("flat",)
+    wheel_radius: float = 0.086
+    respect_terrain_caps: bool = False
+    """Start no faster than the fleet's forward cap (``twist.ranges.lin_vel_x``,
+    set by the speed curriculum) and the env's column cap of the terrain
+    speed-cap curriculum (``env._xt_speed_tcap``); a column capped below ``v_range``'s
+    bottom gets only rolling starts (on ``roll_terrain_names``, else none)."""
 
     def build(self, env: ManagerBasedRlEnv) -> ReferenceStateInitCommand:
         return ReferenceStateInitCommand(self, env)

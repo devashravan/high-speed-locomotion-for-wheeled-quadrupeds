@@ -97,6 +97,7 @@ class MoePPO(PPO):
         wheel_action_ids: tuple[int, ...] = (),
         speed_band_edges: tuple[float, ...] = (),
         estimator_learning_rate: float = 1.0e-3,
+        phase_learning_rate: float = 1.0e-3,
         kl_on_kept_routes: bool = False,
         project_std: bool = False,
         wheel_std_max: float | None = None,
@@ -138,6 +139,10 @@ class MoePPO(PPO):
         est = self._raw_actor.estimator
         self.estimator_optimizer = (
             torch.optim.Adam(est.parameters(), lr=estimator_learning_rate) if est is not None else None
+        )
+        ph = getattr(self._raw_actor, "phase_estimator", None)
+        self.phase_optimizer = (
+            torch.optim.Adam(ph.parameters(), lr=phase_learning_rate) if ph is not None else None
         )
 
     def set_terrain_columns(self, get_columns: Callable[[], torch.Tensor], names: Sequence[str]) -> None:
@@ -289,6 +294,7 @@ class MoePPO(PPO):
 
         num_updates = self.num_learning_epochs * self.num_mini_batches
         est_loss = self._update_estimator()
+        phase_loss = self._update_phase()
         rerouted = (before["selected"] != self._rollout_selected()).float().mean().item()
         if self.kl_on_kept_routes:
             del self.storage.observations[_ROLLOUT_EXPERT_KEY]
@@ -305,6 +311,8 @@ class MoePPO(PPO):
             loss_dict["moe/gate_entropy_loss"] = mean_gate_entropy / num_updates
         if est_loss is not None:
             loss_dict["estimator"] = est_loss
+        if phase_loss is not None:
+            loss_dict.update(phase_loss)
         if self.desired_kl is not None and self.schedule == "adaptive":
             loss_dict["moe/kl_all"] = mean_kl_all / num_updates
             if self.kl_on_kept_routes:
@@ -351,11 +359,42 @@ class MoePPO(PPO):
             n += 1
         return total / max(n, 1)
 
+    def _update_phase(self) -> dict[str, float] | None:
+        """Supervised gait-phase-estimator pass over the rollout (its own Adam).
+
+        Logs the loss and, on the last minibatch, the contact accuracy (estimate
+        thresholded at 0.5) and the mean absolute error of the time since
+        touchdown, in target units (a fraction of ``mdp.gait_phase_target``'s
+        ``tau_max``).
+        """
+        if self.phase_optimizer is None:
+            return None
+        a = self._raw_actor
+        total, n = 0.0, 0
+        acc = tau_err = 0.0
+        for batch in self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs):
+            loss = a.phase_loss(batch.observations)
+            self.phase_optimizer.zero_grad()
+            loss.backward()
+            nn.utils.clip_grad_norm_(a.phase_estimator.parameters(), self.max_grad_norm)
+            self.phase_optimizer.step()
+            total += loss.item()
+            n += 1
+        with torch.no_grad():
+            obs = batch.observations
+            x = torch.cat([obs[g] for g in a.obs_groups], dim=-1)
+            est, tgt = a.estimate_phase(x), obs[a.phase_target_group]
+            acc = ((est[:, :4] > 0.5) == (tgt[:, :4] > 0.5)).float().mean().item()
+            tau_err = (est[:, 4:] - tgt[:, 4:]).abs().mean().item()
+        return {"phase/loss": total / max(n, 1), "phase/contact_acc": acc, "phase/tau_abs_err": tau_err}
+
     # ---------------------------------------------------------- checkpoint
     def save(self) -> dict:
         saved = super().save()
         if self.estimator_optimizer is not None:
             saved["estimator_optimizer_state_dict"] = self.estimator_optimizer.state_dict()
+        if self.phase_optimizer is not None:
+            saved["phase_optimizer_state_dict"] = self.phase_optimizer.state_dict()
         return saved
 
     def load(self, loaded_dict: dict, load_cfg: dict | None, strict: bool) -> bool:
@@ -363,6 +402,9 @@ class MoePPO(PPO):
         want_opt = load_cfg is None or load_cfg.get("optimizer")
         if self.estimator_optimizer is not None and want_opt and "estimator_optimizer_state_dict" in loaded_dict:
             self.estimator_optimizer.load_state_dict(loaded_dict["estimator_optimizer_state_dict"])
+        # A checkpoint from before the phase estimator has no state for it: Adam starts fresh.
+        if self.phase_optimizer is not None and want_opt and "phase_optimizer_state_dict" in loaded_dict:
+            self.phase_optimizer.load_state_dict(loaded_dict["phase_optimizer_state_dict"])
         return resume
 
     # ---------------------------------------------------------- diagnostics

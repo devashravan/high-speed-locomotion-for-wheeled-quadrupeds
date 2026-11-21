@@ -32,6 +32,14 @@ every expert, ``x = [s, v_hat(s)]``. It is trained only by its own MSE loss
 against the ``estimator_target`` obs group (``MoePPO``), so PPO never pulls it
 off the true velocity. At deployment it reads the same 360-d actor vector.
 
+Optional gait-phase estimator (``phase_hidden_dims``): a second MLP on the same
+command-free history regresses each leg's wheel contact and time since its
+last touchdown (``PHASE_OUTPUT_DIM`` = 8, ``mdp.gait_phase_target``); its
+DETACHED estimate is appended after ``v_hat``, ``x = [s, v_hat, phase_hat]``.
+It is trained only by its own MSE loss against the ``phase_target`` obs group
+(``MoePPO``), so the actor learns where each leg is in its stride without a
+clock input: the deployed input is still the actor vector alone.
+
 The policy is ``N(mu(s), sigma)`` with one shared, state-independent std
 (``GaussianDistribution``, unchanged). Routing is a deterministic function of
 the observation, so ``log_prob`` / ``entropy`` / ``kl`` of the stock
@@ -54,6 +62,7 @@ from rsl_rl.modules import MLP
 from .velocity_estimator import ESTIMATOR_OUTPUT_DIM, actor_layout
 
 ROUTINGS = ("sparse", "sparse_st", "dense")
+PHASE_OUTPUT_DIM = 8  # per leg FL, FR, RL, RR: contact, then time since touchdown (mdp.gait_phase_target)
 
 
 def moe_aux_loss(mean_probs: torch.Tensor) -> torch.Tensor:
@@ -160,6 +169,9 @@ class MoeActor(MLPModel):
         estimator_hidden_dims: tuple[int, ...] | list[int] | None = None,
         estimator_activation: str = "elu",
         estimator_target_group: str = "estimator_target",
+        phase_hidden_dims: tuple[int, ...] | list[int] | None = None,
+        phase_activation: str = "elu",
+        phase_target_group: str = "phase_target",
     ) -> None:
         if obs_set != "actor":
             raise ValueError(f"MoeActor is an actor only (obs_set={obs_set!r})")
@@ -167,19 +179,28 @@ class MoeActor(MLPModel):
             obs, obs_groups, obs_set, output_dim, hidden_dims, activation, obs_normalization, distribution_cfg
         )
         head_out = self.distribution.input_dim if self.distribution is not None else output_dim
-        # Concurrent velocity estimator on the command-free actor history.
+        # Concurrent velocity / gait-phase estimators on the command-free actor history.
         self.estimator_target_group = estimator_target_group
-        if estimator_hidden_dims is not None:
+        self.phase_target_group = phase_target_group
+        head_in = self.obs_dim
+        if estimator_hidden_dims is not None or phase_hidden_dims is not None:
             slices, _ = actor_layout(self.obs_dim)
             cols = [c for a, b in slices for c in range(a, b)]
             self.register_buffer("estimator_cols", torch.tensor(cols, dtype=torch.long), persistent=False)
+        if estimator_hidden_dims is not None:
             self.estimator: nn.Module | None = MLP(
                 len(cols), ESTIMATOR_OUTPUT_DIM, tuple(estimator_hidden_dims), estimator_activation
             )
-            head_in = self.obs_dim + ESTIMATOR_OUTPUT_DIM
+            head_in += ESTIMATOR_OUTPUT_DIM
         else:
             self.estimator = None
-            head_in = self.obs_dim
+        if phase_hidden_dims is not None:
+            self.phase_estimator: nn.Module | None = MLP(
+                len(cols), PHASE_OUTPUT_DIM, tuple(phase_hidden_dims), phase_activation
+            )
+            head_in += PHASE_OUTPUT_DIM
+        else:
+            self.phase_estimator = None
         # Replace the stock single MLP with the mixture.
         self.mlp = MoeMeanHead(
             head_in,
@@ -209,11 +230,21 @@ class MoeActor(MLPModel):
         x = torch.cat([obs[g] for g in self.obs_groups], dim=-1)
         return nn.functional.mse_loss(self.estimate(x), obs[self.estimator_target_group])
 
+    def estimate_phase(self, actor_obs: torch.Tensor) -> torch.Tensor:
+        """Per-leg (contact, time since touchdown) estimate [B, 8] (with grad)."""
+        return self.phase_estimator(actor_obs.index_select(-1, self.estimator_cols))
+
+    def phase_loss(self, obs: TensorDict) -> torch.Tensor:
+        x = torch.cat([obs[g] for g in self.obs_groups], dim=-1)
+        return nn.functional.mse_loss(self.estimate_phase(x), obs[self.phase_target_group])
+
     def _latent(self, x: torch.Tensor) -> torch.Tensor:
-        """Head input for a flat actor vector: normalised obs (+ detached v_hat)."""
+        """Head input for a flat actor vector: normalised obs (+ detached v_hat, + detached phase_hat)."""
         latent = self.obs_normalizer(x)
         if self.estimator is not None:
             latent = torch.cat((latent, self.estimate(x).detach()), dim=-1)
+        if self.phase_estimator is not None:
+            latent = torch.cat((latent, self.estimate_phase(x).detach()), dim=-1)
         return latent
 
     def get_latent(self, obs: TensorDict, masks=None, hidden_state=None) -> torch.Tensor:
@@ -269,13 +300,18 @@ class _JitMoeActor(nn.Module):
         self.dense = m.routing == "dense"
         self.has_estimator = m.estimator is not None
         self.estimator = copy.deepcopy(m.estimator) if m.estimator is not None else nn.Identity()
-        cols = m.estimator_cols if m.estimator is not None else torch.zeros(0, dtype=torch.long)
+        self.has_phase = m.phase_estimator is not None
+        self.phase_estimator = copy.deepcopy(m.phase_estimator) if self.has_phase else nn.Identity()
+        has_cols = self.has_estimator or self.has_phase
+        cols = m.estimator_cols if has_cols else torch.zeros(0, dtype=torch.long)
         self.register_buffer("estimator_cols", cols.detach().clone().cpu())
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         latent = self.obs_normalizer(x)
         if self.has_estimator:
             latent = torch.cat((latent, self.estimator(x.index_select(-1, self.estimator_cols))), dim=-1)
+        if self.has_phase:
+            latent = torch.cat((latent, self.phase_estimator(x.index_select(-1, self.estimator_cols))), dim=-1)
         x = latent
         probs = torch.softmax(self.gate(x), dim=-1)
         if self.dense:

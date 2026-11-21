@@ -87,6 +87,21 @@ from .sprint_trot_stride_leg_clear_fly_trot_rsi_h12_env_cfg import (
 from .sprint_trot_stride_leg_clear_fly_trot_rsi_imit_h12_env_cfg import (
     dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_imit_h12_env_cfg,
 )
+from .sprint_trot_stride_leg_clear_fly_trot_rsi_imit_h30_phase_env_cfg import (
+    dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_imit_h30_phase_env_cfg,
+)
+from .moe_fly_trot_explore_h30_phase_rl_cfg import (
+    Dhav1wMoePhaseRunner,
+    dhav1w_moe_fly_trot_explore_h30_phase_ppo_runner_cfg,
+)
+from .sprint_trot_stride_leg_clear_fly_trot_rsi_wide_h12_env_cfg import (
+    dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_wide_h12_env_cfg,
+)
+from .sprint_trot_stride_leg_clear_fly_trot_rsi_wide_h30_phase_env_cfg import (
+    dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_wide_h30_phase_env_cfg,
+)
+from .sprint_trot_ref_scratch_h30_phase_env_cfg import dhav1w_sprint_trot_ref_scratch_h30_phase_env_cfg
+from .moe_ref_scratch_h30_phase_rl_cfg import dhav1w_moe_ref_scratch_h30_phase_ppo_runner_cfg
 from .sprint_trot_straight_env_cfg import dhav1w_sprint_trot_straight_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
@@ -661,4 +676,60 @@ register_mjlab_task(
     play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_imit_h12_env_cfg(play=True),
     rl_cfg=dhav1w_moe_fly_trot_explore_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClearFlyTrotRsiImitH30Phase
+# (sprint_trot_stride_leg_clear_fly_trot_rsi_imit_h30_phase_env_cfg.py,
+# moe_fly_trot_explore_h30_phase_rl_cfg.py): RsiImit with a 30-frame actor history (one
+# reference stride) and a gait-phase estimator in the actor (per-leg contact and time since
+# touchdown, regressed against the phase_target group, fed to gate and experts with v_hat).
+# Architecture change (input 720 -> 1800 + 8 head columns); deploy.yaml history_size 30.
+# 12-frame RsiImit / Rsi checkpoints resume, widened at load with the policy unchanged.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiImitH30PhaseBlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_imit_h30_phase_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_imit_h30_phase_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_fly_trot_explore_h30_phase_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoePhaseRunner,
+)
+
+# SprintTrotStrideLegClearFlyTrotRsiWide
+# (sprint_trot_stride_leg_clear_fly_trot_rsi_wide_h12_env_cfg.py): RsiImit with the wide
+# speed-capped reference (4.0-7.5 m/s, 0 / 10 / 15 kg; imitation and flight relaxation from
+# 4.0 m/s), reference starts on 65% of eligible resets on flat and the rough columns, perturbed,
+# 30% lagging behind their command, rolling starts at 1.0-3.4 m/s on flat, all within the speed
+# caps; the references fade with the terrain row on the rough columns. Same network and RL cfg
+# as RsiImit, so its checkpoints resume.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiWideH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_wide_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_wide_h12_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_fly_trot_explore_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClearFlyTrotRsiWideH30Phase
+# (sprint_trot_stride_leg_clear_fly_trot_rsi_wide_h30_phase_env_cfg.py): RsiWide with the
+# 30-frame history and gait-phase estimator of RsiImitH30Phase (phase scale 1.0 s for the
+# wide reference's 0.94 s strides). Architecture change; 12-frame RsiWide / RsiImit / Rsi
+# checkpoints resume widened at load.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiWideH30PhaseBlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_wide_h30_phase_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_wide_h30_phase_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_fly_trot_explore_h30_phase_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoePhaseRunner,
+)
+
+# SprintTrotRefScratchH30Phase
+# (sprint_trot_ref_scratch_h30_phase_env_cfg.py, moe_ref_scratch_h30_phase_rl_cfg.py):
+# RsiWideH30Phase trained from scratch, with a privileged critic (payload, wheel friction,
+# push wrench, gait phase; inputs normalised) and the MoE's high expert tied to the low one
+# until the fast regime appears. Same actor and deploy contract as RsiWideH30Phase.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstSprintTrotRefScratchH30PhaseBlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_ref_scratch_h30_phase_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_ref_scratch_h30_phase_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_ref_scratch_h30_phase_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoePhaseRunner,
 )

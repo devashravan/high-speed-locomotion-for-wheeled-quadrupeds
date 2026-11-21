@@ -3750,6 +3750,45 @@ def speed_terrain_relaxed(
     return fn(env, **inner_params) * (1.0 - _relax * sprint_gate(env, _cmd, _v0, _v1, _terrains))
 
 
+def row_fade_scale(env: "ManagerBasedRlEnv", fade: dict[str, float]) -> torch.Tensor:
+    """``[B]``: ``1 - fade[column] * row / (rows - 1)``, i.e. 1 on the easiest
+    row and ``1 - fade`` on the hardest of each column named in ``fade``; 1 on
+    other columns and without a curriculum terrain grid (play / eval)."""
+    out = torch.ones(env.num_envs, device=env.device)
+    terrain = getattr(env.scene, "terrain", None)
+    gen = getattr(getattr(env.cfg.scene, "terrain", None), "terrain_generator", None)
+    if not fade or terrain is None or gen is None or not gen.curriculum or gen.num_rows < 2 \
+            or getattr(terrain, "terrain_types", None) is None:
+        return out
+    cols = list(gen.sub_terrains.keys())
+    unknown = set(fade) - set(cols)
+    if unknown:
+        raise ValueError(f"terrain names {sorted(unknown)} not in sub_terrains {cols}")
+    per_col = torch.tensor([float(fade.get(c, 0.0)) for c in cols], device=env.device)
+    frac = terrain.terrain_levels.float() / float(gen.num_rows - 1)
+    return out - per_col[terrain.terrain_types.long()] * frac
+
+
+def row_faded(
+    env: "ManagerBasedRlEnv",
+    _inner: str,
+    _fade: dict[str, float],
+    **inner_params,
+) -> torch.Tensor:
+    """``inner * row_fade_scale(_fade)``: a reward that fades with the terrain
+    row on the named columns. For terms that describe a flat-ground motion
+    (the trajectory optimisation's references): they guide the easy rows and
+    hand the hard ones over to the task rewards, so the terrain curriculum
+    teaches the deviation the terrain needs. ``_inner`` and the pass-through
+    params work as in :func:`speed_relaxed`."""
+    fn = _SPEED_RELAXED_INNER.get(_inner)
+    if fn is None:
+        mod, name = _inner.rsplit(".", 1)
+        fn = getattr(importlib.import_module(mod), name)
+        _SPEED_RELAXED_INNER[_inner] = fn
+    return fn(env, **inner_params) * row_fade_scale(env, _fade)
+
+
 def sprint_stance_knee(
     env: "ManagerBasedRlEnv",
     sensor_name: str,
