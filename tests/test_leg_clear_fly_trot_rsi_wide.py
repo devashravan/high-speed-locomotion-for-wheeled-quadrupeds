@@ -96,9 +96,10 @@ def test_scratch_adds_only_the_privileged_critic_and_its_rl_settings():
     assert rl.algorithm.tie_until_fast_share == scratch_rl.TIE_UNTIL_FAST_SHARE
     assert prl.algorithm.tie_until_fast_share is None
     assert (rl.max_iterations, rl.experiment_name) == (scratch_rl.MAX_ITERATIONS, scratch_rl.EXPERIMENT_NAME)
+    assert (rl.save_interval, prl.save_interval) == (scratch_rl.SAVE_INTERVAL, 100)
     a, b = dataclasses.asdict(rl), dataclasses.asdict(prl)
     for d in (a, b):
-        d.pop("max_iterations"), d.pop("experiment_name")
+        d.pop("max_iterations"), d.pop("experiment_name"), d.pop("save_interval")
         d["critic"].pop("obs_normalization"), d["algorithm"].pop("tie_until_fast_share")
     assert _norm(a) == _norm(b)
 
