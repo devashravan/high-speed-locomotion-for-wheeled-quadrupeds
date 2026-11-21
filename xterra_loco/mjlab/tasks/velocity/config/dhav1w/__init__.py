@@ -107,6 +107,9 @@ from .sprint_trot_stride_leg_clear_fly_trot_rsi_wide_h30_phase_env_cfg import (
 from .sprint_trot_stride_leg_clear_fly_trot_rsi_wide_row_caps_h12_phase_env_cfg import (
     dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_wide_row_caps_h12_phase_env_cfg,
 )
+from .sprint_trot_stride_leg_clear_fly_trot_rsi_wide_row_caps_near_ask_h12_phase_env_cfg import (
+    dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_wide_row_caps_near_ask_h12_phase_env_cfg,
+)
 from .sprint_trot_ref_scratch_h30_phase_env_cfg import dhav1w_sprint_trot_ref_scratch_h30_phase_env_cfg
 from .moe_ref_scratch_h30_phase_rl_cfg import dhav1w_moe_ref_scratch_h30_phase_ppo_runner_cfg
 from .sprint_trot_ref_scratch_explore_h30_phase_env_cfg import dhav1w_sprint_trot_ref_scratch_explore_h30_phase_env_cfg
@@ -759,6 +762,19 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiWideRowCapsH12PhaseBlendXml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_wide_row_caps_h12_phase_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_wide_row_caps_h12_phase_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_fly_trot_explore_h12_phase_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClearFlyTrotRsiWideRowCapsNearAskH12Phase
+# (sprint_trot_stride_leg_clear_fly_trot_rsi_wide_row_caps_near_ask_h12_phase_env_cfg.py,
+# moe_fly_trot_explore_h12_phase_rl_cfg.py): RowCapsH12Phase with over-asked commands on a
+# quarter of the cut resamples (was half), shown at most 1 m/s above the terrain cap (was up
+# to the fleet cap). Same network and deploy.yaml; RowCaps checkpoints resume as they are.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiWideRowCapsNearAskH12PhaseBlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_wide_row_caps_near_ask_h12_phase_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_wide_row_caps_near_ask_h12_phase_env_cfg(play=True),
     rl_cfg=dhav1w_moe_fly_trot_explore_h12_phase_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeStrideRunner,
 )

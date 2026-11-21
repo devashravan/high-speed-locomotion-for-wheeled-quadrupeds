@@ -65,7 +65,7 @@ Unsupported here (raises): recurrent actor/critic, RND, symmetry.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 
 import torch
 import torch.nn as nn
@@ -76,6 +76,23 @@ from .moe import MoeActor, moe_aux_loss
 
 
 _ROLLOUT_EXPERT_KEY = "_moe_rollout_expert"
+
+
+def all_reduce_grads(params: Iterable[nn.Parameter], world_size: int) -> None:
+    """Average the gradients of ``params`` over the ranks of the default process
+    group (multi-GPU training), as rsl-rl's ``PPO.reduce_parameters`` does for
+    the PPO step. Every rank must hold gradients for the same parameters."""
+    params = [p for p in params if p.grad is not None]
+    if not params:
+        return
+    flat = torch.cat([p.grad.view(-1) for p in params])
+    torch.distributed.all_reduce(flat, op=torch.distributed.ReduceOp.SUM)
+    flat /= world_size
+    offset = 0
+    for p in params:
+        n = p.numel()
+        p.grad.copy_(flat[offset : offset + n].view_as(p.grad))
+        offset += n
 
 
 def gate_entropy_loss(probs: torch.Tensor) -> torch.Tensor:
@@ -353,6 +370,8 @@ class MoePPO(PPO):
             loss = est.estimator_loss(batch.observations)
             self.estimator_optimizer.zero_grad()
             loss.backward()
+            if self.is_multi_gpu:
+                all_reduce_grads(est.estimator.parameters(), self.gpu_world_size)
             nn.utils.clip_grad_norm_(est.estimator.parameters(), self.max_grad_norm)
             self.estimator_optimizer.step()
             total += loss.item()
@@ -376,6 +395,8 @@ class MoePPO(PPO):
             loss = a.phase_loss(batch.observations)
             self.phase_optimizer.zero_grad()
             loss.backward()
+            if self.is_multi_gpu:
+                all_reduce_grads(a.phase_estimator.parameters(), self.gpu_world_size)
             nn.utils.clip_grad_norm_(a.phase_estimator.parameters(), self.max_grad_norm)
             self.phase_optimizer.step()
             total += loss.item()

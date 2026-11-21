@@ -466,7 +466,11 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         frac = float(getattr(self.cfg, "terrain_cap_overask_frac", 0.0))
         if frac > 0.0:
             ask = (scale < 1.0) & (torch.rand(mag.shape, device=self.device) < frac)
-            self.overask_norm[env_ids] = torch.where(ask, mag, torch.zeros_like(mag))
+            shown = mag
+            margin = getattr(self.cfg, "terrain_cap_overask_margin", None)
+            if margin is not None:
+                shown = torch.minimum(mag, cap + float(margin))
+            self.overask_norm[env_ids] = torch.where(ask, shown, torch.zeros_like(mag))
         # World-frame envs rebuild the body command from vel_command_w every
         # step; a rotation keeps the norm, so the same factor applies.
         self.vel_command_w[env_ids, :2] *= scale.unsqueeze(1)
@@ -904,6 +908,10 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     metrics and the critic score the capped command: asked for more than the
     ground allows, as an operator commanding top speed everywhere would, the
     policy is paid for the speed the terrain allows. 0 (default) = off."""
+    terrain_cap_overask_margin: float | None = None
+    """If set, an over-asked env is shown at most its terrain cap plus this
+    [m/s] (and never more than its uncut command or the fleet cap). None
+    (default) = shown the uncut command."""
     max_lat_acc: float | None = None
     """Max sideways acceleration |vx * wz| [m/s^2] of a sampled command: the
     yaw command is clipped to ``max_lat_acc / |vx|`` at every resample and
