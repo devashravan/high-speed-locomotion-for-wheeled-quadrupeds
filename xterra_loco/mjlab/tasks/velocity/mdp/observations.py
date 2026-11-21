@@ -341,3 +341,17 @@ def gait_phase_target(
     tau = torch.nan_to_num(now - st["td_t"], nan=float(tau_max))
     tau = torch.clamp(tau, 0.0, float(tau_max)) / float(tau_max)
     return torch.cat((contact, tau), dim=1)
+
+
+def generated_commands(env: "ManagerBasedRlEnv", command_name: str) -> torch.Tensor:
+    """mjlab's ``generated_commands`` as the actor sees it: the command term's
+    ``observed_command`` where it has one (``XTerraVelocityCommand``: for envs
+    over-asked at their last resample, see ``terrain_cap_overask_frac``, the
+    command before a terrain cap cut it), else its ``command``.
+
+    Named as mjlab's term so ``deploy.yaml`` (which records each actor term's
+    function name) stays the same: with nothing over-asked, as in play and on
+    the robot, where the command is what the operator sent, it returns exactly
+    what mjlab's does."""
+    term = env.command_manager.get_term(command_name)
+    return getattr(term, "observed_command", term.command)

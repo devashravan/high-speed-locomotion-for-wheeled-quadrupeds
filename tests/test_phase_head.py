@@ -209,3 +209,45 @@ def test_runner_resumes_a_12_frame_rsi_imit_checkpoint_onto_the_phase_task(tmp_p
     assert "phase_optimizer_state_dict" in ckpt and checkpoint_has_phase(ckpt["actor_state_dict"])
     r30.load(str(tmp_path / "h30" / "model_78.pt"))  # a 30-frame phase checkpoint loads as is
     r30.env.close()
+
+
+H12_PHASE = "xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiImitH12PhaseBlendXml-Dhav1w-Phase1"
+
+
+def test_h12_phase_task_changes_only_the_target_and_the_actor_network():
+    base, new = load_env_cfg(RSI_IMIT), load_env_cfg(H12_PHASE)
+    assert new.observations["actor"].history_length == base.observations["actor"].history_length == 12
+    assert set(new.observations) - set(base.observations) == {"phase_target"}
+    assert list(new.observations["actor"].terms) == list(base.observations["actor"].terms)
+    assert new.rewards.keys() == base.rewards.keys() and new.commands.keys() == base.commands.keys()
+    rl_base, rl_new = load_rl_cfg(RSI_IMIT), load_rl_cfg(H12_PHASE)
+    assert rl_new.actor.speed_obs_index == rl_base.actor.speed_obs_index == 11 * 3
+    assert rl_new.actor.phase_hidden_dims == rl_new.actor.estimator_hidden_dims
+    assert rl_new.obs_groups == rl_base.obs_groups  # nothing new reaches the actor or critic
+
+
+def test_runner_resumes_an_rsi_imit_checkpoint_onto_the_h12_phase_task(tmp_path):
+    r12 = _runner(RSI_IMIT, tmp_path / "base")
+    r12.current_learning_iteration = 77
+    path = tmp_path / "base" / "model_77.pt"
+    r12.save(str(path))
+    jit12 = torch.jit.script(r12.alg.get_policy().as_jit()).eval()
+    r12.env.close()
+
+    rp = _runner(H12_PHASE, tmp_path / "phase")
+    actor = rp.alg.get_policy()
+    assert actor.obs_dim == 12 * ONE_STEP_WIDTH and actor.phase_estimator is not None
+    rp.load(str(path))  # a --resume: same history, phase head added
+    assert rp.current_learning_iteration == 77
+    obs = rp.env.get_observations()
+    assert obs["phase_target"].shape[1] == PHASE_OUTPUT_DIM
+    jitp = torch.jit.script(rp.alg.get_policy().as_jit()).eval()
+    with torch.no_grad():
+        assert torch.allclose(jitp(obs["actor"]), jit12(obs["actor"]), atol=1e-5)
+    rp.learn(num_learning_iterations=1)
+    assert rp.alg.phase_optimizer.state
+    rp.save(str(tmp_path / "phase" / "model_78.pt"))
+    ckpt = torch.load(tmp_path / "phase" / "model_78.pt", map_location="cpu", weights_only=False)
+    assert "phase_optimizer_state_dict" in ckpt and checkpoint_has_phase(ckpt["actor_state_dict"])
+    rp.load(str(tmp_path / "phase" / "model_78.pt"))  # a phase checkpoint loads as is
+    rp.env.close()

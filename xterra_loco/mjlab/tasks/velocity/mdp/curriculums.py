@@ -663,3 +663,142 @@ def terrain_speed_caps_from_tracking(
         term.cfg.terrain_speed_caps = merged
         term._cap_table = None
     return out
+
+
+def terrain_band_speed_caps_from_tracking(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    command_name: str,
+    caps: dict[str, tuple[float, float]],
+    row_edges: tuple[int, ...],
+    floor: float = 2.0,
+    step: float = 0.25,
+    promote_err: float = 0.2,
+    demote_err: float = 0.35,
+    max_fall_frac_up: float = 0.1,
+    min_fall_frac_down: float = 0.25,
+    min_count: int = 20000,
+    min_episodes: int = 100,
+    cooldown_steps: int = 480,
+    fall_conf_z: float = 0.0,
+) -> dict[str, torch.Tensor]:
+    """:func:`terrain_speed_caps_from_tracking` per row band: each named column
+    keeps one ``||cmd_xy||`` cap per band of terrain rows (``row_edges``, the
+    rows where a new band starts; must equal the twist cfg's
+    ``terrain_cap_row_edges``), each judged on its own window of the episodes
+    that ran in that band, with the same thresholds.
+
+    Why: with one cap per column, the episodes on every row of the column are
+    pooled. In the RsiImit run, as the fleet climbed (mean terrain row 6.4 ->
+    11.8, iterations 40500 -> 44000) the column caps fell (random_rough 5.5 ->
+    4.6, obstacles 5.0 -> 4.5, uneven 5.25 -> 5.0 m/s): the hard rows' errors
+    and falls pulled the easy rows' cap down, while the hard rows were still
+    commanded the pooled cap.
+
+    A band's cap is never above the band below it (harder rows never faster),
+    so a sparsely visited hard band cannot keep a cap its easier neighbour lost.
+    The band an episode is credited to is the row it ran on
+    (``twist.episode_terrain_level``), not the row the terrain curriculum has
+    just moved it to.
+
+    Writes ``twist.cfg.terrain_band_speed_caps`` and drops the term's cached
+    band table. State is ``env._xt_speed_tcap_band`` (``{column: [band
+    state, ...]}``), checkpointed by the runner with the other ``_xt_speed``
+    state. Resuming a checkpoint that has only per-column state
+    (``env._xt_speed_tcap``, from :func:`terrain_speed_caps_from_tracking`)
+    seeds every band of a column at that column's cap, once, and drops the
+    per-column state.
+    """
+    term = env.command_manager.get_term(command_name)
+    assert term is not None
+    if "tcap_cnt" not in term.metrics:
+        raise ValueError(
+            "terrain_band_speed_caps_from_tracking needs terrain_cap_metrics=True on the "
+            f"'{command_name}' command"
+        )
+    if tuple(row_edges) != tuple(term.cfg.terrain_cap_row_edges):
+        raise ValueError(f"row_edges {row_edges} != the command's terrain_cap_row_edges "
+                         f"{term.cfg.terrain_cap_row_edges}")
+    terrain = env.scene.terrain
+    gen = terrain.cfg.terrain_generator if terrain is not None else None
+    if gen is None or not gen.curriculum or getattr(terrain, "terrain_types", None) is None:
+        return {}
+    names = list(gen.sub_terrains.keys())
+    unknown = sorted(set(caps) - set(names))
+    if unknown:
+        raise ValueError(f"terrain caps names {unknown} not in sub_terrains {names}")
+    n_bands = len(row_edges) + 1
+    edges = [0, *row_edges, None]
+
+    state = {k: v for k, v in (getattr(env, "_xt_speed_tcap_band", None) or {}).items() if k in caps}
+    for name, (start, _ceil) in caps.items():
+        if name not in state or len(state[name]) != n_bands:
+            state[name] = [_fresh_tcap_state(start) for _ in range(n_bands)]
+    column = getattr(env, "_xt_speed_tcap", None)
+    if column:  # a per-column checkpoint was just restored: seed the bands from it
+        for name, (_start, ceil) in caps.items():
+            if name in column:
+                cap = min(max(float(column[name]["cap"]), float(floor)), float(ceil))
+                state[name] = [_fresh_tcap_state(cap) for _ in range(n_bands)]
+        del env._xt_speed_tcap
+    env._xt_speed_tcap_band = state
+
+    if env.common_step_counter > 0 and env_ids.numel() > 0:
+        types = terrain.terrain_types[env_ids].long()
+        bands = term.terrain_band(term.episode_terrain_level[env_ids])
+        cell = types * n_bands + bands
+        cnt = term.metrics["tcap_cnt"][env_ids]
+        in_band = cnt > 0
+        fell = env.termination_manager.terminated[env_ids] & in_band
+        sprint = getattr(term, "is_sprint_env", None)
+        if sprint is not None:
+            fell = fell & ~sprint[env_ids]
+        vals = torch.stack((
+            term.metrics["tcap_err"][env_ids], term.metrics["tcap_mag"][env_ids],
+            cnt, in_band.float(), fell.float(),
+        ), dim=1)
+        sums = torch.zeros(len(names) * n_bands, 5, device=vals.device, dtype=vals.dtype)
+        sums = sums.index_add_(0, cell, vals).tolist()  # one host sync
+        for name in caps:
+            c = names.index(name)
+            for b in range(n_bands):
+                st = state[name][b]
+                for k, v in zip(("err", "mag", "cnt", "eps", "falls"), sums[c * n_bands + b]):
+                    st[k] += v
+
+    out: dict[str, torch.Tensor] = {}
+    for name, (_start, ceil) in caps.items():
+        prev_cap = float("inf")
+        for b in range(n_bands):
+            st = state[name][b]
+            if st["cnt"] >= min_count and st["eps"] >= min_episodes:
+                rel = st["err"] / max(st["mag"], 1e-6)
+                ff = st["falls"] / max(st["eps"], 1.0)
+                ff_lo, ff_hi = wilson_bounds(st["falls"], st["eps"], fall_conf_z)
+                st["rel_err"], st["fall_frac"], st["fall_lo"], st["fall_hi"] = rel, ff, ff_lo, ff_hi
+                for k in ("err", "mag", "cnt", "eps", "falls"):
+                    st[k] = 0.0
+                if env.common_step_counter - st["last"] >= cooldown_steps:
+                    cap = st["cap"]
+                    if rel < promote_err and ff_hi < max_fall_frac_up:
+                        cap += step
+                    elif rel > demote_err or ff_lo > min_fall_frac_down:
+                        cap -= step
+                    cap = min(max(cap, float(floor)), float(ceil))
+                    if cap != st["cap"]:
+                        st["cap"] = cap
+                        st["last"] = float(env.common_step_counter)
+            st["cap"] = min(st["cap"], prev_cap)  # never faster than the easier band
+            prev_cap = st["cap"]
+            lo, hi = edges[b], edges[b + 1]
+            tag = f"{name}/r{lo}-{hi - 1}" if hi is not None else f"{name}/r{lo}+"
+            out[f"cap/{tag}"] = torch.tensor(st["cap"])
+            out[f"rel_err/{tag}"] = torch.tensor(st["rel_err"])
+            out[f"fall_frac/{tag}"] = torch.tensor(st["fall_frac"])
+
+    current = dict(term.cfg.terrain_band_speed_caps)
+    merged = {**current, **{name: tuple(st["cap"] for st in state[name]) for name in caps}}
+    if merged != current:
+        term.cfg.terrain_band_speed_caps = merged
+        term._band_table = None
+    return out

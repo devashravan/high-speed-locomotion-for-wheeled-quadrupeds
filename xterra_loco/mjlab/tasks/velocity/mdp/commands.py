@@ -227,6 +227,14 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         if getattr(cfg, "terrain_cap_metrics", False):
             for _k in ("tcap_err", "tcap_mag", "tcap_cnt"):
                 self.metrics[_k] = z()
+        # Terrain row each env's current episode runs on, set at its command
+        # reset (after the terrain curriculum has moved it). The per-row-band
+        # cap curriculum reads it for the episode that just ended, since by then
+        # ``terrain_levels`` already holds the next episode's row.
+        self.episode_terrain_level = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+        # Over-ask (``terrain_cap_overask_frac``): ||cmd_xy|| the actor is shown
+        # for envs whose command the terrain cap cut; 0 = shown as commanded.
+        self.overask_norm = torch.zeros(self.num_envs, device=self.device)
         # Condition headroom (``headroom_*_mps``): per-episode sums over settled
         # steps of headroom envs whose command sits near their lowered ceiling.
         # ``*_short`` is the one-sided shortfall max(0, cmd_x - v_x).
@@ -359,26 +367,106 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self._cap_table = table
         return table
 
+    def _band_cap_table(self) -> torch.Tensor | None:
+        """``[cols, bands]`` per-row-band ``||cmd_xy||`` cap (inf = none) from
+        ``terrain_band_speed_caps``, or None when unused. Resolved lazily and
+        cached in ``_band_table``, like :meth:`_terrain_cap_table`."""
+        caps = getattr(self.cfg, "terrain_band_speed_caps", None) or {}
+        if not caps:
+            return None
+        if getattr(self, "_band_table", None) is not None:
+            return self._band_table
+        terrain = getattr(self._env.scene, "terrain", None)
+        gen = getattr(getattr(self._env.cfg.scene, "terrain", None), "terrain_generator", None)
+        if terrain is None or gen is None or not gen.curriculum:
+            return None
+        names = list(gen.sub_terrains.keys())
+        n_bands = len(self.cfg.terrain_cap_row_edges) + 1
+        table = torch.full((len(names), n_bands), float("inf"), device=self.device)
+        for name, band_caps in caps.items():
+            if name not in names:
+                raise ValueError(f"terrain band caps name {name!r} not in sub_terrains {names}")
+            if len(band_caps) != n_bands:
+                raise ValueError(f"terrain band caps {name!r}: {len(band_caps)} caps for {n_bands} bands")
+            table[names.index(name)] = torch.tensor([float(c) for c in band_caps], device=self.device)
+        self._band_table = table
+        return table
+
+    def terrain_band(self, levels: torch.Tensor) -> torch.Tensor:
+        """Row band index of terrain rows ``levels``: the number of
+        ``terrain_cap_row_edges`` at or below each row."""
+        edges = torch.as_tensor(tuple(self.cfg.terrain_cap_row_edges), device=levels.device, dtype=torch.long)
+        if edges.numel() == 0:
+            return torch.zeros_like(levels, dtype=torch.long)
+        return torch.bucketize(levels.long(), edges, right=True)
+
+    def terrain_speed_cap(self, env_ids: torch.Tensor | None = None) -> torch.Tensor | None:
+        """``[M]`` ``||cmd_xy||`` cap of each env's terrain cell (inf = none):
+        the lower of its column's ``terrain_speed_caps`` entry and its row
+        band's ``terrain_band_speed_caps`` entry. None when neither is in use
+        (no caps, or not in curriculum mode). All envs when ``env_ids`` is None."""
+        table = self._terrain_cap_table()
+        band = self._band_cap_table()
+        if table is None and band is None:
+            return None
+        terrain = self._env.scene.terrain
+        ids = slice(None) if env_ids is None else env_ids
+        cols = terrain.terrain_types[ids].long()
+        cap = table[cols, 0] if table is not None else torch.full(cols.shape, float("inf"), device=self.device)
+        if band is not None:
+            cap = torch.minimum(cap, band[cols, self.terrain_band(terrain.terrain_levels[ids])])
+        return cap
+
+    @property
+    def observed_command(self) -> torch.Tensor:
+        """``[num_envs, 3]`` the command as the actor sees it: :attr:`command`,
+        except that envs over-asked at their last resample
+        (``terrain_cap_overask_frac``) see ``cmd_xy`` stretched back to the
+        norm it had before the terrain cap cut it (at most the fleet's forward
+        cap ``ranges.lin_vel_x[1]``), in the capped command's direction.
+        Rewards, metrics and the critic score :attr:`command`."""
+        cmd = self.vel_command_b
+        if float(getattr(self.cfg, "terrain_cap_overask_frac", 0.0)) <= 0.0:
+            return cmd
+        xy = cmd[:, :2]
+        n = torch.linalg.norm(xy, dim=1)
+        want = self.overask_norm.clamp(max=float(self.cfg.ranges.lin_vel_x[1]))
+        k = torch.where((want > n) & (n > 1e-3), want / n.clamp_min(1e-3), torch.ones_like(n))
+        return torch.cat((xy * k.unsqueeze(1), cmd[:, 2:]), dim=1)
+
+    def reset(self, env_ids: torch.Tensor | slice | None = None) -> dict[str, float]:
+        extras = super().reset(env_ids)
+        levels = getattr(getattr(self._env.scene, "terrain", None), "terrain_levels", None)
+        if levels is not None:
+            ids = slice(None) if env_ids is None else env_ids
+            self.episode_terrain_level[ids] = levels[ids].long()
+        return extras
+
     def _apply_terrain_speed_caps(self, env_ids: torch.Tensor) -> None:
-        """Scale ``cmd_xy`` down to the env's terrain-column cap (yaw untouched).
+        """Scale ``cmd_xy`` down to the env's terrain cap (column, and row band
+        with ``terrain_band_speed_caps``); the column's yaw cap clips ``wz``.
 
         A 4 m/s command into an 11 cm staircase can never meet the terrain
         promotion's 90%-of-commanded-displacement bar, so without this the
         stairs column would hold its envs at level 0 forever.
         """
-        table = self._terrain_cap_table()
-        if table is None or env_ids.numel() == 0:
+        cap = self.terrain_speed_cap(env_ids) if env_ids.numel() > 0 else None
+        if cap is None:
             return
-        cols = self._env.scene.terrain.terrain_types[env_ids].long()
-        cap = table[cols, 0]
-        ycap = table[cols, 1]
-        wz = self.vel_command_b[env_ids, 2]
-        self.vel_command_b[env_ids, 2] = torch.clamp(wz, -ycap, ycap)
-        self.vel_command_w[env_ids, 2] = self.vel_command_b[env_ids, 2]
+        table = self._terrain_cap_table()
+        if table is not None:
+            ycap = table[self._env.scene.terrain.terrain_types[env_ids].long(), 1]
+            wz = self.vel_command_b[env_ids, 2]
+            self.vel_command_b[env_ids, 2] = torch.clamp(wz, -ycap, ycap)
+            self.vel_command_w[env_ids, 2] = self.vel_command_b[env_ids, 2]
         xy = self.vel_command_b[env_ids, :2]
         mag = torch.linalg.norm(xy, dim=1)
         scale = torch.where(mag > cap, cap / mag.clamp_min(1e-6), torch.ones_like(mag))
         self.vel_command_b[env_ids, :2] = xy * scale.unsqueeze(1)
+        frac = float(getattr(self.cfg, "terrain_cap_overask_frac", 0.0))
+        if frac > 0.0:
+            ask = (scale < 1.0) & (torch.rand(mag.shape, device=self.device) < frac)
+            self.overask_norm[env_ids] = torch.where(ask, mag, torch.zeros_like(mag))
         # World-frame envs rebuild the body command from vel_command_w every
         # step; a rotation keeps the norm, so the same factor applies.
         self.vel_command_w[env_ids, :2] *= scale.unsqueeze(1)
@@ -619,9 +707,8 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         if getattr(self.cfg, "rise_min_gap", None) is not None:
             self._update_rise(self.vel_command_b[:, 0], v_xy[:, 0], cap_x, dt)
         if "tcap_cnt" in self.metrics:
-            table = self._terrain_cap_table()
-            if table is not None:
-                tcap = table[self._env.scene.terrain.terrain_types.long(), 0]
+            tcap = self.terrain_speed_cap()
+            if tcap is not None:
                 cmd_n = torch.norm(cmd_xy, dim=1)
                 band = torch.isfinite(tcap) & certifies & (
                     cmd_n > float(self.cfg.terrain_cap_band_frac) * torch.nan_to_num(tcap, posinf=0.0)
@@ -801,6 +888,22 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     curriculum mode. Empty (default) caps nothing."""
     terrain_yaw_caps: dict[str, float] = field(default_factory=dict)
     """``{sub_terrain name: max |wz|}`` [rad/s], same mechanism."""
+    terrain_cap_row_edges: tuple[int, ...] = ()
+    """Terrain rows at which a new speed-cap band starts, ascending: ``(5, 10,
+    15)`` makes bands of rows 0-4, 5-9, 10-14 and 15+. Empty (default) = one
+    band. Used by ``terrain_band_speed_caps``."""
+    terrain_band_speed_caps: dict[str, tuple[float, ...]] = field(default_factory=dict)
+    """``{sub_terrain name: (cap of band 0, band 1, ...)}`` max ``||cmd_xy||``
+    per row band of ``terrain_cap_row_edges`` (curriculum mode), applied with
+    ``terrain_speed_caps`` (the lower of the two wins). Empty (default) caps
+    nothing."""
+    terrain_cap_overask_frac: float = 0.0
+    """Share of the resamples cut by a terrain cap whose command the actor
+    still sees at its uncut ``||cmd_xy||`` (:attr:`XTerraVelocityCommand.observed_command`,
+    read by :func:`observations.generated_commands`), while rewards,
+    metrics and the critic score the capped command: asked for more than the
+    ground allows, as an operator commanding top speed everywhere would, the
+    policy is paid for the speed the terrain allows. 0 (default) = off."""
     max_lat_acc: float | None = None
     """Max sideways acceleration |vx * wz| [m/s^2] of a sampled command: the
     yaw command is clipped to ``max_lat_acc / |vx|`` at every resample and
@@ -1307,23 +1410,15 @@ class ReferenceStateInitCommand(CommandTerm):
     def _v_hi(self, ids: torch.Tensor) -> torch.Tensor:
         """``[M]`` top start speed: ``v_range``'s, or with ``respect_terrain_caps``
         the lowest of it, the fleet's forward cap (the speed curriculum's
-        ``twist.ranges.lin_vel_x``) and the env's column cap from the terrain
-        speed-cap curriculum (``env._xt_speed_tcap``; columns it does not track
-        have none)."""
+        ``twist.ranges.lin_vel_x``) and the twist command's cap of the env's
+        terrain cell (:meth:`XTerraVelocityCommand.terrain_speed_cap`: column,
+        and row band where banded; uncapped cells have none)."""
         hi = torch.full((ids.numel(),), float(self.cfg.v_range[1]), device=self.device)
         if not self.cfg.respect_terrain_caps:
             return hi
         hi = hi.clamp(max=float(self.twist.cfg.ranges.lin_vel_x[1]))
-        tcap = getattr(self._env, "_xt_speed_tcap", None)
-        terrain = getattr(self._env.scene, "terrain", None)
-        if not tcap or getattr(terrain, "terrain_types", None) is None:
-            return hi
-        names = list(self._env.cfg.scene.terrain.terrain_generator.sub_terrains)
-        col = torch.full((len(names),), float(self.cfg.v_range[1]), device=self.device)
-        for name, st in tcap.items():
-            if name in names:
-                col[names.index(name)] = float(st["cap"])
-        return torch.minimum(hi, col[terrain.terrain_types[ids].long()])
+        cap = self.twist.terrain_speed_cap(ids)
+        return hi if cap is None else torch.minimum(hi, cap)
 
     # -------------------------------------------------------------- reset
     def reset(self, env_ids: torch.Tensor | slice | None) -> dict[str, float]:
@@ -1544,9 +1639,10 @@ class ReferenceStateInitCommandCfg(CommandTermCfg):
     wheel_radius: float = 0.086
     respect_terrain_caps: bool = False
     """Start no faster than the fleet's forward cap (``twist.ranges.lin_vel_x``,
-    set by the speed curriculum) and the env's column cap of the terrain
-    speed-cap curriculum (``env._xt_speed_tcap``); a column capped below ``v_range``'s
-    bottom gets only rolling starts (on ``roll_terrain_names``, else none)."""
+    set by the speed curriculum) and the twist command's cap of the env's
+    terrain cell (column, and row band where banded); a cell capped below
+    ``v_range``'s bottom gets only rolling starts (on ``roll_terrain_names``,
+    else none)."""
 
     def build(self, env: ManagerBasedRlEnv) -> ReferenceStateInitCommand:
         return ReferenceStateInitCommand(self, env)
