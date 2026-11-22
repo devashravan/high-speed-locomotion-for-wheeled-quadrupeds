@@ -84,6 +84,9 @@ from .sprint_trot_stride_leg_clear_fly_trot_joint_ref_h12_env_cfg import (
 from .sprint_trot_stride_leg_clear_fly_trot_rsi_h12_env_cfg import (
     dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_h12_env_cfg,
 )
+from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_h12_env_cfg import (
+    dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_h12_env_cfg,
+)
 from .sprint_trot_stride_leg_clear_fly_trot_rsi_imit_h12_env_cfg import (
     dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_imit_h12_env_cfg,
 )
@@ -685,6 +688,21 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiH12BlendXml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_h12_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_h12_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_fly_trot_explore_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClearFlyTrotRsiStableFast
+# (sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_h12_env_cfg.py): Rsi plus the
+# model_39300 analysis fixes: roll_attitude (roll on every terrain), accel_pitch (pitch
+# while catching up with the command), a wider stance_width floor, payload COM shifts on
+# the box corners, one actuator latency per episode on every actuator with a 20 -> 35 ms
+# curriculum, tracking weights raised faster with the speed cap and the sprint torque
+# relaxation on every terrain. Same network and RL cfg as Rsi: model_39300 resumes.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiStableFastH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_h12_env_cfg(play=True),
     rl_cfg=dhav1w_moe_fly_trot_explore_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeStrideRunner,
 )

@@ -469,7 +469,6 @@ def _parity_main(argv: list[str]) -> None:
     # absolute path because run_train may chdir, and checked here so a typo
     # fails before the sim spins up rather than after.
     if args.warm_start:
-        import os
         ws = os.path.abspath(os.path.expanduser(args.warm_start))
         if not os.path.isfile(ws):
             raise SystemExit(f"[ERROR] --warm_start: no such checkpoint: {ws}")

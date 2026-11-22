@@ -520,8 +520,14 @@ class whole_body_payload:
         zero_frac: float = 0.0,
         half_size: tuple[float, float, float] = (0.10, 0.08, 0.05),
         exempt_speed_exam: bool = True,
+        corner_frac: float = 0.0,
         asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
     ) -> None:
+        """``corner_frac``: share of the carrying envs whose COM shift sits on a
+        corner of the box instead of inside it: x and y each at a random end of
+        their range, z at the top of its range (the eval's ``stack`` case, +7 /
+        +7 / +14 cm, which independent uniform draws almost never produce).
+        0 keeps the uniform draw (and its random-number stream) as before."""
         del asset_cfg  # resolved at init
         if env_ids is None:
             env_ids = torch.arange(env.num_envs, device=env.device, dtype=torch.int)
@@ -541,6 +547,15 @@ class whole_body_payload:
             carry &= ~exam.to(dev)[env_ids]
         m_p = torch.where(carry, u(mass_range), torch.zeros(n, device=dev))
         delta = torch.stack((u(com_shift_x), u(com_shift_y), u(com_shift_z)), dim=1)
+        if corner_frac > 0.0:
+            def end(r: tuple[float, float]) -> torch.Tensor:
+                return torch.where(torch.rand(n, device=dev) < 0.5, float(r[0]), float(r[1]))
+
+            corner_delta = torch.stack(
+                (end(com_shift_x), end(com_shift_y), torch.full((n,), float(com_shift_z[1]), device=dev)), dim=1
+            )
+            corner = (torch.rand(n, device=dev) < float(corner_frac)).unsqueeze(1)
+            delta = torch.where(corner, corner_delta, delta)
         delta = delta * carry.unsqueeze(1).float()
         p = payload_position_for_com_shift(c0, m0, m_p.clamp_min(1e-6), delta)
 
@@ -712,3 +727,38 @@ def wheel_friction_by_level(
     env_grid, geom_grid = torch.meshgrid(env_ids, geoms, indexing="ij")
     field = env.sim.model.geom_friction
     field[env_grid, geom_grid, 0] = vals.to(field.dtype)
+
+
+# --------------------------------------------------------------------------- latency
+def actuator_latency(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    min_lag: int = 0,
+    default_max_lag: int = 4,
+    exempt_speed_exam: bool = True,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> None:
+    """One actuator latency per episode (``mode="reset"``), the same on every
+    delayed actuator (legs and wheels share one command channel, as in the
+    sweep's ``--latency-ms``): ``lag ~ U{min_lag .. L}`` physics steps, with
+    ``L = env._xt_latency_max_lag`` from :func:`.curriculums.latency_levels`
+    (``default_max_lag`` before it runs). Each actuator clamps it to its own
+    configured ``[delay_min_lag, delay_max_lag]``. The actuators must hold the
+    lag through the episode (``delay_hold_prob=1``), or it is resampled every
+    physics step. Speed-exam envs (``env._xt_speed_exam_env``) get ``min_lag``,
+    so the fleet speed cap keeps measuring the nominal robot.
+
+    Runs after ``scene.reset``, which zeroes the reset envs' lags."""
+    if env_ids is None:
+        env_ids = torch.arange(env.num_envs, device=env.device)
+    env_ids = env_ids.to(env.device, dtype=torch.long)
+    if env_ids.numel() == 0:
+        return
+    hi = int(getattr(env, "_xt_latency_max_lag", default_max_lag))
+    lags = torch.randint(int(min_lag), max(hi, int(min_lag)) + 1, (env_ids.numel(),), device=env.device)
+    exam = getattr(env, "_xt_speed_exam_env", None)
+    if exempt_speed_exam and exam is not None and exam.shape == (env.num_envs,):
+        lags = torch.where(exam.to(env.device)[env_ids], torch.full_like(lags, int(min_lag)), lags)
+    for act in env.scene[asset_cfg.name].actuators:
+        if act.has_delay:
+            act.set_lags(lags, env_ids)

@@ -802,3 +802,29 @@ def terrain_band_speed_caps_from_tracking(
         term.cfg.terrain_band_speed_caps = merged
         term._band_table = None
     return out
+
+
+def latency_levels(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    start_max_lag: int,
+    final_max_lag: int,
+    steps_per_level: int,
+) -> dict[str, torch.Tensor]:
+    """Fleet-wide ceiling of the per-episode actuator latency, in physics steps:
+    ``start_max_lag`` on this run's first call, one step more every
+    ``steps_per_level`` env steps after it, up to ``final_max_lag``. Stored as
+    ``env._xt_latency_max_lag``; the reset event :func:`.domain_randomization.actuator_latency`
+    draws each episode's lag below it. Counted from the first call of this
+    process (not saved: a resume starts the ramp again).
+
+    Why: model_39300 was trained with the legs' command 1-4 physics steps (5-20 ms)
+    late, resampled every step, and the wheels not delayed; the sweep holds
+    one latency (10 / 20 / 30 ms) on every actuator for a whole run, and 20 and
+    30 ms self-collide (group G) and are part of every group-H stack."""
+    if not hasattr(env, "_xt_latency_t0"):
+        env._xt_latency_t0 = int(env.common_step_counter)
+    steps = int(env.common_step_counter) - env._xt_latency_t0
+    level = min(int(start_max_lag) + steps // max(int(steps_per_level), 1), int(final_max_lag))
+    env._xt_latency_max_lag = level
+    return {"max_lag": torch.tensor(float(level)), "max_ms": torch.tensor(level * env.physics_dt * 1e3)}

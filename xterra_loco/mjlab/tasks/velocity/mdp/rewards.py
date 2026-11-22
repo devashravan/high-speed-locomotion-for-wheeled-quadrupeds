@@ -4289,3 +4289,38 @@ def leg_pair_clearance(
         gap = y[:, left] - y[:, right]
         total += torch.square(torch.clamp(min_gap - gap, min=0.0) / scale)
     return total
+
+
+# --------------------------------------------------------------------------- #
+# Roll attitude and pitch while accelerating                                  #
+# --------------------------------------------------------------------------- #
+def roll_sin2(env: "ManagerBasedRlEnv", asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG) -> torch.Tensor:
+    """``g_y^2`` of the projected gravity = ``sin^2(roll) cos^2(pitch)``: roll
+    alone, at every speed and terrain. ``flat_orientation`` charges roll and
+    pitch together and, at -2.5, only 0.15 /s for a 14 deg lean; model_39300 held
+    -13 to -24 deg of roll for seconds under a sideways payload (sweep group H)
+    before falling. Use a negative weight."""
+    asset: Entity = env.scene[asset_cfg.name]
+    return torch.square(asset.data.projected_gravity_b[:, 1])
+
+
+def accel_pitch(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    lag_v0: float = 0.5,
+    lag_v1: float = 1.5,
+    band_rad: float = 0.0873,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """``gate * max(0, |pitch| - band_rad)^2`` while the robot is still catching up
+    with its forward command: ``gate`` rises 0 -> 1 as ``cmd_vx - vx`` goes
+    ``lag_v0`` -> ``lag_v1`` [m/s]. Pitch beyond the band [rad] while accelerating
+    is charged; cruise pitch (gate 0) is left to the sprint terms. model_39300
+    pitched +11-12 deg at ~2 s into every sweep run (0 -> 6.3 m/s step).
+    Use a negative weight."""
+    asset: Entity = env.scene[asset_cfg.name]
+    cmd = env.command_manager.get_command(command_name)
+    lag = cmd[:, 0] - asset.data.root_link_lin_vel_b[:, 0]
+    gate = torch.clamp((lag - lag_v0) / (lag_v1 - lag_v0), 0.0, 1.0)
+    pitch = torch.asin(torch.clamp(asset.data.projected_gravity_b[:, 0], -1.0, 1.0))
+    return gate * torch.square(torch.clamp(pitch.abs() - band_rad, min=0.0))
