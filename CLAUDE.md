@@ -118,7 +118,7 @@ folder. They can't be combined.
 | Checkpoint chosen by | `--load_run` folder name + `--checkpoint` file name, inside this task's log folder | Path to the `.pt` file, any folder |
 | Actor + critic weights (incl. action std) | restored | restored |
 | Optimizer state (Adam moments) | restored | fresh |
-| Adaptive learning rate | restarts from `learning_rate` (not saved) | restarts from `learning_rate` |
+| Adaptive learning rate | starts at the checkpoint's last LR (optimizer state; 1e-5 floor if absent), unless `--learning_rate` is given | starts at the donor's last LR, unless `--learning_rate` is given |
 | Iteration counter | continues; runs `max_iterations` more | starts at 0 |
 | Env step counter (step-based schedules) | restored | starts at 0 |
 | Curriculum (terrain levels, speed cap) | **not restored**, restarts from row 0 and the starting cap | restarts |

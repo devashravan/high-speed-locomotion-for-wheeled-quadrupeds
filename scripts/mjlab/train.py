@@ -430,6 +430,9 @@ def _parity_main(argv: list[str]) -> None:
         agent_cfg.algorithm.num_mini_batches = args.num_mini_batches
     if args.learning_rate is not None:
         agent_cfg.algorithm.learning_rate = args.learning_rate
+        os.environ["XTERRA_LR_OVERRIDE"] = "1"  # keep it on --resume / --warm_start (runner.py)
+    else:
+        os.environ.pop("XTERRA_LR_OVERRIDE", None)  # resume / warm start at the checkpoint's LR
     if args.clip_param is not None:
         agent_cfg.algorithm.clip_param = args.clip_param
     if args.entropy_coef is not None:

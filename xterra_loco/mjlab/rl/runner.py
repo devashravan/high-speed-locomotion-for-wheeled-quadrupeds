@@ -38,6 +38,9 @@ from xterra_loco.deploy.mjlab_writer import dump_deploy_descriptor
 # device)`` with no route for extra arguments, so an env var is the only
 # channel available.
 _WARM_START_ENV = "XTERRA_WARM_START"
+# Set by train.py when --learning_rate is given: keep it on a resume / warm start.
+_LR_OVERRIDE_ENV = "XTERRA_LR_OVERRIDE"
+_ADAPTIVE_LR_FLOOR = 1e-5  # rsl-rl PPO's adaptive-schedule minimum
 
 # Weights only: a fresh optimizer, iteration 0, and no curriculum state. This
 # is what separates a warm start from a resume.
@@ -242,15 +245,47 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         map_location: str | None = None,
     ) -> dict:
         infos = super().load(path, load_cfg, strict, map_location)
+        loaded = torch.load(path, map_location="cpu", weights_only=False)
+        self._restore_learning_rate(loaded)
         # Only a true resume restores the curriculum; a policy-only warm start
         # (``iteration`` off) must start the ramp from the cfg floor.
         if load_cfg is not None and not load_cfg.get("iteration", True):
             return infos
-        loaded = torch.load(path, map_location="cpu", weights_only=False)
         xt = loaded.get("xt_curriculum") or {}
         if xt:
             self._restore_curriculum(xt)
         return infos
+
+    def _restore_learning_rate(self, loaded: dict) -> None:
+        """Start the adaptive learning rate where the checkpoint's run left it.
+
+        rsl-rl keeps the adaptive LR only on the algorithm, so a resume or warm
+        start began again at the cfg's ``learning_rate`` (1e-3) while trained
+        runs sit near the 1e-5 floor. The first update then took ~10 minibatch
+        steps 10-100x larger than the policy had seen (KL ~140 on model_44000
+        resumed onto its own task, 0.025 when started at its own LR) and the
+        policy needed hundreds of iterations to recover. The LR of the last
+        step before the save is in the optimizer state's param groups; a
+        checkpoint without one starts at the floor. The schedule still raises
+        it within a few minibatches when the KL is small. ``--learning_rate``
+        on the command line (``XTERRA_LR_OVERRIDE``) keeps the given value.
+        """
+        alg = self.alg
+        if getattr(alg, "schedule", None) != "adaptive" or getattr(alg, "desired_kl", None) is None:
+            return
+        if os.environ.get(_LR_OVERRIDE_ENV):
+            lr, src = float(alg.learning_rate), "--learning_rate; the checkpoint's is not used"
+        else:
+            groups = (loaded.get("optimizer_state_dict") or {}).get("param_groups") or []
+            saved = groups[0].get("lr") if groups else None
+            if saved is not None:
+                lr, src = float(saved), "checkpoint"
+            else:
+                lr, src = min(float(alg.learning_rate), _ADAPTIVE_LR_FLOOR), "adaptive floor: checkpoint has no optimizer LR"
+        alg.learning_rate = lr
+        for g in alg.optimizer.param_groups:  # a loaded optimizer state brings its own lr: match it
+            g["lr"] = lr
+        print(f"[INFO] adaptive learning rate starts at {lr:.3g} ({src})")
 
 
 class XTerraVpiesRunner(XTerraOnPolicyRunner):
