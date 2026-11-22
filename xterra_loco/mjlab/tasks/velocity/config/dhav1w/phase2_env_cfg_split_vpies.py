@@ -5,7 +5,9 @@ rest, up to 6.5 m/s.
 Builds on :func:`.phase1_env_cfg_split_vpies.dhav1w_phase1_split_vpies_env_cfg`
 (terrain, commands, events and rewards as Phase 1 unless listed). Train with
 :func:`.split_vpies_rl_cfg.dhav1w_split_vpies_unlocked_ppo_runner_cfg`,
-warm-started from Phase 1 (run 2026-11-17_03-52-53, ``model_4500.pt``).
+warm-started from soft-lock Phase 1 (run 2026-11-22_00-43-26,
+``model_4700.pt``: the best forward tracking of its evals; 5999 ran 10-14 %
+short at every speed).
 
 The split (``rl/split_vpies.py``, ``split_vpies_rl_cfg.py``): the
 wheels take min(|vx|, 32 rad/s x R = 2.75 m/s) through the skid-steer
@@ -14,8 +16,9 @@ the robot; the leg head is commanded the rest of vx and all of vy. Below
 2.75 m/s the legs are told 0 and hold their stance on rolling wheels.
 
 Wheels
-  - Phase 1's ``wheel_lock`` event (frictionloss 14 N m) is removed, play
-    included. The robot model is the hardware's.
+  - Phase 1's ``wheel_lock`` event (the soft lock, 14 -> 3 N m) and its
+    ``wheel_lock_ramp`` are removed, play included. The robot model is the
+    hardware's.
 Simulation
   - 8 s episodes (base 10 s): at 6.5 m/s a 10 s run covers ~60 m, past the
     50 m from tile centre to edge, onto the next column's tile.
@@ -50,12 +53,18 @@ Rewards (everything else as Phase 1)
     stalled wheel per second, so lifting is the cheap way out: over a block
     or hurdle edge, and on ice, where all four wheels spin in place and a
     trot is what moves the robot.
-  - ``heading_hold`` -0.5 -> -2: the wheel head can now correct yaw with a
-    wheel speed difference; Phase 1b's -3 held the flat cap.
-  - ``wheel_contact_slip`` -0.5 -> -1: with the wheel-target limit at
-    40 rad/s the head can add stance torque, and the same room lets a lifted
-    wheel spin past its axle speed and brake at touchdown (the 34 rad/s run
-    without a limit: targets 40-43, wheels 35-38 rad/s). Slip prices it.
+  - Phase 1's weight ramps (``wheel_contact_slip_ramp``,
+    ``heading_hold_ramp``, ``action_rate_ramp``) are removed: the warm start
+    resets the step counter, so they would set the three weights back to
+    their start values until iteration 800 and ramp them again. The weights
+    are fixed at the values the donor ended Phase 1 with:
+  - ``heading_hold`` -2: the wheel head can now correct yaw with a wheel
+    speed difference; Phase 1b's -3 held the flat cap.
+  - ``wheel_contact_slip`` -2: with the wheel-target limit at 40 rad/s the
+    head can add stance torque, and the same room lets a lifted wheel spin
+    past its axle speed and brake at touchdown (the 34 rad/s run without a
+    limit: targets 40-43, wheels 35-38 rad/s). Slip prices it.
+  - ``action_rate`` -0.08 (the base's).
   - Now live: the base's ``wheel_action_rate`` -0.01 and
     ``wheel_action_smoothness`` -0.005 (0 on locked wheels).
 Curriculum
@@ -111,8 +120,11 @@ _ROW_PROMOTE_CAPS = {"uneven": 2.0, "blocks": 1.2, "hurdles": 1.5}
 # ---- rewards ----
 _GAIT_TERMS = ("trot_gait", "wheel_air_time", "swing_clearance")
 _SWING_TERMS = ("wheel_air_time", "swing_clearance")
-_HEADING_HOLD_WEIGHT = -2.0  # Phase 1: -0.5
-_CONTACT_SLIP_WEIGHT = -1.0  # Phase 1: -0.5
+# Phase 1's ramp end values, fixed (its ramps are removed, see the docstring).
+_HEADING_HOLD_WEIGHT = -2.0
+_CONTACT_SLIP_WEIGHT = -2.0
+_ACTION_RATE_WEIGHT = -0.08
+_PHASE1_RAMPS = ("wheel_lock_ramp", "wheel_contact_slip_ramp", "heading_hold_ramp", "action_rate_ramp")
 _WHEEL_STALL_WEIGHT = -0.5  # per stalled wheel per second
 _STALL = {
     "contact_force": 10.0,  # N, grounded
@@ -138,6 +150,8 @@ def dhav1w_phase2_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
 
     # ================= wheels: unlocked =================
     cfg.events.pop("wheel_lock")
+    for name in _PHASE1_RAMPS:
+        cfg.curriculum.pop(name, None)  # play builds have no curricula
 
     # ================= simulation =================
     if not play:
@@ -158,6 +172,7 @@ def dhav1w_phase2_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     cfg.rewards["wheel_stall"] = RewardTermCfg(func=xr.wheel_stall, weight=_WHEEL_STALL_WEIGHT, params=_stall_cfg())
     cfg.rewards["heading_hold"].weight = _HEADING_HOLD_WEIGHT
     cfg.rewards["wheel_contact_slip"].weight = _CONTACT_SLIP_WEIGHT
+    cfg.rewards["action_rate"].weight = _ACTION_RATE_WEIGHT
 
     # ================= commands and curriculum =================
     twist = cfg.commands["twist"]
