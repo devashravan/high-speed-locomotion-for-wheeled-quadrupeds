@@ -20,6 +20,19 @@ Model (from ``assets/dhav1w``; nothing tuned):
     a friction cone ``|Fx| <= mu Fz``, ``Fz >= 0``.
   * lateral / roll dynamics are not modelled (a sagittal trot has the two legs
     of a diagonal on the same side of the pitch axis, so pitch is).
+  * ``--abd_torque_max`` [N.m]: the hip-abduction motor (40 N.m). Each stance
+    wheel touches ``ABD_LEVER`` = 0.144 m outboard of the abduction axis (XML:
+    thigh link y 0.09815 + axle y 0.04597, abduction at 0 rad) and the axis'
+    height ``z`` above the ground (the base height ``q[1]``), so the ground
+    force loads it with ``tau = ABD_LEVER Fz - z Fy`` (``Fy`` >= 0 pointing
+    inward). ``Fy`` is a free variable per stance wheel, bounded by
+    ``tau <= abd_torque_max`` and sharing the friction cone with ``Fx``:
+    ``Fx^2 + Fy^2 <= (mu Fz)^2``. It is left out of the planar dynamics: a
+    trot's two stance wheels sit on opposite sides, so equal inward forces
+    cancel. (model_43200 in mjlab, flat dash at 5.5 m/s: hip torque p95
+    12-22 N.m at wheel loads up to 450 N, i.e. an effective lever of
+    0.04-0.07 m: the policy pushes inward.) Off by default: the
+    runs/to_speedcap references have no abduction or lateral-friction limit.
 
 Gait (half a cycle, the other half by symmetry): diagonal A = FL + RR on the
 ground for ``T_st``, then all four wheels in the air for ``T_fl`` (``T_fl``
@@ -58,6 +71,7 @@ I_TRUNK_YY, I_HIPLINK_YY = 0.09728527, 0.00114266
 M_THIGH, COM_THIGH, I_THIGH = 1.456, (-0.0074643, -0.074231), 0.00864128
 M_CALF, COM_CALF, I_CALF = 0.73669, (0.0040567, -0.11950147), 0.00467138
 M_WHEEL, I_WHEEL = 0.562, 0.0012
+ABD_LEVER = 0.09815 + 0.04596966  # [m] abduction axis -> wheel centre plane, laterally
 ARM_LEG, ARM_WHEEL = 0.013841, 0.01
 DAMP_LEG, FRIC_LEG = 0.1, 0.2
 DAMP_WHEEL, FRIC_WHEEL = 0.03388889, 0.2
@@ -156,6 +170,7 @@ def solve(args, v_fixed=None, init=None):
     QDD = opti.variable(NQ, N)
     TAU = opti.variable(12, N)
     FRC = opti.variable(8, N)
+    FY = opti.variable(4, N)  # inward lateral force per wheel (only with --abd_torque_max)
     phase = ["st"] * n1 + ["fl"] * n2  # interval phases
     dt = [Tst / n1 if p == "st" else Tfl / n2 for p in phase]
     # which legs are on the ground at node k
@@ -172,8 +187,14 @@ def solve(args, v_fixed=None, init=None):
             fx, fz = FRC[2 * i, k], FRC[2 * i + 1, k]
             if i in on:
                 opti.subject_to(fz >= 0)
-                opti.subject_to(fx <= args.mu * fz)
-                opti.subject_to(fx >= -args.mu * fz)
+                if args.abd_torque_max is not None:  # inward Fy relieves the hip, from the shared cone
+                    fy = FY[i, k]
+                    opti.subject_to(fy >= 0)
+                    opti.subject_to(ABD_LEVER * fz - Q[1, k] * fy <= args.abd_torque_max)
+                    opti.subject_to(fx ** 2 + fy ** 2 <= (args.mu * fz) ** 2)
+                else:
+                    opti.subject_to(fx <= args.mu * fz)
+                    opti.subject_to(fx >= -args.mu * fz)
                 opti.subject_to(cz[1, i] == R_WHEEL)
             else:
                 opti.subject_to(fx == 0)
@@ -238,6 +259,7 @@ def solve(args, v_fixed=None, init=None):
                 eff += h * (TAU[3 * i + j, k] / m["S"]) ** 2
     eff = eff / Thalf
     smooth = sum(ca.sumsqr(TAU[:, k + 1] - TAU[:, k]) for k in range(N - 1)) * 1e-5
+    smooth += 1e-6 * ca.sumsqr(FY)  # keeps the unused / free lateral forces at their smallest
     opti.minimize((-v * 10.0 + 0.01 * eff if v_fixed is None else eff) + smooth)
 
     # initial guess: default stance, rolling at v0
@@ -281,6 +303,8 @@ def solve(args, v_fixed=None, init=None):
         opti.set_initial(QDD, np.array(tr["qdd"]))
         opti.set_initial(TAU, np.array(tr["tau"]))
         opti.set_initial(FRC, np.array(tr["F"]))
+        if "fy" in init:
+            opti.set_initial(FY, np.array(init["fy"]))
         opti.set_initial(Tst, init["T_stance"])
         if not roll:
             opti.set_initial(Tfl, init["T_flight"])
@@ -317,6 +341,12 @@ def solve(args, v_fixed=None, init=None):
     out["body_z"] = [float(q[1].min()), float(q[1].max())]
     out["pitch_deg"] = [math.degrees(float(q[2].min())), math.degrees(float(q[2].max()))]
     out["peak_Fz"] = float(frc[1::2].max())
+    fy = val(FY) if args.abd_torque_max is not None else np.zeros((4, N))
+    on_mask = np.array([[i in down(k) for k in range(N)] for i in range(4)])
+    abd = np.where(on_mask, ABD_LEVER * frc[1::2] - q[1][None, :] * fy, 0.0)
+    out["peak_abd_torque"] = float(abd.max())
+    out["peak_fy_frac"] = float(np.max(np.where(on_mask, fy / np.maximum(frc[1::2], 1.0), 0.0)))
+    out["fy"] = fy.tolist()
     out["mass"] = float(mdl["mass"])
     out["traj"] = dict(q=q.tolist(), qd=qd.tolist(), qdd=qdd.tolist(), tau=tau.tolist(), F=frc.tolist())
     return out
@@ -334,6 +364,9 @@ def main():
     ap.add_argument("--payload_z", type=float, default=0.05)
     ap.add_argument("--torque_frac", type=float, default=1.0, help="scale the whole motor curve (0.9 = training's soft limit)")
     ap.add_argument("--mu", type=float, default=0.8)
+    ap.add_argument("--abd_torque_max", type=float, default=None,
+                    help="[N.m] hip-abduction torque bound, with inward lateral force sharing the friction cone; "
+                         "off by default")
     ap.add_argument("--speed_frac", type=float, default=None,
                     help="bound every joint speed by this fraction of its no-load speed (1.0 = runs/to_speedcap)")
     ap.add_argument("--clearance", type=float, default=0.005, help="[m] swing wheel above the floor")
@@ -343,6 +376,7 @@ def main():
     ap.add_argument("--max_iter", type=int, default=3000)
     ap.add_argument("--out", default="analysis/feasibility")
     ap.add_argument("--tag", default="")
+    ap.add_argument("--init", default=None, help="a solution JSON to warm-start the first solve from")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     def report(r, vf):
@@ -357,13 +391,17 @@ def main():
               f"wheel w {j['wheel']['max_speed']:.1f} use {j['wheel']['max_curve_use']:.2f} | "
               f"calf FA td/lo {r['stance_calf'][0]:+.2f}/{r['stance_calf'][1]:+.2f} RA {r['stance_calf_rear'][0]:+.2f}/{r['stance_calf_rear'][1]:+.2f} | "
               f"body z {r['body_z'][0]:.3f}-{r['body_z'][1]:.3f} pitch {r['pitch_deg'][0]:+.1f}..{r['pitch_deg'][1]:+.1f} deg | "
-              f"Fz peak {r['peak_Fz']:.0f} N", flush=True)
+              f"Fz peak {r['peak_Fz']:.0f} N (abd {r['peak_abd_torque']:.0f} N.m, Fy/Fz {r['peak_fy_frac']:.2f})", flush=True)
 
+    init = None
+    if args.init:
+        with open(args.init) as fh:
+            init = json.load(fh)
     for vf in ([None] if args.vmax else []) + list(args.v):
-        report(solve(args, vf), vf)
+        report(solve(args, vf, init), vf)
     if args.sweep:
         v, v1, dv = args.sweep
-        prev, best, refine = None, None, 0
+        prev, best, refine = init, None, 0
         while v <= v1 + 1e-9:
             r = solve(args, round(v, 4), prev)
             report(r, round(v, 4))
@@ -377,7 +415,7 @@ def main():
             else:
                 break
         print(f"SWEEP highest feasible v = {best['v'] if best else float('nan'):.3f} m/s "
-              f"(payload {args.payload:g} kg, torque x{args.torque_frac:g}, mu {args.mu:g})", flush=True)
+              f"(payload {args.payload:g} kg, torque x{args.torque_frac:g}, mu {args.mu:g}, abd {args.abd_torque_max})", flush=True)
 
 
 if __name__ == "__main__":

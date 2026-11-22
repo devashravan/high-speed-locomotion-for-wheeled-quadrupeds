@@ -119,6 +119,12 @@ from .moe_ref_scratch_explore_capped_h30_phase_rl_cfg import (
 )
 from .sprint_trot_ref_scratch_row_caps_h30_phase_env_cfg import dhav1w_sprint_trot_ref_scratch_row_caps_h30_phase_env_cfg
 from .moe_ref_scratch_settle_h30_phase_rl_cfg import dhav1w_moe_ref_scratch_settle_h30_phase_ppo_runner_cfg
+from .sprint_trot_stride_leg_clear_fly_trot_rsi_hip_ref_row_caps_h12_env_cfg import (
+    dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_hip_ref_row_caps_h12_env_cfg,
+)
+from .sprint_trot_ref_scratch_hip_ref_row_caps_h30_phase_env_cfg import (
+    dhav1w_sprint_trot_ref_scratch_hip_ref_row_caps_h30_phase_env_cfg,
+)
 from .sprint_trot_straight_env_cfg import dhav1w_sprint_trot_straight_env_cfg
 from .sprint_trot_wide_env_cfg import dhav1w_sprint_trot_wide_env_cfg
 from .new_env_cfg import dhav1w_new_env_cfg
@@ -830,6 +836,31 @@ register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstSprintTrotRefScratchRowCapsSettleH30PhaseBlendXml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint_trot_ref_scratch_row_caps_h30_phase_env_cfg(),
     play_env_cfg=dhav1w_sprint_trot_ref_scratch_row_caps_h30_phase_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_ref_scratch_settle_h30_phase_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoePhaseRunner,
+)
+
+# SprintTrotStrideLegClearFlyTrotRsiHipRefRowCaps
+# (sprint_trot_stride_leg_clear_fly_trot_rsi_hip_ref_row_caps_h12_env_cfg.py): RsiWide with the
+# reference re-solved at mu 0.6 with the hip-abduction torque (0.144 Fz - z Fy) <= 36 N.m, the inward
+# force sharing the friction cone (to_rsi_reference_hip.py), and one speed cap per band of terrain rows. No phase
+# estimator, no over-ask. Same network, runner and experiment as RsiImit: resumes model_43200.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiHipRefRowCapsH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_hip_ref_row_caps_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_hip_ref_row_caps_h12_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_fly_trot_explore_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotRefScratchHipRefRowCapsSettleH30Phase
+# (sprint_trot_ref_scratch_hip_ref_row_caps_h30_phase_env_cfg.py, moe_ref_scratch_settle_h30_phase_rl_cfg.py):
+# RefScratchRowCapsSettle with the reference re-solved within the hip-abduction motor and mu 0.6. Same actor, critic, rl cfg and
+# deploy contract; resumes RefScratchRowCapsSettle checkpoints.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstSprintTrotRefScratchHipRefRowCapsSettleH30PhaseBlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_ref_scratch_hip_ref_row_caps_h30_phase_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_ref_scratch_hip_ref_row_caps_h30_phase_env_cfg(play=True),
     rl_cfg=dhav1w_moe_ref_scratch_settle_h30_phase_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoePhaseRunner,
 )
