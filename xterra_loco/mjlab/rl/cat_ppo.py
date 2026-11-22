@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import torch
 
-from .symmetric_ppo import SymmetricVelocityEstimatorPPO
 from .velocity_estimator_ppo import VelocityEstimatorPPO
 
 
@@ -70,10 +69,6 @@ class _CaTMixin:
         loss_dict["cat_delta_mean"] = self._cat_sum / max(self._cat_n, 1)
         self._cat_sum, self._cat_n = 0.0, 0
         return loss_dict
-
-
-class CaTSymmetricVelocityEstimatorPPO(_CaTMixin, SymmetricVelocityEstimatorPPO):
-    """:class:`SymmetricVelocityEstimatorPPO` + CaT soft terminations."""
 
 
 class CaTVelocityEstimatorPPO(_CaTMixin, VelocityEstimatorPPO):

@@ -100,127 +100,6 @@ def pseudo_inertia_with_zero_frac(
         )
 
 
-class foot_impulse:
-    """Transient random forces on selected bodies.
-
-    Same lifecycle as mjlab's :class:`~mjlab.envs.mdp.events.apply_body_impulse`
-    (cooldown -> trigger -> sustain -> expire, per-env timers, wrench zeroed on
-    expiry) with ONE deliberate difference:
-
-    * **Magnitude, not per-axis box.** ``apply_body_impulse`` samples each of
-      x/y/z uniformly from ``force_range``, so a "75 N" band is really a cube
-      whose corner is ``sqrt(3) * 75 = 130`` N and whose sampled direction is
-      biased toward the corners. Here the DIRECTION is uniform on the sphere and
-      the MAGNITUDE uniform on ``[0, max_force_n]``, so ``max_force_n`` is the
-      peak force in newtons and no direction is privileged. Each selected body
-      draws independently.
-
-    The full band applies from step 0; the magnitude is not scheduled on the
-    training iteration.
-
-    Use with ``mode="step"``. Zero torque is applied: the force acts at each
-    body's CoM, which for a wheel is the contact-force line through the axle --
-    the intent is an unmodelled shove/slip at the foot, not a spin-up of the
-    wheel joint (that is what the wheel actuator's own DR is for).
-    """
-
-    def __init__(self, cfg, env: "ManagerBasedRlEnv"):
-        params = cfg.params
-        self._asset = env.scene[params["asset_cfg"].name]
-        self._body_ids = params["asset_cfg"].body_ids
-        self._num_bodies = (
-            len(self._body_ids)
-            if isinstance(self._body_ids, list)
-            else self._asset.num_bodies
-        )
-        self._device = env.device
-        self._step_dt = env.step_dt
-        self._num_envs = env.num_envs
-
-        self._cooldown_s: tuple[float, float] = params["cooldown_s"]
-        self._time_remaining = torch.zeros(self._num_envs, device=self._device)
-        self._active = torch.zeros(
-            self._num_envs, device=self._device, dtype=torch.bool
-        )
-        # Pre-sample a cooldown so nothing fires at t=0 (matches apply_body_impulse).
-        self._interval_time_left = self._sample_cooldown(self._num_envs)
-
-    def _sample_cooldown(self, n: int) -> torch.Tensor:
-        low, high = self._cooldown_s
-        return torch.rand(n, device=self._device) * (high - low) + low
-
-    def __call__(
-        self,
-        env: "ManagerBasedRlEnv",
-        env_ids: torch.Tensor | None,
-        asset_cfg: SceneEntityCfg,
-        max_force_n: float,
-        duration_s: tuple[float, float],
-        cooldown_s: tuple[float, float],
-    ) -> None:
-        """Tick impulse state: expire what is done, trigger what is eligible.
-
-        Args:
-          env: Unused -- state lives on the instance.
-          env_ids: Unused -- step events always tick every env.
-          asset_cfg: Entity and body selection; ``body_ids`` picks the feet.
-          max_force_n: Peak force magnitude (N).
-          duration_s: ``(min, max)`` uniform sustain duration, seconds.
-          cooldown_s: ``(min, max)`` uniform silence between impulses, seconds.
-            Captured at init; the kwarg here is unused (same as mjlab's term).
-        """
-        del env, env_ids, asset_cfg, cooldown_s  # Unused at call time.
-        dt = self._step_dt
-
-        self._time_remaining[self._active] -= dt
-
-        expired = self._active & (self._time_remaining <= 0)
-        if expired.any():
-            expired_ids = expired.nonzero(as_tuple=False).squeeze(-1)
-            zeros = torch.zeros(
-                (len(expired_ids), self._num_bodies, 3), device=self._device
-            )
-            self._asset.write_external_wrench_to_sim(
-                zeros, zeros, env_ids=expired_ids, body_ids=self._body_ids
-            )
-            self._active[expired_ids] = False
-            self._time_remaining[expired_ids] = 0.0
-            self._interval_time_left[expired_ids] = self._sample_cooldown(
-                len(expired_ids)
-            )
-
-        self._interval_time_left -= dt
-
-        eligible = (~self._active) & (self._interval_time_left <= 0)
-        if not eligible.any():
-            return
-
-        trigger_ids = eligible.nonzero(as_tuple=False).squeeze(-1)
-        n = len(trigger_ids)
-        size = (n, self._num_bodies, 3)
-
-        # Uniform direction on the sphere: normalized isotropic Gaussian. The
-        # 1e-8 floor guards the (astronomically unlikely) zero draw.
-        direction = torch.randn(size, device=self._device)
-        direction = direction / direction.norm(dim=-1, keepdim=True).clamp_min(1e-8)
-        magnitude = torch.rand(
-            (n, self._num_bodies, 1), device=self._device
-        ) * max_force_n
-        forces = direction * magnitude
-        torques = torch.zeros_like(forces)
-
-        self._asset.write_external_wrench_to_sim(
-            forces, torques, env_ids=trigger_ids, body_ids=self._body_ids
-        )
-
-        dur_low, dur_high = duration_s
-        self._time_remaining[trigger_ids] = (
-            torch.rand(n, device=self._device) * (dur_high - dur_low) + dur_low
-        )
-        self._active[trigger_ids] = True
-        self._interval_time_left[trigger_ids] = self._sample_cooldown(n)
-
-
 from mjlab.envs.mdp.events import apply_body_impulse as _apply_body_impulse  # noqa: E402
 
 
@@ -422,107 +301,6 @@ def continue_from_recorded_state(
     env._xt_continue_vx[ids] = env._xt_cont_vx_b[ids]
 
 
-
-class speed_scaled_push_impulse(horizontal_push_impulse):
-    """:class:`horizontal_push_impulse` whose force shrinks at running
-    commands: ``|F| x (1 - push_relax * g)``, with ``g`` the forward-command
-    speed gate (0 up to ``v0``, 1 from ``v1``; ``rewards.speed_gate``).
-
-    The stride runs froze their speed cap on at-cap falls (~12 % against the
-    8 % raise bar), not on tracking. A full 150-250 N shove in the middle of a
-    4-5 m/s stride is a harder task than the standing / rolling push the
-    stability gate checks, so pushes keep their full size below ``v0`` and are
-    scaled down only in the running regime. Use with ``mode="step"`` in place
-    of ``horizontal_push_impulse``.
-    """
-
-    def __call__(
-        self,
-        env: "ManagerBasedRlEnv",
-        env_ids: torch.Tensor | None,
-        force_magnitude: tuple[float, float],
-        duration_s: tuple[float, float],
-        cooldown_s: tuple[float, float],
-        asset_cfg: SceneEntityCfg,
-        command_name: str = "twist",
-        push_relax: float = 0.5,
-        v0: float = 3.2,
-        v1: float = 4.2,
-    ) -> None:
-        from .rewards import speed_gate
-
-        del env_ids, asset_cfg, cooldown_s  # cooldown is captured at init
-        dt = self._step_dt
-        self._time_remaining[self._active] -= dt
-        expired = self._active & (self._time_remaining <= 0)
-        if expired.any():
-            ids = expired.nonzero(as_tuple=False).squeeze(-1)
-            zeros = torch.zeros((len(ids), self._num_bodies, 3), device=self._device)
-            self._asset.write_external_wrench_to_sim(zeros, zeros, env_ids=ids, body_ids=self._body_ids)
-            self._active[ids] = False
-            self._time_remaining[ids] = 0.0
-            self._interval_time_left[ids] = self._sample_cooldown(len(ids))
-
-        self._interval_time_left -= dt
-        eligible = (~self._active) & (self._interval_time_left <= 0)
-        if not eligible.any():
-            return
-        ids = eligible.nonzero(as_tuple=False).squeeze(-1)
-        n = len(ids)
-        lo, hi = force_magnitude
-        mag = lo + torch.rand(n, device=self._device) * (hi - lo)
-        mag = mag * (1.0 - push_relax * speed_gate(env, command_name, v0, v1)[ids])
-        heading = torch.rand(n, device=self._device) * (2.0 * torch.pi)
-        forces = torch.zeros((n, self._num_bodies, 3), device=self._device)
-        forces[:, :, 0] = (mag * torch.cos(heading)).unsqueeze(1)
-        forces[:, :, 1] = (mag * torch.sin(heading)).unsqueeze(1)
-        torques = torch.zeros_like(forces)
-        self._asset.write_external_wrench_to_sim(forces, torques, env_ids=ids, body_ids=self._body_ids)
-        d_lo, d_hi = duration_s
-        self._time_remaining[ids] = d_lo + torch.rand(n, device=self._device) * (d_hi - d_lo)
-        self._active[ids] = True
-        self._interval_time_left[ids] = self._sample_cooldown(n)
-
-
-class ramped_speed_push_impulse(speed_scaled_push_impulse):
-    """:class:`speed_scaled_push_impulse` whose running-push relaxation is
-    walked back to 0 during training: ``push_relax`` starts at
-    ``push_relax_start`` and drops linearly to 0 over ``ramp_steps`` env steps,
-    counted only while the speed exam's at-cap fall fraction
-    (``env._xt_speed_fall_frac``) is below ``max_fall_frac`` (or not measured
-    yet). The stability gate pushes 250 N at standing, mid and high speed;
-    stride2 trained its running pushes at half size (75-125 N).
-    ``env._xt_push_relax`` holds the current value (logged as
-    ``speed_levels/push_relax`` by :func:`curriculums.speed_from_tracking_stride3`)."""
-
-    def __call__(
-        self,
-        env: "ManagerBasedRlEnv",
-        env_ids: torch.Tensor | None,
-        force_magnitude: tuple[float, float],
-        duration_s: tuple[float, float],
-        cooldown_s: tuple[float, float],
-        asset_cfg: SceneEntityCfg,
-        command_name: str = "twist",
-        push_relax: float = 0.5,
-        v0: float = 3.2,
-        v1: float = 4.2,
-        push_relax_start: float = 0.5,
-        ramp_steps: int = 1_000_000,
-        max_fall_frac: float = 0.10,
-    ) -> None:
-        del push_relax
-        done = getattr(env, "_xt_push_ramp_steps", 0)
-        ff = getattr(env, "_xt_speed_fall_frac", float("nan"))
-        if not (ff == ff) or ff < max_fall_frac:  # NaN = not measured yet
-            done += 1
-        env._xt_push_ramp_steps = done
-        relax = float(push_relax_start) * max(0.0, 1.0 - done / max(int(ramp_steps), 1))
-        env._xt_push_relax = relax
-        super().__call__(env, env_ids, force_magnitude, duration_s, cooldown_s, asset_cfg,
-                         command_name=command_name, push_relax=relax, v0=v0, v1=v1)
-
-
 def motor_strength_scale(
     env: "ManagerBasedRlEnv",
     env_ids: torch.Tensor | None,
@@ -572,7 +350,6 @@ def wheel_contact_softness(
                            axes=[2], default_axes=[0], valid_axes=[0, 1, 2])
 
 
-
 def _phase_lerp(env: "ManagerBasedRlEnv", a: tuple[float, float], b: tuple[float, float],
                 start_step: int, ramp_steps: int) -> tuple[float, float]:
     r = min(max((int(env.common_step_counter) - start_step) / max(ramp_steps, 1), 0.0), 1.0)
@@ -599,24 +376,6 @@ def scheduled_wheel_contact_softness(
         env, env_ids,
         timeconst_range=_phase_lerp(env, timeconst_range, timeconst_range_end, start_step, ramp_steps),
         rolling_range=_phase_lerp(env, rolling_range, rolling_range_end, start_step, ramp_steps),
-        asset_cfg=asset_cfg)
-
-
-def scheduled_motor_strength_scale(
-    env: "ManagerBasedRlEnv",
-    env_ids: torch.Tensor | None,
-    scale_range: tuple[float, float],
-    scale_range_end: tuple[float, float],
-    start_step: int,
-    ramp_steps: int,
-    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
-) -> None:
-    """:func:`motor_strength_scale` with ``scale_range`` moved to
-    ``scale_range_end`` over the phase ramp (see
-    :func:`scheduled_wheel_contact_softness`)."""
-    motor_strength_scale(
-        env, env_ids,
-        scale_range=_phase_lerp(env, scale_range, scale_range_end, start_step, ramp_steps),
         asset_cfg=asset_cfg)
 
 
@@ -1067,31 +826,3 @@ def lane_actuator_latency(
     env._xt_latency_cap = cap
 
 
-@requires_model_fields(
-    "body_mass",
-    "body_ipos",
-    "body_inertia",
-    "body_iquat",
-    recompute=RecomputeLevel.set_const,
-)
-def payload_per_env_table(
-    env: "ManagerBasedRlEnv",
-    env_ids: torch.Tensor | None,
-    table: tuple[tuple[float, float, float, float], ...],
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=("base",)),
-) -> None:
-    """Evaluation payload: env ``i`` carries ``table[i % len(table)]`` =
-    ``(mass_kg, shift_x, shift_y, shift_z)``, the WHOLE robot's COM shift in
-    the base frame, placed exactly (no sampling) by
-    :func:`payload_whole_body_com`. ``mode="reset"``. Used by
-    ``scripts/mjlab/payload_steer_test.py`` to give each env a fixed case."""
-    if env_ids is None:
-        env_ids = torch.arange(env.num_envs, device=env.device)
-    env_ids = env_ids.to(env.device).long()
-    rows = env_ids % len(table)
-    for r in torch.unique(rows).tolist():
-        m, sx, sy, sz = (float(v) for v in table[r])
-        payload_whole_body_com(
-            env, env_ids[rows == r], mass_range=(m, m), shift_x=(sx, sx), shift_y=(sy, sy), shift_z=(sz, sz),
-            zero_frac=0.0, corner_frac=0.0, asset_cfg=asset_cfg,
-        )

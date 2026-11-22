@@ -259,50 +259,6 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         return infos
 
 
-class XTerraVpiesRunner(XTerraOnPolicyRunner):
-    """XTerra runner for the VPIES actor (``xterra_loco/mjlab/rl/vpies.py``).
-
-    Adds a startup check that the model's term layout matches the env's actor
-    group, and writes a TorchScript deployment policy next to every checkpoint
-    as ``model_<N>_jit.pt``. The eval scripts rebuild only plain MLPs from
-    state dicts, so the jit file is what they and sim2sim load for this actor.
-    """
-
-    def __init__(self, env: VecEnv, train_cfg: dict, log_dir: str | None = None,
-                 device: str = "cpu", **kwargs) -> None:
-        super().__init__(env, train_cfg, log_dir, device, **kwargs)
-        self._check_actor_layout()
-
-    def _check_actor_layout(self) -> None:
-        actor = self.alg.get_policy()
-        uenv = getattr(self.env, "unwrapped", self.env)
-        group_cfg = uenv.cfg.observations["actor"]
-        history = int(getattr(group_cfg, "history_length", None) or 1)
-        if history != actor.history_long:
-            raise SystemExit(
-                f"[ERROR] env actor history_length={history} != model history_long={actor.history_long}"
-            )
-        env_dims = []
-        for dims in uenv.observation_manager.group_obs_term_dim["actor"]:
-            n = 1
-            for d in dims if isinstance(dims, (tuple, list)) else (dims,):
-                n *= int(d)
-            env_dims.append(n // history)
-        if tuple(env_dims) != tuple(actor.term_dims):
-            raise SystemExit(
-                f"[ERROR] env actor per-frame term dims {env_dims} != model term_dims {list(actor.term_dims)}"
-            )
-        print(f"[INFO] VPIES actor layout OK: {history} frames x {sum(env_dims)} ({env_dims}), term-major")
-
-    def save(self, path: str, infos=None) -> None:
-        super().save(path, infos)
-        stem = os.path.splitext(os.path.basename(path))[0]
-        try:
-            self.export_policy_to_jit(os.path.dirname(path), f"{stem}_jit.pt")
-        except Exception as e:  # noqa: BLE001
-            print(f"[WARN] VPIES jit export failed for {path}: {e}")
-
-
 class XTerraVelocityEstimatorRunner(XTerraOnPolicyRunner):
     """XTerra runner for the velocity-estimator actor (``rl/velocity_estimator.py``).
 
@@ -342,6 +298,13 @@ class XTerraVelocityEstimatorRunner(XTerraOnPolicyRunner):
         self.env.step = guard_step(
             self.env.step, term_slices(_om.active_terms, _om.group_obs_term_dim)
         )
+
+        # Mean-action exam envs (Arpit): when the speed curriculum keeps an exam
+        # group on ``env._xt_speed_exam_env``, those envs act with the policy
+        # mean. No group -> None -> stock PPO.
+        if hasattr(self.alg, "set_mean_action_envs"):
+            _uenv = getattr(self.env, "unwrapped", self.env)
+            self.alg.set_mean_action_envs(lambda: getattr(_uenv, "_xt_speed_exam_env", None))
 
     # ------------------------------------------------------------ estimator
     @staticmethod

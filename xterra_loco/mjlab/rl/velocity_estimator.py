@@ -74,6 +74,8 @@ from rsl_rl.models import MLPModel
 from rsl_rl.modules import MLP, HiddenState
 from rsl_rl.utils import unpad_trajectories
 
+from .wheel_feedforward import DEFAULT_COMP, command_window_cols, ff_buffers, wheel_ff_actions
+
 ESTIMATOR_OUTPUT_DIM = 3  # body-frame (vx, vy, vz)
 
 # The dhav1w actor frame, in deploy.yaml order (term-major history: each term
@@ -172,6 +174,29 @@ def _wheel_ff_add(x: torch.Tensor, out_dim: int, ff: dict, alpha: torch.Tensor,
     return alpha * add
 
 
+def _register_compensated_ff(module: nn.Module, ff: dict, obs_dim: int, output_dim: int) -> None:
+    """Buffers of the compensated feed-forward (non-persistent: rebuilt from the cfg)."""
+    hist = obs_dim // ONE_STEP_WIDTH
+    window = int(ff.get("window", DEFAULT_COMP["window"]))
+    cols = command_window_cols(ACTOR_TERMS, hist, window)
+    w, side, gain, comp = ff_buffers(output_dim, WHEEL_ACTION_COLS, WHEEL_SIDE, float(ff["half_track"]),
+                                     float(ff["radius"]), float(ff["scale"]), ff)
+    module.ff_window = window
+    module.register_buffer("ff_cmd_idx", torch.tensor(cols, dtype=torch.long), persistent=False)
+    module.register_buffer("ff_weight", w, persistent=False)
+    module.register_buffer("ff_side", side, persistent=False)
+    module.register_buffer("ff_out_gain", gain, persistent=False)
+    module.register_buffer("ff_comp", comp, persistent=False)
+
+
+def _compensated_ff(x: torch.Tensor, cmd_idx: torch.Tensor, window: int, weight: torch.Tensor,
+                    side: torch.Tensor, out_gain: torch.Tensor, comp: torch.Tensor) -> torch.Tensor:
+    flat = x.reshape(-1, x.shape[-1])
+    cmd = flat.index_select(1, cmd_idx).view(flat.shape[0], 2, window).mean(-1)
+    out = wheel_ff_actions(cmd, weight, side, out_gain, comp)
+    return out.view(x.shape[:-1] + (out.shape[-1],))
+
+
 class VelocityEstimatorMLPModel(MLPModel):
     """MLP actor whose input is ``[actor_obs, v_hat]``, ``v_hat = est(actor_obs[slices])``."""
 
@@ -204,6 +229,10 @@ class VelocityEstimatorMLPModel(MLPModel):
         self.wheel_ff = {**DEFAULT_WHEEL_FF, **dict(wheel_ff)} if wheel_ff else None
         if self.wheel_ff is not None:
             self.register_buffer("wheel_ff_alpha", torch.zeros(()))
+        # Deva's torque-compensated, window-averaged variant (rl/wheel_feedforward.py).
+        self.ff_compensated = bool(self.wheel_ff is not None and self.wheel_ff.get("compensated", False))
+        if self.ff_compensated:
+            _register_compensated_ff(self, self.wheel_ff, self.obs_dim, output_dim)
         self.mirror = bool(mirror)
         if self.mirror:
             if obs_normalization:
@@ -226,6 +255,9 @@ class VelocityEstimatorMLPModel(MLPModel):
         out_dim = self.mlp[-1].out_features
         if self.wheel_ff is None:
             return torch.zeros(actor_obs.shape[:-1] + (out_dim,), device=actor_obs.device)
+        if self.ff_compensated:
+            return self.wheel_ff_alpha * _compensated_ff(
+                actor_obs, self.ff_cmd_idx, self.ff_window, self.ff_weight, self.ff_side, self.ff_out_gain, self.ff_comp)
         return _wheel_ff_add(actor_obs, out_dim, self.wheel_ff, self.wheel_ff_alpha, self._cmd_cols)
 
     def forward(
@@ -334,6 +366,18 @@ class _ExportVelocityEstimatorModel(nn.Module):
         self.register_buffer("ff_weight", ff_w)
         self.register_buffer("cmd_cols", torch.tensor(list(model._cmd_cols), dtype=torch.long))
         self.register_buffer("ff_alpha", torch.tensor(float(model.ff_alpha)))
+        # Compensated variant: replaces the linear map above.
+        self.ff_compensated: bool = bool(getattr(model, "ff_compensated", False))
+        self.ff_window: int = int(getattr(model, "ff_window", 1))
+        if self.ff_compensated:
+            self.register_buffer("ffc_cmd_idx", model.ff_cmd_idx.clone())
+            self.register_buffer("ffc_weight", model.ff_weight.clone())
+            self.register_buffer("ffc_side", model.ff_side.clone())
+            self.register_buffer("ffc_out_gain", model.ff_out_gain.clone())
+            self.register_buffer("ffc_comp", model.ff_comp.clone())
+        else:
+            for name in ("ffc_cmd_idx", "ffc_weight", "ffc_side", "ffc_out_gain", "ffc_comp"):
+                self.register_buffer(name, torch.zeros(1, dtype=torch.long if name == "ffc_cmd_idx" else torch.float32))
         self.has_mirror: bool = bool(getattr(model, "mirror", False))
         oi, os_, ai, as_ = mirror_maps(int(model.obs_dim))
         self.register_buffer("mirror_obs_idx", oi)
@@ -352,8 +396,13 @@ class _ExportVelocityEstimatorModel(nn.Module):
         v_hat = self.estimator(torch.cat(parts, dim=-1))
         out = self.mlp(torch.cat((self.obs_normalizer(x), v_hat), dim=-1))
         if self.has_ff:
-            cmd = x.index_select(-1, self.cmd_cols)
-            out = out + self.ff_alpha * torch.matmul(cmd, self.ff_weight.t())
+            if self.ff_compensated:
+                cmd_w = x.index_select(-1, self.ffc_cmd_idx).view(x.shape[0], 2, self.ff_window).mean(-1)
+                out = out + self.ff_alpha * wheel_ff_actions(
+                    cmd_w, self.ffc_weight, self.ffc_side, self.ffc_out_gain, self.ffc_comp)
+            else:
+                cmd = x.index_select(-1, self.cmd_cols)
+                out = out + self.ff_alpha * torch.matmul(cmd, self.ff_weight.t())
         return out
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:

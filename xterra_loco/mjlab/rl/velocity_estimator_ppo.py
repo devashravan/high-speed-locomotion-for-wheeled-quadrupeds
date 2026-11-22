@@ -3,6 +3,15 @@
 Stock rsl-rl PPO plus a supervised pass per update that trains
 ``actor.estimator`` against the ``estimator_target`` obs group, with its own
 Adam, and the optional wheel feed-forward ramp.
+
+Opt-in (hw-clean, ported from Arpit's ``MoePPO``; defaults leave PPO unchanged):
+
+* ``project_std``: clamp the std into its range after every update
+  (:func:`.std_unfreeze.project_std`), with optional wheel / leg caps;
+* mean-action envs (:meth:`set_mean_action_envs`, wired by the runner when the
+  speed curriculum keeps an exam group): those envs act with the policy mean,
+  so the exam scores the deployed policy; their advantages are zeroed after
+  normalisation, so they do not enter the surrogate loss.
 """
 
 from __future__ import annotations
@@ -12,6 +21,7 @@ import torch.nn as nn
 
 from rsl_rl.algorithms import PPO
 
+from .std_unfreeze import project_std
 from .velocity_estimator import VelocityEstimatorMLPModel
 
 
@@ -23,8 +33,17 @@ class VelocityEstimatorPPO(PPO):
     rollout mini-batches, run before PPO's update clears the storage.
     """
 
-    def __init__(self, actor, critic, storage, *, estimator_learning_rate: float = 1e-3, **kwargs) -> None:
+    def __init__(self, actor, critic, storage, *, estimator_learning_rate: float = 1e-3,
+                 project_std: bool = False, wheel_action_ids: tuple[int, ...] = (3, 7, 11, 15),
+                 wheel_std_max: float | None = None, leg_std_max: float | None = None, **kwargs) -> None:
         super().__init__(actor, critic, storage, **kwargs)
+        self.project_std = bool(project_std)
+        self.wheel_action_ids = tuple(int(i) for i in wheel_action_ids)
+        self.wheel_std_max = wheel_std_max
+        self.leg_std_max = leg_std_max
+        if (wheel_std_max is not None or leg_std_max is not None) and not self.project_std:
+            raise ValueError("wheel_std_max / leg_std_max need project_std=True")
+        self._mean_action_envs = None
         if not isinstance(self._raw_actor, VelocityEstimatorMLPModel):
             raise TypeError("VelocityEstimatorPPO requires an VelocityEstimatorMLPModel actor.")
         self.estimator_optimizer = torch.optim.Adam(
@@ -40,6 +59,38 @@ class VelocityEstimatorPPO(PPO):
             self._ff_updates += 1
             self._raw_actor.set_ff_alpha(min(1.0, self._ff_updates / self._ff_ramp))
 
+    # ------------------------------------------------------- mean-action envs
+    def set_mean_action_envs(self, get_mask) -> None:
+        """``get_mask()`` -> bool [num_envs] of envs acting with the policy mean (or None)."""
+        self._mean_action_envs = get_mask
+
+    def _mean_mask(self):
+        if self._mean_action_envs is None:
+            return None
+        m = self._mean_action_envs()
+        if m is None or not bool(m.any()):
+            return None
+        if self.normalize_advantage_per_mini_batch:
+            raise ValueError("mean-action envs need whole-batch advantage normalisation")
+        return m
+
+    def act(self, obs):
+        actions = super().act(obs)
+        m = self._mean_mask()
+        if m is None:
+            return actions
+        actions = torch.where(m.unsqueeze(-1), self.actor.output_mean.detach(), actions)
+        self.transition.actions = actions
+        self.transition.actions_log_prob = self.actor.get_output_log_prob(actions).detach()
+        return actions
+
+    def compute_returns(self, obs) -> None:
+        super().compute_returns(obs)
+        m = self._mean_mask()
+        if m is not None:
+            self.storage.advantages[:, m] = 0.0
+
+    # ----------------------------------------------------------------- update
     def update(self) -> dict[str, float]:
         est = self._raw_actor
         total, n = 0.0, 0
@@ -53,6 +104,8 @@ class VelocityEstimatorPPO(PPO):
             n += 1
         loss_dict = super().update()
         loss_dict["estimator"] = total / max(n, 1)
+        if self.project_std:
+            project_std(self._raw_actor.distribution, self.wheel_action_ids, self.wheel_std_max, self.leg_std_max)
         # Alpha changes only BETWEEN updates, so a rollout and its PPO update see
         # the same feed-forward.
         self._advance_ff()

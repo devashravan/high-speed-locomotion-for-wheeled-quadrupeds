@@ -11,31 +11,6 @@ from dataclasses import dataclass
 from mjlab.rl import RslRlModelCfg, RslRlPpoAlgorithmCfg
 
 
-# --- VPIES without scaffold (Ma et al., RA-L 2026) ---------------------------
-# Sizes are Table I unless marked "not in paper".
-@dataclass
-class VpiesActorCfg(RslRlModelCfg):
-    class_name: str = "xterra_loco.mjlab.rl.vpies:VpiesActor"
-    # Actor obs layout: per-frame term widths, in the env's term order.
-    term_dims: tuple[int, ...] = (3, 3, 3, 16, 16, 16, 3)
-    history_long: int = 50  # W_l
-    history_short: int = 5  # W_s
-    short_hidden_dims: tuple[int, ...] = (128,)  # short encoder [128, 64]
-    short_out_dim: int = 64
-    long_frame_hidden_dims: tuple[int, ...] = (64,)  # per-frame MLP -> 32 ch (not in paper)
-    long_channels: int = 32
-    long_kernels: tuple[int, ...] = (8, 5, 5)
-    long_strides: tuple[int, ...] = (4, 1, 1)
-    long_out_dim: int = 64  # d_l (not in paper)
-    est_hidden_dims: tuple[int, ...] = (128, 64, 32)  # velocity estimator
-
-
-@dataclass
-class VpiesPpoCfg(RslRlPpoAlgorithmCfg):
-    class_name: str = "xterra_loco.mjlab.rl.vpies_ppo:VpiesPPO"
-    est_learning_rate: float = 1.0e-3
-
-
 # --- Velocity estimator (concurrent body-velocity estimator, IROS 2025) -------
 @dataclass
 class VelocityEstimatorModelCfg(RslRlModelCfg):
@@ -46,7 +21,9 @@ class VelocityEstimatorModelCfg(RslRlModelCfg):
     estimator_target_group: str = "estimator_target"
     wheel_ff: dict | None = None
     """Optional skid-steer wheel feed-forward (half_track, radius, scale,
-    ramp_updates); columns come from velocity_estimator.ACTOR_TERMS."""
+    ramp_updates); columns come from velocity_estimator.ACTOR_TERMS. With
+    ``compensated: True`` it is Deva's torque-compensated, window-averaged
+    target (``rl/wheel_feedforward.py``; keys window, roll_torque, turn_torque, ...)."""
     mirror: bool = False
     """Left/right mirror-equivariant mean action (velocity_estimator.mirror_maps)."""
     class_name: str = "xterra_loco.mjlab.rl.velocity_estimator:VelocityEstimatorMLPModel"
@@ -57,32 +34,14 @@ class VelocityEstimatorPpoCfg(RslRlPpoAlgorithmCfg):
     """PPO cfg for :class:`xterra_loco.mjlab.rl.velocity_estimator_ppo.VelocityEstimatorPPO`."""
 
     estimator_learning_rate: float = 1.0e-3
+    project_std: bool = False
+    """Clamp the std into ``std_range`` after every update (Arpit / Deva)."""
+    wheel_action_ids: tuple[int, ...] = (3, 7, 11, 15)
+    wheel_std_max: float | None = None
+    """With ``project_std``: a lower cap for the wheel dims (None = range only)."""
+    leg_std_max: float | None = None
+    """With ``project_std``: a lower cap for the leg dims (None = range only)."""
     class_name: str = "xterra_loco.mjlab.rl.velocity_estimator_ppo:VelocityEstimatorPPO"
-
-
-@dataclass
-class SymmetricVelocityEstimatorPpoCfg(VelocityEstimatorPpoCfg):
-    """PPO cfg for :class:`xterra_loco.mjlab.rl.symmetric_ppo.SymmetricVelocityEstimatorPPO`:
-    rsl-rl symmetry (mirror loss, then data augmentation) on a staged schedule."""
-
-    symmetry_cfg: dict | None = None
-    """rsl-rl ``Symmetry`` kwargs (``data_augmentation_func``); the flags and the
-    coefficient are set every update by the schedule below."""
-    mirror_loss_coeff_max: float = 0.5
-    mirror_loss_ramp: int = 200
-    augment_start: int = 300
-    mirror_loss_coeff_hold: float = 0.1
-    class_name: str = "xterra_loco.mjlab.rl.symmetric_ppo:SymmetricVelocityEstimatorPPO"
-
-
-@dataclass
-class CaTSymmetricVelocityEstimatorPpoCfg(SymmetricVelocityEstimatorPpoCfg):
-    """PPO cfg for :class:`xterra_loco.mjlab.rl.cat_ppo.CaTSymmetricVelocityEstimatorPPO`:
-    the staged symmetry PPO + Constraints-as-Terminations soft terminations."""
-
-    cat_group: str = "cat"
-    """Observation group holding the per-step termination probability."""
-    class_name: str = "xterra_loco.mjlab.rl.cat_ppo:CaTSymmetricVelocityEstimatorPPO"
 
 
 @dataclass

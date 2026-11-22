@@ -1468,17 +1468,6 @@ class XTerraRobustVelocityCommandCfg(XTerraSprint6VelocityCommandCfg):
         return XTerraRobustVelocityCommand(self, env)
 
 
-def upgrade_to_robust_command_cfg(env_cfg, **fields) -> None:
-    """Swap the ``twist`` term for :class:`XTerraRobustVelocityCommandCfg` IN
-    PLACE, keeping every configured field; ``fields`` set the new ones."""
-    import dataclasses as _dc
-
-    old = env_cfg.commands["twist"]
-    assert type(old) is XTerraSprint6VelocityCommandCfg, type(old)
-    env_cfg.commands["twist"] = XTerraRobustVelocityCommandCfg(
-        **{f.name: getattr(old, f.name) for f in _dc.fields(old)}, **fields)
-
-
 class LaneTargetVelocityCommand(TerrainTargetVelocityCommand):
     """:class:`TerrainTargetVelocityCommand` with one more cap per LANE: the
     reward-side command of a robustness-lane env is ``min(column cap, lane

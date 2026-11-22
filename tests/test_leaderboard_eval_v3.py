@@ -281,19 +281,6 @@ def _write_results(tmp_path, scenarios, gate_failures=()):
     return d
 
 
-def test_stall_guard(tmp_path):
-    rows = [{"name": "dash100", "group": "speed", "top_speed_1s": 6.5, "vx_mean": 6.0, "cmd_vx": 7.0},
-            {"name": "ladder_nominal_v7", "group": "ladder", "ladder_v": 7.0, "vx_mean": 6.4, "cmd_vx": 7.0},
-            {"name": "ladder_nominal_v3", "group": "ladder", "ladder_v": 3.0, "vx_mean": 2.9, "cmd_vx": 3.0}]
-    ok = subprocess.run([sys.executable, str(ROOT / "scripts" / "stall_guard.py"), str(_write_results(tmp_path, rows))],
-                        capture_output=True, text=True)
-    assert ok.returncode == 0, ok.stdout          # 6.4 at a 7.0 rung is fine: the policy tops out at 6.5
-    rows[2]["vx_mean"] = 0.1
-    (tmp_path / "lbres" / "results.json").unlink(); (tmp_path / "lbres").rmdir()
-    bad = subprocess.run([sys.executable, str(ROOT / "scripts" / "stall_guard.py"), str(_write_results(tmp_path, rows))],
-                         capture_output=True, text=True)
-    assert bad.returncode == 1 and "STALL" in bad.stdout
-
 
 def test_stride_diag_gait_gate():
     good = {"fell": False, "self_contacts": 0, "max_tilt_deg": 8.0,

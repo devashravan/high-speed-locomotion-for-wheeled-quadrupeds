@@ -10,6 +10,15 @@ methodology — is yours.
 
 Read `xTerra Robotics.pdf` in this repo for the full problem statement.
 
+> **Branch `hw-clean` (team 4389, 23 Nov 2026).** A cleaned base for the
+> hardware-ready line. What changed and what was ported from each teammate:
+> `CHANGES.md`. The submitted fallback (Robust3 `model_1000`) is in
+> `submission/`; the old speed line lives on `rith-run`
+> (`docs/history/`). Hardware-ready terms ported from teammates live in
+> `xterra_loco/mjlab/tasks/velocity/mdp/hw_*.py` and `rl/wheel_feedforward.py`;
+> the pre-submission gate is `scripts/eval_scenario_dhav1w.sh` plus
+> `scripts/hw_ladder_dhav1w.sh`.
+
 ---
 
 ## 1. Submission contract — read this first
@@ -172,6 +181,9 @@ scripts/
   eval_policy_dhav1w.py         command-sweep evaluator
   sim2sim_mujoco_dhav1w.py      single-rollout MuJoCo driver + obs/action contract
   _*.py                         helpers: actuator model, scenes, contacts, analytics
+  eval_scenario_dhav1w.sh       scenario sweep, the team's pre-submission gate (hw-clean)
+  hw_ladder_dhav1w.sh           hardware-like ladder: weak motors, latency, derating (hw-clean)
+  analysis/                     trajectory optimisation, gait maths (hw-clean)
 
 xterra_loco/mjlab/
   assets/dhav1w/                MJCF, meshes, robot constants
@@ -179,7 +191,8 @@ xterra_loco/mjlab/
   tasks/velocity/
     config/dhav1w/              env + PPO configs for the task
     mdp/                        rewards, curricula, observations, terminations,
-                                domain randomization
+                                domain randomization; hw_*.py = terms ported from
+                                teammates for the hardware-ready line (hw-clean)
   terrains/                     terrain generators
   deploy/                       writes deploy.yaml (the policy contract)
 ```
