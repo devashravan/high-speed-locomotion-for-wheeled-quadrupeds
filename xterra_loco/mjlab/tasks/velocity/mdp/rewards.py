@@ -3587,8 +3587,17 @@ def stance_duty_floor(
     contact_force: float = 10.0,
     v0: float = 0.1,
     v1: float = 0.3,
+    min_contact_s: float = 0.0,
 ) -> torch.Tensor:
-    """Per-wheel ground-contact fraction held above a floor that falls with
+    """``min_contact_s`` (default 0 = as before): a wheel counts as grounded
+    only once its current contact has lasted this long (contact sensor's
+    ``current_contact_time``). With 0, a single substep above
+    ``contact_force`` marks the whole policy step as stance, which run
+    2026-11-21_13-51-47_stroke exploited: 11 ms touches between 6-9 ms hops
+    (bounce share 0.39-0.41 at 4.7-5.5 m/s, stride_diag of model_2100) met
+    the floor with ~40 % flight.
+
+    Per-wheel ground-contact fraction held above a floor that falls with
     the legs' share of the command: ``sum_i max(0, floor - d_i)^2``, x the
     legs-share :func:`speed_gate`. Use with a negative weight.
 
@@ -3609,6 +3618,10 @@ def stance_duty_floor(
     fh = contact.data.force_history
     assert fh is not None
     down = (torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > contact_force).float()  # [B, W]
+    if min_contact_s > 0.0:
+        con = contact.data.current_contact_time
+        assert con is not None
+        down = down * (con >= min_contact_s).float()
     d = getattr(env, "_xt_duty_mean", None)
     if d is None or d.shape != down.shape:
         d = torch.ones_like(down)
@@ -3653,3 +3666,79 @@ def leg_negative_power(
     w = asset.data.joint_vel[:, asset_cfg.joint_ids]
     neg = torch.clamp(-tau * w, min=0.0, max=max_power).sum(dim=1)
     return speed_gate(env, command_name, v0, v1, "legs", split_speed=split_speed) * neg
+
+
+def stance_stroke(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    site_cfg: SceneEntityCfg,
+    s_max: float = 2.0,
+    contact_force: float = 10.0,
+    min_contact_s: float = 0.0,
+    v0: float = 0.1,
+    v1: float = 0.3,
+    gate_on: str = "vx",
+    split_speed: float = 0.0,
+) -> torch.Tensor:
+    """The legs' stroke: how fast each grounded wheel's axle is swept back
+    under the trunk, ``s_i = (v_base - v_axle_i) . f`` along the heading,
+    summed over grounded wheels, clipped per wheel at ``s_max``, normalised so
+    two grounded wheels at ``s_max`` give 1, clamped to [-1, 1], x
+    :func:`speed_gate`. With the wheel rolling, ``v_base = omega R + s``: the
+    stroke is exactly the speed the legs add on top of the wheels.
+
+    SIGNED: a grounded wheel swept forward costs what one swept back pays, so
+    a leg that oscillates in contact earns nothing; only "back on the ground,
+    forward in the air" pays. Ported from branch rith-run (``stance_stroke``),
+    plus the gate options and ``min_contact_s`` (a wheel counts as grounded
+    once its contact has lasted that long, so bouncing touches earn nothing).
+
+    Why: run 2026-11-21_13-51-47_stroke, model_2100 (stride_diag, 4.7 m/s
+    dash): thigh +2.40 m/s but knee -0.88 m/s in stance, the axle moving only
+    2.4 cm from touchdown to lift-off; stroke 1.32 m/s against Phase 2's
+    ~2.09. Nothing paid the stroke itself."""
+    asset: Entity = env.scene[site_cfg.name]
+    contact: ContactSensor = env.scene[sensor_name]
+    heading = asset.data.heading_w
+    f = torch.stack((torch.cos(heading), torch.sin(heading)), dim=-1)
+    v_base = torch.sum(asset.data.root_link_lin_vel_w[:, :2] * f, dim=-1)
+    v_axle = torch.sum(asset.data.site_lin_vel_w[:, site_cfg.site_ids, :2] * f.unsqueeze(1), dim=-1)
+    s = torch.clamp(v_base.unsqueeze(1) - v_axle, min=-s_max, max=s_max) / s_max
+    fh = contact.data.force_history
+    assert fh is not None
+    down = torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > contact_force
+    if min_contact_s > 0.0:
+        con = contact.data.current_contact_time
+        assert con is not None
+        down = down & (con >= min_contact_s)
+    r = torch.clamp(torch.sum(s * down.float(), dim=1) / 2.0, min=-1.0, max=1.0)
+    return r * speed_gate(env, command_name, v0, v1, gate_on, split_speed=split_speed)
+
+
+def wheel_bounce(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    max_air: float = 0.04,
+    v0: float = 0.1,
+    v1: float = 0.3,
+    gate_on: str = "vx",
+    split_speed: float = 0.0,
+) -> torch.Tensor:
+    """Bounces [count per step]: wheels landing this step after an air run
+    shorter than ``max_air`` s (a re-touch right after lift-off, not a
+    stride), x :func:`speed_gate`. Use with a negative weight. Same 40 ms
+    definition as ``scripts/_stability.py`` (BOUNCE_AIR_S), which
+    ``stride_diag`` reports as the bounce share.
+
+    Why: run 2026-11-21_13-51-47_stroke, model_2100: bounce share 0.41 at a
+    4.7 m/s dash (11 ms contacts, 9 ms air): the wheels chattered to count as
+    stance for the duty floor."""
+    contact: ContactSensor = env.scene[sensor_name]
+    last_air = contact.data.last_air_time
+    assert last_air is not None
+    landed = contact.compute_first_contact(env.step_dt)
+    bounced = landed & (last_air > 0.0) & (last_air < max_air)
+    gate = speed_gate(env, command_name, v0, v1, gate_on, split_speed=split_speed)
+    return gate * bounced.float().sum(dim=1)

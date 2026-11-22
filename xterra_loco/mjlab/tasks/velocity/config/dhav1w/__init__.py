@@ -47,6 +47,8 @@ from .split_vpies_rl_cfg import Dhav1wSplitVpiesRunner, dhav1w_split_vpies_ppo_r
 from .split_vpies_unlocked_rl_cfg import dhav1w_split_vpies_unlocked_ppo_runner_cfg
 from .phase2_env_cfg_split_vpies_stroke import dhav1w_phase2_split_vpies_stroke_env_cfg
 from .split_vpies_stroke_rl_cfg import dhav1w_split_vpies_stroke_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_stroke2 import dhav1w_phase2_split_vpies_stroke2_env_cfg
+from .split_vpies_stroke2_rl_cfg import dhav1w_split_vpies_stroke2_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -207,5 +209,16 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_stroke_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_stroke_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_stroke_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "stroke 2": the stroke stage with the duty floor's bounce exploit
+# closed (30 ms contact rule, bounce penalty), the legs' stroke paid directly,
+# and less exploration noise. Warm-start from the stroke run's model_2400.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesStroke2-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_stroke2_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_stroke2_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_stroke2_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )
