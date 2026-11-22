@@ -78,11 +78,13 @@ def test_every_actuator_gets_one_held_lag_per_episode(env):
 
 
 def test_latency_curriculum_raises_the_ceiling_and_reset_uses_it(env):
+    c0 = env.common_step_counter
     curriculums.latency_levels(env, None, sf.LAG_START, sf.LAG_FINAL, 10)
-    env.common_step_counter += 10_000
-    out = curriculums.latency_levels(env, None, sf.LAG_START, sf.LAG_FINAL, 10)
+    for _ in range(100):  # steps of one level each (a bigger jump is read as a --resume restore)
+        env.common_step_counter += 10
+        out = curriculums.latency_levels(env, None, sf.LAG_START, sf.LAG_FINAL, 10)
     assert int(out["max_lag"]) == sf.LAG_FINAL and abs(float(out["max_ms"]) - sf.LAG_FINAL * 5.0) < 1e-6
-    env.common_step_counter -= 10_000
+    env.common_step_counter = c0
     ids = torch.arange(env.num_envs)
     env.event_manager.apply(mode="reset", env_ids=ids, global_env_step_count=env.common_step_counter)
     lg = _lags(env)[0]

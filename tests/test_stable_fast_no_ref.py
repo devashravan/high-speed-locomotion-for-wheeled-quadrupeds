@@ -6,14 +6,19 @@ from dataclasses import asdict
 from pathlib import Path
 
 import pytest
+import torch
 
 import xterra_loco.mjlab.tasks.velocity.config.dhav1w  # noqa: F401
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.tasks.registry import load_env_cfg, load_rl_cfg, load_runner_cls
 from xterra_loco.mjlab.tasks.velocity.config.dhav1w import (
+    sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_h12_env_cfg as sf_cfg,
+)
+from xterra_loco.mjlab.tasks.velocity.config.dhav1w import (
     sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_h12_env_cfg as nr,
 )
+from xterra_loco.mjlab.tasks.velocity.mdp import curriculums
 
 P = "xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrot"
 SF = P + "RsiStableFastH12BlendXml-Dhav1w-Phase1"
@@ -64,5 +69,31 @@ def test_lineage_checkpoints_load_and_train(tmp_path):
     for ckpt in reversed(CKPTS):  # 36899 last: the one that trains
         runner.load(str(ckpt))
         assert runner.current_learning_iteration == int(ckpt.stem.split("_")[1]), ckpt
+    uenv = env.unwrapped
+    assert uenv.common_step_counter > 100 * sf_cfg.LAG_STEPS_PER_LEVEL  # restored from the checkpoint
     runner.learn(num_learning_iterations=1)
+    # the latency ramp starts at its floor on a resume, not at the final level
+    assert uenv._xt_latency_max_lag == sf_cfg.LAG_START
     env.close()
+
+
+class _Env:
+    common_step_counter = 0
+    physics_dt = 0.005
+
+
+def test_latency_ramp_survives_the_resume_counter_jump():
+    env, ids = _Env(), torch.arange(1)
+    kw = dict(start_max_lag=sf_cfg.LAG_START, final_max_lag=sf_cfg.LAG_FINAL,
+              steps_per_level=sf_cfg.LAG_STEPS_PER_LEVEL)
+    assert curriculums.latency_levels(env, ids, **kw)["max_lag"] == sf_cfg.LAG_START  # initial reset
+    env.common_step_counter = 36899 * 24  # --resume restores the counter
+    for _ in range(sf_cfg.LAG_STEPS_PER_LEVEL):  # counted from the first call after the restore
+        env.common_step_counter += 1
+        assert curriculums.latency_levels(env, ids, **kw)["max_lag"] == sf_cfg.LAG_START
+    env.common_step_counter += 1
+    assert curriculums.latency_levels(env, ids, **kw)["max_lag"] == sf_cfg.LAG_START + 1
+    for _ in range(10):  # gaps shorter than a level count in full
+        env.common_step_counter += sf_cfg.LAG_STEPS_PER_LEVEL // 2
+        curriculums.latency_levels(env, ids, **kw)
+    assert env._xt_latency_max_lag == sf_cfg.LAG_FINAL

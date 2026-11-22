@@ -821,10 +821,20 @@ def latency_levels(
     Why: model_39300 was trained with the legs' command 1-4 physics steps (5-20 ms)
     late, resampled every step, and the wheels not delayed; the sweep holds
     one latency (10 / 20 / 30 ms) on every actuator for a whole run, and 20 and
-    30 ms self-collide (group G) and are part of every group-H stack."""
+    30 ms self-collide (group G) and are part of every group-H stack.
+
+    The first call comes from the env's initial reset, before ``--resume``
+    restores ``common_step_counter`` from the checkpoint (iterations x
+    ``num_steps_per_env``, ~885k at model_36899), so a jump of more than ``steps_per_level`` between calls is
+    taken as that restore and the ramp's origin moves with it. Envs reset every
+    few steps in a fleet, and a single episode is far shorter than a level."""
+    now = int(env.common_step_counter)
     if not hasattr(env, "_xt_latency_t0"):
-        env._xt_latency_t0 = int(env.common_step_counter)
-    steps = int(env.common_step_counter) - env._xt_latency_t0
+        env._xt_latency_t0 = env._xt_latency_last = now
+    if now - env._xt_latency_last > int(steps_per_level) or now < env._xt_latency_last:
+        env._xt_latency_t0 += now - env._xt_latency_last
+    env._xt_latency_last = now
+    steps = now - env._xt_latency_t0
     level = min(int(start_max_lag) + steps // max(int(steps_per_level), 1), int(final_max_lag))
     env._xt_latency_max_lag = level
     return {"max_lag": torch.tensor(float(level)), "max_ms": torch.tensor(level * env.physics_dt * 1e3)}
