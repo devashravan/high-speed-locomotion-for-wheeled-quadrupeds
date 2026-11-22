@@ -1488,3 +1488,43 @@ Question (chat of 20 Nov; workflow `docs/research_workflow.md`): before a from-s
 - **Donors:** Robust3 `model_1000` (= `submission/final.pt`). Sprint8 B `model_1200` is not on this PC and, per §59.9 of `docs/doc.md`, not on the cluster; find it before the trot probe (the probe task needs any 12-frame actor with the standard 60-dim frame).
 - **Fix (after the first cluster run):** `scripts/estimator_probe.sh` exports `PYTHONPATH` to the repo root and `scripts/mjlab/estimator_probe_record.py` adds it to `sys.path` (as `train.py` does): `xterra_loco` is not installed in the cluster's `dhav` env.
 - **Results (Robust3 1000, cluster, 20 Nov; `docs/doc.md` §60):** documentation only, no code change. Payload mass and whole-robot COM x / y recoverable from the actor's inputs (R2 0.94 / 0.96 / 0.99, already 0.89 / 0.94 / 0.98 from 12 frames, also while rolling and within ~1 s of a reset); COM z, sideways slope and roughness not (0.50 / 0.48 / 0.68); contact 0.91 and wheel height 0.90 pass; 50 frames add at most +0.05. The group C payload turn is therefore a gait (steering) problem, not a sensing one. Step 1 grid revised: payload head off / on × current rewards / minimum-stance trot with a linear yaw-bias penalty, 12-frame actors.
+
+## 55. Run 1: payload head on Robust3 1000 (20 Nov, implemented, not trained)
+
+Plan: chat of 20 Nov, after `docs/doc.md` §60 (the probe found the payload in the actor's inputs, yet Robust3 turns off the line under a 10 kg off-centre load). One GPU, one change.
+
+```
+Failure seen:       10 kg at y ±7 cm / corner: steady yaw ~0.2 rad/s, ends 40-65 m off the line (§58.3).
+Mechanism (guess):  the gallop cannot steer under asymmetric load (§58.5), not missing information (§60.3).
+Change (one):       the velocity estimator also predicts the payload (mass, COM x / y) in a separate
+                    head; the estimate goes to the actor. Robust3 env and runner otherwise.
+Prediction:         head R2 > 0.8 on mass / COM y; yaw bias unchanged (~0.2) with estimate, true AND zero.
+Pass if:            |yaw rate| < 0.05 rad/s on y ±7 and corner with the policy's own estimate; Deva's sweep at
+                    7.5 no worse than Robust3 1000 (+1 in-spec failure); held speed >= 7.3 m/s.
+Kill if:            at it 300: held speed -0.3 m/s, or training falls above the Robust3 run's.
+Decision:           estimate ~ true ~ zero -> gait problem confirmed, go to Run 2 (minimum-stance trot);
+                    estimate and true better than zero -> keep the head; only true better -> improve the head.
+```
+
+- **`rl/payload_estimator.py` (new):** `PayloadEstimatorMLPModel` (subclass of `VelocityEstimatorMLPModel`): `estimator` = `VelocityPayloadEstimator` = the velocity MLP (`estimator.vel`, unchanged) + a separate payload MLP of the same widths (`estimator.payload`, 3 outputs) on the same input; estimate `[vx, vy, vz, mass/10, com_x/0.07, com_y/0.07]`, detached into the policy MLP (input 723 → 726: ARCHITECTURE CHANGE). Loss = velocity MSE (the parent's) + payload MSE, with the mirrored branch (COM y flips). Separate trunks: the payload loss never moves the velocity estimate (tested). Per-part MSE kept for logging. TorchScript export = the parent's (`model_<N>_jit.pt`, 720 in, 16 out; deploy.yaml unchanged).
+- **`rl/payload_estimator_ppo.py` (new):** `AnchoredCaTPayloadEstimatorPPO` = Robust3's `AnchoredCaTVelocityEstimatorPPO` + `Loss/estimator_vel_mse` and `Loss/estimator_payload_mse` in the log.
+- **`rl/config.py`:** `PayloadEstimatorModelCfg` (+ `payload_dim` 3), `AnchoredCaTPayloadEstimatorPpoCfg`.
+- **`mdp/observations.py`:** `payload_estimator_label` (mass / 10 kg, whole-robot COM x / y / 7 cm; no COM z: §60).
+- **`mdp/domain_randomization.py`:** `payload_per_env_table` (evaluation: env i carries a fixed payload from a table, placed by `payload_whole_body_com`).
+- **`config/dhav1w/highspeed_stride3_gait_sprint10_robust3_payload_head_env_cfg.py` (new):** Robust3's env + the `payload` term in `estimator_target` (nothing else).
+- **`config/dhav1w/highspeed_stride3_gait_sprint10_robust3_payload_head_rl_cfg.py` (new):** Robust3's runner cfg with the two classes above, 1000 iterations, own experiment (`mjlab/dhav1w_highspeed_stride3_gait_sprint10_robust3_payload_head`).
+- **`config/dhav1w/__init__.py`:** registers `xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Robust3PayloadHead-Dhav1w-Phase3`.
+- **`scripts/mjlab/add_payload_head.py` (new):** converts a velocity-estimator checkpoint (e.g. `submission/final_weights.pt` = Robust3 1000): velocity weights → `estimator.vel`, fresh `estimator.payload` (seeded), policy's new input columns ZERO; checks through the real model classes (mirror on) that the actions match the donor (max difference 3.8e-6 on Robust3 1000; the converted JIT vs `submission/final.pt` 2.0e-6). Optimizer and anchor-teacher states dropped (the teacher becomes the loaded policy).
+- **`scripts/mjlab/payload_steer_test.py` (new):** play env on an infinite plane, 10 kg per env (cases none / y+7 / y-7 / corner), straight command from standing (default 7.5 m/s, 20 s, no heading control); for a payload-head policy each case three ways per env: the policy's estimate, the TRUE payload, zero (swapped inside the actor's estimate). Reports settled yaw rate, lateral distance at the end, falls, and the head's estimate vs the truth. A plain velocity-estimator policy runs `estimate` only (baseline).
+- **`tests/test_payload_head.py` (new, 7):** env = Robust3 + the label only; rl cfg = Robust3's but the two classes; label normalisation; model shapes / loss parts / mirror signs / target-width check; payload loss gives the velocity estimator no gradient; JIT export = model; converter keeps the actions, detects a nonzero new column, refuses a converted checkpoint.
+- **Checked (cloud CPU, mjlab 1.5.3):** 20 tests pass (new + estimator probe + HW + Robust3 / SpeedX + Robust5); `train.py` 2 iterations on 48 CPU envs with `--warm_start` of the converted Robust3 1000 (loads strictly, `estimator_target` 6 wide, both MSEs logged, `model_<N>_jit.pt` exported); `payload_steer_test.py` on Robust3 1000 (10 s, 1 env each): none −0.004 rad/s and 0.2 m lateral, y+7 +0.145 rad/s and 34.5 m, corner +0.204 rad/s and 40.2 m: the group C turn reproduced in the training simulator.
+- **Note:** `domain_randomization.py` and `rl/config.py` are CRLF in the working tree (Windows checkout); the additions keep CRLF.
+
+## 56. Measured leg torque-speed curve in the MuJoCo evals (22 Nov)
+
+Source: the judge's dyno curve (Discord 21 Nov; `docs/judge_discord.md`, figure `docs/figures/leg_actuator_torque_speed_p50.png`). Step 1 of the 22 Nov plan: evaluate Robust3 1000 under it (no training); a fine-tune on it (Step 2) only if Robust3 1000 is not stable at a 6.5 m/s limit.
+
+- **`scripts/_actuator.py`:** `--leg-curve {linear,measured}` (default `linear`, unchanged). `measured`: hip / thigh / calf motoring limit = the P50 fit `min(38.71, 53.34 − 0.9759·ω − 0.04997·ω²)`, 0 from 24.3 rad/s (knee: torque ×2, speed ÷2); braking (torque against the motion) keeps the plateau (38.71 / 77.42 N·m: no braking data yet; the linear model also brakes at full torque); `--torque-scale` scales it. Wheels keep the linear DC law. `measured_leg_drive_limit()` is the curve itself. Every script that builds `ActuatorModel` gets the option (`eval_scenario_dhav1w.py`, `sim2sim_mujoco_dhav1w.py`, `eval_policy_dhav1w.py`); Deva's sweep passes it after `--`.
+- **`scripts/hw_ladder_dhav1w.sh`:** `--leg-curve linear|measured` (default linear), written to `<out>/leg_curve.txt`; `_hw_ladder_summary.py` prints it.
+- **`tests/test_measured_leg_curve.py` (new, 4):** plateau / corner 9.9 / zero 24.3, knee mapping, motoring vs braking limits and their sign, torque scale, wheel and the `linear` default unchanged.
+- **Checked (cloud CPU):** 4 tests pass; one 100 m flat dash of Robust3 1000 at a 6.5 command (heading hold off), linear vs measured: completed both, 15.85 vs 14.84 s, held 6.98 vs 7.36 m/s (it runs above the 6.5 command, more so with the stronger legs), thigh torque p95 1.00 vs 0.97 of 40 N·m, calf margin −0.053 vs −0.064 rad. One run: no conclusion.

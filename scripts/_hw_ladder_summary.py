@@ -25,7 +25,9 @@ def main() -> int:
     out = sys.argv[1]
     L = [f"# Hardware-like ladder: `{open(os.path.join(out, 'policy.txt')).read().strip()}`", "",
          "Motors x0.85 / x0.90, latency 20-40 ms, kp x0.3 within 0.05 rad of a joint limit, friction 0.5, "
-         "0 / 10 kg, flat / 6 cm uneven, 100 m from standing, heading hold off.", "",
+         "0 / 10 kg, flat / 6 cm uneven, 100 m from standing, heading hold off. Leg torque-speed curve: "
+         + (open(os.path.join(out, "leg_curve.txt")).read().strip() if os.path.exists(os.path.join(out, "leg_curve.txt"))
+            else "linear") + ".", "",
          f"Pass per limit: 0 falls, 0 self-contact, every run completed, calf margin > 0, leg torque p95 < {TAU_P95_MAX:.2f}.", "",
          "| limit | runs | falls | self-contact | not completed | calf margin min [rad] | leg tau p95 max | thigh p95 | calf p95 | derated time max | dash 10 kg flat [s] | lateral max [m] | PASS |",
          "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]

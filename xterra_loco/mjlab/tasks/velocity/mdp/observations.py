@@ -470,3 +470,17 @@ def terrain_plane_label(
     res = z - (A * coef.unsqueeze(1)).sum(dim=-1)
     rough = torch.sqrt((w * res * res).sum(dim=1) / w.sum(dim=1).clamp(min=1.0))
     return torch.stack((coef[:, 1], coef[:, 2], rough), dim=-1)
+
+
+def payload_estimator_label(
+    env: "ManagerBasedRlEnv",
+    mass_norm: float = 10.0,
+    com_norm: float = 0.07,
+) -> torch.Tensor:
+    """``[B, 3]`` payload-head training label: added mass / ``mass_norm`` and
+    the whole robot's COM shift x / y (base frame) / ``com_norm``, i.e. about
+    [0, 1] and [-1, 1] at the problem statement's 10 kg and +-7 cm. COM z is
+    left out: the estimator probe (repo ``docs/doc.md`` section 60) could not
+    recover it from the actor's inputs. Same source as :func:`payload_label`."""
+    p = payload_label(env)
+    return torch.stack((p[:, 0] / mass_norm, p[:, 1] / com_norm, p[:, 2] / com_norm), dim=-1)

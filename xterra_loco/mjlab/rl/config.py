@@ -108,3 +108,23 @@ class AnchoredCaTVelocityEstimatorPpoCfg(CaTVelocityEstimatorPpoCfg):
     anchor_decay_updates: int = 500
     anchor_std_floor: float = 0.05
     class_name: str = "xterra_loco.mjlab.rl.anchor_ppo:AnchoredCaTVelocityEstimatorPPO"
+
+
+# --- Payload head on the velocity estimator (Run 1, 20 Nov) -------------------
+@dataclass
+class PayloadEstimatorModelCfg(VelocityEstimatorModelCfg):
+    """Actor cfg for :class:`xterra_loco.mjlab.rl.payload_estimator.PayloadEstimatorMLPModel`:
+    the velocity-estimator actor whose estimator also outputs the payload
+    (mass, whole-robot COM x / y; label ``payload_estimator_label``)."""
+
+    payload_dim: int = 3
+    """Extra estimator outputs appended after (vx, vy, vz): mass, COM x, COM y."""
+    class_name: str = "xterra_loco.mjlab.rl.payload_estimator:PayloadEstimatorMLPModel"
+
+
+@dataclass
+class AnchoredCaTPayloadEstimatorPpoCfg(AnchoredCaTVelocityEstimatorPpoCfg):
+    """PPO cfg for :class:`xterra_loco.mjlab.rl.payload_estimator_ppo.AnchoredCaTPayloadEstimatorPPO`:
+    Robust3's algorithm, plus the estimator loss logged per part (velocity / payload)."""
+
+    class_name: str = "xterra_loco.mjlab.rl.payload_estimator_ppo:AnchoredCaTPayloadEstimatorPPO"

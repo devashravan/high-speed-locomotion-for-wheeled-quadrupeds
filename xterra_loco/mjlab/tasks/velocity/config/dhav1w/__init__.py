@@ -768,3 +768,23 @@ for _suffix, _env_fn, _rl_fn in (
         rl_cfg=_rl_fn(),
         runner_cls=Dhav1wVelocityEstimatorRunner,
     )
+
+# Robust3 + payload head (Run 1, 20 Nov, repo docs/doc.md section 60): Robust3's
+# env with the payload label in the estimator target; the velocity estimator
+# also predicts payload mass and whole-robot COM x / y (PayloadEstimatorMLPModel,
+# ARCHITECTURE CHANGE: actor input 723 -> 726). Warm start Robust3 model_1000
+# converted by scripts/mjlab/add_payload_head.py (identical policy at it 0).
+from .highspeed_stride3_gait_sprint10_robust3_payload_head_env_cfg import (  # noqa: E402
+    dhav1w_highspeed_stride3_gait_sprint10_robust3_payload_head_env_cfg,
+)
+from .highspeed_stride3_gait_sprint10_robust3_payload_head_rl_cfg import (  # noqa: E402
+    dhav1w_highspeed_stride3_gait_sprint10_robust3_payload_head_ppo_runner_cfg,
+)
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedStride3GaitSprint10Robust3PayloadHead-Dhav1w-Phase3",
+    env_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust3_payload_head_env_cfg(),
+    play_env_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust3_payload_head_env_cfg(play=True),
+    rl_cfg=dhav1w_highspeed_stride3_gait_sprint10_robust3_payload_head_ppo_runner_cfg(),
+    runner_cls=Dhav1wVelocityEstimatorRunner,
+)

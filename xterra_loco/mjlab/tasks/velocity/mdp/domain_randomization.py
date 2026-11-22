@@ -1065,3 +1065,33 @@ def lane_actuator_latency(
             return torch.minimum(lags, c.clamp(min=_buf.min_lag))
         buf._sample_lags = _sample
     env._xt_latency_cap = cap
+
+
+@requires_model_fields(
+    "body_mass",
+    "body_ipos",
+    "body_inertia",
+    "body_iquat",
+    recompute=RecomputeLevel.set_const,
+)
+def payload_per_env_table(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    table: tuple[tuple[float, float, float, float], ...],
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=("base",)),
+) -> None:
+    """Evaluation payload: env ``i`` carries ``table[i % len(table)]`` =
+    ``(mass_kg, shift_x, shift_y, shift_z)``, the WHOLE robot's COM shift in
+    the base frame, placed exactly (no sampling) by
+    :func:`payload_whole_body_com`. ``mode="reset"``. Used by
+    ``scripts/mjlab/payload_steer_test.py`` to give each env a fixed case."""
+    if env_ids is None:
+        env_ids = torch.arange(env.num_envs, device=env.device)
+    env_ids = env_ids.to(env.device).long()
+    rows = env_ids % len(table)
+    for r in torch.unique(rows).tolist():
+        m, sx, sy, sz = (float(v) for v in table[r])
+        payload_whole_body_com(
+            env, env_ids[rows == r], mass_range=(m, m), shift_x=(sx, sx), shift_y=(sy, sy), shift_z=(sz, sz),
+            zero_frac=0.0, corner_frac=0.0, asset_cfg=asset_cfg,
+        )
