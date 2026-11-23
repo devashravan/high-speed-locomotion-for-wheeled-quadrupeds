@@ -4,11 +4,17 @@ Branch `Arpit_MoE` (from `main` 21d2684). Paper: He et al., *Front. Robot. AI*
 13:1788395 (2026). Design rationale and the audit behind it:
 [MOE_PHASE0_AUDIT.md](MOE_PHASE0_AUDIT.md).
 
-**Status (updated 2026-11-18).** The policy in `submission/` is **`model_35900`**
+**Status (updated 2026-11-23).** The policy in `submission/` is **`model_35900`**
 of task `xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearH12BlendXml-Dhav1w-Phase1`,
 run `2026-11-16_18-54-10_m3bestv2conts6_sprinttrotstrideleglearh12blendxml`.
 It is the 21st training stage on top of the MoE study below. The `submission/`
 files are not committed yet.
+
+Since then (Part VI), 35900 is still the **fastest** checkpoint, and HwSafe's
+**`model_36899`** is the **most robust** one. On xTerra's measured leg-motor
+curve, 36899 passes 105 of the 114-run scenario sweep with a 19.98 s flat
+dash; 35900 passes 95 at 19.22 s. No stage after 36899 beat it on robustness
+without losing speed.
 
 **How this report is organised**
 
@@ -19,6 +25,7 @@ files are not committed yet.
 | III | I | The submitted policy (`model_35900`): network, interface, lineage, config. |
 | IV | J | Evaluation results of 35900 and of the stages before it, side by side. |
 | V | K | What was tried after the submission (stages that did not beat 35900) and the open work. |
+| VI | L–P | Stages from 2026-11-18 to 2026-11-23 (ToGait → SpeedUnlockAcs, the scratch line, the measured motor), every scenario sweep on disk, and which changes helped stability, which helped speed and which degraded the policy. |
 
 ---
 
@@ -1235,3 +1242,432 @@ policy, and stays the submission.**
   to reach as they stand.
 - **`deploy.yaml`** declares 5.5 / ±0.5 / ±1.0, while training reached
   6.5 / ±0.6 / ±1.1. Decide the limits before the submission is committed.
+
+---
+
+# Part VI: stages from 2026-11-18 to 2026-11-23
+
+## L. How these results were measured
+
+**Scenario sweep** (`scripts/eval_scenario_dhav1w.sh` → `eval_scenario_dhav1w.py`,
+MuJoCo CPU, 114 runs). Results are in `analysis/scenario_sweep_dhav1w/<set>/<ckpt>/summary.{md,csv}`.
+
+| Group | Runs | What it tests |
+|---|---|---|
+| A | 4 | 100 m dash at full stick: flat, and uneven (6 cm, 3 seeds) |
+| B | 11 | Commands: drift, spins, turns, backward, lateral, stop from max, random |
+| C | 28 | 10 / 15 / 20 / 25 kg payload with whole-robot COM shifts (±7 cm x/y, +14 cm z, corner) |
+| D | 23 | 250 N pushes: standing, half and full speed, braking, turning |
+| E | 18 | Terrain at full stick: uneven 4 / 8 cm, 10 cm bars, blocks, steps, mixed (3 seeds) |
+| F | 10 | Friction 0.3 / 0.5 / 1.2, patches, split ice, drop and brake |
+| G | 11 | Sim2real: latency 10 / 20 / 30 ms, noise and bias, Kp / Kd ×0.8 / ×1.2, torque ×0.8 |
+| H | 9 | Stacked: 10 kg at +7/+7/+14 cm, three 250 N pushes, random friction, 20 ms latency, noise, on flat / uneven / bars |
+
+- **Pass/fail rules:** a run fails on a fall (pitch or roll past 70°, or trunk
+  contact), on any self-collision, or on not finishing.
+- **Self-collisions:** most are 0.01–0.06 s contacts. Each still fails the run.
+
+**Settings.** Results only compare within the same settings:
+
+| Setting | Deploy limit (vx) | Leg-motor model | Sets |
+|---|---|---|---|
+| Linear | 5.5 (`submission/deploy.yaml`, or the run's own limits set to 5.5) | mjlab's linear DC curve | `legclear_cands`, `hwsafe_cands`, `flytrot_cands`, `pitch_cands`, `jointref_cands`, `rsi_cands`, `rsiimit_cands`, `nearask_cands`, `scratch_cands`, `scratch_hipref` |
+| Linear, 6.3 | 6.3 (`deploy_vx6p3.yaml`) | linear | `hipref_vs_39300_vx6p3`, `rsiimit_cands_vx6p3` (group A only) |
+| **Measured** | 5.5 (`runs/deploy_su_vx5p5.yaml`) | **xTerra's dyno curve** (`--actuator-model measured`; see N.1), which the judge evaluates with | `speedunlock_measured`, `acs_measured` |
+
+36899 passes 105/114 under both motor models, so the two settings score
+robustness alike. Its flat dash is 20.09 s (linear) and 19.98 s (measured).
+
+**Custom eval** (`scripts/custom_eval_dhav1w.py`, 52 scenarios, vmax 6.5,
+ref 4.0, the J.2 settings). It was used for ToGait and HwSafe, before the
+scenario sweep replaced it.
+
+## M. Stages, in commit order
+
+All of these resume a checkpoint of the same network, except the scratch line
+(M.10) and the SpeedUnlock scratch run (M.14). The robot, actuators, PD gains,
+action scales and clips, the actor observation terms and `deploy.yaml` stay
+unchanged throughout. The one exception is the H30 phase tasks (M.9), which
+change the history length.
+
+| # | Commit | Stage (task middle part) | Resumes | Run | Main change |
+|---|---|---|---|---|---|
+| M.1 | b0edfb7 | `…LegClearToGait` | 35900 | 2026-11-18_21-56-06 | Stride period and flight paid toward the trajectory optimisation's (TO) flying trot; stance calf ≤ −1.2 rad |
+| M.2 | 2fe015a | `…LegClearHwSafe` | 35900 | **2026-11-19_03-17-11 → `model_36899`** | `calf_limit_overrun` −10 → −80; new `joint_speed_over_no_load` on calves and wheels (−15) |
+| M.3 | 101490e | `…FlyTrot` | 35900 | – | Flight no longer charged at sprint commands; fly-trot targets on four terrains; leg std cap 0.30 → 0.40, entropy 0.001 → 0.002 |
+| M.4 | cc4684f | `…FlyTrotLongFlight`, `…LongFlightPitchHwSafe` | 36899 | 2026-11-19_09-19-43 (pitch run) | Only flights > 30 ms paid; `sprint_pitch` −20 toward the TO pitch; HwSafe terms |
+| M.5 | 7451080 | `…FlyTrotJointRef` | 38600 | 2026-11-19_21-54-38 | `sprint_joint_ref` (weight 4, std 0.35 rad): thigh and calf follow the TO trajectory |
+| M.6 | 5bbb7ca | `…FlyTrotRsi` | 38600 | 2026-11-20_23-09-17 | Reference-state init: half of the eligible flat resets start mid-stride on the TO trot at 5–7.5 m/s; speed paid to 7.5 |
+| M.7 | a6d3dbc | `…FlyTrotRsiImit` | 39300 | – | `sprint_joint_ref` 4 → 12; new `sprint_trunk_ref` and `sprint_hip_ref` |
+| M.8 | 3861c39, 271082b, b98104b | `RsiWide`, `RsiWideRowCaps(H12Phase)`, `…NearAsk` | 43200 | – | Wider reference (4.0–7.5 m/s, 0/10/15 kg); per-row-band terrain speed caps; over-asked commands; gait-phase estimator |
+| M.9 | 3861c39, 271082b | `RsiImitH30Phase`, `RsiImitH12Phase`, `RsiWideH30Phase` | widened | – | Gait-phase estimator in the actor; 30-frame history (H30) or 12 (H12) |
+| M.10 | 3861c39, 338b782, a6f0943, df45ed5, 1c23ed3 | `RefScratch` → `Explore` → `ExploreCapped` → `RowCapsSettle` → `HipRefRowCapsSettle` (all H30Phase) | scratch | experiment `mjlab/dhav1w_moe_ref_scratch`, last run 2026-11-23_01-24-01 | The RSI stage trained from scratch, with a privileged critic and exploration settings |
+| M.11 | 1c23ed3 | `…RsiHipRefRowCaps` | 43200 | 2026-11-22_17-44-55 | Reference re-solved within the hip-abduction motor at μ 0.6, plus per-row-band caps |
+| M.12 | 002d849, 6da53b1 | `…RsiStableFast`, `…NoRef`, `…RefLight` | 39300 / 36899 | NoRef: 2026-11-23_04-17-34 | Roll and accel-pitch penalties, wider stance, payload corners, latency ramp 20 → 35 ms; NoRef drops the TO imitation and RSI |
+| M.13 | eff2559 | `…NoRefLat15`, `…NoRefLat15SpeedUnlock` | 36899 | SU: 2026-11-23_16-12-28 | 5/10/15 ms latency per episode; measured leg-motor curve; looser speed-cap bars; relaxed pitch, flight and stance terms; `touchdown_rim_match` |
+| M.14 | 323685e | `…SpeedUnlockScratch` | scratch | 2026-11-23_17-20-18_scratch_explore | SpeedUnlock from scratch: std caps off, entropy 0.01 |
+| M.15 | b88e31d | `…SpeedUnlockAcs` | 36899 | 2026-11-23_17-30-12 | Adaptive command scheduling on half the sprint lane |
+| M.16 | 246d93d | `…SpeedUnlockTile40Scratch` | scratch | – | Falls charged to the tile they happen on; 40 m tiles, 20 s episodes |
+
+Training-side fixes in the same period:
+- **239c9eb.** `--resume` and `--warm_start` restart at the checkpoint's own
+  learning rate. They used to restart at 1e-3. `model_44000` resumed onto its
+  own task gave a first-update KL of 138.6, against 0.025 at its own LR.
+- **022d7e1.** A resumed run used to jump straight to the end of the latency
+  curriculum (35 ms). It now starts at the curriculum's floor.
+- **b98104b.** With `--distributed`, the velocity and phase estimators' Adam
+  steps now average gradients across GPUs. Before, the copies drifted apart.
+
+### M.1 ToGait (b0edfb7), resumes 35900
+
+The flat-sprint gait was paid toward the TO's flying trot: period, flight time,
+`stride_frequency` off on flat sprints, and stance calf targets ≤ −1.2 rad.
+
+- **Custom eval:** 36200 scored 73.7 (top 5.35 m/s); 36300 scored 71.5 (top
+  5.10). 35900 scored 72.4 (top 5.53). Source: `runs/togait_cands/ceval_*.log`.
+- **Gait:** unchanged from 35900. Period 0.28 s, 20 ms flights, and the rear
+  calf still past the knee's straight stop: −55 mrad (36200) and −37 mrad
+  (36300) from `runs/topspeed_check/T36*`, against 35900's −74 mrad.
+- **Verdict:** failed. Pay toward a target gait on about 30 % of envs (the flat
+  ones) did not move the gait, and speed was lost.
+
+### M.2 HwSafe (2fe015a), resumes 35900 → `model_36899`
+
+Changes:
+- `calf_limit_overrun` −10 → −80
+- new `joint_speed_over_no_load` on calves and wheels (−15, scale 0.1), active
+  only when the joint is back-driven past the motor's no-load speed
+
+Results:
+- **Knee stop:** at a 5.5 m/s command, the closest calf approach to its hard
+  stop went from 74 mrad **past** it (35900) to 110 mrad short of it (36899),
+  from `runs/topspeed_check/H36899`.
+- **Linear sweep:** 92 → **105**/114. A 2/4 → 4/4, E 9 → 16/18, H 0 → 3/9,
+  self-collision runs 21 → 7.
+- **Cost:** flat dash 19.29 → 20.09 s; dash tilt 12.4° → 18.8°.
+- **Custom eval:** 36899 scored 71.7 (top 5.09 m/s). Part of that drop comes
+  from the `hard_stop` and `turn_at_speed` scenarios, which ask for vmax 6.5,
+  above the policy's top speed.
+- **Verdict:** **the largest robustness gain of the period.** Every later stage
+  keeps these terms.
+
+### M.3–M.4 FlyTrot, then LongFlightPitchHwSafe
+
+- **FlyTrot (from 35900):** the policy farmed the flight reward with one-step
+  hops (20 ms; 3.5–4.7 flights/s), and self-collisions came back without the
+  HwSafe terms.
+  - Linear sweep: 36400 scored 87 and 36500 scored 90 (E 3/18 and 7/18).
+  - **Verdict:** degraded.
+- **LongFlightPitchHwSafe (from 36899):**
+  - Only flights longer than 30 ms pay.
+  - `sprint_pitch` charges pitch more than 3° from the TO's mean pitch,
+    phased in from 3.2 to 4.2 m/s.
+  - The HwSafe terms are back.
+- **Pitch-run results, linear sweep:**
+
+| Checkpoint | Pass | Falls | Flat dash (s) | vx held | Dash tilt (°) |
+|---|---|---|---|---|---|
+| 36899 (ref) | 105 | 7 | 20.09 | 5.16 | 18.8 |
+| 37400 | 99 | 6 | 19.96 | 5.18 | 17.5 |
+| **38600** | **104** | **5** | 20.00 | 5.17 | **13.8** |
+| 39000 | 101 | 6 | 20.15 | 5.15 | 11.0 |
+| 40400 | 104 | 6 | 20.83 | 4.98 | 10.2 |
+
+- **What `sprint_pitch` did:** tilt fell 18.8° → 13.8° at the same speed and
+  about the same robustness. Posture improved, but speed didn't.
+- **Gait:** unchanged per `runs/gait_to_probe_pitch38600.txt`: period 0.30 s,
+  flight 20 ms, about 4.3 flights/s at 5.5–6.0 m/s.
+
+### M.5 JointRef (7451080), resumes 38600
+
+Linear sweep: 39400 scored **106** (6 falls, E 18/18, but the dash slowed to
+21.11 s at 4.89 m/s). 39900 scored 102 (20.89 s); 40100 scored 105 (20.83 s).
+`sprint_joint_ref` fell from 0.23 to 0.13 during training.
+- **Verdict:** best pass count of any linear sweep, but **slower** (+0.8 to
+  1.1 s on the dash). The gait didn't follow the reference.
+
+### M.6–M.7 Rsi and RsiImit
+
+**Rsi (from 38600), linear sweep:**
+
+| Checkpoint | Pass | Falls | Flat dash (s) | vx held | Tilt (°) |
+|---|---|---|---|---|---|
+| 39000 | 101 | 6 | 20.11 | 5.17 | 10.8 |
+| **39300** | 102 | 6 | **19.88** | 5.26 | 11.1 |
+| 39400 | 100 | 6 | 19.87 | 5.24 | 10.7 |
+
+- **Posture moved toward the TO**, per `runs/gait_to_probe_rsi39300.txt`. At a
+  5.5–6 m/s command:
+  - pitch went from +7.6–8.4° (38600) to +3.8–4.1°
+  - base height went from 0.454 to 0.465–0.468 m
+  - stride stayed 0.28 s, with 20 ms flights
+- **Feasibility check:** a feasibility check on 2026-11-23 found that the TO trot cannot be held in the sim,
+  even with its own torques fed forward plus joint PD. It lost 1.45 m/s per
+  cycle at 6 m/s (`analysis/feasibility/`, and the NoRef cfg docstring).
+
+**RsiImit (from 39300), linear sweep:**
+
+| Checkpoint | Pass | Falls | Flat dash (s) | vx held | Tilt (°) | E |
+|---|---|---|---|---|---|---|
+| 40400 | 95 | 7 | 19.98 | 5.25 | 16.3 | 10/18 |
+| 40900 | 102 | 6 | 20.50 | 5.06 | 20.6 | 17/18 |
+| 42900 | 98 | 8 | 20.06 | 5.28 | 3.4 | 14/18 |
+| **43200** | **103** | 6 | 20.01 | 5.25 | **3.6** | **18/18** |
+| 44299 | 100 | 5 | **19.60** | **5.40** | 3.1 | 15/18 |
+
+- **Tilt:** from 42900 on, the dash tilt drops from 11–21° to 3–4°. That's the
+  best posture of any line.
+- **At vx 6.3** (`rsiimit_cands_vx6p3`, group A only): no checkpoint got faster
+  on the flat dash (19.91–20.90 s). The uneven dash got slower: 43200 went from
+  26.17 to 29.01 s, and 42900 from 26.42 to 33.28 s.
+- **Common failures:** every RsiImit checkpoint fails G at 20 and 30 ms
+  latency and all nine H runs. That's all 11 of 43200's failures.
+
+### M.8 RsiWide / RowCaps / NearAsk (from 43200)
+
+- **RowCaps:** over-asked commands (the actor sees the uncut command) made the
+  blind policy under-run on flat ground too.
+  - The fleet cap fell from 6.1 to 5.2 m/s.
+  - Mean sprint speed fell from 3.85 to 3.29 m/s.
+  - The flat route to the fast expert fell from 47 % to 27 % (b98104b message).
+- **NearAsk** (smaller over-ask):
+  - The flat cap still fell from 6.0 to 4.5, and the fast-expert share from
+    0.15 to 0.016 (TensorBoard).
+  - The phase estimator moved actions by less than 1 %.
+  - Linear sweep: 44000 scored 100 (flat dash 20.46 s, tilt 3.5°).
+  - The gait didn't change (`runs/gait_to_probe_nearask44000.txt`: 0.28 s, 20 ms).
+- **Verdict:** degraded. Over-asking and the phase estimator were dropped.
+
+### M.9–M.11 Phase estimator, scratch line, HipRefRowCaps
+
+- **Phase estimator (H12 and H30):** the policy ignored it. It moved actions
+  by less than 1 %.
+- **Scratch line** (RefScratch → Explore → Capped → Settle → HipRef, linear sweep):
+
+| Checkpoint | Pass | Falls | Self-coll. | Flat dash (s) | vx held | Uneven dash (s) |
+|---|---|---|---|---|---|---|
+| Settle 8400 | 99 | 5 | 15 | 22.08 | 4.70 | 30.48 |
+| Settle 10400 | 90 | 10 | 17 | 22.44 | 4.61 | 28.70 |
+| Settle 14000 | 87 | 2 | 22 | 24.69 | 4.15 | 33.94 |
+| HipRef 9600 | 100 | 4 | 9 | 24.72 | 4.75 | 42.95 |
+| HipRef 10000 | 85 | 6 | 28 | 22.20 | 4.61 | 31.01 |
+
+  - **Training metrics misled.** The training curves (band caps up, falls down)
+    rose while the sim2sim sweep fell.
+  - The best scratch checkpoints were 2–5 s slower than the resumed line.
+  - RefScratch first stood still for 470 iterations; its costs outweighed the
+    forward pay.
+  - Explore learned up to 3.3 m/s. Then its uncapped std grew, and falls per
+    window went from 0.44 to 10 (338b782, a6f0943 messages).
+- **HipRefRowCaps (from 43200)**, swept at vx 6.3 against 39300:
+
+| Checkpoint | Pass | Falls | Flat dash (s) | vx held | Uneven dash (s) |
+|---|---|---|---|---|---|
+| 39300 (ref) | 103 | 6 | 20.03 | 5.23 | 25.74 |
+| 44300 | 101 | 6 | 21.73 | 4.80 | 27.64 |
+| 45500 | 100 | 7 | 21.16 | 4.99 | 31.19 |
+| 46300 | 98 | 8 | 20.83 | 5.09 | 32.72 |
+
+  **Verdict:** degraded. It was slower everywhere, and 4–7 s slower on uneven
+  ground.
+
+### M.12 StableFast, NoRef, Lat15
+
+- **RsiStableFast changes:**
+  - `roll_attitude` −30·sin²(roll)
+  - `accel_pitch` −100 for pitch above 5° while lagging the command
+  - `stance_width` −0.8 at 0.18 m
+  - payload at a corner of its COM box in 30 % of carrying resets
+  - latency on every actuator, wheels included, ramped from 20 to 35 ms
+- **NoRef:** StableFast without the TO imitation and RSI, resumed from 36899.
+  As the latency ceiling rose 20 → 35 ms, the run slowed:
+  - flat cap 5.9 → 5.0
+  - held speed about 4.9 → 4.4 m/s
+  - fast-expert share 0.16 → 0.05
+
+  Source: the Lat15 cfg docstring, from TensorBoard. No sweep of NoRef or
+  StableFast is on disk.
+- **Lat15:** latency of 5, 10 or 15 ms per episode, with no ramp. This is the
+  parent of SpeedUnlock; it wasn't trained on its own.
+
+### M.13 SpeedUnlock (eff2559), resumes 36899 → 38898
+
+Changes:
+- **Measured leg motors.** Hip, thigh and knee use xTerra's dyno curve
+  τ(ω) = min(38.71, 53.34 − 0.9759ω − 0.04997ω²). The knee gets ×2 torque at
+  half the speed, so its limit is 12.15 rad/s. Each episode adds scatter:
+  torque ±8 %, speed axis −5/+3 %, braking mix 0–1.
+- **Speed-cap bars.** The cap rises while the at-cap error is below 0.7 m/s
+  and falls above 1.0 m/s. It can drop at most 0.5 below its best. The old
+  bars were 0.35 / 0.5, scaled by the cap, with a maximum drop of 0.2.
+- **Relaxed terms:**
+  - `accel_pitch` applies only in the first 2 s after a command is drawn
+  - `flight_penalty` relaxes from 3.5 to 4.0 m/s
+  - `stance_width` goes back to −0.4 at 0.17 m
+- **New term:** `touchdown_rim_match` (−0.05).
+
+**Training (TensorBoard):**
+- The cap stuck at 5.8 from about +300 iterations, with an at-cap error of
+  0.76–0.92.
+- Leg propulsion rose against NoRef: stroke 0.10 → 0.22, `stance_retraction`
+  0.34 → 0.53.
+- `leg_pair_clearance` −0.002 → −0.022; `calf_over_no_load` −0.13 → −0.18.
+- Entropy rose from 0.78 to 4.5, with the std pinned at its caps.
+
+**Measured sweep:**
+
+| Checkpoint | Pass | Falls | Self-coll. runs | Front–rear wheel hits | Flat dash (s) | vx held | Tilt (°) |
+|---|---|---|---|---|---|---|---|
+| 36899 (start) | **105** | 6 | **7** | **6** | 19.98 | 5.20 | 18.9 |
+| SU 38400 | 97 | 6 | 17 | – | 20.66 | 5.05 | 9.7 |
+| SU 38898 | 95 | 6 | 18 | 26 | 20.80 | 4.98 | 9.2 |
+
+- **Degraded:** slower, and with 4× the front–rear wheel clashes.
+- **Rear-payload stall:** with 15 / 20 / 25 kg shifted 7 cm back (`m*_x-7`),
+  SU 38898 rolls at about 2.4 m/s and finishes in 41.5–45.5 s. 36899 takes
+  22.8–24.5 s.
+- **Gain:** dash tilt was halved.
+
+### M.14 SpeedUnlockScratch (323685e)
+
+This is SpeedUnlock from scratch with the std caps off (range up to 4.0) and
+entropy 0.01. The run stopped by accident at 2200. TensorBoard at that point:
+- The speed cap reached 3.3 m/s, and the mean sprint speed was 3.23.
+- At-cap error 0.15, at-cap falls 0–1 %, terrain mean level 5.7.
+- The high-speed expert untied at iteration 2026.
+- Entropy rose from 18.6 to 23.2, and the wheel std from 1.95 to 2.65 (the
+  action saturates at 9).
+- The smoothness and action-rate costs grew by about 40 %.
+- Yaw error rose from 1.08 to 1.36.
+
+No sweep yet.
+
+### M.15 SpeedUnlockAcs (b88e31d), resumes 36899
+
+Half of the sprint lane draws its next forward command within ±1 m/s of the
+current speed, every 2 s. This follows Tao et al. 2026 (arXiv 2609.13289),
+which reports 12.4 m/s with this scheduling against 11.0 m/s with uniform
+sampling.
+
+**Measured sweep:**
+
+| Checkpoint | Pass | Falls | Self-coll. runs | Front–rear wheel hits | Knee peak > 1 | Flat dash (s) | Uneven dash (s) | Tilt (°) |
+|---|---|---|---|---|---|---|---|---|
+| ACS 37900 | 93 | 5 | 20 | 27 | 34 | **19.52** | **23.54** | 12.3 |
+| ACS 38400 | 89 | 5 | 24 | 30 | 32 | 19.64 | 24.82 | 8.6 |
+| **ACS 38898** | **99** | **3** | 15 | 19 | **28** | 20.14 | 24.67 | 9.6 |
+
+`Knee peak > 1` counts runs where `leg_speed_peak_frac` (peak joint speed over
+the measured no-load speed; knee 12.15 rad/s) passes 1. It doesn't fail a run.
+
+**ACS against SpeedUnlock** (same start, 2000 iterations each). ACS 38898 is
+better on every line:
+- passes 99 against 95, with 3 falls against 6
+- flat dash 20.14 s against 20.80
+- uneven dash 24.7 s against 26.3
+- 10 cm bars 32.1 s against 37.4
+- **no rear-payload stall:** `m15/m20/m25_x-7` take 22.4–23.7 s, against 41.5–45.5
+
+**ACS against 36899:**
+- **Better:** fewer falls (3 against 6), half the dash tilt, and faster on
+  rough ground (uneven 8 cm 26.5 against 29.8 s, bars 32.1 against 39.0).
+- **Worse:** 99 against 105 passes, 19 front–rear wheel hits against 6, and a
+  flat dash 0.16 s slower.
+
+## N. The measured leg motor and the fastest checkpoints
+
+### N.1 Motor model
+
+xTerra's dyno curve (21 Nov, all 12 units, P50) is far stronger at speed than
+mjlab's linear DC model. At 7.9 rad/s the knee gets 50.9 N·m against 13.6.
+`scripts/_actuator.py --actuator-model measured` applies it in the sweep:
+- hip and thigh no-load speed 24.3 rad/s
+- knee 12.15 rad/s
+- braking held at the full effort limit
+
+The stronger motor did not by itself make any trained policy faster:
+- 36899's flat dash went 20.09 → 19.98 s.
+- 35900's went 19.29 → 19.22 s.
+- In 36899's dash, the wheels sit at their torque-speed bound 97 % of the time,
+  and the leg joints peak at 0.71 of no-load speed.
+
+### N.2 35900 against 36899, measured sweep
+
+| Course | 35900 | 36899 |
+|---|---|---|
+| Pass / falls / self-coll. runs | 95 / 9 / 18 | **105 / 6 / 7** |
+| Front–rear wheel hits | 23 | 6 |
+| Knee peak > 1 (runs) | 62 (max 2.21) | 32 (max 1.74) |
+| Flat dash | **19.22 s** (5.47 m/s) | 19.98 s (5.20) |
+| Uneven dash (seeds 0, 2) | **23.9 s** | 25.2–25.6 s |
+| 10 kg / 25 kg corner payload | **20.09 / 22.75 s** | 21.09 / 25.93 s |
+| 25 kg at −7 cm x | 32.94 s (rolled at ~2.65 m/s from 4 s to ~25 s, then trotted to 5.1) | **24.54 s** |
+| Turn at max vx + max yaw | holds 5.15 m/s | slows to 2.27 m/s |
+| Dash tilt | **12.4°** | 18.9° |
+
+- **Deploy limit:** at vx 6.5 (`analysis/scenario_sweep_dhav1w/vx6p5_measured`),
+  35900 ran 19.23 s at 5.49 m/s, the same as at 5.5. 36899 slowed to 20.41 s.
+  So **5.5 is the right deploy limit**; neither gets faster when asked for more.
+
+## O. What helped and what hurt
+
+The evidence for each line is in M and N.
+
+**Stability: helped**
+
+| Change | Stage | Evidence |
+|---|---|---|
+| `calf_limit_overrun` −80 + `joint_speed_over_no_load` (calf, wheel) | HwSafe | Sweep 92 → 105, E 9 → 16/18, self-coll. runs 21 → 7, knee from 74 mrad past its stop to 110 mrad clear |
+| `sprint_pitch` toward the TO pitch | LongFlightPitchHwSafe | Dash tilt 18.8° → 13.8°, sweep 104, same speed |
+| TO joint reference (`sprint_joint_ref`) | JointRef | Sweep 106 (E 18/18), but slower |
+| Imitation share ×3 + trunk / hip references | RsiImit | 43200: E 18/18, sweep 103, dash tilt 3.6° |
+| Adaptive command scheduling | ACS | Against SpeedUnlock: falls 6 → 3, sweep 95 → 99, no rear-payload stall |
+| Resume at the checkpoint's LR (239c9eb) | infra | First-update KL 138.6 → 0.025 on a self-resume |
+
+**Speed: helped (small)**
+
+| Change | Stage | Evidence |
+|---|---|---|
+| Reference-state init on the TO trot | Rsi | Dash 20.00 → 19.88 s, pitch +8° → +4°; stride unchanged |
+| RsiImit, later checkpoints | RsiImit | 44299: 19.60 s at 5.40 m/s, the fastest after 35900 on the linear sweep |
+| ACS (early checkpoint) | ACS | 37900: 19.52 s flat, 23.54 s uneven (measured), but sweep 93 |
+
+No change after 35900 beat its flat dash: 19.29 s on the linear model, 19.22 s
+on the measured one.
+
+**Degraded**
+
+| Change | Stage | What went wrong |
+|---|---|---|
+| Stride period / flight paid toward the TO | ToGait | Top 5.53 → 5.35 / 5.10 m/s; gait unchanged |
+| Flight uncharged, larger leg std | FlyTrot | One-step hops farmed; sweep 87–90; self-collisions back |
+| Over-asked commands | RowCaps, NearAsk | Fleet cap 6.1 → 5.2 (RowCaps), flat cap 6.0 → 4.5 (NearAsk) |
+| Gait-phase estimator (H12 / H30) | Phase tasks | Ignored by the policy (< 1 % action sensitivity) |
+| Hip-limited reference + row caps | HipRefRowCaps | Dash 20.0 → 20.8–21.7 s, uneven 25.7 → 27.6–32.7 s |
+| Training the RSI stage from scratch | scratch line | Best 99–100/114 at 22–24.7 s; training curves hid the sim2sim regression |
+| Latency ramp to 35 ms | NoRef | Flat cap 5.9 → 5.0, held speed 4.9 → 4.4 m/s |
+| Loose speed-cap bars (0.7 / 1.0, drop 0.5) + relaxed pitch / flight / stance terms | SpeedUnlock | Sweep 105 → 95, dash 19.98 → 20.80 s, front–rear wheel hits 6 → 26, rear-payload stall |
+
+## P. Open problems after 2026-11-23
+
+1. **Front–rear wheel clashes.**
+   - Every policy faster than 36899 clashes its same-side front and rear wheels
+     (`FL–RL`, `FR–RR`): 19–30 hits per sweep, against 6.
+   - That includes 35900, which never had the later terms.
+   - The long stride brings the rear wheel into the front wheel's path, and
+     `leg_pair_clearance` (left–right only) doesn't see it.
+   - This is the main reason no fast checkpoint reaches 105.
+2. **Stacked disturbances (group H).** `stack_uneven` and `stack_bars` fail on
+   every checkpoint, mostly roll falls.
+   - The best H score is 3/9: 36899 (both motor models), 38600, and scratch
+     8400 / 10400.
+   - The rest score 0–2/9.
+3. **Latency of 20–30 ms** fails on most checkpoints by self-collision.
+   Training uses at most 15–20 ms.
+4. **Gait.** Every probed resumed policy keeps a 0.26–0.32 s stride with
+   20 ms flights (`runs/gait_to_probe_*.txt`). The TO's 0.45–0.58 s flying stride can't be held in the sim (M.6).
+5. **Submission choice.**
+   - 36899 is the robust candidate: 105/114 and a 19.98 s dash.
+   - 35900 is the fast one: 95/114, 19.22 s, and its knee peaks above
+     12.15 rad/s in 62 runs.
+   - Whichever ships, `deploy.yaml`'s vx stays 5.5 (N.2).
