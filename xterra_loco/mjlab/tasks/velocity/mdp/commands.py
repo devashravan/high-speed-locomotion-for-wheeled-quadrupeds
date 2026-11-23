@@ -268,11 +268,37 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         """
         rng = self.cfg.ranges
         one = torch.ones(self.num_envs, device=self.device)
+        cap_y = self._lateral_caps()
         return (
             one * float(rng.lin_vel_x[1]),
-            one * float(rng.lin_vel_y[1]),
+            one * float(rng.lin_vel_y[1]) if cap_y is None else cap_y,
             one * float(rng.ang_vel_z[1]),
         )
+
+    def _lateral_caps(self) -> torch.Tensor | None:
+        """``[num_envs]`` lateral ceiling from ``lateral_cap_by_row``, or None."""
+        by_row = getattr(self.cfg, "lateral_cap_by_row", None)
+        if by_row is None:
+            return None
+        lo, hi = (float(v) for v in by_row)
+        terrain = getattr(self._env.scene, "terrain", None)
+        gen = getattr(getattr(self._env.cfg.scene, "terrain", None), "terrain_generator", None)
+        levels = getattr(terrain, "terrain_levels", None) if terrain is not None else None
+        if levels is None or gen is None or not gen.curriculum:
+            return torch.full((self.num_envs,), hi, device=self.device)
+        span = max(int(terrain.terrain_origins.shape[0]) - 1, 1)
+        d = (levels.float() / span).clamp(0.0, 1.0).to(self.device)
+        return lo + (hi - lo) * d
+
+    def _rescale_lateral(self, env_ids: torch.Tensor) -> None:
+        """Map the uniform ``ranges.lin_vel_y`` sample onto each env's ceiling."""
+        cap_y = self._lateral_caps()
+        if cap_y is None:
+            return
+        full = float(self.cfg.ranges.lin_vel_y[1])
+        s = cap_y[env_ids] / max(full, 1e-6)
+        self.vel_command_b[env_ids, 1] *= s
+        self.vel_command_w[env_ids, 1] *= s
 
     def _resample_command(self, env_ids: torch.Tensor) -> None:
         self._resample_lanes(env_ids)
@@ -541,6 +567,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
 
     def _resample_lanes(self, env_ids: torch.Tensor) -> None:
         super()._resample_command(env_ids)
+        self._rescale_lateral(env_ids)
         self.time_since_resample[env_ids] = 0.0
         self._rise_new[env_ids] = True
         self._rise_active[env_ids] = False
@@ -935,6 +962,14 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     curriculum mode. Empty (default) caps nothing."""
     terrain_yaw_caps: dict[str, float] = field(default_factory=dict)
     """``{sub_terrain name: max |wz|}`` [rad/s], same mechanism."""
+    lateral_cap_by_row: tuple[float, float] | None = None
+    """``(cap on row 0, cap on the last row)`` [m/s]: each env's lateral command
+    ceiling grows linearly with its terrain row (curriculum mode; elsewhere the
+    last-row cap). The sampled ``lin_vel_y`` is rescaled from
+    ``ranges.lin_vel_y`` to the env's ceiling, which the axis-only and probe
+    lanes use as their lateral cap. ``ranges.lin_vel_y`` must be
+    ``(-cap on the last row, +cap on the last row)``. None (default) = the
+    fleet-wide ``ranges.lin_vel_y``."""
     terrain_cap_row_edges: tuple[int, ...] = ()
     """Terrain rows at which a new speed-cap band starts, ascending: ``(5, 10,
     15)`` makes bands of rows 0-4, 5-9, 10-14 and 15+. Empty (default) = one
