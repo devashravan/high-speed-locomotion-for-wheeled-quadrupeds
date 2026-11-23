@@ -175,8 +175,10 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         # carries its own error statistic and its own std coefficient (see
         # mdp.curriculums), so slow-speed tracking sets the std used for slow
         # commands instead of inheriting one fitted on 3-4 m/s behaviour.
+        # A third, MID band covers the gap between them (``low_band_ceil`` up to
+        # the high band's threshold), so tracking below the cap is measured too.
         for _a in ("x", "y", "yaw"):
-            for _b in ("band", "lo"):
+            for _b in ("band", "lo", "mid"):
                 self.metrics[f"{_b}_{_a}_err"] = z()
                 self.metrics[f"{_b}_{_a}_mag"] = z()
                 self.metrics[f"{_b}_{_a}_cnt"] = z()
@@ -714,7 +716,9 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 & (mag_a < self.cfg.low_band_ceil)
                 & ok
             )
-            for tag, sel in (("band", hi), ("lo", lo)):
+            # MID band: below the high band, at or above the low band's ceiling.
+            mid = ~in_hi & (mag_a >= self.cfg.low_band_ceil) & ok
+            for tag, sel in (("band", hi), ("lo", lo), ("mid", mid)):
                 self.metrics[f"{tag}_{name}_err"] += torch.where(sel, err_a, zero)
                 self.metrics[f"{tag}_{name}_mag"] += torch.where(sel, mag_a, zero)
                 self.metrics[f"{tag}_{name}_cnt"] += sel.float()

@@ -351,6 +351,11 @@ def column_speed_and_terrain_levels(
     harder rows may never be trained at without freezing the rows below it. Passing the top row sends the env to a random row (mjlab). Envs on
     ``fixed_columns`` (flat: every row is the same) never move.
 
+    Logged only (no gate): the forward error below the cap, per column, over
+    the same window as the cap test: ``mid_rel_err`` (|cmd_x| from the low
+    band's ceiling up to the high band) and ``lo_rel_err`` (the low band,
+    0.15-0.5 m/s), each sum|cmd - v| / sum|cmd|.
+
     State lives on ``env._xt_speed_col_*`` (plain lists) so the runner
     checkpoints it.
     """
@@ -390,6 +395,11 @@ def column_speed_and_terrain_levels(
         env._xt_speed_col_last_change = [0] * ncol
         env._xt_speed_col_win = [[0.0] * 5 for _ in range(ncol)]
         env._xt_speed_col_stats = [[float("nan")] * 3 for _ in range(ncol)]
+    if not hasattr(env, "_xt_speed_col_below_win"):
+        # Below-cap windows (mid err, mag, lo err, mag) and their last stats
+        # (mid rel_err, lo rel_err); separate so older checkpoints still resume.
+        env._xt_speed_col_below_win = [[0.0] * 4 for _ in range(ncol)]
+        env._xt_speed_col_below_stats = [[float("nan")] * 2 for _ in range(ncol)]
 
     types = terrain.terrain_types[env_ids].long()
     fell = torch.zeros(env_ids.numel(), dtype=torch.bool, device=env_ids.device)
@@ -436,10 +446,21 @@ def column_speed_and_terrain_levels(
         ), dim=1)
         sums = torch.zeros(ncol, 5, device=per_env.device)
         sums.index_add_(0, types, per_env)
-        for i, row in enumerate(sums.tolist()):  # one host sync
+        below = torch.stack((
+            term.metrics["mid_x_err"][env_ids],
+            term.metrics["mid_x_mag"][env_ids],
+            term.metrics["lo_x_err"][env_ids],
+            term.metrics["lo_x_mag"][env_ids],
+        ), dim=1)
+        below_sums = torch.zeros(ncol, 4, device=below.device)
+        below_sums.index_add_(0, types, below)
+        for i, (row, brow) in enumerate(zip(sums.tolist(), below_sums.tolist())):  # one host sync
             win = env._xt_speed_col_win[i]
             for k in range(5):
                 win[k] += row[k]
+            bwin = env._xt_speed_col_below_win[i]
+            for k in range(4):
+                bwin[k] += brow[k]
 
     for i in range(ncol):
         win = env._xt_speed_col_win[i]
@@ -451,6 +472,12 @@ def column_speed_and_terrain_levels(
         fall_frac = falls / max(eps, 1.0)
         env._xt_speed_col_stats[i] = [rel_err, abs_err, fall_frac]
         env._xt_speed_col_win[i] = [0.0] * 5
+        mid_err, mid_mag, lo_err, lo_mag = env._xt_speed_col_below_win[i]
+        env._xt_speed_col_below_stats[i] = [
+            mid_err / mid_mag if mid_mag > 0.0 else float("nan"),
+            lo_err / lo_mag if lo_mag > 0.0 else float("nan"),
+        ]
+        env._xt_speed_col_below_win[i] = [0.0] * 4
         if env.common_step_counter - env._xt_speed_col_last_change[i] < cooldown:
             continue
         cap = env._xt_speed_col_cap[i]
@@ -493,6 +520,9 @@ def column_speed_and_terrain_levels(
         out[f"rel_err/{name}"] = torch.tensor(rel_err)
         out[f"abs_err/{name}"] = torch.tensor(abs_err)
         out[f"fall_frac/{name}"] = torch.tensor(fall_frac)
+        mid_rel, lo_rel = env._xt_speed_col_below_stats[i]
+        out[f"mid_rel_err/{name}"] = torch.tensor(mid_rel)
+        out[f"lo_rel_err/{name}"] = torch.tensor(lo_rel)
         m = all_types == i
         if bool(m.any()):
             out[f"level_mean/{name}"] = levels[m].mean()

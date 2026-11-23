@@ -5,7 +5,33 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Bigger obstacle fields: blocks to +-21 m, hurdles to +-26 m
+## Log forward tracking below the cap, per column (no gate)
+
+**What:**
+- `mdp/commands.py`: a third accumulator band, **mid**, for x, y and yaw:
+  |cmd| ≥ `low_band_ceil` (0.5) and below the high band's threshold
+  (`min(max(0.75·cap, 0.5), 0.9·cap)`); same exclusions as the other bands
+  (probe / sprint / over-cap envs, the first `band_settle_s` after a resample).
+  Logged as `Metrics/twist/mid_*`.
+- `mdp/curriculums.py` (`column_speed_and_terrain_levels`): per column, over
+  the same window as the cap test, logs `Curriculum/speed_terrain_levels/
+  mid_rel_err/<column>` and `lo_rel_err/<column>` (low band 0.15–0.5 m/s),
+  each Σ|cmd−v| / Σ|cmd| of the forward axis. **No effect on caps or rows.**
+  State in `env._xt_speed_col_below_*` (checkpointed; older checkpoints
+  without it still resume).
+
+**Why:** handoff §4.4/§5.5. The cap test only scores the top ~25 % of the
+cap. In `2026-11-22_00-43-26` the fleet-wide low band was 23–30 % off for
+the whole run, and the middle range (0.5 m/s up to the band) was never
+measured. Log first, pick a gate bar from real values later.
+
+**Checked (CPU, fake env):** hand-made per-column sums give the expected
+mid / lo rel_err (NaN for a column with no slow commands); resuming without
+the new state works; task registry imports.
+
+**Watch:** `mid_rel_err/*` vs `rel_err/*` per column, and `lo_rel_err/*`.
+
+## `8954dc8` Bigger obstacle fields: blocks to +-21 m, hurdles to +-26 m
 
 **What:** `config/dhav1w/base_env_cfg_split_vpies.py` (so Phase 1 and Phase 2):
 - blocks: placement half-side 9 → 21 m, `count_range` (60, 140) → (342, 798)
