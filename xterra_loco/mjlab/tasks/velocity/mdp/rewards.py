@@ -3742,3 +3742,118 @@ def wheel_bounce(
     bounced = landed & (last_air > 0.0) & (last_air < max_air)
     gate = speed_gate(env, command_name, v0, v1, gate_on, split_speed=split_speed)
     return gate * bounced.float().sum(dim=1)
+
+
+def stance_sweep(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    site_cfg: SceneEntityCfg,
+    hip_cfg: SceneEntityCfg,
+    wheel_body_cfg: SceneEntityCfg,
+    window_center: tuple[float, ...],
+    window_half: float = 0.08,
+    min_stroke: float = 0.03,
+    contact_force: float = 10.0,
+    max_slip: float | None = None,
+    wheel_radius: float = 0.086,
+    v0: float = 0.1,
+    v1: float = 0.3,
+    gate_on: str = "vx",
+    split_speed: float = 0.0,
+) -> torch.Tensor:
+    """Stroke length paid once per stance, at lift-off [m/s: paid metres per
+    second, summed over wheels / 4]. Use with a positive weight.
+
+    Per wheel, ``x`` is the axle's position ahead of its hip (thigh link
+    origin) along the direction of the commanded run (heading x sign of the
+    vx command), clipped to the window ``center +- window_half``. Every policy
+    step the stance accumulates ``(x_prev - x_now) * c * g``:
+      - ``c``: the fraction of the step's physics substeps with the wheel's
+        contact force above ``contact_force`` (the sensor's per-substep
+        history), so a tap or a hop between substeps counts only for the time
+        it was down;
+      - ``g = clip(1 - slip / max_slip, 0, 1)`` (contact-point slip speed,
+        ``v_axle + omega x r``), or 1 with ``max_slip`` None (default). Off
+        in the sweep stage: driving the Exp A policy (run
+        2026-11-21_13-51-47_stroke, model_2100) at 4.5 m/s, a 0.2 m/s gate
+        cut the mean paid stroke from 8.6 to 0.9 cm per stance (wheels near
+        their limit slip more than that most of the time; the same gate made
+        ``stance_thigh_power`` inert). A wheel kicked back into a slide still
+        pushes the trunk through friction; ``wheel_contact_slip`` prices it.
+    Signed, so a knee folding against the thigh in stance takes back what the
+    thigh swept. The stance ends on the first step with no substep in contact;
+    it then pays ``clip(S - min_stroke, 0, 2 window_half - min_stroke)`` if its
+    horizontal ground impulse on the wheel along the run, ``sum -F . f
+    dt_physics`` over the contact substeps (the sensor's F is the wheel's push
+    on the ground), is >= 0, else 0 (a stance that braked on net pays
+    nothing, wherever the wheel was placed). x :func:`speed_gate` at lift-off.
+
+    Why the window: a stroke can be lengthened by planting the wheel far
+    ahead of the hip. With a rolling wheel that does not brake by itself (the
+    ground force is the wheel torque / R), but it costs thigh holding torque,
+    invites a late, still-swinging touchdown and closes the same-side wheel
+    gap. Past ``center + window_half`` (or behind ``center - window_half``)
+    the motion is not paid.
+
+    Why: the duty floor of runs 2026-11-21_13-51-47_stroke and
+    2026-11-22_17-09-08_stroke2 forced ground time and was met by chatter;
+    ``stance_stroke`` (a per-step stroke rate) paid ~1/160 of tracking and
+    moved nothing. This pays the leg's contribution to speed, stride rate x
+    stroke length, bounded per stance."""
+    asset: Entity = env.scene[site_cfg.name]
+    contact: ContactSensor = env.scene[sensor_name]
+    fh = contact.data.force_history
+    assert fh is not None, "stance_sweep: contact sensor needs force_history (history_length >= decimation)"
+    cmd = env.command_manager.get_command(command_name)
+    heading = asset.data.heading_w
+    sgn = torch.where(cmd[:, 0] < 0.0, -1.0, 1.0)
+    f = torch.stack((torch.cos(heading), torch.sin(heading)), dim=-1) * sgn.unsqueeze(1)  # [B, 2]
+
+    p_axle = asset.data.site_pos_w[:, site_cfg.site_ids, :2]
+    p_hip = asset.data.body_link_pos_w[:, hip_cfg.body_ids, :2]
+    x = torch.sum((p_axle - p_hip) * f.unsqueeze(1), dim=-1)  # [B, W]
+    center = torch.tensor(window_center, device=x.device, dtype=x.dtype)
+    x = torch.clamp(x, min=center - window_half, max=center + window_half)
+
+    down_sub = torch.norm(fh, dim=-1) > contact_force  # [B, W, H]
+    c = down_sub.float().mean(dim=-1)  # [B, W]
+    # The sensor's net force is the wheel's push on the ground (Fz < 0 when
+    # standing), so the ground's force on the wheel along the run is -F . f.
+    f_run = -(fh[..., 0] * f[:, None, None, 0] + fh[..., 1] * f[:, None, None, 1])  # [B, W, H]
+    impulse = torch.sum(f_run * down_sub.float(), dim=-1) * env.physics_dt  # [B, W]
+
+    if max_slip is None:
+        g = torch.ones_like(x)
+    else:
+        v = asset.data.site_lin_vel_w[:, site_cfg.site_ids, :]
+        w = asset.data.body_link_ang_vel_w[:, wheel_body_cfg.body_ids, :]
+        sx = v[..., 0] - wheel_radius * w[..., 1]
+        sy = v[..., 1] + wheel_radius * w[..., 0]
+        g = torch.clamp(1.0 - torch.sqrt(sx * sx + sy * sy) / max_slip, min=0.0, max=1.0)
+
+    st = getattr(env, "_xt_sweep_state", None)
+    if st is None or st["x"].shape != x.shape:
+        st = {"x": x.clone(), "s": torch.zeros_like(x), "j": torch.zeros_like(x), "on": torch.zeros_like(x, dtype=torch.bool)}
+        env._xt_sweep_state = st
+    fresh = (env.episode_length_buf <= 1).unsqueeze(1)
+    x_prev = torch.where(fresh, x, st["x"])
+    s = torch.where(fresh, torch.zeros_like(x), st["s"])
+    j = torch.where(fresh, torch.zeros_like(x), st["j"])
+    on = st["on"] & ~fresh
+
+    touching = c > 0.0
+    s = s + (x_prev - x) * c * g * touching.float()
+    j = j + impulse
+    ended = on & ~touching
+    paid = torch.clamp(s - min_stroke, min=0.0, max=2.0 * window_half - min_stroke)
+    paid = paid * (j >= 0.0).float() * ended.float()
+
+    # A wheel that is not in stance carries nothing over to its next stance.
+    st["x"] = x
+    st["s"] = torch.where(touching, s, torch.zeros_like(s))
+    st["j"] = torch.where(touching, j, torch.zeros_like(j))
+    st["on"] = touching
+
+    gate = speed_gate(env, command_name, v0, v1, gate_on, split_speed=split_speed)
+    return gate * paid.sum(dim=1) / (4.0 * env.step_dt)
