@@ -151,3 +151,26 @@ Audit: project doc `claude/hw-roll-audit-23nov.md`. All three tasks change; rest
 (a `spec` column in `summary.csv`, a tag on each row and group, and its own headline line). The
 verdict and the exit code count in-spec runs only; out-of-spec results are a margin, never a requirement.
 
+## 5. Judge-gate eval beside Deva's sweep (23 Nov 2026)
+
+`scripts/eval_judge_dhav1w.sh <policy_jit.pt>` (47 runs, all in spec) + `scripts/_judge_report.py`:
+every behaviour of the xTerra review meet (23 Nov PDF) as a numeric check, plus tracking, yaw,
+stance and posture at every speed and 100 m field dashes.
+
+- S stance: 10 s standing (creep, yaw drift, can stand), a 250 N kick while standing.
+- X ladder: 0 -> max vx in 0.5 m/s steps x 4 s (vx error, yaw / vy drift on pure vx, height
+  band and swing, roll / pitch, nosedive on every step up, foot force at rolling speeds, CoT),
+  backward to min vx.
+- Y yaw at 0 / 25 / 50 / 75 / 100 % of max vx inside min(max wz, 2.5 / vx); L vy at vx 0 and 1;
+  F yaw at mu 1.2 / 1.5; K 250 N kicks at half speed.
+- R 100 m dashes, no heading hold, flat / uneven 5 cm / uneven 10 cm, mu 0.4 / 0.8 / 1.2.
+- Placement from forward kinematics of the logged joints on `dhav1w.xml` (base frame): hip
+  abduction p95, front / rear axle vs hip, front axles ahead of the COM, track width mean and
+  p5, front-rear tyre gap; plus cross-leg clearance, torque p95, calf margin, command-onset jerk.
+- Output `judge_report.md` (verdict, table by judge item, tracking tables, placement per run,
+  field dashes, every FAIL / WARN) and `judge_checks.csv`; exit 1 on any FAIL. Thresholds are
+  ours (the judges named behaviours), listed next to each check; PROVISIONAL ones only WARN.
+- Checked: dry run (47 runs from deploy limits); report on synthetic runs with the real model
+  (FK reproduces axle-hip 0.0056 / -0.0842 m, track 0.3952 m, tyre gap 0.365 m; a hips-abducted,
+  rear-tucked run fails exactly those checks); markdown tables aligned.
+
