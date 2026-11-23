@@ -5,7 +5,38 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Landing terms: wheel_landing_impulse and wheel_landing_approach_slip
+## Remove the dead off_direction term; action_rate ends at −0.04
+
+**What:**
+- `phase1_env_cfg_split_vpies.py`: `off_direction` removed from the rewards.
+  `action_rate` ramp end −0.08 → **−0.04** (start −0.01, window 1200–2800
+  unchanged).
+- `phase2_env_cfg_split_vpies.py`: fixed `action_rate` −0.08 → **−0.04**
+  (Phase 1's end value, so the warm-started critic sees no jump).
+
+**Why:**
+- `off_direction_penalty` measures motion against the world direction that
+  `directional_progress` stores on the env (`_xt_dirprog_dirw`). The split
+  ladder has no `directional_progress`, so the term returned 0 on every step
+  (`Episode_Reward/off_direction` 0.000 all through `2026-11-22_00-43-26`);
+  raising its weight would have done nothing. Drift off a pure-axis command
+  is already priced by the x / y kernels (`std_min` 0.1 m/s).
+- `action_rate` at −0.08 was the largest penalty in that run (−0.57/s
+  against +1.35/s of `track_lin_vel_x`). The flat tracking error rose
+  0.10 → 0.16 when the cap jumped 1.6 → 3.0 m/s (iterations 1200–1600), not
+  in step with the action_rate ramp, so there's no direct evidence it caused
+  the slide. The reason for −0.04 is budget: the landing terms add about
+  −0.6 to −1.1/s, and this keeps the total penalty about where it was.
+
+**Checked (CPU):** Phase 1 / Phase 2, train and play builds: no
+`off_direction`; Phase 1 `action_rate` −0.01 with ramp (−0.01 → −0.04,
+1200–2800); Phase 2 −0.04 fixed.
+
+**Watch:** `Episode_Reward/action_rate` (expect about −0.3/s at the end),
+action smoothness on hardware-style evals (joint action jerk), flat cap and
+`rel_err/flat`.
+
+## `a42e84c` Landing terms: wheel_landing_impulse and wheel_landing_approach_slip
 
 **What:**
 - `mdp/rewards.py`, two new terms (use with negative weights):

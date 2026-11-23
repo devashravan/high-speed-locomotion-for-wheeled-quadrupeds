@@ -59,10 +59,14 @@ Events (payload and pushes ramp in, see below; play keeps the nominal robot)
   - Encoder bias +-0.015 rad. Actuator delay and actor noise are inherited.
 Rewards
   - Base terms changed here:
-      ``action_rate`` -0.08 -> -0.01, ramped back to -0.08 over iterations
+      ``action_rate`` -0.08 -> -0.01, ramped to -0.04 over iterations
       1200 -> 2800 (``action_rate_ramp``): it starts once the leg std floor
       is gone (rl cfg, 0.6 to 600, 0 at 1200), since mostly it prices the
       action noise, which the policy cannot lower while the floor holds it.
+      End -0.04, not the base's -0.08: at -0.08 it was the largest penalty
+      (-0.57/s against +1.35/s of track_lin_vel_x, run 2026-11-22_00-43-26),
+      and the landing terms add ~-0.6 to -1.1/s; this keeps the total
+      penalty about where it was. Phase 2 keeps -0.04.
       ``smoothness``
       -0.04 -> -0.005: at the base weights from the start they mostly
       priced the exploration noise, so the first run cut its std and stood
@@ -127,7 +131,10 @@ Rewards
   - ``stance_contact_when_still`` -0.5: all four wheels down when standing.
   - ``joint_pos_penalty`` -0.3 (x3 standing): a light pose term; stiff
     stance terms would price the stride out.
-  - ``off_direction`` -1.0: no weave under the yaw moment and COM shift.
+  - No ``off_direction``: it reads the world direction that
+    ``directional_progress`` stores on the env, a term this ladder doesn't
+    use, so it returned 0 on every step (removed; the x / y kernels' 0.1 m/s
+    ``std_min`` already prices drift off a pure-axis command).
   - ``command_overspeed`` -2 per m/s past the command (+0.1 m/s free).
   - Hardware: ``soft_landing`` -5e-4 (touchdown force, clamped at 600 N),
     ``ground_reaction_force_moving`` -2e-5 on excess over 300 N (a trot
@@ -232,7 +239,7 @@ _PAYLOAD_RAMP_ITERS = 500
 # Random leg noise is what these two mostly price (at std 0.47 noise alone
 # costs ~-0.4/s each); a deliberate 2 Hz trot costs ~0.06/s. At the base's
 # -0.08 / -0.04 they drove the std down instead of pricing out steps.
-_ACTION_RATE_WEIGHT = (-0.01, -0.08)  # start, end (the base's), ramped with the lock
+_ACTION_RATE_WEIGHT = (-0.01, -0.04)  # start, end (half the base's -0.08)
 _SMOOTHNESS_WEIGHT = -0.005
 # The per-command exp kernel pays ~0.002 standing on ANY forward command (its
 # std scales with the command), so it has no slope from standing still. The
@@ -296,7 +303,6 @@ _LANDING_APPROACH_HEIGHT = 0.03  # m of lift where the approach term starts
 _LANDING_RAMP_ITERS = (600, 1200)
 _STANCE_STILL_WEIGHT = -0.5
 _POSE_WEIGHT = -0.3
-_OFF_DIRECTION_WEIGHT = -1.0
 _COMMAND_OVERSPEED_WEIGHT = -2.0
 _SOFT_LANDING_WEIGHT = -5.0e-4
 _SOFT_LANDING_MAX_FORCE = 600.0  # N
@@ -431,18 +437,7 @@ def _phase1_split_vpies_rewards() -> dict[str, RewardTermCfg]:
                 "command_threshold": 0.1,
             },
         ),
-        # ---- direction and speed ----
-        "off_direction": R(
-            func=gpr.off_direction_penalty,
-            weight=_OFF_DIRECTION_WEIGHT,
-            params={
-                "command_name": "twist",
-                "lateral_scale": 1.0,
-                "dead_zone": 0.05,
-                "max_rate": 1.5,
-                "command_threshold": 0.1,
-            },
-        ),
+        # ---- speed ----
         "command_overspeed": R(
             func=xr.command_overspeed,
             weight=_COMMAND_OVERSPEED_WEIGHT,

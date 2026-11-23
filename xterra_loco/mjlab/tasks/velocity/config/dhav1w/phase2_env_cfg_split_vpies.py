@@ -66,7 +66,7 @@ Rewards (everything else as Phase 1)
     head can add stance torque, and the same room lets a lifted wheel spin
     past its axle speed and brake at touchdown (the 34 rad/s run without a
     limit: targets 40-43, wheels 35-38 rad/s). Slip prices it.
-  - ``action_rate`` -0.08 (the base's).
+  - ``action_rate`` -0.04 (Phase 1's end; the base's is -0.08).
   - ``wheel_landing_impulse`` -0.02, ``wheel_landing_approach_slip`` -3: on a
     rolling wheel they price landing with the rim speed not matched to the
     ground, as on a locked one.
@@ -132,7 +132,7 @@ _SWING_TERMS = ("wheel_air_time", "swing_clearance")
 # Phase 1's ramp end values, fixed (its ramps are removed, see the docstring).
 _HEADING_HOLD_WEIGHT = -2.0
 _CONTACT_SLIP_WEIGHT = -2.0
-_ACTION_RATE_WEIGHT = -0.08
+_ACTION_RATE_WEIGHT = -0.04
 _LANDING_IMPULSE_WEIGHT = -0.02
 _LANDING_APPROACH_WEIGHT = -3.0
 _PHASE1_RAMPS = (
