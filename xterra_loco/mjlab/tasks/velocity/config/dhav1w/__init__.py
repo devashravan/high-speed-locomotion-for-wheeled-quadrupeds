@@ -100,6 +100,9 @@ from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_h12_env
 from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_h12_env_cfg import (
     dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_h12_env_cfg,
 )
+from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_acs_h12_env_cfg import (
+    dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_acs_h12_env_cfg,
+)
 from .sprint_trot_stride_leg_clear_fly_trot_rsi_imit_h12_env_cfg import (
     dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_imit_h12_env_cfg,
 )
@@ -784,6 +787,21 @@ register_mjlab_task(
         play=True
     ),
     rl_cfg=dhav1w_moe_fly_trot_scratch_explore_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClearFlyTrotRsiStableFastNoRefLat15SpeedUnlockAcs
+# (sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_acs_h12_env_cfg.py):
+# SpeedUnlock with adaptive command scheduling (Tao et al. 2026) on half of the sprint
+# lane: forward command = current speed + U[-1, 1] m/s, resampled every 2 s. Same
+# network and RL cfg as Rsi; trained side by side with SpeedUnlock.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiStableFastNoRefLat15SpeedUnlockAcsH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_acs_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_acs_h12_env_cfg(
+        play=True
+    ),
+    rl_cfg=dhav1w_moe_fly_trot_explore_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeStrideRunner,
 )
 

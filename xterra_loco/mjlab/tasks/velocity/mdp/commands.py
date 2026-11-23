@@ -206,6 +206,9 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         )
         self.metrics["sprint_v_sum"] = z()
         self.metrics["sprint_cnt"] = z()
+        # Sprint envs whose forward command follows their own speed
+        # (``sprint_acs_frac``, adaptive command scheduling).
+        self.is_acs_env = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
         self.probe_axis = torch.zeros(
             self.num_envs, dtype=torch.long, device=self.device
         )
@@ -506,6 +509,36 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         allowed = torch.tensor([cols.index(nm) for nm in names], device=self.device)
         return torch.isin(terrain.terrain_types[env_ids].long(), allowed)
 
+    def _sprint_acs(self, ids: torch.Tensor, hi: torch.Tensor) -> None:
+        """Adaptive command scheduling (Tao et al. 2026, arXiv 2609.13289) on a
+        ``sprint_acs_frac`` share of the sprint envs ``ids``: the forward command
+        is the env's current forward speed plus ``U[-acs_delta, +acs_delta]``,
+        clipped to ``[0, hi]`` (``hi``: the sprint lane's top for each env), and
+        the env resamples after ``acs_resample_s`` instead of the cfg's time.
+
+        A fresh episode (``command_counter`` 0: the reset resample) counts as
+        standing, so the env climbs from rest. Stepping the command by at most
+        ``acs_delta`` from the speed the robot holds keeps it near what it can
+        reach: the paper's uniform-sampling ablation chased unreachable commands
+        and pitched forward (11.0 vs 12.4 m/s, 45 % more pitch/roll rate)."""
+        frac = float(getattr(self.cfg, "sprint_acs_frac", 0.0))
+        if frac <= 0.0 or ids.numel() == 0:
+            return
+        sel = torch.rand(ids.numel(), device=self.device) < frac
+        acs = ids[sel]
+        if acs.numel() == 0:
+            return
+        hi = hi[sel]
+        v = self.robot.data.root_link_lin_vel_b[acs, 0]
+        v = torch.where(self.command_counter[acs] == 0, torch.zeros_like(v), v)
+        d = float(self.cfg.acs_delta)
+        cmd = v + (2.0 * torch.rand(acs.numel(), device=self.device) - 1.0) * d
+        self.vel_command_b[acs, 0] = torch.minimum(cmd.clamp_min(0.0), hi)
+        t = getattr(self.cfg, "acs_resample_s", None)
+        if t is not None:
+            self.time_left[acs] = float(t)
+        self.is_acs_env[acs] = True
+
     def _resample_lanes(self, env_ids: torch.Tensor) -> None:
         super()._resample_command(env_ids)
         self.time_since_resample[env_ids] = 0.0
@@ -523,6 +556,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         # without this lane the policy never sees 4-6 m/s commands and has no
         # reason to find leg propulsion. Sprint envs never certify.
         self.is_sprint_env[env_ids] = False
+        self.is_acs_env[env_ids] = False
         sp_frac = float(getattr(self.cfg, "rel_sprint_envs", 0.0))
         if sp_frac > 0.0:
             sel = torch.rand(n, device=self.device) <= sp_frac
@@ -538,6 +572,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                     # Top of the range follows the cap: never below lo.
                     hi = torch.clamp(caps[0][ids] + float(margin), min=lo).minimum(hi)
                 self.vel_command_b[ids, 0] = lo + torch.rand(m, device=self.device) * (hi - lo)
+                self._sprint_acs(ids, hi)
                 # Straight ahead, except a ``sprint_turn_frac`` share that keeps
                 # its sampled lateral and yaw commands (the lat-acc limit runs
                 # after the lanes, so the turn stays feasible at speed).
@@ -886,6 +921,14 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     None (default) = the fixed ``sprint_range``."""
     sprint_terrains: tuple[str, ...] = ("flat",)
     """Sub-terrain names whose envs may be sprint envs (curriculum mode)."""
+    sprint_acs_frac: float = 0.0
+    """Share of sprint envs whose forward command follows their own speed
+    (adaptive command scheduling): ``vx + U[-acs_delta, acs_delta]``, clipped to
+    ``[0, top of the sprint range]``. 0.0 (default) disables."""
+    acs_delta: float = 1.0
+    """ACS command step around the current forward speed [m/s]."""
+    acs_resample_s: float | None = None
+    """Resampling time [s] of ACS envs; None = the cfg's ``resampling_time_range``."""
     axis_only_min_frac: float = 0.4
     terrain_speed_caps: dict[str, float] = field(default_factory=dict)
     """``{sub_terrain name: max ||cmd_xy||}``, applied after every lane in
