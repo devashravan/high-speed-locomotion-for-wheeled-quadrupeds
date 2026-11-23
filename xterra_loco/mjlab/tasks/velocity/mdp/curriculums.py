@@ -46,6 +46,56 @@ def speed_from_terrain_level(
     }
 
 
+def tile_at(env: "ManagerBasedRlEnv", xy: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """``(row, col, on_grid)`` of the curriculum tile under world points ``xy`` [N, 2].
+
+    mjlab lays row ``r`` / column ``c`` at corner
+    ``(r * sx - R * sx / 2, c * sy - C * sy / 2)`` (grid centred on the world
+    origin, rows along x = difficulty, columns along y = sub-terrain);
+    ``on_grid`` is False on the border. Row / col are clamped into range, so
+    read them only where ``on_grid``.
+    """
+    terrain = env.scene.terrain
+    gen = terrain.cfg.terrain_generator
+    n_rows, n_cols = terrain.terrain_origins.shape[:2]
+    sx, sy = float(gen.size[0]), float(gen.size[1])
+    r = torch.floor((xy[:, 0] + n_rows * sx * 0.5) / sx).long()
+    c = torch.floor((xy[:, 1] + n_cols * sy * 0.5) / sy).long()
+    on = (r >= 0) & (r < n_rows) & (c >= 0) & (c < n_cols)
+    return r.clamp(0, n_rows - 1), c.clamp(0, n_cols - 1), on
+
+
+def _end_tile(env: "ManagerBasedRlEnv", env_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Tile under each resetting env's base. Curricula run before ``sim.reset``,
+    so this is where the episode ended (where a fall happened)."""
+    return tile_at(env, env.scene["robot"].data.root_link_pos_w[env_ids, :2])
+
+
+def _fell_on_columns(
+    env: "ManagerBasedRlEnv", env_ids: torch.Tensor, fell: torch.Tensor, cols: torch.Tensor | None
+) -> torch.Tensor:
+    """``fell`` kept only where the episode ended on the grid in an allowed column:
+    ``cols`` [K] (any of them), or the env's own spawn column when None."""
+    terrain = env.scene.terrain
+    if getattr(terrain, "terrain_origins", None) is None or env_ids.numel() == 0:
+        return fell
+    _r, c, on = _end_tile(env, env_ids)
+    if cols is None:
+        ok = c == terrain.terrain_types[env_ids].long()
+    else:
+        ok = torch.isin(c, cols.to(c.device))
+    return fell & on & ok
+
+
+def _column_ids(env: "ManagerBasedRlEnv", names: tuple[str, ...] | None) -> torch.Tensor | None:
+    """Column indices of the named sub-terrains (None when no names are given)."""
+    if not names:
+        return None
+    gen = env.scene.terrain.cfg.terrain_generator
+    cols = list(gen.sub_terrains.keys())
+    return torch.tensor([cols.index(n) for n in names if n in cols], dtype=torch.long)
+
+
 def terrain_levels_tracking(
     env: "ManagerBasedRlEnv",
     env_ids: torch.Tensor,
@@ -54,8 +104,18 @@ def terrain_levels_tracking(
     demote_ratio: float = 0.4,
     min_expected_m: float = 4.0,
     promote_ratio_by_terrain: dict[str, float] | None = None,
+    fall_at_location: bool = False,
 ) -> dict[str, torch.Tensor]:
     """Promote/demote terrain level on how much of the COMMANDED run was done.
+
+    ``fall_at_location``: a fast robot leaves its spawn tile within seconds (24 m
+    tile, 5 m/s: ~2.4 s) and runs onto the next row (+-1 level) or another
+    sub-terrain. With it on, a fall demotes only if it happened on the env's own
+    column at or below its own level; a fall on another sub-terrain, a harder
+    row or the border leaves the level alone (it still blocks promotion). Also
+    logs ``offtile_frac`` (episodes ending off the spawn tile),
+    ``offtile_fall_frac`` (falls off it) and ``fall_at/<name>`` (falls per
+    column where they happened / episodes ending there).
 
     ``promote_ratio_by_terrain``: ``{sub-terrain name: ratio}`` overrides for
     envs spawned on those columns (a robot stepping up stairs at 0.4 m/s
@@ -102,7 +162,22 @@ def terrain_levels_tracking(
             if name in names:
                 up_bar = torch.where(types0[env_ids] == names.index(name), torch.full_like(ratio, float(r)), up_bar)
     move_up = ~fell & tested & (ratio >= up_bar)
-    move_down = fell | (tested & (ratio < demote_ratio))
+    loc_out: dict[str, torch.Tensor] = {}
+    if fall_at_location and types0 is not None and env_ids.numel() > 0:
+        er, ec, on = _end_tile(env, env_ids)
+        own_r = terrain.terrain_levels[env_ids].long()
+        own_c = types0[env_ids].long()
+        fell_charged = fell & on & (ec == own_c) & (er <= own_r)
+        move_down = fell_charged | (tested & (ratio < demote_ratio))
+        offtile = ~(on & (er == own_r) & (ec == own_c))
+        loc_out["offtile_frac"] = offtile.float().mean()
+        loc_out["offtile_fall_frac"] = (fell & offtile).float().sum() / fell.float().sum().clamp(min=1.0)
+        for i, name in enumerate(gen0.sub_terrains.keys()):
+            m = on & (ec == i)
+            if bool(m.any()):
+                loc_out[f"fall_at/{name}"] = fell[m].float().mean()
+    else:
+        move_down = fell | (tested & (ratio < demote_ratio))
 
     # First reset happens before any step: positions are spawn poses, not runs.
     if env.common_step_counter == 0:
@@ -118,6 +193,7 @@ def terrain_levels_tracking(
         "max": levels.max(),
         "promoted_frac": move_up.float().sum() / n,
         "demoted_frac": move_down.float().sum() / n,
+        **loc_out,
     }
     # Per-column fall fraction of the episodes ending now (which terrain kills).
     gen = terrain.cfg.terrain_generator
@@ -157,8 +233,13 @@ def speed_from_tracking(
     min_accel_frac: float | None = None,
     accel_ref_windows: int = 3,
     accel_min_count: int = 50,
+    fall_at_location: bool = False,
 ) -> dict[str, torch.Tensor]:
     """Fleet-wide forward speed cap gated on tracking AT the cap.
+
+    ``fall_at_location``: count an exam fall only if it happened on an
+    ``exam_terrains`` column (the env's own column when None), not after the
+    robot ran onto another sub-terrain or the border.
 
     The twist term accumulates, per episode, the forward error of steps whose
     command sits near the cap (``band_x_*``: |cmd_x| > max(0.75*cap, 0.5),
@@ -281,6 +362,10 @@ def speed_from_tracking(
         sprint = getattr(term, "is_sprint_env", None)
         sprint_fell = fell & sprint[env_ids] if sprint is not None else torch.zeros_like(fell)
         fell = fell & ~sprint_fell
+        if fall_at_location:
+            # Only falls on the exam's own ground count: an exam robot that ran
+            # off the flat column onto rough ground and fell failed no flat exam.
+            fell = _fell_on_columns(env, env_ids, fell, _column_ids(env, exam_terrains))
         zero = cnt.sum() * 0.0
         rise = [term.metrics[k][env_ids].sum() if k in term.metrics else zero
                 for k in ("rise_gap", "rise_time", "rise_seg", "rise_cnt")]
@@ -548,8 +633,12 @@ def terrain_speed_caps_from_tracking(
     min_episodes: int = 100,
     cooldown_steps: int = 480,
     fall_conf_z: float = 0.0,
+    fall_at_location: bool = False,
 ) -> dict[str, torch.Tensor]:
     """Per-terrain ``||cmd_xy||`` cap, raised while the robot tracks it.
+
+    ``fall_at_location``: count a fall for a column only if it happened on that
+    column (any row), as in :func:`terrain_levels_tracking`.
 
     ``caps``: ``{sub-terrain name: (start, ceiling)}`` [m/s]. Each named column
     runs its own exam on the twist term's terrain-cap band (``tcap_*``
@@ -619,6 +708,10 @@ def terrain_speed_caps_from_tracking(
         sprint = getattr(term, "is_sprint_env", None)
         if sprint is not None:
             fell = fell & ~sprint[env_ids]
+        if fall_at_location:
+            # Only falls on the column being judged count (any row), not ones
+            # after the robot ran onto another sub-terrain or the border.
+            fell = _fell_on_columns(env, env_ids, fell, None)
         vals = torch.stack((
             term.metrics["tcap_err"][env_ids], term.metrics["tcap_mag"][env_ids],
             cnt, in_band.float(), fell.float(),
@@ -681,6 +774,7 @@ def terrain_band_speed_caps_from_tracking(
     min_episodes: int = 100,
     cooldown_steps: int = 480,
     fall_conf_z: float = 0.0,
+    fall_at_location: bool = False,
 ) -> dict[str, torch.Tensor]:
     """:func:`terrain_speed_caps_from_tracking` per row band: each named column
     keeps one ``||cmd_xy||`` cap per band of terrain rows (``row_edges``, the
@@ -753,6 +847,10 @@ def terrain_band_speed_caps_from_tracking(
         sprint = getattr(term, "is_sprint_env", None)
         if sprint is not None:
             fell = fell & ~sprint[env_ids]
+        if fall_at_location:
+            # Only falls on the column being judged count (any row), not ones
+            # after the robot ran onto another sub-terrain or the border.
+            fell = _fell_on_columns(env, env_ids, fell, None)
         vals = torch.stack((
             term.metrics["tcap_err"][env_ids], term.metrics["tcap_mag"][env_ids],
             cnt, in_band.float(), fell.float(),
