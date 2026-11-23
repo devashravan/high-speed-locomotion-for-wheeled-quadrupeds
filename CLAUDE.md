@@ -220,6 +220,11 @@ A **task** is a registered combination of configs, made with
 > - **Actuators** (`xterra_loco/mjlab/assets/dhav1w/dhav1w_constants.py`, used
 >   by `get_dhav1w_robot_cfg()`): PD gains (stiffness, damping), effort and
 >   saturation limits, velocity limits, armature, gear and knee reduction.
+>   The leg torque-speed curve (`LEG_TVS_COEFFS`, `LEG_TVS_PLATEAU`) is
+>   measured by xTerra (motoring side; braking gets the plateau) and runs in
+>   `QuadraticDcMotorActuator` (`xterra_loco/mjlab/actuator/`). The eval
+>   scripts (`scripts/_actuator.py`) use it by default for every checkpoint;
+>   `--actuator-model trained` replays the checkpoint's own law.
 > - **Action scales and clips** (same file, used in `cfg.actions` in
 >   `env_cfgs.py`): leg scales hip 0.125, thigh 0.25, calf 0.25; wheel scale
 >   5.0; wheel clip ±45 rad/s (`WHEEL_NO_LOAD_SPEED`).

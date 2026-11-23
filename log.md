@@ -5,7 +5,53 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Back to the original obstacle fields: blocks ±9 m, hurdles ±12 m
+## Measured leg torque-speed curve in training and eval
+
+**What:** the leg motors now follow the curve xTerra measured (torque
+sensor, all 12 units, P50 fit, motoring side), JOINT-side for hip and thigh:
+`tau(w) = min(38.71, 53.34 - 0.9759 w - 0.04997 w^2)`. Plateau 38.71 N m up
+to 9.94 rad/s, zero torque at 24.33 rad/s. Knee = 2 tau(2 w): 77.42 N m up to
+4.97 rad/s, zero at 12.17 rad/s. Wheels unchanged.
+- New `QuadraticDcMotorActuator(Cfg)` in `xterra_loco/mjlab/actuator/`
+  (subclass of mjlab's `DcMotorActuator`, only the torque limit changes).
+  Braking (torque against the motion): full plateau at any speed, as in
+  mjlab's law (no braking data yet). Past the zero-torque speed the motor
+  can't drive (held at 0, not extrapolated).
+- `dhav1w_constants.py`: hip/thigh/knee cfgs (plain and delayed) use it;
+  `effort_limit` 40 → 38.71 (knee 80 → 77.42), `velocity_limit` 19.03 →
+  24.33 (knee 9.52 → 12.17), new `LEG_TVS_COEFFS`, `LEG_TVS_PLATEAU`.
+- `deploy.yaml`: same fields as before (no new keys, `kind` stays
+  `dc_motor`, until xTerra confirms what their evaluator parses); only the
+  values change: legs `effort_limit`/`saturation_effort` 38.71 (knee 77.42),
+  `velocity_limit` 24.33 (knee 12.17). xTerra's POC said their eval will use
+  the measured curve.
+- Eval (`scripts/_actuator.py`): `--actuator-model` is now `measured`
+  (default: measured leg curve for every checkpoint, old ones included),
+  `trained` (the checkpoint's own law from deploy.yaml; a leg joint whose
+  saturation_effort / velocity_limit equal the measured plateau / zero-torque
+  speed gets the measured curve) or `ideal`.
+  The old `auto`/`dcmotor` are gone. `_analytics.py` draws the envelope from
+  the model; `eval_scenario_dhav1w.py --torque-scale` scales the curve too.
+
+**Why:** xTerra sent the measured curve and asked us to use it. Against the
+old linear law (40 N m at 0, zero at 19 rad/s) the legs have much more
+torque at speed: 38.6 vs 19.0 N m at 10 rad/s, 13.8 vs 0 at 20 rad/s.
+
+**Side effect:** `joint_velocity_reserve` reads `velocity_limit`, so its 0.85
+threshold moves from 16.2 to 20.7 rad/s (knee 8.1 → 10.3), where ~30 % of
+the torque is left (was ~15 %).
+
+**Checked (CPU):** torch training law = numpy eval law = the given formula
+on a speed × torque grid (max diff 6e-7 N m); Phase 1 and 2 (train and play)
+build with the new class (hip/thigh/knee fused into one group, delay 1–4 as
+before); a 2-env flat env steps and writes deploy.yaml, which eval reads
+back; `model_4700_jit` (old law) on flat: trained vs measured law nearly the
+same (2.5 m/s command: 2.31 vs 2.32 m/s).
+
+**Not changed:** `eval_policy_dhav1w.py`'s figure reference lines still use
+deploy.yaml's `effort_limit` (40 for old checkpoints); cosmetic only.
+
+## `8ec2342` Back to the original obstacle fields: blocks ±9 m, hurdles ±12 m
 
 **What:** `base_env_cfg_split_vpies.py` restored to its content before
 `8954dc8` (byte-identical to `4bad61c`), as a new commit, not `git revert`

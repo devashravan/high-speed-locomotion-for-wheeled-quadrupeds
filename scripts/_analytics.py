@@ -1232,19 +1232,16 @@ class Analytics:
                    comments="")
 
     def _envelope(self, i, ax, dq_span):
-        """Draw the DC-motor achievable region for joint i."""
+        """Draw the motor's achievable region for joint i."""
         eff = float(self.act.effort[i])
         if not self.act.active[i]:
             ax.axhline(eff, color="crimson", lw=1.2, ls="--")
             ax.axhline(-eff, color="crimson", lw=1.2, ls="--",
                        label=f"flat cap +-{eff:.0f} N.m")
             return
-        sat, v_nl = float(self.act.sat[i]), float(self.act.v_nl[i])
-        vc = float(self.act.v_corner[i])
-        v = np.linspace(-max(vc, dq_span) * 1.05, max(vc, dq_span) * 1.05, 400)
-        vcl = np.clip(v, -vc, vc)
-        top = np.minimum(sat * (1 - vcl / v_nl), eff)
-        bot = np.maximum(sat * (-1 - vcl / v_nl), -eff)
+        v_nl = float(self.act.v_nl[i])
+        v = np.linspace(-max(v_nl, dq_span) * 1.05, max(v_nl, dq_span) * 1.05, 400)
+        bot, top = self.act.envelope(i, v)
         ax.fill_between(v, bot, top, color="tab:green", alpha=0.10,
                         label="deliverable")
         ax.plot(v, top, color="crimson", lw=1.4)

@@ -1,7 +1,8 @@
 """xTerra DHAV-1W (wheeled) robot constants and configuration for MJLab.
 
 DHAV 1.3 body on the 0.086 m wheel: 12 position-controlled leg joints
-(hip / thigh / calf x 4) driven by the 40 N.m gear-10 actuator, plus 4
+(hip / thigh / calf x 4) driven by the gear-10 actuator (measured torque-speed
+curve, 38.71 N.m plateau), plus 4
 velocity-controlled wheels (14 N.m). Total mass 22.914 kg.
 """
 
@@ -12,6 +13,8 @@ import mujoco
 from mjlab.actuator import DcMotorActuatorCfg
 from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
 from mjlab.utils.spec_config import CollisionCfg
+
+from xterra_loco.mjlab.actuator import QuadraticDcMotorActuatorCfg, quadratic_zero_speed
 
 DHAV1W_XML: Path = Path(__file__).parent / "xmls" / "dhav1w.xml"
 assert DHAV1W_XML.exists(), f"DHAV1W XML not found at {DHAV1W_XML}"
@@ -24,15 +27,32 @@ def get_spec() -> mujoco.MjSpec:
 GEAR_RATIO = 10.0
 KNEE_REDUCTION = 2.0
 
+# Leg actuator torque-speed curve, measured by xTerra (torque sensor, all 12
+# units, P50 fit, motoring side only), JOINT-side for the hip and thigh:
+#     tau(w) = min(38.71, 53.34 - 0.9759 w - 0.04997 w^2),  0 <= w <= 24.3 rad/s
+# Plateau 38.71 N m up to 9.94 rad/s, zero torque at 24.33 rad/s. The knee
+# (2:1 after the actuator) has 2x the torque at half the speed:
+#     tau_knee(w) = 2 tau(2 w).
+# No braking-side data yet: braking gets the plateau at any speed
+# (QuadraticDcMotorActuator).
+LEG_TVS_COEFFS = (53.34, 0.9759, 0.04997)
+LEG_TVS_PLATEAU = 38.71
+
 STIFFNESS_HIP = 40.0
 DAMPING_HIP = 1.0
-EFFORT_HIP = 40.0
-HIP_NO_LOAD_SPEED = 19.0315
+EFFORT_HIP = LEG_TVS_PLATEAU
+HIP_TVS_COEFFS = LEG_TVS_COEFFS
+HIP_NO_LOAD_SPEED = quadratic_zero_speed(*HIP_TVS_COEFFS)  # 24.335
 
 STIFFNESS_KNEE = 40.0
 DAMPING_KNEE = 1.0
 EFFORT_KNEE = EFFORT_HIP * KNEE_REDUCTION
-KNEE_NO_LOAD_SPEED = HIP_NO_LOAD_SPEED / KNEE_REDUCTION
+KNEE_TVS_COEFFS = (
+    LEG_TVS_COEFFS[0] * KNEE_REDUCTION,
+    LEG_TVS_COEFFS[1] * KNEE_REDUCTION**2,
+    LEG_TVS_COEFFS[2] * KNEE_REDUCTION**3,
+)
+KNEE_NO_LOAD_SPEED = quadratic_zero_speed(*KNEE_TVS_COEFFS)  # 12.167
 
 ARMATURE_LEG = 0.013841
 ARMATURE_WHEEL = 0.01
@@ -62,22 +82,24 @@ WHEEL_JOINT_DAMPING = (
     - WHEEL_JOINT_FRICTIONLOSS
 ) / WHEEL_MAX_SPEED
 
-DHAV1W_HIP_ACTUATOR_CFG = DcMotorActuatorCfg(
+DHAV1W_HIP_ACTUATOR_CFG = QuadraticDcMotorActuatorCfg(
     target_names_expr=(".*_hip_joint", ".*_thigh_joint"),
     stiffness=STIFFNESS_HIP,
     damping=DAMPING_HIP,
     effort_limit=EFFORT_HIP,
     saturation_effort=EFFORT_HIP,
     velocity_limit=HIP_NO_LOAD_SPEED,
+    torque_speed_coeffs=HIP_TVS_COEFFS,
     armature=ARMATURE_LEG,
 )
-DHAV1W_KNEE_ACTUATOR_CFG = DcMotorActuatorCfg(
+DHAV1W_KNEE_ACTUATOR_CFG = QuadraticDcMotorActuatorCfg(
     target_names_expr=(".*_calf_joint",),
     stiffness=STIFFNESS_KNEE,
     damping=DAMPING_KNEE,
     effort_limit=EFFORT_KNEE,
     saturation_effort=EFFORT_KNEE,
     velocity_limit=KNEE_NO_LOAD_SPEED,
+    torque_speed_coeffs=KNEE_TVS_COEFFS,
     armature=ARMATURE_LEG,
 )
 DHAV1W_WHEEL_ACTUATOR_CFG = DcMotorActuatorCfg(
@@ -90,25 +112,27 @@ DHAV1W_WHEEL_ACTUATOR_CFG = DcMotorActuatorCfg(
     armature=ARMATURE_WHEEL,
 )
 
-DHAV1W_HIP_DELAYED_CFG = DcMotorActuatorCfg(
+DHAV1W_HIP_DELAYED_CFG = QuadraticDcMotorActuatorCfg(
     target_names_expr=(".*_hip_joint", ".*_thigh_joint"),
     stiffness=STIFFNESS_HIP,
     damping=DAMPING_HIP,
     effort_limit=EFFORT_HIP,
     saturation_effort=EFFORT_HIP,
     velocity_limit=HIP_NO_LOAD_SPEED,
+    torque_speed_coeffs=HIP_TVS_COEFFS,
     armature=ARMATURE_LEG,
     delay_min_lag=1,
     delay_max_lag=4,
     delay_update_period=0,
 )
-DHAV1W_KNEE_DELAYED_CFG = DcMotorActuatorCfg(
+DHAV1W_KNEE_DELAYED_CFG = QuadraticDcMotorActuatorCfg(
     target_names_expr=(".*_calf_joint",),
     stiffness=STIFFNESS_KNEE,
     damping=DAMPING_KNEE,
     effort_limit=EFFORT_KNEE,
     saturation_effort=EFFORT_KNEE,
     velocity_limit=KNEE_NO_LOAD_SPEED,
+    torque_speed_coeffs=KNEE_TVS_COEFFS,
     armature=ARMATURE_LEG,
     delay_min_lag=1,
     delay_max_lag=4,

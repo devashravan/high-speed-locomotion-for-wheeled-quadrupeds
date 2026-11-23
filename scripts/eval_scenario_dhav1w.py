@@ -1215,8 +1215,7 @@ def main():
     # ---- perturbations on the runtime ----
     rt.kp = rt.kp * args.kp_scale
     rt.kd = rt.kd * args.kd_scale
-    rt.actuator.effort = rt.actuator.effort * args.torque_scale
-    rt.actuator.sat = rt.actuator.sat * args.torque_scale
+    rt.actuator.scale_torque(args.torque_scale)
     bias = np.zeros(NUM_JOINTS, dtype=np.float32)
     if args.encoder_bias > 0:
         bias[LEG_COLS] = rng.uniform(-args.encoder_bias, args.encoder_bias, len(LEG_COLS))
