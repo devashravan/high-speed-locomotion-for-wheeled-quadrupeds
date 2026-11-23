@@ -96,22 +96,6 @@ class SplitVpiesActorCfg(WheelFFVpiesActorCfg):
     """Obs group with the leg estimator's label (vx - mean wheel speed x R, vy, vz)."""
     unlock_wheel_std: float = 0.2
     """Wheel action std set by the runner after a warm start with ``wheels_locked=False``."""
-    mirror_bias: float = 0.0
-    """With ``mirror``: weight f(s) by 0.5 + b and M_a f(M_s s) by 0.5 - b, so a
-    symmetric standing state can still pick a first diagonal (0 = exact)."""
-    mirror_bias_gate_speed: float = 0.0
-    """Leg joint-speed norm [rad/s] that gates ``mirror_bias``:
-    b(s) = b exp(-(v / gate)^2), v averaged over ``mirror_bias_window``
-    frames. 0 = no gate (constant b)."""
-    mirror_bias_window: int = 5
-    """Frames the gate's joint speed is averaged over."""
-    diagonal_obs_offset: float = 0.0
-    """Constant added to the FL and RR thigh and calf ``joint_pos`` inputs
-    [rad], every history frame, before the mirror, so a symmetric standing
-    state picks a first diagonal (0 = off). Replaces ``mirror_bias``."""
-    joint_vel_obs_scale: float = 0.05
-    """Scale of the actor's ``joint_vel`` term (env_cfgs.py), to read rad/s
-    from the observation; the runner checks it against the env."""
     wheel_target_max: float = 0.0
     """Soft limit on each wheel target, feed-forward + head residual (rad/s);
     0 = off. Identity up to ``wheel_target_knee``, then bends towards it."""

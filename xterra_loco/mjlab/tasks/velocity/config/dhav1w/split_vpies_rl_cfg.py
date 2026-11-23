@@ -37,12 +37,9 @@ the wheel action std to ``unlock_wheel_std`` (0.2 = 1 rad/s). Against stage 1:
   - std cap 0.6 -> 0.5 (init 0.5); the warm start projects the donor's leg
     std onto the cap. No leg std floor.
 
-Symmetry breaking (both stages): ``diagonal_obs_offset`` 0.005 rad on the
-FL / RR thigh and calf joint_pos inputs, before the mirror, instead of
-``mirror_bias`` (0). An exactly equivariant mean cannot pick a first diagonal
-from a symmetric stand; the offset makes the stand asymmetric, inside the
-actor's training noise, with no gate (see rl/split_vpies.py). The previous
-ladder's gated bias leaked into slow gaits and weighted the wheel outputs too.
+Mirror: the mean is exactly left/right equivariant, with no symmetry breaker
+(no ``mirror_bias``, no ``diagonal_obs_offset``; both removed). Action noise
+breaks a symmetric stand in training, encoder bias on the robot.
 
 The env must provide the leg estimator's label group ``leg_vel_target``
 (vx - mean wheel speed x R, vy, vz) next to ``vel_target``.
@@ -61,8 +58,6 @@ from .wheel_ff_vpies_rl_cfg import dhav1w_wheel_ff_vpies_ppo_runner_cfg
 
 # ---- both stages ----
 _UNLOCK_WHEEL_STD = 0.2
-_MIRROR_BIAS = 0.0
-_DIAGONAL_OBS_OFFSET = 0.005  # rad, FL / RR thigh and calf joint_pos
 
 # ---- stage 1 ----
 # The soft-lock ramp ends at iteration 2800; ~3200 more at the final lock.
@@ -103,8 +98,6 @@ def dhav1w_split_vpies_softlock_ppo_runner_cfg(
         **{k: v for k, v in vars(cfg.actor).items() if k != "class_name"},
         wheels_locked=bool(wheels_locked),
         unlock_wheel_std=_UNLOCK_WHEEL_STD,
-        mirror_bias=_MIRROR_BIAS,
-        diagonal_obs_offset=_DIAGONAL_OBS_OFFSET,
     )
     cfg.algorithm = SplitVpiesPpoCfg(
         **{k: v for k, v in vars(cfg.algorithm).items() if k != "class_name"},

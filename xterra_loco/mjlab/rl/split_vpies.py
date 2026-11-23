@@ -43,39 +43,12 @@ stage 1 checkpoint warm-starts stage 2 under the strict load):
 ``wheels_locked`` and the cap are non-persistent buffers, so a warm start
 never overwrites them with the donor's values.
 
-Mirror: ``VpiesActor.forward`` combines f(s) and M_a f(M_s s); the split and
+Mirror: ``VpiesActor.forward`` averages f(s) and M_a f(M_s s); the split and
 the masking are inside f, and both commute with the mirror (vx and the wheel
-speeds are mirror-invariant, the leg columns permute among themselves).
-``mirror_bias`` b weights them (0.5 + b) / (0.5 - b) instead of 0.5 / 0.5. An
-exactly equivariant mean maps a left/right symmetric state (standing at the
-default pose, command (vx, 0, 0), no noise) to a symmetric action, so it
-cannot pick a first diagonal: it bowed both front legs together until the
-fall grew numerical noise into a trot (stage 1 run 2026-11-16_15-46-19,
-+13 deg pitch on a noise-free 3 m/s start; 0.005 rad of encoder bias was
-enough to start cleanly). b = 0.05 leaves f's anti-symmetric part in the
-mean as that seed. Training never shows it (action noise breaks the
-symmetry), so b is a fixed constant, not learned.
-A constant b also biases the running gait: run 2026-11-16_19-10-23 (b 0.05)
-yawed +14 deg in 13 s at 3 m/s on flat, -0.3 deg with b set to 0, which in
-turn held the legs mirror-identical for 0.9 s after a step command. So b is
-gated on motion (``mirror_bias_gate_speed``): b(s) = b exp(-(v / gate)^2),
-v the mean leg joint-speed norm over the last ``mirror_bias_window`` frames.
-At 4 rad/s: standing (v ~0.7) ~0.97 b, trotting (11-15 rad/s) ~0. b(s) is
-mirror-invariant, so the running policy is exactly equivariant.
-
-Diagonal offset (``diagonal_obs_offset`` d, rad), the soft-lock ladder's
-symmetry breaker in place of ``mirror_bias``: d is added to the FL and RR
-thigh and calf ``joint_pos`` inputs of every history frame BEFORE the mirror,
-
-    a(s) = 0.5 [f(s + d) + M_a f(M_s (s + d))].
-
-M_s d (FR / RL offset) != d, so a symmetric state no longer maps to a
-symmetric action. Added after the mirror, to each branch, it would cancel.
-At 0.005 rad it is half the actor's joint_pos noise (+-0.01) and a third of
-the encoder-bias range (+-0.015), so the policy never sees an input it was
-not trained on, and nothing has to be gated: it is on in training, play and
-deploy alike (a buffer in the JIT). model_4500 (b 0.05) re-run with b 0 and
-d 0.005: clean noise-free start, -1.6 deg of yaw in 10.5 s at 3 m/s.
+speeds are mirror-invariant, the leg columns permute among themselves). The
+mean is exactly equivariant, with no symmetry breaker: a noise-free symmetric
+stand maps to a symmetric action, but the action noise in training and the
+encoder bias on the robot break the symmetry (evaluate starts with noise on).
 
 Wheel target limit: the cap bounds only the feed-forward's speed input; its
 loss compensation and the head's residual come on top, and the env clips
@@ -105,9 +78,6 @@ from .wheel_ff_vpies import WheelFFVpiesActor, wheel_ff_actions
 
 NUM_ACTIONS = 16
 LEG_ACTION_COLS = tuple(c for c in range(NUM_ACTIONS) if c not in WHEEL_ACTION_COLS)
-# FL and RR thigh and calf in the 16-joint order ([hip, thigh, calf, wheel] x
-# FL FR RL RR): the joints ``diagonal_obs_offset`` is added to.
-DIAGONAL_OFFSET_COLS = (1, 2, 13, 14)
 
 
 def _frame_offsets() -> dict[str, int]:
@@ -170,11 +140,6 @@ class SplitVpiesActor(WheelFFVpiesActor):
         leg_est_hidden_dims: tuple[int, ...] = (128, 64, 32),
         leg_vel_target_group: str = "leg_vel_target",
         unlock_wheel_std: float = 0.2,
-        mirror_bias: float = 0.0,
-        mirror_bias_gate_speed: float = 0.0,
-        mirror_bias_window: int = 5,
-        joint_vel_obs_scale: float = 0.05,
-        diagonal_obs_offset: float = 0.0,
         wheel_target_max: float = 0.0,
         wheel_target_knee: float = 0.0,
         **kwargs,
@@ -196,21 +161,6 @@ class SplitVpiesActor(WheelFFVpiesActor):
             raise ValueError("SplitVpiesActor needs obs_normalization=False: the split reads raw vx")
         if split_cap <= 0.0:
             raise ValueError("split_cap must be > 0 (stage 1 locks the wheels with wheels_locked)")
-        if not 0.0 <= mirror_bias < 0.5:
-            raise ValueError(f"mirror_bias must be in [0, 0.5), got {mirror_bias}")
-        if mirror_bias > 0.0 and not self.mirror:
-            raise ValueError("mirror_bias needs mirror=True")
-        self.mirror_bias = float(mirror_bias)
-        if mirror_bias_gate_speed < 0.0:
-            raise ValueError(f"mirror_bias_gate_speed must be >= 0, got {mirror_bias_gate_speed}")
-        if not 1 <= int(mirror_bias_window) <= self.history_long:
-            raise ValueError(f"mirror_bias_window must be in [1, {self.history_long}]")
-        # Gate width in actor-obs units (the joint_vel term is scaled by
-        # joint_vel_obs_scale; the runner checks it against the env).
-        self.mirror_bias_gate_speed = float(mirror_bias_gate_speed)
-        self.joint_vel_obs_scale = float(joint_vel_obs_scale)
-        self.mirror_bias_gate_obs = self.mirror_bias_gate_speed * self.joint_vel_obs_scale
-        self.mirror_bias_window = int(mirror_bias_window)
         activation = kwargs.get("activation", "elu")
         hidden_dims = tuple(kwargs.get("hidden_dims", (512, 256, 128)))
         long_kernels = tuple(kwargs.get("long_kernels", (8, 5, 5)))
@@ -230,21 +180,6 @@ class SplitVpiesActor(WheelFFVpiesActor):
         self.register_buffer("leg_rest_idx", torch.tensor(leg_idx[1:], dtype=torch.long), persistent=False)
         o = _frame_offsets()
         self.wz_col = o["command"] + 2
-        self.register_buffer(
-            "leg_jv_idx", torch.tensor([o["joint_vel"] + c for c in LEG_ACTION_COLS], dtype=torch.long),
-            persistent=False,
-        )
-
-        # Diagonal offset on the flat term-major input (frame_index maps it to
-        # frame-major, so frame column f of every frame gets frame_off[f]).
-        if diagonal_obs_offset != 0.0 and self.term_dims != tuple(d for _, d in ACTOR_TERMS):
-            raise ValueError(f"diagonal_obs_offset needs the dhav1w actor layout {list(ACTOR_TERMS)}")
-        self.diagonal_obs_offset = float(diagonal_obs_offset)
-        frame_off = torch.zeros(self.frame_dim)
-        frame_off[[o["joint_pos"] + c for c in DIAGONAL_OFFSET_COLS]] = self.diagonal_obs_offset
-        obs_offset = torch.zeros(self.obs_dim)
-        obs_offset[self.frame_index] = frame_off.repeat(self.history_long)
-        self.register_buffer("obs_offset", obs_offset, persistent=False)
 
         # Output assembly: out = leg @ P_leg + wheel @ P_wheel.
         p_leg = torch.zeros(len(LEG_ACTION_COLS), NUM_ACTIONS)
@@ -304,10 +239,6 @@ class SplitVpiesActor(WheelFFVpiesActor):
             return dist.log_std_param
         raise ValueError("SplitVpiesActor needs a GaussianDistribution with a learned std vector")
 
-    def _actor_input(self, obs: TensorDict) -> torch.Tensor:
-        """Flat actor vector plus the diagonal offset, before the mirror."""
-        return super()._actor_input(obs) + self.obs_offset
-
     def _zero_wheel_std_grad(self, grad: torch.Tensor) -> torch.Tensor:
         return grad.masked_fill(self.wheel_action_mask, 0.0)
 
@@ -346,22 +277,6 @@ class SplitVpiesActor(WheelFFVpiesActor):
         return self.leg_velocity_estimator(h_long)
 
     # ------------------------------------------------------------- forward
-    def mirror_bias_weight(self, x: torch.Tensor) -> torch.Tensor:
-        """(B, 1) mirror bias b(s) = mirror_bias * exp(-(v / gate)^2), v the
-        mean over the last ``mirror_bias_window`` frames of the leg joint-speed
-        norm (actor-obs units). Mirror-invariant (the mirror permutes and
-        flips joint speeds), so b(s) = b(M_s s). No gate: the constant."""
-        if self.mirror_bias_gate_obs <= 0.0:
-            return torch.full((x.shape[0], 1), self.mirror_bias, device=x.device, dtype=x.dtype)
-        seq = self._frames_flat(x)[:, -self.mirror_bias_window :]
-        v = seq.index_select(-1, self.leg_jv_idx).square().sum(dim=-1).sqrt().mean(dim=-1, keepdim=True)
-        return self.mirror_bias * torch.exp(-torch.square(v / self.mirror_bias_gate_obs))
-
-    def _mirror_combine(self, x: torch.Tensor, f_s: torch.Tensor, f_ms: torch.Tensor) -> torch.Tensor:
-        """``(0.5 + b) f(s) + (0.5 - b) M_a f(M_s s)``, b = :meth:`mirror_bias_weight`."""
-        b = self.mirror_bias_weight(x)
-        return (0.5 + b) * f_s + (0.5 - b) * f_ms.index_select(-1, self.mirror_act_idx) * self.mirror_act_sgn
-
     def forward(
         self,
         obs: TensorDict,
@@ -449,13 +364,8 @@ class _JitSplitVpiesActor(nn.Module):
         self.wheel_ff_window: int = m.wheel_ff_window
         self.wz_col: int = m.wz_col
         self.wheels_locked: bool = m.wheels_locked
-        self.mirror_bias: float = m.mirror_bias
-        self.mirror_bias_gate_obs: float = m.mirror_bias_gate_obs
-        self.mirror_bias_window: int = m.mirror_bias_window
         self.wheel_target_max: float = m.wheel_target_max
         self.wheel_target_knee: float = m.wheel_target_knee
-        self.register_buffer("leg_jv_idx", m.leg_jv_idx.clone())
-        self.register_buffer("obs_offset", m.obs_offset.clone())
         self.has_mirror: bool = bool(getattr(m, "mirror", False))
         if self.has_mirror:
             oi, os_, ai, as_ = m.mirror_obs_idx, m.mirror_obs_sgn, m.mirror_act_idx, m.mirror_act_sgn
@@ -499,23 +409,12 @@ class _JitSplitVpiesActor(nn.Module):
             wheel = soft_limit(wheel, self.wheel_target_knee, self.wheel_target_max)
         return out + wheel
 
-    def _mirror_bias_weight(self, x: torch.Tensor) -> torch.Tensor:
-        if self.mirror_bias_gate_obs <= 0.0:
-            return torch.full((x.shape[0], 1), self.mirror_bias, device=x.device, dtype=x.dtype)
-        h = self.history_long
-        seq = x.index_select(1, self.frame_index).view(x.shape[0], h, self.frame_dim)
-        jv = seq[:, h - self.mirror_bias_window :].index_select(2, self.leg_jv_idx)
-        v = jv.square().sum(dim=2).sqrt().mean(dim=1, keepdim=True)
-        return self.mirror_bias * torch.exp(-torch.square(v / self.mirror_bias_gate_obs))
-
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x = x + self.obs_offset  # before the mirror, as in training
         if self.has_mirror:
             n = x.shape[0]
             x_m = x.index_select(1, self.mirror_obs_idx) * self.mirror_obs_sgn
             both = self._mean(torch.cat([x, x_m], dim=0))
-            b = self._mirror_bias_weight(x)
-            out = (0.5 + b) * both[:n] + (0.5 - b) * both[n:].index_select(1, self.mirror_act_idx) * self.mirror_act_sgn
+            out = 0.5 * (both[:n] + both[n:].index_select(1, self.mirror_act_idx) * self.mirror_act_sgn)
         else:
             out = self._mean(x)
         return self.deterministic_output(out)

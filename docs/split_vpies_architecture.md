@@ -74,15 +74,15 @@ it). The algebraic form replaced tanh, whose float32 tail was flat.
 
 ### 2.5 Mirror
 
-The mean action is left/right equivariant: a = ½[f(s) + M_a f(M_s s)]. An
-exactly equivariant policy cannot leave a symmetric standing state (it bowed
-both front legs and fell into the trot), so stage 1 adds a **mirror bias** b
-weighting the two terms (0.5 + b)/(0.5 − b), gated off by motion:
-b(s) = 0.05 · exp(−(v̄/4 rad/s)²), v̄ = leg joint-speed norm over the last
-5 frames. A constant b yawed the running robot +14° in 13 s; gated, the
-running gait is exactly symmetric. Stage 2 sets b = 0: on wheels the legs
-stand still while the robot rolls, so the gate would keep the bias on for the
-whole run.
+The mean action is left/right equivariant: a = ½[f(s) + M_a f(M_s s)], with
+no symmetry breaker. An exactly equivariant policy maps a noise-free
+symmetric stand to a symmetric action (it bows both front legs before a
+wheel lifts), but action noise in training and encoder bias on the robot
+break the symmetry: with ±0.015 rad encoder bias the first wheel lifts at
+0.10 s instead of 0.40 s. Earlier runs tried a gated mirror bias β and a
+diagonal joint_pos offset δ; neither was needed (β also yawed the running
+gait), and both were removed from the code on branch `shravan-split-arch`. Evaluate starts with
+sensor noise on (`NOISE=1`).
 
 ### 2.6 Stages as flags, not shapes
 

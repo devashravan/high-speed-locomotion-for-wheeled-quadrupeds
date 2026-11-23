@@ -212,14 +212,10 @@ class VpiesActor(MLPModel):
 
     def frames(self, obs: TensorDict, mirrored: bool = False) -> torch.Tensor:
         """Actor history as (B, H, F), oldest first, after the actor normalizer."""
-        x = self._actor_input(obs)
+        x = torch.cat([obs[g] for g in self.obs_groups], dim=-1)
         if mirrored:
             x = self.mirror_obs(x)
         return self._frames_flat(x)
-
-    def _actor_input(self, obs: TensorDict) -> torch.Tensor:
-        """Flat term-major actor vector, before the mirror (a subclass may offset it)."""
-        return torch.cat([obs[g] for g in self.obs_groups], dim=-1)
 
     def _frames_flat(self, x: torch.Tensor) -> torch.Tensor:
         x = self.obs_normalizer(x)
@@ -243,11 +239,6 @@ class VpiesActor(MLPModel):
             _, h_long = self.encode(self.frames(obs, mirrored))
         return self.velocity_estimator(h_long)
 
-    def _mirror_combine(self, x: torch.Tensor, f_s: torch.Tensor, f_ms: torch.Tensor) -> torch.Tensor:
-        """``0.5 * [f(s) + M_a f(M_s s)]`` from f(s) and f(M_s s); ``x`` (the
-        flat actor input) is for subclasses that weight the two by state."""
-        return 0.5 * (f_s + f_ms.index_select(-1, self.mirror_act_idx) * self.mirror_act_sgn)
-
     def forward(
         self,
         obs: TensorDict,
@@ -258,11 +249,11 @@ class VpiesActor(MLPModel):
         # MLPModel.forward with, under ``mirror``, the mean made left/right
         # equivariant (one batched pass over s and M_s s).
         obs = unpad_trajectories(obs, masks) if masks is not None and not self.is_recurrent else obs
-        x = self._actor_input(obs)
+        x = torch.cat([obs[g] for g in self.obs_groups], dim=-1)
         if self.mirror:
             n = x.shape[0]
             both = self._mean(torch.cat([x, self.mirror_obs(x)], dim=0))
-            mlp_output = self._mirror_combine(x, both[:n], both[n:])
+            mlp_output = 0.5 * (both[:n] + both[n:].index_select(-1, self.mirror_act_idx) * self.mirror_act_sgn)
         else:
             mlp_output = self._mean(x)
         if self.distribution is not None:

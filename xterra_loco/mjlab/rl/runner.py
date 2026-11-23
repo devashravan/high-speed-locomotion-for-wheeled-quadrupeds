@@ -317,27 +317,6 @@ class XTerraSplitVpiesRunner(XTerraVpiesRunner):
                 f"[ERROR] split VPIES routes columns {list(WHEEL_ACTION_COLS)} to the wheel head, "
                 f"but the robot's joints there are {wheel_names}"
             )
-        actor = self.alg.get_policy()
-        if getattr(actor, "diagonal_obs_offset", 0.0) != 0.0:
-            from .split_vpies import DIAGONAL_OFFSET_COLS
-
-            offset_names = [names[c] for c in DIAGONAL_OFFSET_COLS]
-            expected = ["FL_thigh_joint", "FL_calf_joint", "RR_thigh_joint", "RR_calf_joint"]
-            if offset_names != expected:
-                raise SystemExit(
-                    f"[ERROR] diagonal_obs_offset goes to columns {list(DIAGONAL_OFFSET_COLS)}, "
-                    f"expected {expected}, the robot's joints there are {offset_names}"
-                )
-            term = uenv.cfg.observations["actor"].terms["joint_pos"]
-            if term.scale is not None and abs(float(term.scale) - 1.0) > 1e-9:
-                raise SystemExit(f"[ERROR] diagonal_obs_offset is in rad, but the actor's joint_pos scale is {term.scale}")
-        if getattr(actor, "mirror_bias_gate_obs", 0.0) > 0.0:
-            term = uenv.cfg.observations["actor"].terms["joint_vel"]
-            scale = 1.0 if term.scale is None else float(term.scale)
-            if abs(scale - actor.joint_vel_obs_scale) > 1e-9:
-                raise SystemExit(
-                    f"[ERROR] mirror-bias gate assumes joint_vel scale {actor.joint_vel_obs_scale}, env uses {scale}"
-                )
 
     def warm_start(self, path: str) -> None:
         super().warm_start(path)

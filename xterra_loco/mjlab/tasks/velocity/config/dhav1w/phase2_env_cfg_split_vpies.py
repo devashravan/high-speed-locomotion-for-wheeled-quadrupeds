@@ -84,7 +84,7 @@ Curriculum
 Watch: the flat cap past 5.1 m/s, stance rim speed (~2.8 m/s) against the
 axle (slip under 0.2 m/s), rear-knee saturation in swing, legs stepping
 below 2.75 m/s on flat, ``wheel_stall`` on blocks and
-hurdles, where the flat cap stops, yaw at cruise (mirror bias 0).
+hurdles, where the flat cap stops, yaw at cruise.
 """
 
 from mjlab.envs import ManagerBasedRlEnvCfg
