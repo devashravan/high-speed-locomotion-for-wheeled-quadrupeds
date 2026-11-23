@@ -51,6 +51,8 @@ from .phase2_env_cfg_split_vpies_stroke2 import dhav1w_phase2_split_vpies_stroke
 from .split_vpies_stroke2_rl_cfg import dhav1w_split_vpies_stroke2_ppo_runner_cfg
 from .phase2_env_cfg_split_vpies_sweep import dhav1w_phase2_split_vpies_sweep_env_cfg
 from .split_vpies_sweep_rl_cfg import dhav1w_split_vpies_sweep_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_launch import dhav1w_phase2_split_vpies_launch_env_cfg
+from .split_vpies_launch_rl_cfg import dhav1w_split_vpies_launch_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -234,5 +236,17 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_sweep_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_sweep_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_sweep_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "launch" (Exp A4): Phase 2 with its speed caps kept (start near the
+# donor's), the stroke paid per stance (braking check net of rolling
+# friction), a 5 cm flat swing and a faster pickup after a speed-up command.
+# Warm-start from Phase 2 model_1500.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesLaunch-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_launch_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_launch_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_launch_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )

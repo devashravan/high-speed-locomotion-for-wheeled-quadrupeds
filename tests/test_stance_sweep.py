@@ -148,3 +148,32 @@ def test_slip_ignored_without_max_slip(monkeypatch):
     monkeypatch.setattr(__import__(__name__), "_cfg", no_gate)
     r = _run(env, [0.05, 0.0, -0.05, -0.05], [0, 4, 4, 0], slip=0.5)
     assert sum(r) == pytest.approx(_paid(0.10), rel=1e-5)
+
+
+def _run_load(env, xs, contact_subs, push, load, rolling):
+    params = _cfg(env)
+    params["rolling_resistance"] = rolling
+    out = []
+    for k, (x, n) in enumerate(zip(xs, contact_subs)):
+        env.episode_length_buf = torch.tensor([k + 1])
+        env.asset.data.site_pos_w[0, 0, 0] = x
+        fh = torch.zeros(1, W, 4, 3)
+        fh[0, 0, :n, 2] = -load
+        fh[0, 0, :n, 0] = -push
+        env.contact.data.force_history = fh
+        out.append(float(xr.stance_sweep(env, **params)))
+    return out
+
+
+def test_rolling_drag_alone_does_not_withhold_pay():
+    # Ground pushes the wheel back by 30 N under a 400 N load: rolling drag up
+    # to 0.01 / 0.086 x 400 = 46.5 N, so the net braking is all rolling.
+    xs, subs = [0.05, 0.0, -0.05, -0.05], [0, 4, 4, 0]
+    assert sum(_run_load(_Env(), xs, subs, push=-30.0, load=400.0, rolling=0.0)) == 0.0
+    assert sum(_run_load(_Env(), xs, subs, push=-30.0, load=400.0, rolling=0.01)) == pytest.approx(_paid(0.10), rel=1e-5)
+
+
+def test_braking_beyond_rolling_still_pays_nothing():
+    # 80 N back under 400 N: 33.5 N more than rolling friction can take.
+    xs, subs = [0.05, 0.0, -0.05, -0.05], [0, 4, 4, 0]
+    assert sum(_run_load(_Env(), xs, subs, push=-80.0, load=400.0, rolling=0.01)) == 0.0

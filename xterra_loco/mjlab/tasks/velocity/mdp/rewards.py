@@ -3761,6 +3761,7 @@ def stance_sweep(
     v1: float = 0.3,
     gate_on: str = "vx",
     split_speed: float = 0.0,
+    rolling_resistance: float = 0.0,
 ) -> torch.Tensor:
     """Stroke length paid once per stance, at lift-off [m/s: paid metres per
     second, summed over wheels / 4]. Use with a positive weight.
@@ -3788,6 +3789,18 @@ def stance_sweep(
     dt_physics`` over the contact substeps (the sensor's F is the wheel's push
     on the ground), is >= 0, else 0 (a stance that braked on net pays
     nothing, wherever the wheel was placed). x :func:`speed_gate` at lift-off.
+
+    ``rolling_resistance`` (m, default 0 = as before): the wheel geom's
+    rolling-friction length. The braking check then adds back
+    ``rolling_resistance / wheel_radius x Fn`` per contact substep, the most
+    the rolling friction can take, so only braking the policy controls (motor
+    torque, slip, a late touchdown) withholds the pay. Rolling drag averages
+    ``0.116 x m g`` whatever the gait (the wheels' vertical impulse is the
+    weight), so it cannot be avoided, only moved. Exp A model_2100 at 4.5 m/s:
+    rear stances lost 0.81-0.89 N s in their first 20 ms with the wheel motor
+    pushing (+2.2 N m) at a 404 N landing load; DHAV-1W geoms carry 0.01 m.
+    Measured on A3 model_800 / Phase 2 model_1500 at 4.5 m/s: stances failing
+    the check 32-58 % raw, 0-3 % with the correction.
 
     Why the window: a stroke can be lengthened by planting the wheel far
     ahead of the hip. With a rolling wheel that does not brake by itself (the
@@ -3821,6 +3834,8 @@ def stance_sweep(
     # The sensor's net force is the wheel's push on the ground (Fz < 0 when
     # standing), so the ground's force on the wheel along the run is -F . f.
     f_run = -(fh[..., 0] * f[:, None, None, 0] + fh[..., 1] * f[:, None, None, 1])  # [B, W, H]
+    if rolling_resistance > 0.0:
+        f_run = f_run + (rolling_resistance / wheel_radius) * torch.clamp(-fh[..., 2], min=0.0)
     impulse = torch.sum(f_run * down_sub.float(), dim=-1) * env.physics_dt  # [B, W]
 
     if max_slip is None:
@@ -3857,3 +3872,43 @@ def stance_sweep(
 
     gate = speed_gate(env, command_name, v0, v1, gate_on, split_speed=split_speed)
     return gate * paid.sum(dim=1) / (4.0 * env.step_dt)
+
+
+def launch_speed_deficit(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    window_s: float = 2.0,
+    min_jump: float = 1.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Forward speed short of the command right after a speed-up [m/s]:
+    ``max(0, |cmd_x| - sign(cmd_x) v_x)`` (base frame), only while the
+    command is younger than ``window_s`` s and only in segments that began at
+    least ``min_jump`` m/s below the command. Use with a negative weight.
+
+    One-sided (overshoot is ``command_overspeed``'s; slowing down for a lower
+    command is free) and capped by the error, so there is nothing to farm.
+    A segment starts when the command term's ``time_since_resample`` drops
+    (resample or reset); its start speed is recorded then.
+
+    Why: the exp tracking kernel (std 0.3 |cmd|) is flat at launch errors:
+    at a 4.5 m/s command, 1 m/s more speed is worth 0.0007 at a 4 m/s error
+    and 0.024 at 3 m/s, plus 0.06 from the linear term, while smoothness and
+    torque penalties price every hard push. A3 model_800 from standing at
+    4.5 m/s: 2.73 m/s at 1 s, 3.90 at 2 s, with 1.3-1.7 wheels down and
+    2.9-3.5 N m of wheel torque against a 4.7-11.5 N m motor limit."""
+    asset: Entity = env.scene[asset_cfg.name]
+    term = env.command_manager.get_term(command_name)
+    t = term.time_since_resample
+    cmd_x = env.command_manager.get_command(command_name)[:, 0]
+    sgn = torch.where(cmd_x < 0.0, -1.0, 1.0)
+    v = asset.data.root_link_lin_vel_b[:, 0] * sgn
+    st = getattr(env, "_xt_launch_state", None)
+    if st is None or st["t"].shape != t.shape:
+        st = {"t": torch.full_like(t, float("inf")), "jump": torch.zeros_like(t)}
+        env._xt_launch_state = st
+    new = (t < st["t"]) | (env.episode_length_buf <= 1)
+    st["jump"] = torch.where(new, cmd_x.abs() - v, st["jump"])
+    st["t"] = t.clone()
+    active = (t < window_s) & (st["jump"] >= min_jump)
+    return torch.clamp(cmd_x.abs() - v, min=0.0) * active.float()
