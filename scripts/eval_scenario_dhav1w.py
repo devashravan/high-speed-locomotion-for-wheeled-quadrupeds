@@ -350,6 +350,13 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
     if derate_m > 0:
         j_lo, j_hi, j_lim = rt.joint_lo, rt.joint_hi, rt.joint_limited
     win_foot_max, win_n = 0.0, 0
+    # Gait report (hw-clean): per-wheel contact share per tick, whole-robot
+    # flights (no wheel touching, physics resolution) after the settle window.
+    win_duty = np.zeros(4)
+    duty_hist: list[np.ndarray] = []
+    flights: list[float] = []
+    air_run = 0.0
+    contact_thr_n = 1.0
 
     origin_x = None                   # track position when the command profile starts
     best_progress, best_progress_t = 0.0, 0.0
@@ -552,6 +559,14 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
         win["body_contacts"] += float(n_body > 0)
         win_foot_max = max(win_foot_max, float(normal.max()))
         win_n += 1
+        wheel_down = normal[:4] > contact_thr_n
+        win_duty += wheel_down
+        if data.time >= case.settle_s:
+            if not wheel_down.any():
+                air_run += sim_dt
+            elif air_run > 0.0:
+                flights.append(air_run)
+                air_run = 0.0
 
         if step % decimation == decimation - 1:
             # Close the policy-tick window: physics-rate means (and the foot-force max).
@@ -559,6 +574,8 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
                 log[k].append(win[k] / win_n)
                 win[k] = 0.0
             log["grf_foot_max"].append(win_foot_max)
+            duty_hist.append(win_duty / win_n)
+            win_duty = np.zeros(4)
             tau_hist.append(tau_step.copy())
             win_foot_max, win_n = 0.0, 0
             if recorder is not None:
@@ -590,10 +607,14 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
     out["jvel"] = np.asarray(jvel_hist, dtype=np.float64)
     out["actions"] = np.asarray(act_hist, dtype=np.float64)
     out["tau"] = _pad(tau_hist, NUM_JOINTS)
+    out["wheel_duty"] = _pad(duty_hist, 4)
+    if air_run > 0.0:
+        flights.append(air_run)
     out["events"] = {
         "end_reason": end_reason, "fall_cause": fall_cause, "pushes": push_events,
         "tau_peak": tau_peak, "dq_peak": dq_peak,
         "self_first_t": self_first, "body_first_t": body_first,
+        "flights_s": flights,
         "self_pairs": dict(sorted(self_probe.pair_counts.items(), key=lambda kv: -kv[1])[:5]),
         "min_clearance_m": self_probe.min_clearance, "min_clearance_pair": self_probe.min_clearance_pair,
         "body_geoms": {mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, g): int(c)
@@ -691,6 +712,26 @@ def summarize(log: dict, case: Case, rt: PolicyRuntime, mass_total: float, mass_
         if hit.size:
             m["accel_t90_s"] = float(tp[hit[0]] - case.profile.times[0])
             m["accel_dist90_m"] = float(s[hit[0]])
+
+    # ---- gait (hw-clean): flight share and length, duty per wheel, hop ----
+    duty = log.get("wheel_duty")
+    if duty is not None and len(duty) == len(t):
+        d = duty[steady]
+        m["gait_airborne_frac"] = float((d.max(axis=1) <= 0.0).mean()) if d.size else nan
+        m["gait_wheels_down_mean"] = float(d.sum(axis=1).mean()) if d.size else nan
+        for i, leg in enumerate(("FL", "FR", "RL", "RR")):
+            m[f"gait_duty_{leg}"] = float(d[:, i].mean()) if d.size else nan
+    fl = [f for f in ev.get("flights_s", []) if f >= 0.005]
+    m["gait_flight_count"] = len(fl)
+    m["gait_flight_max_s"] = float(max(fl)) if fl else 0.0
+    m["gait_flight_mean_s"] = float(np.mean(fl)) if fl else 0.0
+    h_ = log["height"]
+    if h_.size > 25:
+        k = 25                                   # 0.5 s rolling mean at 50 Hz
+        padded = np.pad(h_, (k // 2, k - 1 - k // 2), mode="edge")
+        ride = np.convolve(padded, np.ones(k) / k, mode="valid")
+        hop = (h_ - ride)[steady]
+        m["gait_hop_max_m"] = float(hop.max()) if hop.size else nan
 
     # ---- pose ----
     roll, pitch, height = log["roll"], log["pitch"], log["height"]

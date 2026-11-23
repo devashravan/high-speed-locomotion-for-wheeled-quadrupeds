@@ -9,6 +9,9 @@ Only small edits, marked in the docstrings. Use them from env configs as
   :func:`.rewards.speed_gate` is merged into ``rewards.py``.
 - Arpit (``Arpit_MoE``): ``track_bias_avg``, ``dc_torque_use``,
   ``leg_torque_soft_limit``, ``joint_speed_over_no_load``, ``leg_pair_clearance``.
+
+New on hw-clean (bottom of the file): the flight budget by speed band, the
+body-rise cap and the low-speed rolling term of the hardware-ready line.
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ __all__ = [
     "wheel_contact_slip", "wheel_stall", "axle_under_hip", "axle_track_width",
     "track_bias_avg", "dc_torque_use", "leg_torque_soft_limit", "joint_speed_over_no_load",
     "leg_pair_clearance",
+    "robot_airborne_time", "flight_budget_excess", "body_rise_excess", "low_speed_airborne_wheels",
 ]
 
 _DEFAULT_ASSET_CFG = SceneEntityCfg("robot")
@@ -487,3 +491,125 @@ def leg_pair_clearance(
         gap = y[:, left] - y[:, right]
         total += torch.square(torch.clamp(min_gap - gap, min=0.0) / scale)
     return total
+
+
+# --------------------------------------------------------------------------- #
+# hw-clean (new): flight budget by speed band, body rise, rolling at low speed
+# --------------------------------------------------------------------------- #
+# Speed bands of the hardware-ready line (project doc claude/safe-gait-plan-0-6p5.md):
+#   0-3.2 m/s  pure rolling, 4 wheels down;
+#   3.2-4.5    no flight (>= 1 wheel always down; the gait terms ask for 2);
+#   4.5-6.5    diagonal-trot flight only, each flight <= ~0.1 s, body rise <= ~1.5 cm.
+# Each term returns a normalised violation in [0, 1], so the same function is
+# a reward (negative weight) and a CaT constraint (``hw_observations.hw_cat_delta``).
+
+
+def _ramp(x: torch.Tensor, x0: float, x1: float) -> torch.Tensor:
+    """0 at or below ``x0``, 1 at or above ``x1``, linear between."""
+    return torch.clamp((x - x0) / max(x1 - x0, 1e-6), min=0.0, max=1.0)
+
+
+def _after_grace(env: "ManagerBasedRlEnv", grace_s: float) -> torch.Tensor:
+    """``[B]`` float: 1 once ``grace_s`` seconds of the episode have passed. The
+    robot spawns 1-5 cm above the ground and drops onto its wheels; that drop is
+    not a flight phase and not a stance height."""
+    return (env.episode_length_buf.float() * float(env.step_dt) >= float(grace_s)).float()
+
+
+def robot_airborne_time(env: "ManagerBasedRlEnv", sensor_name: str) -> torch.Tensor:
+    """``[B]`` seconds since the last wheel left the ground, 0 while any wheel
+    touches it: the minimum over wheels of the contact sensor's
+    ``current_air_time`` (needs ``track_air_time=True``)."""
+    sensor: ContactSensor = env.scene[sensor_name]
+    air = sensor.data.current_air_time
+    assert air is not None, f"{sensor_name} needs track_air_time=True"
+    return air.min(dim=1).values
+
+
+def flight_budget_excess(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    v_fly0: float = 4.5,
+    v_fly1: float = 5.0,
+    ground_max_s: float = 0.02,
+    fly_max_s: float = 0.10,
+    band_s: float = 0.04,
+    grace_s: float = 0.5,
+) -> torch.Tensor:
+    """Whole-robot flight longer than the speed band allows, normalised:
+    ``clamp((t_air - allowed) / band_s, 0, 1)``.
+
+    ``allowed`` is ``ground_max_s`` (a bump, one substep group) up to a
+    commanded |vx| of ``v_fly0`` and ``fly_max_s`` from ``v_fly1`` on (the
+    short diagonal flight of a skimming trot: ~0.1 s at 6.5 m/s rises the body
+    ~1 cm). Read the command from the rate-limited reference so a dash from
+    standstill is held to the low band until it is actually fast."""
+    t_air = robot_airborne_time(env, sensor_name)
+    vx = env.command_manager.get_command(command_name)[:, 0].abs()
+    allowed = ground_max_s + (fly_max_s - ground_max_s) * _ramp(vx, v_fly0, v_fly1)
+    c = torch.clamp((t_air - allowed) / max(band_s, 1e-6), min=0.0, max=1.0)
+    return c * _after_grace(env, grace_s)
+
+
+def body_rise_excess(
+    env: "ManagerBasedRlEnv",
+    height_sensor_name: str,
+    pose_command_name: str = "base_pose",
+    margin: float = 0.0,
+    hop_max: float = 0.015,
+    band: float = 0.02,
+    tau_s: float = 0.5,
+    grace_s: float = 0.5,
+) -> torch.Tensor:
+    """Trunk too high, normalised by ``band`` [m]; the larger of two parts:
+
+    * **above the default stance**: ``h - (h0 + margin)``, ``h0`` the pose
+      command's ``default_height`` (the default standing position, never raised
+      on hw-clean; the PD stance sags ~3-5 cm below it, so this only fires on a
+      stand-tall posture);
+    * **hop**: ``h - mean_h - hop_max``, ``mean_h`` an exponential mean of the
+      trunk height (time constant ``tau_s``), so a flight phase may lift the
+      body at most ``hop_max`` (1.5 cm) above where it rides.
+
+    ``h`` is the mean of the height sensor's rays below the base."""
+    nominal = float(env.command_manager.get_term(pose_command_name).cfg.default_height)
+    h = env.scene[height_sensor_name].data.heights.mean(dim=1)
+    # One update per env step, shared by every caller (reward and CaT).
+    key = f"_xt_rise_ema_{height_sensor_name}"
+    step = int(env.common_step_counter)
+    cache = getattr(env, key, None)
+    if cache is not None and cache[0] == step and cache[1].shape == h.shape:
+        ema = cache[1]
+    else:
+        prev = cache[1] if cache is not None and cache[1].shape == h.shape else h.clone()
+        fresh = env.episode_length_buf <= 1
+        alpha = min(float(env.step_dt) / max(tau_s, 1e-6), 1.0)
+        ema = torch.where(fresh, h, prev + alpha * (h - prev))
+        setattr(env, key, (step, ema))
+    over = torch.maximum(h - nominal - margin, h - ema - hop_max)
+    c = torch.clamp(over / max(band, 1e-6), min=0.0, max=1.0)
+    return c * _after_grace(env, grace_s)
+
+
+def low_speed_airborne_wheels(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    v_full: float = 2.8,
+    v_zero: float = 3.4,
+    vy_free: float = 0.25,
+    min_air_s: float = 0.04,
+    grace_s: float = 0.5,
+) -> torch.Tensor:
+    """Wheels off the ground for more than ``min_air_s`` while the command can
+    be rolled: full charge up to |vx| ``v_full``, none from ``v_zero`` (the
+    wheels' own limit, ~3.4 m/s). Lateral commands above ``vy_free`` are exempt
+    (the non-steerable wheels need short steps to move sideways). Count of
+    wheels, use a negative weight."""
+    sensor: ContactSensor = env.scene[sensor_name]
+    air = sensor.data.current_air_time
+    assert air is not None, f"{sensor_name} needs track_air_time=True"
+    cmd = env.command_manager.get_command(command_name)
+    gate = (1.0 - _ramp(cmd[:, 0].abs(), v_full, v_zero)) * (cmd[:, 1].abs() < vy_free).float()
+    return (air > min_air_s).float().sum(dim=1) * gate * _after_grace(env, grace_s)

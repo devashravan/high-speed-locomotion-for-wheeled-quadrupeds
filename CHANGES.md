@@ -60,3 +60,65 @@ every speed up to the clean speed, with good stance and yaw (plan: project docs
 **Checked** (cloud CPU, mjlab 1.5.3, rsl-rl 5.4.0): every module imports; the two
 tasks build; `pytest tests/`; a 2-iteration training run of both tasks; the
 TorchScript export with the compensated feed-forward equals the training model.
+
+## 2. Hardware-ready gait line: HwGait Roll / Trot / Skim (23 Nov 2026)
+
+Fresh start toward 0-6.5 m/s with a calm gait (decisions: project doc
+`claude/safe-gait-plan-0-6p5.md`). How to train and check: `docs/hw_gait.md`.
+
+**Tasks** (`config/dhav1w/hw_gait_env_cfg.py`, `hw_gait_rl_cfg.py`, registered in `__init__.py`)
+
+| Task | Flat ceiling | Flight allowed |
+|---|---|---|
+| `xTerra-Mjlab-Velocity-HwGaitRoll-Dhav1w-Phase1` | 3.2 m/s | none (rolling) |
+| `xTerra-Mjlab-Velocity-HwGaitTrot-Dhav1w-Phase2` | 4.5 m/s | none |
+| `xTerra-Mjlab-Velocity-HwGaitSkim-Dhav1w-Phase3` | 6.5 m/s | diagonal, <= 0.10 s, hop <= 1.5 cm, from 4.5-5.0 m/s |
+
+Built flat on the velocity-estimator starter env, with proven settings copied
+from Robust3: evaluator contact with self-collisions on, base-clearance
+sensor, payload, pushes, contact softness, latency. Same network in all
+stages (12-frame mirror velocity-estimator actor + compensated wheel
+feed-forward; CaT PPO with `project_std`), so each stage warm-starts the last.
+`deploy.yaml` now carries the stage's trained envelope (`mjlab_writer.twist_envelope`
+reads `x_max_by_terrain`): Skim writes vx [-1, 6.5], vy +-0.5, wz +-1.5.
+
+**New mdp**
+
+- `hw_rewards.py`:
+  - `robot_airborne_time`;
+  - `flight_budget_excess` (airtime allowed by commanded speed band);
+  - `body_rise_excess` (never above the default stance height; hop <= 1.5 cm above the ridden height, one EMA update per step);
+  - `low_speed_airborne_wheels`.
+  - All three excess terms ignore the first 0.5 s, when the robot drops from its spawn height.
+- `hw_observations.py`: `hw_cat_delta` = `cat_constraint_delta` + flight budget + body rise.
+- `hw_commands.py`:
+  - `yaw_envelope`;
+  - `HwVelocityCommand` (Phase 6 + yaw envelope with 15 % over-asked samples + lateral fade);
+  - `HwReferenceCommand` (ramped reference on all axes, yaw clamped to the envelope).
+
+**Team rule** (CLAUDE.md section 5): the default standing position is never raised.
+Default joints untouched; pose command nominal only; `body_rise_excess` charges
+any trunk height above the default stance.
+
+**Eval:** `eval_scenario_dhav1w.py` adds a gait report to `metrics.json`:
+- `gait_airborne_frac`, `gait_flight_{count,max_s,mean_s}` (no wheel touching, physics resolution, after settle);
+- `gait_wheels_down_mean`, `gait_duty_{FL,FR,RL,RR}`;
+- `gait_hop_max_m` (height above its 0.5 s rolling mean).
+
+Robust3 1000 on a 40 m flat dash at 7.5 m/s: airborne 49 %, flights 85 / 109 ms
+(mean / max), duty 12-13 %, hop 9 mm, height 0.482 m (4 cm above the default stance).
+
+**Checked** (cloud CPU, mjlab 1.5.3):
+- `pytest tests/`: 31 passed (new `tests/test_hw_gait_terms.py`).
+- Each stage trains for 2 iterations (64 envs). Roll -> Trot -> Skim warm starts load strictly.
+- Standing with zero action: flight budget, body rise and CaT are all 0 after the spawn drop.
+- `deploy.yaml` limits are as above.
+- The Skim JIT export runs in the MuJoCo scenario eval (untrained: rolls 0.72 m/s at a 1.0 command on the feed-forward alone).
+
+**Not yet:**
+- training on the measured motor curve;
+- a trot joint reference;
+- the payload head;
+- Wilson-bounded grid exams.
+
+Before stage 2, check the reward breakdown at iteration ~200 on the GPU run.

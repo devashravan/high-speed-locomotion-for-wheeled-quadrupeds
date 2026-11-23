@@ -128,7 +128,8 @@ def twist_envelope(commands_cfg, curriculum_cfg) -> dict | None:
     ends at 6.0). Things that widen lin_vel_x afterwards, all visible in the cfg:
 
     * a speed curriculum term on this command (``params["command_name"]``) with
-      ``x_max`` / ``x_reverse``: the exam cap ramps up to them;
+      ``x_max`` / ``x_reverse``, or ``x_max_by_terrain`` (the per-cell grid):
+      the exam cap ramps up to them;
     * lanes commanded independently of the cap, when enabled: dash
       (``rel_dash_envs`` -> ``dash_range``), step starts (``rel_step_envs`` ->
       ``step_range`` / ``step_range_hi``), eval dashes (``rel_evaldash_envs`` ->
@@ -149,6 +150,10 @@ def twist_envelope(commands_cfg, curriculum_cfg) -> dict | None:
             p = getattr(term, "params", None) or {}
             if p.get("command_name") == name and "x_max" in p:
                 hi = max(hi, float(p["x_max"]))
+                lo = min(lo, -float(p.get("x_reverse", -lo)))
+            # Per-cell grid curriculum (hw-clean, Manit's Phase 6): the largest ceiling.
+            if p.get("command_name") == name and p.get("x_max_by_terrain"):
+                hi = max(hi, max(float(v) for v in p["x_max_by_terrain"].values()))
                 lo = min(lo, -float(p.get("x_reverse", -lo)))
         lanes = (
             ("rel_dash_envs", ("dash_range",)),

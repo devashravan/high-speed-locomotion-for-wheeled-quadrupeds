@@ -9,6 +9,10 @@
   :func:`.hw_curriculums.speed_grid_from_tracking`.
 
 The two Manit modules are pasted below unchanged apart from their imports.
+
+New on hw-clean (bottom): :class:`HwVelocityCommand` (Phase 6 + a yaw envelope
+with over-asked samples) and :class:`HwReferenceCommand` (the ramped reference,
+also on lateral and yaw, clamped to the envelope).
 """
 
 from __future__ import annotations
@@ -241,3 +245,108 @@ def upgrade_to_phase6_command(env_cfg, **overrides) -> Phase6VelocityCommandCfg:
                                       if k in {f.name for f in _dc.fields(Phase6VelocityCommandCfg)}})
     env_cfg.commands["twist"] = new
     return new
+
+
+# ---- hw-clean (new): yaw envelope on the command and on the reward reference ----
+
+
+def yaw_envelope(vx: torch.Tensor, lat_acc_max: float, wz_abs_max: float) -> torch.Tensor:
+    """Largest safe |wz| at forward speed ``vx``: ``min(wz_abs_max, lat_acc_max / |vx|)``.
+
+    In a turn the sideways acceleration is ``vx * wz``; DHAV-Hy tips at
+    ~5.5 m/s^2 unloaded and ~2.6 m/s^2 with 10 kg high and 7 cm off-centre
+    (project doc claude/gait-maths-23nov.md), so 2.5-3.0 m/s^2 is safe in every
+    case the problem statement names."""
+    return torch.clamp(lat_acc_max / vx.abs().clamp(min=1e-3), max=wz_abs_max)
+
+
+class HwVelocityCommand(Phase6VelocityCommand):
+    """Phase 6 twist (per-cell caps, dash lane, jump-scaled settling) whose yaw
+    is drawn inside the safe envelope, except for ``over_envelope_frac`` of the
+    resamples, which keep up to ``wz_abs_max``: the policy sees an over-asked
+    turn and :class:`HwReferenceCommand` pays only the safe part, so it learns
+    to saturate the turn instead of tipping."""
+
+    cfg: "HwVelocityCommandCfg"
+
+    def __init__(self, cfg: "HwVelocityCommandCfg", env: "ManagerBasedRlEnv"):
+        super().__init__(cfg, env)
+        self.is_over_envelope = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+
+    def _resample_command(self, env_ids: torch.Tensor) -> None:
+        super()._resample_command(env_ids)
+        if env_ids.numel() == 0:
+            return
+        cmd = self.vel_command_b[env_ids]
+        # Lateral envelope: |vy| <= vy_lim(|vx|), fading from vy_fade_lim[0] at
+        # vy_fade_v[0] to vy_fade_lim[1] at vy_fade_v[1].
+        (v0, v1), (l0, l1) = self.cfg.vy_fade_v, self.cfg.vy_fade_lim
+        t = torch.clamp((cmd[:, 0].abs() - v0) / max(v1 - v0, 1e-6), 0.0, 1.0)
+        vy_lim = l0 + (l1 - l0) * t
+        vy = torch.clamp(cmd[:, 1], -vy_lim, vy_lim)
+        self.vel_command_b[env_ids, 1] = vy
+        self.vel_command_w[env_ids, 1] = vy
+        cmd = self.vel_command_b[env_ids]
+        over = torch.rand(env_ids.numel(), device=self.device) < float(self.cfg.over_envelope_frac)
+        lim = yaw_envelope(cmd[:, 0], self.cfg.lat_acc_max, self.cfg.wz_abs_max)
+        lim = torch.where(over, torch.full_like(lim, float(self.cfg.wz_abs_max)), lim)
+        wz = torch.clamp(cmd[:, 2], -lim, lim)
+        self.vel_command_b[env_ids, 2] = wz
+        self.vel_command_w[env_ids, 2] = wz
+        self.is_over_envelope[env_ids] = over & (cmd[:, 2].abs() > yaw_envelope(
+            cmd[:, 0], self.cfg.lat_acc_max, self.cfg.wz_abs_max))
+
+
+@dataclass(kw_only=True)
+class HwVelocityCommandCfg(Phase6VelocityCommandCfg):
+    lat_acc_max: float = 2.5
+    """Sideways-acceleration envelope [m/s^2]: |wz| <= lat_acc_max / |vx|."""
+    wz_abs_max: float = 1.5
+    """Yaw-rate ceiling at any speed [rad/s]."""
+    over_envelope_frac: float = 0.15
+    """Share of resamples whose yaw may exceed the envelope (up to ``wz_abs_max``)."""
+    vy_fade_v: tuple[float, float] = (2.0, 5.0)
+    vy_fade_lim: tuple[float, float] = (0.5, 0.2)
+    """Lateral envelope: |vy| <= vy_fade_lim[0] up to |vx| vy_fade_v[0], fading
+    linearly to vy_fade_lim[1] at vy_fade_v[1] (non-steerable wheels step sideways)."""
+
+    def build(self, env: "ManagerBasedRlEnv") -> HwVelocityCommand:
+        return HwVelocityCommand(self, env)
+
+
+class HwReferenceCommand(RampedReferenceCommand):
+    """Manit's ramped reference plus: lateral and yaw also rate-limited, and the
+    yaw clamped to the envelope at the reference's own forward speed. Rewards
+    read this; the policy observes the raw ``twist``."""
+
+    cfg: "HwReferenceCommandCfg"
+
+    def _update_command(self) -> None:
+        src = self._source()
+        dt = float(self._env.step_dt)
+        dx = src[:, 0] - self._ref[:, 0]
+        speeding_up = dx * src[:, 0] > 0.0
+        rate = torch.where(speeding_up, torch.full_like(dx, self.cfg.accel), torch.full_like(dx, self.cfg.decel)) * dt
+        self._ref[:, 0] += torch.maximum(torch.minimum(dx, rate), -rate)
+        for i, r in ((1, self.cfg.lat_rate), (2, self.cfg.yaw_rate)):
+            step = float(r) * dt
+            self._ref[:, i] += torch.clamp(src[:, i] - self._ref[:, i], -step, step)
+        lim = yaw_envelope(self._ref[:, 0], self.cfg.lat_acc_max, self.cfg.wz_abs_max)
+        self._ref[:, 2] = torch.clamp(self._ref[:, 2], -lim, lim)
+
+    def _resample_command(self, env_ids: torch.Tensor) -> None:
+        # Episode start: the robot spawns at rest.
+        self._ref[env_ids] = 0.0
+
+
+@dataclass(kw_only=True)
+class HwReferenceCommandCfg(RampedReferenceCommandCfg):
+    lat_rate: float = 2.0
+    """Lateral reference rate [m/s^2]."""
+    yaw_rate: float = 4.0
+    """Yaw-rate reference rate [rad/s^2]."""
+    lat_acc_max: float = 2.5
+    wz_abs_max: float = 1.5
+
+    def build(self, env: "ManagerBasedRlEnv") -> HwReferenceCommand:
+        return HwReferenceCommand(self, env)
