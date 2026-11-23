@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -277,7 +278,12 @@ def write_track(track: Track, name: str | None = None, robot: str = "dhav1w") ->
     each other's geometry, and the same track is written once."""
     if name is None:
         name = f"scene_track_{hashlib.sha1(track.xml.encode()).hexdigest()[:8]}.xml"
-    track.path = scenebuild.write_scene(track.xml, name, robot=robot)
+    # Write to a per-process temp file and rename it into place: parallel runs of
+    # the same track would otherwise read the file while another run truncates it.
+    out_dir = scenebuild.ROBOTS[robot][0]
+    tmp = scenebuild.write_scene(track.xml, f".{name}.{os.getpid()}.tmp", robot=robot)
+    track.path = out_dir / name
+    os.replace(tmp, track.path)
     return track.path
 
 

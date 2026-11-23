@@ -34,6 +34,7 @@ import mujoco  # noqa: E402
 import sim2sim_mujoco_dhav1w as drv  # noqa: E402
 import _scene_builder as scenebuild  # noqa: E402
 from _actuator import ActuatorModel, add_actuator_args  # noqa: E402
+from _obs_noise import ObsNoise, add_obs_noise_args  # noqa: E402
 from _scene_load import load_model  # noqa: E402
 from _contacts import ContactProbe  # noqa: E402
 from _pose_frame import normalize_pose_command  # noqa: E402
@@ -98,6 +99,9 @@ class PolicyRuntime:
     # 'step_major_newest_first' (legacy HIM / IsaacLab export). From
     # deploy.yaml; a wrong value is silent, not an error.
     history_layout: str = drv.LAYOUT_STEP_MAJOR
+    # Training-style encoder bias / obs noise (--encoder-bias, --obs-noise);
+    # None = exact simulator readings.
+    obs_noise: ObsNoise = None
 
 
 # Lower bound of the height sweep, as a DEVIATION from nominal_height [m]:
@@ -284,6 +288,11 @@ class ModelIndex:
     floating_base_qadr: int
     wheel_radius: float
     mass: float
+    # Calf-anchored *_axle sites (wheel centres), FL FR RL RR; -1 if absent.
+    axle_site_ids: list = field(default_factory=list)
+
+
+WHEEL_LEGS = ["FL", "FR", "RL", "RR"]  # order of WHEEL_COLS and FOOT_GEOM_NAMES
 
 
 def index_model(model) -> ModelIndex:
@@ -306,7 +315,61 @@ def index_model(model) -> ModelIndex:
         qpos_idx=qpos_idx, dof_idx=dof_idx, act_idx=act_idx, base_id=base_id,
         floating_base_qadr=int(model.jnt_qposadr[bjid]), wheel_radius=wheel_radius,
         mass=float(mujoco.mj_getTotalmass(model)),
+        axle_site_ids=[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, f"{leg}_axle")
+                       for leg in WHEEL_LEGS],
     )
+
+
+# --------------------------------------------------------------------------- #
+# Wheel torque balance, read from MuJoCo's force arrays after a physics step.
+# --------------------------------------------------------------------------- #
+# Generalized torques on each wheel joint, + = along +ω (spins the wheel
+# forward). Together they are the wheel row of M·qacc + bias, so their sum is
+# what spins the wheel up or down:
+#   motor      qfrc_actuator: the motor torque MuJoCo applied
+#   damping    qfrc_damper: joint damping, -d·ω
+#   friction   frictionloss constraint rows (dry joint friction, |.| <= 0.2)
+#   rolling    contact torque rows: rolling + torsional friction at the patch
+#   ground     contact force rows: normal + tangential contact force × lever
+#              arm, i.e. the traction reaction F·R
+WHEEL_TORQUE_PARTS = ["motor", "damping", "friction", "rolling", "ground"]
+
+
+def wheel_torque_parts(model, data, wheel_dofs) -> np.ndarray:
+    """(len(WHEEL_TORQUE_PARTS), n_wheels) torques on ``wheel_dofs`` [N·m].
+
+    Contact rows are split by their place in the contact's constraint block:
+    with the elliptic cone (the DHAV-1W scenes) rows 0-2 are the normal and
+    tangential force, rows 3-5 the torsional and rolling torque. A pyramidal
+    cone mixes force and friction in every row, so there all contact torque
+    is reported as ``ground`` and ``rolling`` is NaN.
+    """
+    out = np.zeros((len(WHEEL_TORQUE_PARTS), len(wheel_dofs)))
+    out[0] = data.qfrc_actuator[wheel_dofs]
+    out[1] = data.qfrc_damper[wheel_dofs]
+    nefc = data.nefc
+    if nefc == 0:
+        return out
+    if mujoco.mj_isSparse(model):
+        J = np.zeros((nefc, model.nv))
+        for r in range(nefc):
+            a, n = data.efc_J_rowadr[r], data.efc_J_rownnz[r]
+            J[r, data.efc_J_colind[a:a + n]] = data.efc_J[a:a + n]
+    else:
+        J = data.efc_J[: nefc * model.nv].reshape(nefc, model.nv)
+    contrib = J[:, wheel_dofs] * data.efc_force[:nefc, None]
+    etype = data.efc_type[:nefc]
+    out[2] = contrib[etype == int(mujoco.mjtConstraint.mjCNSTR_FRICTION_DOF)].sum(0)
+    is_contact = etype >= int(mujoco.mjtConstraint.mjCNSTR_CONTACT_FRICTIONLESS)
+    if model.opt.cone == mujoco.mjtCone.mjCONE_ELLIPTIC:
+        rows = np.flatnonzero(is_contact)
+        k = rows - data.contact.efc_address[data.efc_id[rows]]
+        out[3] = contrib[rows[k >= 3]].sum(0)
+        out[4] = contrib[rows[k < 3]].sum(0)
+    else:
+        out[3] = np.nan
+        out[4] = contrib[is_contact].sum(0)
+    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -360,6 +423,8 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, cmd_vel, duration: 
     for i in range(NUM_JOINTS):
         data.qpos[idx.qpos_idx[i]] = rt.default_joint_pos[i]
     mujoco.mj_forward(model, data)
+    noise = rt.obs_noise or ObsNoise(LEG_COLS, NUM_JOINTS)
+    noise.reset()
 
     obs_history = np.zeros(rt.num_obs_history, dtype=np.float32)
     # False until the first post-reset frame: that frame is replicated into
@@ -371,13 +436,20 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, cmd_vel, duration: 
     for i in range(NUM_JOINTS):
         if rt.per_joint_kind[i] == "velocity":
             targets[i] = 0.0
-    ctrl_targets = targets
+    ctrl_targets = noise.pd_target(targets)
 
     log = {k: [] for k in (
         "t", "vx", "vy", "yaw", "px", "py", "pz", "gx", "gy", "gz",
         "power", "wheel_speed", "wheel_slip", "leg_tau_abs", "wheel_tau_abs",
         "grf_total", "grf_foot_max",
+        # Per wheel (FL FR RL RR), one row per policy tick.
+        "wheel_omega", "wheel_omega_target", "axle_vx", "wheel_tau_lo", "wheel_tau_hi",
     )}
+    site_vel = np.zeros(6)
+    # Wheel torque balance after every physics step, averaged per policy tick
+    # after the loop (tick i = the physics steps its targets drive).
+    wheel_dofs = dof_idx_arr[WHEEL_COLS]
+    torque_steps: list[np.ndarray] = []
     tau_hist, act_hist, grf_foot_hist = [], [], []
     # Physics-rate accumulators for the current policy-tick window.
     grf_win_total: list[float] = []
@@ -403,6 +475,9 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, cmd_vel, duration: 
             for j in WHEEL_COLS:
                 joint_pos_rel[j] = 0.0
             jvel_for_obs = jvel[rt.legacy_jvel_perm] if rt.legacy_jvel_perm is not None else jvel
+            # Sensor model (off by default): the policy sees these, logs keep the truth.
+            jpos_obs, jvel_obs, ang_vel_obs, grav_obs = noise.observe(
+                joint_pos_rel, jvel_for_obs, ang_vel, proj_grav)
 
             # Per-term processing mirrors the training obs manager:
             # raw -> clip (per-term, from deploy.yaml) -> scale.
@@ -416,10 +491,10 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, cmd_vel, duration: 
             # for 6-D-command policies — 57/60-d).
             parts = [
                 _term("velocity_commands", cmd_vel),
-                _term("base_ang_vel", ang_vel, rt.ang_vel_scale),
-                _term("projected_gravity", proj_grav),
-                _term("joint_pos_rel", joint_pos_rel),
-                _term("joint_vel_rel", jvel_for_obs, rt.joint_vel_scale),
+                _term("base_ang_vel", ang_vel_obs, rt.ang_vel_scale),
+                _term("projected_gravity", grav_obs),
+                _term("joint_pos_rel", jpos_obs),
+                _term("joint_vel_rel", jvel_obs, rt.joint_vel_scale),
                 _term("last_action", last_action),
             ]
             if rt.has_pose_cmd:
@@ -469,14 +544,29 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, cmd_vel, duration: 
                 else:
                     raw_t = float(actions[a]) * float(rt.per_joint_scale[j])
                 targets[j] = float(np.clip(raw_t, rt.target_lo[j], rt.target_hi[j]))
-            ctrl_targets = targets
+            ctrl_targets = noise.pd_target(targets)
 
             tau_des = np.where(
                 pos_mask,
-                rt.kp * (targets - jpos) + rt.kd * (-jvel),
-                rt.kd * (targets - jvel),
+                rt.kp * (ctrl_targets - jpos) + rt.kd * (-jvel),
+                rt.kd * (ctrl_targets - jvel),
             )
-            tau = rt.actuator.clip(tau_des, jvel)[0].astype(np.float32)
+            tau, tau_lo, tau_hi = rt.actuator.clip(tau_des, jvel)
+            tau = tau.astype(np.float32)
+
+            # Axle (wheel-centre) velocity along base x, the quantity the
+            # training's grounded-axle rewards read (rewards._grounded_axles).
+            axle_vx = np.full(len(WHEEL_COLS), np.nan)
+            for k, sid in enumerate(idx.axle_site_ids):
+                if sid >= 0:
+                    mujoco.mj_objectVelocity(model, data, mujoco.mjtObj.mjOBJ_SITE,
+                                             sid, site_vel, 0)
+                    axle_vx[k] = float((rot.T @ site_vel[3:])[0])
+            log["wheel_omega"].append(jvel[WHEEL_COLS].astype(np.float64))
+            log["wheel_omega_target"].append(targets[WHEEL_COLS].astype(np.float64))
+            log["axle_vx"].append(axle_vx)
+            log["wheel_tau_lo"].append(tau_lo[WHEEL_COLS])
+            log["wheel_tau_hi"].append(tau_hi[WHEEL_COLS])
 
             wheel_speed = np.abs(jvel[WHEEL_COLS])
             wheel_surf = jvel[WHEEL_COLS] * idx.wheel_radius
@@ -522,6 +612,7 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, cmd_vel, duration: 
             if idx.act_idx[i] >= 0 and np.isfinite(tau_step[i]):
                 data.ctrl[idx.act_idx[i]] = tau_step[i]
         mujoco.mj_step(model, data)
+        torque_steps.append(wheel_torque_parts(model, data, wheel_dofs))
 
         if probe is not None:
             normal, _, _ = probe.read(model, data)
@@ -546,6 +637,14 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, cmd_vel, duration: 
     # Per-wheel tick-mean normal force, (ticks, n_wheels) — empty without a probe.
     out["grf_per_foot"] = (np.asarray(grf_foot_hist, dtype=np.float64)
                            if grf_foot_hist else np.zeros((0, 0)))
+    # Tick-mean wheel torques, (ticks, n_wheels) per part. Step s ran under
+    # the targets set at tick s // decimation.
+    steps = np.asarray(torque_steps)                       # (S, parts, wheels)
+    starts = np.arange(0, len(steps), decimation)[: len(out["t"])]
+    counts = np.diff(np.append(starts, len(steps)))[:, None, None]
+    tick_mean = np.add.reduceat(steps, starts, axis=0) / counts
+    for p, name in enumerate(WHEEL_TORQUE_PARTS):
+        out[f"wheel_tau_{name}"] = tick_mean[:, p, :]
     return out
 
 
@@ -1000,6 +1099,227 @@ def make_figures(rows, ts_logs, axes, title, outdir, effort_limits, pose_axes=()
         fig.tight_layout(); fig.savefig(outdir / "timeseries.png", dpi=130); plt.close(fig)
 
 
+WHEEL_CONTACT_N = 10.0  # grounded threshold [N], the training's contact_force
+
+# Column order of wheel_stats/summary.csv. Units are in the suffix; every
+# statistic is over the stats window (the last --wheel-stats-window seconds).
+# "peak" is the signed value of largest magnitude; "stance" means samples
+# where that wheel is grounded (normal force > WHEEL_CONTACT_N).
+WHEEL_STATS_KEYS = [
+    "terrain", "cmd_vx_mps", "wheel", "fell", "window_s", "body_vx_mean_mps",
+    "grounded_frac",
+    "axle_vx_mean_mps", "axle_vx_std_mps", "axle_vx_peak_mps",
+    "omega_mean_radps", "omega_peak_radps", "rim_speed_mean_mps",
+    "omega_target_mean_radps", "omega_target_peak_radps", "omega_target_at_clip_frac",
+    "omega_err_mean_radps", "omega_err_rms_radps",
+    "stance_slip_mean_mps", "stance_slip_abs_mean_mps", "stance_slip_peak_mps",
+    "tau_mean_Nm", "tau_abs_mean_Nm", "tau_rms_Nm", "tau_peak_Nm", "tau_at_limit_frac",
+    "power_mean_W", "braking_power_mean_W",
+    # Wheel torque balance (tick means of every physics step; signed, + along +ω).
+    "tau_motor_mean_Nm",
+    "tau_loss_damping_mean_Nm", "tau_loss_friction_mean_Nm", "tau_loss_rolling_mean_Nm",
+    "tau_loss_mean_Nm", "tau_motor_after_loss_mean_Nm",
+    "tau_ground_mean_Nm", "tau_ground_peak_Nm", "tau_net_mean_Nm", "loss_power_mean_W",
+    "grf_stance_mean_N", "grf_peak_N",
+]
+
+
+def _mean(x):
+    return float(np.mean(x)) if len(x) else float("nan")
+
+
+def _peak(x):
+    """Signed value of largest magnitude (NaN if empty)."""
+    return float(x[np.argmax(np.abs(x))]) if len(x) else float("nan")
+
+
+def _wheel_window(t, window_s):
+    """Stats window: the last ``window_s`` seconds of the rollout."""
+    return t >= t[-1] - window_s
+
+
+def wheel_torque_balance(log) -> dict:
+    """The logged per-part wheel torques plus their sums, each (ticks, wheels):
+    ``loss`` = damping + friction + rolling, ``motor_after_loss`` = motor +
+    loss, ``net`` = motor_after_loss + ground. Generalized torques on the wheel
+    joint, + along +ω."""
+    b = {p: log[f"wheel_tau_{p}"] for p in WHEEL_TORQUE_PARTS}
+    b["loss"] = b["damping"] + b["friction"] + np.nan_to_num(b["rolling"])
+    b["motor_after_loss"] = b["motor"] + b["loss"]
+    b["net"] = b["motor_after_loss"] + b["ground"]
+    return b
+
+
+def wheel_stats_rows(log, wheel_radius, window_s, omega_clip):
+    """Per-wheel statistics of one rollout over its last ``window_s`` s, one
+    dict per wheel (FL FR RL RR) keyed by :data:`WHEEL_STATS_KEYS` (minus the
+    run-identifying columns the caller adds).
+
+    Signs: slip is ``v_axle - ω·R`` (positive = the patch slides forward,
+    the wheel skids / brakes; negative = it spins); ``omega_err`` is
+    ``ω_target - ω`` (what the wheel's velocity PD acts on); power is ``τ·ω``
+    (positive = the motor drives, ``braking_power`` = mean of ``max(0, -τ·ω)``).
+    The ``tau_*`` balance columns are generalized torques on the wheel joint,
+    + along +ω (see :data:`WHEEL_TORQUE_PARTS`): losses come out negative on a
+    wheel rolling forward, and ``tau_net`` = motor + losses + ground is what
+    spins the wheel up (~0 when rolling steadily). ``loss_power`` is the power
+    the losses dissipate, ``-τ_loss·ω`` (positive).
+    """
+    t = log["t"]
+    if len(t) < 3:
+        return []
+    w = _wheel_window(t, window_s)
+    R = wheel_radius
+    omega, tgt = log["wheel_omega"], log["wheel_omega_target"]
+    axle, tau = log["axle_vx"], log["tau"][:, WHEEL_COLS]
+    lo, hi = log["wheel_tau_lo"], log["wheel_tau_hi"]
+    grf = log["grf_per_foot"]
+    bal = wheel_torque_balance(log)
+    body_vx = _mean(log["vx"][w])
+    rows = []
+    for k, leg in enumerate(WHEEL_LEGS):
+        g = (grf[:, k] > WHEEL_CONTACT_N) if grf.size else np.zeros(len(t), bool)
+        gw = g & w
+        om, tg, ax, ta = omega[w, k], tgt[w, k], axle[w, k], tau[w, k]
+        slip = axle[gw, k] - omega[gw, k] * R
+        sat = (np.abs(ta - hi[w, k]) < 1e-6) | (np.abs(ta - lo[w, k]) < 1e-6)
+        p = ta * om
+        rows.append({
+            "wheel": leg, "window_s": float(window_s), "body_vx_mean_mps": body_vx,
+            "grounded_frac": float(gw.sum() / max(w.sum(), 1)),
+            "axle_vx_mean_mps": _mean(ax), "axle_vx_std_mps": float(np.std(ax)),
+            "axle_vx_peak_mps": _peak(ax),
+            "omega_mean_radps": _mean(om), "omega_peak_radps": _peak(om),
+            "rim_speed_mean_mps": _mean(om) * R,
+            "omega_target_mean_radps": _mean(tg), "omega_target_peak_radps": _peak(tg),
+            "omega_target_at_clip_frac": _mean(np.abs(tg) >= omega_clip - 1e-3),
+            "omega_err_mean_radps": _mean(tg - om), "omega_err_rms_radps": _rms(tg - om),
+            "stance_slip_mean_mps": _mean(slip),
+            "stance_slip_abs_mean_mps": _mean(np.abs(slip)),
+            "stance_slip_peak_mps": _peak(slip),
+            "tau_mean_Nm": _mean(ta), "tau_abs_mean_Nm": _mean(np.abs(ta)),
+            "tau_rms_Nm": _rms(ta), "tau_peak_Nm": _peak(ta),
+            "tau_at_limit_frac": _mean(sat),
+            "power_mean_W": _mean(p), "braking_power_mean_W": _mean(np.clip(-p, 0.0, None)),
+            "tau_motor_mean_Nm": _mean(bal["motor"][w, k]),
+            "tau_loss_damping_mean_Nm": _mean(bal["damping"][w, k]),
+            "tau_loss_friction_mean_Nm": _mean(bal["friction"][w, k]),
+            "tau_loss_rolling_mean_Nm": _mean(bal["rolling"][w, k]),
+            "tau_loss_mean_Nm": _mean(bal["loss"][w, k]),
+            "tau_motor_after_loss_mean_Nm": _mean(bal["motor_after_loss"][w, k]),
+            "tau_ground_mean_Nm": _mean(bal["ground"][w, k]),
+            "tau_ground_peak_Nm": _peak(bal["ground"][w, k]),
+            "tau_net_mean_Nm": _mean(bal["net"][w, k]),
+            "loss_power_mean_W": _mean(-bal["loss"][w, k] * om),
+            "grf_stance_mean_N": _mean(grf[gw, k]) if grf.size else float("nan"),
+            "grf_peak_N": float(grf[w, k].max()) if grf.size else float("nan"),
+        })
+    return rows
+
+
+def write_wheel_stats_csv(rows, path):
+    with open(path, "w", newline="") as f:
+        wr = csv.DictWriter(f, fieldnames=WHEEL_STATS_KEYS, extrasaction="ignore")
+        wr.writeheader()
+        for r in rows:
+            wr.writerow({k: (f"{v:.4f}" if isinstance(v, float) else v)
+                         for k, v in r.items()})
+
+
+def wheel_stats_figure(log, cmd_vx, title, outpath, wheel_radius, window_s, stats):
+    """One forward-command rollout, one image: per wheel (FL FR RL RR, stacked
+    top to bottom) a speed panel -- axle velocity along base x, wheel rim speed
+    ω·R and target ω_target·R, all in m/s so slip is the gap between v_axle
+    and ω·R -- over a torque panel -- the wheel joint's torque balance
+    (:func:`wheel_torque_balance`: motor after losses inside the motor's
+    torque-speed limits shifted by the same losses, and the ground reaction).
+    Grounded intervals (wheel normal force > 10 N) are shaded green; the grey
+    region before the stats window is left out of the per-wheel numbers in the
+    titles (``stats``, from :func:`wheel_stats_rows`).
+    """
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Patch
+
+    t = log["t"]
+    if len(t) < 3 or not stats:
+        return
+    R = wheel_radius
+    omega, omega_tgt = log["wheel_omega"], log["wheel_omega_target"]
+    axle_vx = log["axle_vx"]
+    tau_lo, tau_hi = log["wheel_tau_lo"], log["wheel_tau_hi"]
+    bal = wheel_torque_balance(log)
+    grf = log["grf_per_foot"]
+    t_win = t[_wheel_window(t, window_s)][0]
+
+    fig = plt.figure(figsize=(17, 18))
+    outer = fig.add_gridspec(4, 1, left=0.05, right=0.99, top=0.915, bottom=0.035,
+                             hspace=0.3)
+    first_v = first_t = None
+    for k, leg in enumerate(WHEEL_LEGS):
+        inner = outer[k].subgridspec(2, 1, height_ratios=[2, 1.5], hspace=0.06)
+        av = fig.add_subplot(inner[0], sharex=first_v, sharey=first_v)
+        at = fig.add_subplot(inner[1], sharex=first_v, sharey=first_t)
+        first_v = first_v or av
+        first_t = first_t or at
+
+        grounded = (grf[:, k] > WHEEL_CONTACT_N) if grf.size else np.zeros(len(t), bool)
+        for ax in (av, at):
+            # grf row i is the mean over the physics steps ending at tick i.
+            ax.fill_between(t, 0, 1, where=grounded, step="pre", color="#2ca02c",
+                            alpha=0.12, lw=0, transform=ax.get_xaxis_transform())
+            ax.axvspan(t[0], t_win, color="0.5", alpha=0.10, lw=0)
+            ax.grid(alpha=0.25)
+
+        av.axhline(cmd_vx, color="0.35", ls=":", lw=1.0)
+        av.plot(t, axle_vx[:, k], color="k", lw=1.3)
+        av.plot(t, omega[:, k] * R, color="#1f77b4", lw=1.3)
+        av.plot(t, omega_tgt[:, k] * R, color="#ff7f0e", ls="--", lw=1.1)
+        av.set_ylabel("speed [m/s]", fontsize=9)
+        av.tick_params(labelbottom=False)
+
+        at.axhline(0, color="0.6", lw=0.6)
+        # Motor torque-speed limits shifted by the same losses, so they bound
+        # the red line: the most the wheel can get after losses.
+        at.plot(t, tau_hi[:, k] + bal["loss"][:, k], color="0.4", ls="--", lw=0.9)
+        at.plot(t, tau_lo[:, k] + bal["loss"][:, k], color="0.4", ls="--", lw=0.9)
+        at.plot(t, bal["ground"][:, k], color="#9467bd", lw=1.2)
+        at.plot(t, bal["motor_after_loss"][:, k], color="#d62728", lw=1.2)
+        at.set_ylabel("τ on wheel [N·m]\n(+ spins it forward)", fontsize=9)
+        if k == len(WHEEL_LEGS) - 1:
+            at.set_xlabel("time [s]", fontsize=9)
+
+        s = stats[k]
+        slip = (f"{s['stance_slip_abs_mean_mps']:.2f} m/s"
+                if np.isfinite(s["stance_slip_abs_mean_mps"]) else "— (never grounded)")
+        av.set_title(
+            f"{leg}   —   last {window_s:g} s: grounded {100 * s['grounded_frac']:.0f}%  ·  "
+            f"v_axle {s['axle_vx_mean_mps']:.2f} m/s  ·  ω·R {s['rim_speed_mean_mps']:.2f} m/s  ·  "
+            f"stance slip |v_axle − ωR| {slip}  ·  "
+            f"τ: motor {s['tau_motor_mean_Nm']:.2f}, loss {s['tau_loss_mean_Nm']:.2f}, "
+            f"ground {s['tau_ground_mean_Nm']:.2f} N·m  ·  "
+            f"motor at limit {100 * s['tau_at_limit_frac']:.0f}%",
+            loc="left", fontsize=10)
+
+    handles = [
+        plt.Line2D([], [], color="k", lw=1.3, label="v_axle (base x)"),
+        plt.Line2D([], [], color="#1f77b4", lw=1.3, label="ω_wheel · R"),
+        plt.Line2D([], [], color="#ff7f0e", ls="--", lw=1.1, label="ω_target · R"),
+        plt.Line2D([], [], color="0.35", ls=":", lw=1.0, label=f"cmd vx = {cmd_vx:g}"),
+        Patch(color="#2ca02c", alpha=0.25, label=f"grounded (F_n > {WHEEL_CONTACT_N:g} N)"),
+        Patch(color="0.5", alpha=0.25, label="excluded from stats"),
+        plt.Line2D([], [], color="#d62728", lw=1.2,
+                   label="τ_motor + τ_loss (loss: joint damping + frictionloss + rolling friction)"),
+        plt.Line2D([], [], color="0.4", ls="--", lw=0.9, label="τ_limit + τ_loss (motor τ–ω limit)"),
+        plt.Line2D([], [], color="#9467bd", lw=1.2, label="τ_ground (contact force × R)"),
+    ]
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 0.968),
+               ncol=5, fontsize=9, frameon=False)
+    fig.suptitle(f"{title} — wheels at forward cmd vx = {cmd_vx:g} m/s "
+                 f"(body vx over last {window_s:g} s: {stats[0]['body_vx_mean_mps']:.2f} m/s, "
+                 f"R = {R:.3f} m)", y=0.985)
+    fig.savefig(outpath, dpi=130); plt.close(fig)
+
+
 # --------------------------------------------------------------------------- #
 # CSV.
 # --------------------------------------------------------------------------- #
@@ -1170,6 +1490,9 @@ def main():
                          f"(default {HEIGHT_MIN:g} = 30 cm below nominal). Replaces the "
                          "descriptor's height_range[0] for the pose sweep and the "
                          "--cmd-pose clamp.")
+    ap.add_argument("--wheel-stats-window", type=float, default=4.0,
+                    help="Seconds at the end of each rollout that the wheel_stats/ "
+                         "numbers (summary.csv, figure titles) are taken over.")
     ap.add_argument("--viewer", action="store_true",
                     help="Open the live MuJoCo viewer and play each rollout in real time, "
                          "one at a time (needs a display). Metrics + figures are still written. "
@@ -1177,6 +1500,7 @@ def main():
     ap.add_argument("--out", type=str, default=None,
                     help="Output dir (default analysis/dhav1w_benchmarked/<run-dir-name>/<checkpoint>).")
     add_actuator_args(ap)
+    add_obs_noise_args(ap)
     args = ap.parse_args()
 
     label = args.label or Path(args.policy).stem
@@ -1219,6 +1543,9 @@ def main():
                        height_min=args.height_min, actuator_args=args)
     if args.actuator_report:
         return
+    rt.obs_noise = ObsNoise.from_args(
+        args, LEG_COLS, NUM_JOINTS, drv._resolve_deploy_cfg(args.policy, args.deploy_cfg))
+    print(f"[eval] sensor noise: {rt.obs_noise.describe()}")
     auto_yaw = args.spawn_yaw is None
     rt.spawn_yaw = 0.0 if auto_yaw else float(np.radians(args.spawn_yaw))
     if auto_yaw:
@@ -1267,6 +1594,9 @@ def main():
             nominal_vx = None  # only one positive forward command
     rows = []
     ts_logs = {}  # ts_logs[terrain][kind] = {"log":..., "cmd_vx":...}, kind in {nominal, peak}
+    # (terrain, cmd_vx, log, wheel_radius, fell) per forward rollout, for
+    # wheel_stats/: vx_<cmd>.png (per-wheel time series) and summary.csv.
+    wheel_logs = []
     stop = False
     for name in terrains:
         if stop:
@@ -1312,6 +1642,8 @@ def main():
                              "cmd_roll": float(pose_used[2]), **s})
                 falls += int(s.get("fell", False)); done += 1
                 if axis == "forward":
+                    wheel_logs.append((name, cmd[0], log, idx.wheel_radius,
+                                       bool(s.get("fell", False))))
                     rec = {"log": log, "cmd_vx": cmd[0]}
                     if peak_vx is not None and abs(cmd[0] - peak_vx) < 1e-9:
                         ts_logs.setdefault(name, {})["peak"] = rec
@@ -1327,12 +1659,35 @@ def main():
     write_summary_csv(rows, terrains, out / "summary.csv")
     print(f"\n[eval] wrote {out/'runs.csv'} and {out/'summary.csv'}")
 
+    # Per-wheel numbers first, so the CSV survives a plotting failure.
+    omega_clip = float(np.max(rt.target_hi[WHEEL_COLS]))
+    wheel_stats = []
+    for name, cvx, log, radius, fell in wheel_logs:
+        stats = wheel_stats_rows(log, radius, args.wheel_stats_window, omega_clip)
+        for r in stats:
+            r.update(terrain=name, cmd_vx_mps=float(cvx), fell=fell)
+        wheel_stats.append(stats)
+    if wheel_logs:
+        (out / "wheel_stats").mkdir(parents=True, exist_ok=True)
+        write_wheel_stats_csv([r for st in wheel_stats for r in st],
+                              out / "wheel_stats" / "summary.csv")
+        print(f"[eval] wrote {out / 'wheel_stats' / 'summary.csv'}")
+
     title = f"{label}  [{'+'.join(terrains)}]" + ("" if auto_yaw else f"  yaw={args.spawn_yaw:g}°")
     effort_limits = (float(np.max(rt.effort[LEG_COLS])), float(np.max(rt.effort[WHEEL_COLS])))
     try:
         make_figures(rows, ts_logs, vel_axes, title, out, effort_limits,
                      pose_axes=pose_axes)
         print(f"[eval] figures written under {out}")
+        for (name, cvx, log, radius, _), stats in zip(wheel_logs, wheel_stats):
+            # One image per forward command; a per-terrain subfolder only when
+            # several terrains share the output dir.
+            wdir = out / "wheel_stats" / (name if len(terrains) > 1 else "")
+            wdir.mkdir(parents=True, exist_ok=True)
+            wheel_stats_figure(log, cvx, f"{label}  [{name}]", wdir / f"vx_{cvx:+.2f}.png",
+                               radius, args.wheel_stats_window, stats)
+        if wheel_logs:
+            print(f"[eval] {len(wheel_logs)} wheel-stats figures under {out / 'wheel_stats'}")
     except Exception as e:
         import traceback
         print(f"[WARN] figure generation failed: {e}\n{traceback.format_exc()}")

@@ -66,6 +66,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _actuator import ActuatorModel, add_actuator_args  # noqa: E402
+from _obs_noise import ObsNoise, add_obs_noise_args  # noqa: E402
 from _analytics import Analytics, add_analytics_args  # noqa: E402
 from _analytics import default_dir as default_analysis_dir  # noqa: E402
 from _rewards import RewardRecomputer  # noqa: E402
@@ -925,6 +926,7 @@ def _build_parser():
                              "against tall stairs.")
     add_auto_cam_args(parser)
     add_actuator_args(parser)
+    add_obs_noise_args(parser)
     add_scene_args(parser)
     add_analytics_args(parser)
     return parser
@@ -1130,6 +1132,11 @@ def build_context(args):
     print(actuator.describe())
     if args.actuator_report:
         return
+    # Sensor model (off by default): encoder bias + per-step actor obs noise.
+    noise = ObsNoise.from_args(
+        args, [i for i in range(NUM_JOINTS) if i not in WHEEL_COLUMN_IDX], NUM_JOINTS, deploy_cfg)
+    noise.reset()
+    print(f"[INFO] sensor noise: {noise.describe()}")
 
     _last_contact_w = np.zeros((len(FOOT_GEOM_NAMES), 3))
     _NAN_SLIP = np.full(len(FOOT_GEOM_NAMES), np.nan)
@@ -1410,6 +1417,7 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
             obs_history = np.zeros(num_obs_history, dtype=np.float32)
             history_primed = False
             last_action = np.zeros(NUM_JOINTS, dtype=np.float32)
+            noise.reset()
             targets = default_joint_pos.copy()
             for i in range(NUM_JOINTS):
                 if per_joint_kind[i] == "velocity":
@@ -1431,6 +1439,9 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
                 joint_pos_rel[j] = 0.0
 
             jvel_for_obs = jvel[legacy_jvel_perm] if legacy_jvel_perm is not None else jvel
+            # Sensor model (off by default): the policy sees these, logs keep the truth.
+            jpos_obs, jvel_obs, ang_vel_obs, grav_obs = noise.observe(
+                joint_pos_rel, jvel_for_obs, ang_vel, proj_grav)
 
             # Per-term processing mirrors the training obs manager:
             # raw -> clip (per-term, from deploy.yaml) -> scale.
@@ -1444,10 +1455,10 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
             # for 6-D-command policies (57-d -> 60-d).
             parts = [
                 _term("velocity_commands", cmd_vel),
-                _term("base_ang_vel", ang_vel, ang_vel_scale),
-                _term("projected_gravity", proj_grav),
-                _term("joint_pos_rel", joint_pos_rel),
-                _term("joint_vel_rel", jvel_for_obs, joint_vel_scale),
+                _term("base_ang_vel", ang_vel_obs, ang_vel_scale),
+                _term("projected_gravity", grav_obs),
+                _term("joint_pos_rel", jpos_obs),
+                _term("joint_vel_rel", jvel_obs, joint_vel_scale),
                 _term("last_action", last_action),
             ]
             if has_pose_cmd:
@@ -1630,7 +1641,7 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
         # so the kp term drops out and kd alone tracks velocity.
         tau_des = np.where(
             _is_position_joint,
-            kp_arr * (targets - _q) + kd_arr * (-_dq),
+            kp_arr * (noise.pd_target(targets) - _q) + kd_arr * (-_dq),
             kd_arr * (targets - _dq),
         )
         tau_app, _tau_lo, _tau_hi = actuator.clip(tau_des, _dq)
