@@ -3587,8 +3587,42 @@ def dc_torque_use(env: "ManagerBasedRlEnv", asset: Entity, joint_ids) -> torch.T
     # along the motion the back-EMF takes torque away; against it the curve
     # gives more, capped at the effort limit
     along = torch.sign(tau) * dq
-    avail = torch.minimum(sat * (1.0 - along / vnl), eff).clamp(min=1e-3)
-    return torch.clamp(tau.abs() / avail, max=1.0)
+    avail = torch.minimum(sat * (1.0 - along / vnl), eff)
+    avail = _measured_torque_avail(asset, joint_ids, tau, dq, avail)
+    return torch.clamp(tau.abs() / avail.clamp(min=1e-3), max=1.0)
+
+
+def _measured_torque_avail(asset: Entity, joint_ids, tau, dq, avail):
+    """``avail`` with the columns of measured-curve actuators
+    (:class:`MeasuredDcMotorActuator`) replaced by the limit that actuator
+    applies in the direction of ``tau``: the curve (with this env's scatter)
+    when motoring, its braking limit when braking."""
+    from xterra_loco.mjlab.actuator import MeasuredDcMotorActuator, measured_torque_limit  # noqa: PLC0415
+
+    measured = [a for a in asset.actuators if isinstance(a, MeasuredDcMotorActuator)]
+    if not measured:
+        return avail
+    n = asset.data.qfrc_actuator.shape[1]
+    cols = torch.arange(n, device=tau.device)[joint_ids] if isinstance(joint_ids, slice) else torch.as_tensor(
+        joint_ids, device=tau.device
+    )
+    pos = {int(j): i for i, j in enumerate(cols.tolist())}
+    avail = avail.clone()
+    curve = MeasuredDcMotorActuator._curve
+    for a in measured:
+        local = [k for k, j in enumerate(a.target_ids) if int(j) in pos]
+        if not local:
+            continue
+        out = [pos[int(a.target_ids[k])] for k in local]
+        w = dq[:, out]
+        motor = measured_torque_limit(
+            w, *curve, a.curve_ratio[:, local], a.torque_scale[:, local], a.speed_scale[:, local]
+        )
+        flim = a.force_limit[:, local] if torch.is_tensor(a.force_limit) else torch.full_like(motor, float(a.cfg.effort_limit))
+        brake = a.brake_mix[:, local] * motor + (1.0 - a.brake_mix[:, local]) * flim
+        motoring = torch.sign(tau[:, out]) * w >= 0.0
+        avail[:, out] = torch.minimum(torch.where(motoring, motor, brake), flim)
+    return avail
 
 
 def leg_torque_soft_limit(
@@ -3666,7 +3700,9 @@ def joint_speed_over_no_load(
 ) -> torch.Tensor:
     """Joint speed past the motor's no-load speed, ``sum over joints of
     (relu(|dq| / v_nl - 1) / scale)^2``, with ``v_nl`` each joint's actuator
-    ``velocity_limit``. Use a negative weight.
+    ``velocity_limit``, or its ``no_load_speed`` when it has one (the measured
+    curve's zero-torque speed, :class:`MeasuredDcMotorActuatorCfg`: knee 12.15,
+    the speed xTerra's joint-speed check uses). Use a negative weight.
 
     Unlike :func:`calf_speed_soft_limit` (85 % soft limit, which slowed the
     stride in LegClearRobustCalf) this charges only speeds the motor cannot
@@ -3684,7 +3720,7 @@ def joint_speed_over_no_load(
         vnl = torch.full((n,), float("inf"), device=env.device)
         for a in asset.actuators:
             for jid in a.target_ids:
-                vnl[jid] = float(a.cfg.velocity_limit)
+                vnl[jid] = float(getattr(a.cfg, "no_load_speed", a.cfg.velocity_limit))
         idx = torch.arange(n, device=env.device) if key == "all" else torch.as_tensor(jids, device=env.device)
         cache[key] = vnl[idx]
     frac = asset.data.joint_vel[:, jids].abs() / cache[key]
@@ -4310,6 +4346,7 @@ def accel_pitch(
     lag_v0: float = 0.5,
     lag_v1: float = 1.5,
     band_rad: float = 0.0873,
+    max_time_s: float | None = None,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
     """``gate * max(0, |pitch| - band_rad)^2`` while the robot is still catching up
@@ -4317,10 +4354,55 @@ def accel_pitch(
     ``lag_v0`` -> ``lag_v1`` [m/s]. Pitch beyond the band [rad] while accelerating
     is charged; cruise pitch (gate 0) is left to the sprint terms. model_39300
     pitched +11-12 deg at ~2 s into every sweep run (0 -> 6.3 m/s step).
-    Use a negative weight."""
+
+    ``max_time_s`` (None = off) charges only the first ``max_time_s`` seconds
+    after the command was drawn (the twist term's ``time_since_resample``). At a
+    command above what the robot can hold it lags for the whole command, and the
+    term then charged its cruise pitch: model_36899 at 6.5 m/s paid -1.0 /s and
+    ran slower than at 6.0. Use a negative weight."""
     asset: Entity = env.scene[asset_cfg.name]
     cmd = env.command_manager.get_command(command_name)
     lag = cmd[:, 0] - asset.data.root_link_lin_vel_b[:, 0]
     gate = torch.clamp((lag - lag_v0) / (lag_v1 - lag_v0), 0.0, 1.0)
+    if max_time_s is not None:
+        t = env.command_manager.get_term(command_name).time_since_resample
+        gate = gate * (t < float(max_time_s)).float()
     pitch = torch.asin(torch.clamp(asset.data.projected_gravity_b[:, 0], -1.0, 1.0))
     return gate * torch.square(torch.clamp(pitch.abs() - band_rad, min=0.0))
+
+
+def touchdown_rim_match(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    wheel_body_cfg: SceneEntityCfg,
+    wheel_radius: float = 0.086,
+    max_slip: float = 5.0,
+) -> torch.Tensor:
+    """Braking slip of the wheels that touch down this step, ``sum over them of
+    relu(v_patch_fwd)^2`` [m^2/s^2]. Use a negative weight.
+
+    ``v_patch = v_axle + omega_wheel x (-R z)`` is the world velocity of the rim
+    point at the bottom of the wheel, with ``omega_wheel`` the wheel body's
+    absolute angular velocity (wheel joint plus the leg's rotation), and
+    ``v_patch_fwd`` its component along the heading. Positive: the rim meets
+    the ground moving forward, so friction brakes the robot. Above 3.87 m/s
+    (45 rad/s x R) the wheel cannot spin fast enough on its own, and the leg
+    has to sweep the hub back at touchdown. One-sided (a rim landing backward,
+    a push, is free) and charged at the first-contact step only, so stance
+    propulsion by leg sweep stays free: charging the stance-long ``v - wR``
+    slip cost a teammate's run ~0.5 m/s of top speed. Site and body orders
+    must match the sensor's (FL, FR, RL, RR)."""
+    asset: Entity = env.scene[site_cfg.name]
+    sensor: ContactSensor = env.scene[sensor_name]
+    first = sensor.compute_first_contact(env.step_dt)  # [B, W]
+    v_axle = asset.data.site_lin_vel_w[:, site_cfg.site_ids, :]  # [B, W, 3]
+    omega = asset.data.body_link_ang_vel_w[:, wheel_body_cfg.body_ids, :]  # [B, W, 3]
+    down = torch.zeros_like(v_axle)
+    down[..., 2] = -float(wheel_radius)
+    v_patch = v_axle + torch.cross(omega, down, dim=-1)
+    yaw = asset.data.heading_w  # [B]
+    fwd = torch.stack((torch.cos(yaw), torch.sin(yaw)), dim=-1)  # [B, 2]
+    v_fwd = (v_patch[..., :2] * fwd[:, None, :]).sum(-1)  # [B, W]
+    brake = torch.clamp(v_fwd, min=0.0, max=float(max_slip))
+    return (first.float() * brake.square()).sum(dim=1)

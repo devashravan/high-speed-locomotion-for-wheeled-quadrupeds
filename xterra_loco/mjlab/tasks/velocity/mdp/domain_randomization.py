@@ -762,3 +762,53 @@ def actuator_latency(
     for act in env.scene[asset_cfg.name].actuators:
         if act.has_delay:
             act.set_lags(lags, env_ids)
+
+
+def measured_motor_scatter(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    torque_range: tuple[float, float] = (0.92, 1.08),
+    speed_range: tuple[float, float] = (0.95, 1.03),
+    brake_mix_range: tuple[float, float] = (0.0, 1.0),
+    exempt_speed_exam: bool = True,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> None:
+    """Unit scatter of the measured leg motors (``mode="reset"``), for every
+    :class:`xterra_loco.mjlab.actuator.MeasuredDcMotorActuator`:
+
+    * ``torque_scale ~ U(torque_range)`` per env and joint: the 12 dyno units
+      scatter about +-3 N.m around the 38.7 N.m P50 plateau (~8 %);
+    * ``speed_scale ~ U(speed_range)`` per env (one battery, all joints sag
+      together): stretches the speed axis of the curve;
+    * ``brake_mix ~ U(brake_mix_range)`` per env: the braking limit between the
+      full continuous torque (0) and the motoring curve mirrored (1); there is no
+      braking-side data yet.
+
+    Speed-exam envs (``env._xt_speed_exam_env``) get the nominal motor (1, 1,
+    mirrored braking), so the fleet speed cap keeps measuring the P50 robot.
+    Writes in place: fused actuator groups alias these tensors."""
+    from xterra_loco.mjlab.actuator import MeasuredDcMotorActuator
+
+    if env_ids is None:
+        env_ids = torch.arange(env.num_envs, device=env.device)
+    env_ids = env_ids.to(env.device, dtype=torch.long)
+    if env_ids.numel() == 0:
+        return
+    n = env_ids.numel()
+    exam = getattr(env, "_xt_speed_exam_env", None)
+    nominal = torch.zeros(n, dtype=torch.bool, device=env.device)
+    if exempt_speed_exam and exam is not None and exam.shape == (env.num_envs,):
+        nominal = exam.to(env.device)[env_ids]
+    speed = torch.empty(n, 1, device=env.device).uniform_(*speed_range)
+    brake = torch.empty(n, 1, device=env.device).uniform_(*brake_mix_range)
+    speed = torch.where(nominal[:, None], torch.ones_like(speed), speed)
+    brake = torch.where(nominal[:, None], torch.ones_like(brake), brake)
+    for act in env.scene[asset_cfg.name].actuators:
+        if not isinstance(act, MeasuredDcMotorActuator):
+            continue
+        j = act.torque_scale.shape[1]
+        torque = torch.empty(n, j, device=env.device).uniform_(*torque_range)
+        torque = torch.where(nominal[:, None], torch.ones_like(torque), torque)
+        act.torque_scale[env_ids] = torque
+        act.speed_scale[env_ids] = speed.expand(n, j)
+        act.brake_mix[env_ids] = brake.expand(n, j)

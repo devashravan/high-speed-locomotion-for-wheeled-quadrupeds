@@ -190,6 +190,20 @@ DHAV1W_WHEEL_VEL_LIMIT = WHEEL_NO_LOAD_SPEED
 
 DHAV1W_WHEEL_RADIUS = 0.086
 
+# Leg actuator torque-speed curve measured by xTerra on a dyno (21 Nov, all 12
+# units, P50 fit, motoring side, joint side of the G = 10 gear):
+#     tau(w) = min(38.71, 53.34 - 0.9759 w - 0.04997 w^2),  0 <= w <= 24.3 rad/s
+# hip / thigh as is; knee (2:1): torque x2 at half the speed. xTerra evaluates
+# with this curve, and its joint-speed check uses its zero-torque speed (knee
+# 12.15 rad/s). No braking-side data yet. The DcMotorActuatorCfg values above
+# stay what deploy.yaml reports.
+MEASURED_LEG_PLATEAU = 38.71
+MEASURED_LEG_C0 = 53.34
+MEASURED_LEG_C1 = 0.9759
+MEASURED_LEG_C2 = 0.04997
+MEASURED_LEG_ZERO_SPEED = 24.3
+MEASURED_KNEE_RATIO = KNEE_REDUCTION
+
 
 if __name__ == "__main__":
     import mujoco.viewer as viewer
