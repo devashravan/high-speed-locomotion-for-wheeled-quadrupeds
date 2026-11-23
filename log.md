@@ -5,7 +5,38 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Remove the dead off_direction term; action_rate ends at −0.04
+## More pure lateral / yaw commands; track_lin_vel_y 1 → 2
+
+**What:** `phase1_env_cfg_split_vpies.py` (Phase 2 inherits both):
+- axis-only lane `rel_axis_only_envs` 0.10 → **0.30**. The lane is drawn only
+  from envs not already standing, forward-only or at the cap, so this is
+  ~5 % → **~15 %** of the fleet (~7.5 % pure lateral, ~7.5 % pure yaw;
+  Monte-Carlo estimate of the lane exclusions).
+- `track_lin_vel_y` weight 1.0 → **2.0**, matching x's doubled kernel.
+
+**Why:** run `2026-11-22_00-43-26`, rel_err from iteration 2000 on (flat):
+
+| band | x | y | yaw |
+|---|---|---|---|
+| high (near the axis cap) | 0.13–0.16 | **0.18–0.20** | **0.28–0.31** |
+| low (0.15–0.5) | — | 0.33–0.39 | **0.72–0.82** |
+
+High-band steps per env-episode: x ~107, y ~22, yaw ~45. Tracking weights:
+x 2 + 1 + 1 (kernel, linear, averaged xy) against y 1 + 1 and yaw 1 + 1.
+
+**Not changed:** slow yaw (72 % off at 0.15–0.5 rad/s). The yaw kernel
+(std 0.4·|cmd|, min 0.1) is flat at those errors and the actor's gyro noise
+is ±0.2 rad/s, the size of the command; needs a CPU eval (wz 0.3 standing
+and at 1–2 m/s, with / without gyro noise) before a change.
+
+**Checked (CPU):** Phase 1 / Phase 2 train builds: axis-only 0.30,
+`track_lin_vel_y` 2.0 (x 2.0); play builds have no lanes, y weight 2.0.
+
+**Watch:** `Metrics/twist/band_y_*`, `band_yaw_*` rel_err and counts; x
+tracking and the flat cap shouldn't drop (x lanes unchanged, but ~10 % more
+of the fleet is off-x).
+
+## `3e5322c` Remove the dead off_direction term; action_rate ends at −0.04
 
 **What:**
 - `phase1_env_cfg_split_vpies.py`: `off_direction` removed from the rewards.

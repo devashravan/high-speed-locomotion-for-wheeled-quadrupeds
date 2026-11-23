@@ -33,8 +33,11 @@ Commands
   - Yaw +-1.5 rad/s with |vx * wz| <= 3 m/s^2 (0.86 rad/s at 3.5 m/s).
   - Lanes: 12 % standing (5 % in run 2026-11-21_19-48-06 gave rough,
     jerky starts: starts and stops were rarely practised), 25 % at the cap,
-    10 % axis-only (pure lateral or pure yaw, 40-100 % of its range), 15 %
-    probes above the cap. No over-cap lane (tried in that run, dropped with
+    30 % axis-only (pure lateral or pure yaw, 40-100 % of its range), 15 %
+    probes above the cap. The axis-only share is drawn only from envs not
+    already standing, forward-only or at the cap, so 30 % is ~15 % of the
+    fleet (~7.5 % each); at 10 % it was ~5 %, and run
+    2026-11-22_00-43-26 tracked lateral 18-22 % short and yaw ~29 % short. No over-cap lane (tried in that run, dropped with
     the restart).
 Events (payload and pushes ramp in, see below; play keeps the nominal robot)
   - Payload: a 0-15 kg box on the trunk (20 % of envs unloaded), placed so
@@ -80,6 +83,10 @@ Rewards
       ``track_lin_vel_x`` 1 -> 2 and ``track_avg_lin_vel_xy`` 0.5 -> 1, both
       with the kernel factor k 0.4 -> 0.3 (std at 3 m/s 1.2 -> 0.9 m/s): the
       last run held the flat cap at 2.8 m/s on a 14 % error.
+      ``track_lin_vel_y`` 1 -> 2, to match x's doubled kernel: with x at
+      2 + 1 + 1 (kernel, linear, averaged xy) against y's 1 + 1, run
+      2026-11-22_00-43-26 tracked |vy| > 0.6 m/s 18-22 % short. Phase 2
+      inherits it.
       ``flat_orientation`` -2.5 -> -5, ``ang_vel_xy`` -0.05 -> -0.1: roll
       swung +-3-5 deg per stride on flat and reached 18 deg on blocks.
       ``heading_hold`` -0.5, ramped to -2 (stage 2's weight, so the critic
@@ -203,7 +210,7 @@ _WZ_MAX = 1.5  # rad/s
 _MAX_TURN_ACCEL = 3.0  # m/s^2, |vx * wz|
 _STANDING_ENVS = 0.12
 _ATCAP_ENVS = 0.25
-_AXIS_ONLY_ENVS = 0.10
+_AXIS_ONLY_ENVS = 0.30  # of the envs left after standing / forward-only / at-cap: ~15 % of the fleet
 _AXIS_ONLY_MIN_FRAC = 0.4
 _PROBE_ENVS = 0.15
 
@@ -252,6 +259,7 @@ _TRACK_X_LIN_SCALE = 1.5  # m/s
 # 76 % at 0.5 m/s short, and the weights double.
 _TRACK_X_WEIGHT = 2.0  # base 1.0
 _TRACK_AVG_XY_WEIGHT = 1.0  # base 0.5
+_TRACK_Y_WEIGHT = 2.0  # base 1.0, as x
 _TRACK_K = 0.3  # base 0.4: per-command std = k |cmd|, std_max = k x target
 # Torso: roll swung +-3-5 deg per stride on flat and to 18 deg on blocks.
 _FLAT_ORIENTATION_WEIGHT = -5.0  # base -2.5
@@ -565,6 +573,7 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     x_lin.params = {**x_lin.params, "scale": _TRACK_X_LIN_SCALE}
     cfg.rewards["track_lin_vel_x"].weight = _TRACK_X_WEIGHT
     cfg.rewards["track_avg_lin_vel_xy"].weight = _TRACK_AVG_XY_WEIGHT
+    cfg.rewards["track_lin_vel_y"].weight = _TRACK_Y_WEIGHT
     cfg.rewards["flat_orientation"].weight = _FLAT_ORIENTATION_WEIGHT
     cfg.rewards["ang_vel_xy"].weight = _ANG_VEL_XY_WEIGHT
     cfg.rewards["heading_hold"].weight = _HEADING_HOLD_WEIGHT[0]
