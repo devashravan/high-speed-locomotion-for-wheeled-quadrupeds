@@ -108,6 +108,14 @@ Rewards
     -4 (and heading -2) from the start stood still to iteration 255 (trot
     ~0.005, std falling): the strict weights priced the first clumsy steps.
     End -2, not -4: lifting a leg is the cheapest way to cut grounded slip.
+  - Landing, both 0 -> full over iterations 600 -> 1200
+    (``wheel_landing_*_ramp``): ``wheel_landing_impulse`` -0.02 per N s of
+    horizontal contact impulse in a wheel's first 40 ms of contact, and
+    ``wheel_landing_approach_slip`` -3 per m/s of would-be contact-point
+    speed of a descending wheel within 3 cm of the ground (full at contact).
+    model_4700 of run 2026-11-22_00-43-26 landed with its contact point still
+    sliding forward and took 0.3-0.75 N s of backward impulse per touchdown
+    (~10 N of braking), which the load-weighted stance slip term barely saw.
     Contact-point sliding speed of the grounded
     wheels, from the wheel body's world rotation (which includes the
     calf's), so rolling (on the rim as the calf rotates, or the soft lock
@@ -271,6 +279,21 @@ _CONTACT_FORCE = 10.0  # N, a wheel counts as grounded
 _CONTACT_SLIP_WEIGHT = (-0.5, -2.0)  # per m/s of load-weighted sliding: start, end
 _CONTACT_SLIP_LOAD_REF = 100.0  # N, a wheel at this load counts fully
 _CONTACT_SLIP_DEAD_ZONE = 0.05  # m/s
+# Landing: model_4700 of run 2026-11-22_00-43-26 (plain MuJoCo, lock 3 N m,
+# noise on) landed with its contact point still sliding (0.07-0.43 m/s mean,
+# p90 up to 0.9) and took 0.26-0.75 N s of backward impulse per touchdown;
+# stance after 40 ms slid ~0.01 m/s. Raw rates there: impulse 19-28 N s/s,
+# approach 0.10-0.15 / s, so these weights cost ~-0.3 to -0.55/s each, the
+# size of wheel_contact_slip (-0.43/s at the end of that run).
+_LANDING_IMPULSE_WEIGHT = (0.0, -0.02)  # per N s of horizontal landing impulse: start, end
+_LANDING_WINDOW = 0.04  # s of contact counted as landing
+_LANDING_MAX_FORCE = 400.0  # N, per wheel, step mean
+_LANDING_APPROACH_WEIGHT = (0.0, -3.0)  # per m/s of would-be contact-point speed: start, end
+_LANDING_APPROACH_HEIGHT = 0.03  # m of lift where the approach term starts
+# Off while the trot forms (a robot that never lands pays nothing, as the
+# strict slip weights that stalled run 2026-11-21_19-13-19), full by the end
+# of the leg std floor's release.
+_LANDING_RAMP_ITERS = (600, 1200)
 _STANCE_STILL_WEIGHT = -0.5
 _POSE_WEIGHT = -0.3
 _OFF_DIRECTION_WEIGHT = -1.0
@@ -367,6 +390,28 @@ def _phase1_split_vpies_rewards() -> dict[str, RewardTermCfg]:
                 "contact_force": _CONTACT_FORCE,
                 "load_ref": _CONTACT_SLIP_LOAD_REF,
                 "dead_zone": _CONTACT_SLIP_DEAD_ZONE,
+            },
+        ),
+        # Landing: the hit itself, and the approach just before it.
+        "wheel_landing_impulse": R(
+            func=xr.wheel_landing_impulse,
+            weight=_LANDING_IMPULSE_WEIGHT[0],
+            params={
+                "sensor_name": "wheels_ground_contact",
+                "landing_window": _LANDING_WINDOW,
+                "max_force": _LANDING_MAX_FORCE,
+            },
+        ),
+        "wheel_landing_approach_slip": R(
+            func=xr.wheel_landing_approach_slip,
+            weight=_LANDING_APPROACH_WEIGHT[0],
+            params={
+                "sensor_name": "wheels_ground_contact",
+                "height_sensor_name": "foot_terrain_patch",
+                "site_cfg": axles,
+                "wheel_body_cfg": wheel_bodies,
+                "max_height": _LANDING_APPROACH_HEIGHT,
+                "contact_force": _CONTACT_FORCE,
             },
         ),
         # ---- standing and pose ----
@@ -611,6 +656,8 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
         ("wheel_contact_slip", _CONTACT_SLIP_WEIGHT, _CONTACT_SLIP_RAMP_ITERS),
         ("heading_hold", _HEADING_HOLD_WEIGHT, _HEADING_HOLD_RAMP_ITERS),
         ("action_rate", _ACTION_RATE_WEIGHT, _ACTION_RATE_RAMP_ITERS),
+        ("wheel_landing_impulse", _LANDING_IMPULSE_WEIGHT, _LANDING_RAMP_ITERS),
+        ("wheel_landing_approach_slip", _LANDING_APPROACH_WEIGHT, _LANDING_RAMP_ITERS),
     ):
         cfg.curriculum[f"{name}_ramp"] = CurriculumTermCfg(
             func=reward_weight_ramp,

@@ -56,9 +56,9 @@ Rewards (everything else as Phase 1)
     or hurdle edge, and on ice, where all four wheels spin in place and a
     trot is what moves the robot.
   - Phase 1's weight ramps (``wheel_contact_slip_ramp``,
-    ``heading_hold_ramp``, ``action_rate_ramp``) are removed: the warm start
-    resets the step counter, so they would set the three weights back to
-    their start values until iteration 800 and ramp them again. The weights
+    ``heading_hold_ramp``, ``action_rate_ramp``, ``wheel_landing_*_ramp``)
+    are removed: the warm start resets the step counter, so they would set
+    the weights back to their start values and ramp them again. The weights
     are fixed at the values the donor ended Phase 1 with:
   - ``heading_hold`` -2: the wheel head can now correct yaw with a wheel
     speed difference; Phase 1b's -3 held the flat cap.
@@ -67,6 +67,9 @@ Rewards (everything else as Phase 1)
     past its axle speed and brake at touchdown (the 34 rad/s run without a
     limit: targets 40-43, wheels 35-38 rad/s). Slip prices it.
   - ``action_rate`` -0.08 (the base's).
+  - ``wheel_landing_impulse`` -0.02, ``wheel_landing_approach_slip`` -3: on a
+    rolling wheel they price landing with the rim speed not matched to the
+    ground, as on a locked one.
   - Now live: the base's ``wheel_action_rate`` -0.01 and
     ``wheel_action_smoothness`` -0.005 (0 on locked wheels).
 Curriculum
@@ -130,7 +133,12 @@ _SWING_TERMS = ("wheel_air_time", "swing_clearance")
 _HEADING_HOLD_WEIGHT = -2.0
 _CONTACT_SLIP_WEIGHT = -2.0
 _ACTION_RATE_WEIGHT = -0.08
-_PHASE1_RAMPS = ("wheel_lock_ramp", "wheel_contact_slip_ramp", "heading_hold_ramp", "action_rate_ramp")
+_LANDING_IMPULSE_WEIGHT = -0.02
+_LANDING_APPROACH_WEIGHT = -3.0
+_PHASE1_RAMPS = (
+    "wheel_lock_ramp", "wheel_contact_slip_ramp", "heading_hold_ramp", "action_rate_ramp",
+    "wheel_landing_impulse_ramp", "wheel_landing_approach_slip_ramp",
+)
 _WHEEL_STALL_WEIGHT = -0.5  # per stalled wheel per second
 _STALL = {
     "contact_force": 10.0,  # N, grounded
@@ -183,6 +191,8 @@ def dhav1w_phase2_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     cfg.rewards["heading_hold"].weight = _HEADING_HOLD_WEIGHT
     cfg.rewards["wheel_contact_slip"].weight = _CONTACT_SLIP_WEIGHT
     cfg.rewards["action_rate"].weight = _ACTION_RATE_WEIGHT
+    cfg.rewards["wheel_landing_impulse"].weight = _LANDING_IMPULSE_WEIGHT
+    cfg.rewards["wheel_landing_approach_slip"].weight = _LANDING_APPROACH_WEIGHT
 
     # ================= commands and curriculum =================
     twist = cfg.commands["twist"]

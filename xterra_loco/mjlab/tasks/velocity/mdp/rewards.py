@@ -2872,6 +2872,82 @@ def wheel_contact_slip(
     return torch.sum(slip * weight, dim=1)
 
 
+
+def wheel_landing_impulse(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    landing_window: float = 0.04,
+    max_force: float = 400.0,
+) -> torch.Tensor:
+    """Horizontal contact force on the wheels that just landed [N], summed
+    over the wheels in their first ``landing_window`` s of contact.
+
+    Per wheel, the mean over this step's physics substeps (the sensor's force
+    history, world frame) of ``|F_xy|``, clamped at ``max_force``; times
+    ``step_dt`` (the reward manager) it is the horizontal impulse the ground
+    gave that wheel this step [N s]. A wheel landing with its contact point
+    still moving forward is stopped by friction, which brakes the whole robot
+    (stage 1 run 2026-11-22_00-43-26: ~0.3-0.75 N s backward per touchdown,
+    ~10 N of mean braking at 1-3 m/s); stance after the window slides at
+    ~0.01 m/s and is left to :func:`wheel_contact_slip`. Every horizontal
+    direction counts (braking, pushing, sideways). The sensor's history must
+    cover the whole step (``history_length`` >= decimation).
+    Use with a negative weight."""
+    sensor: ContactSensor = env.scene[sensor_name]
+    fh = sensor.data.force_history  # [B, W, H, 3], world frame
+    ct = sensor.data.current_contact_time
+    assert fh is not None and ct is not None
+    f_xy = torch.clamp(torch.norm(fh[..., :2], dim=-1).mean(dim=-1), max=max_force)  # [B, W]
+    landing = (ct > 0.0) & (ct <= landing_window)
+    return torch.sum(f_xy * landing.float(), dim=1)
+
+
+def wheel_landing_approach_slip(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    height_sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    wheel_body_cfg: SceneEntityCfg,
+    wheel_radius: float = 0.086,
+    max_height: float = 0.03,
+    contact_force: float = 10.0,
+    max_slip: float = 3.0,
+) -> torch.Tensor:
+    """Would-be contact-point speed of the wheels about to land [m/s]: for
+    each airborne wheel whose axle moves down, the horizontal part of
+
+        v_contact = v_axle + omega_wheel x (-R z_world)
+
+    (as :func:`wheel_contact_slip`), clamped at ``max_slip``, weighted by
+    ``clamp(1 - lift / max_height, 0, 1)``, lift = the axle's clearance above
+    the terrain under it (centre ray of ``height_sensor_name``) minus
+    ``wheel_radius``. 0 at ``max_height`` and above, full at the ground.
+    Teaches matching the ground speed before contact, where
+    :func:`wheel_landing_impulse` charges for the hit itself. A wheel is
+    airborne if its force stayed at or below ``contact_force`` over the whole
+    sensor history. Site and body orders must match the height sensor's
+    frames (FL, FR, RL, RR). Use with a negative weight."""
+    asset: Entity = env.scene[site_cfg.name]
+    sensor: ContactSensor = env.scene[sensor_name]
+    fh = sensor.data.force_history
+    assert fh is not None
+    airborne = torch.max(torch.norm(fh, dim=-1), dim=-1)[0] <= contact_force  # [B, W]
+    height_sensor = env.scene[height_sensor_name]
+    heights = height_sensor.data.heights
+    heights = heights.view(heights.shape[0], len(site_cfg.site_ids), -1)
+    centre = heights[:, :, heights.shape[-1] // 2]
+    miss = (height_sensor.data.distances < 0).view_as(heights)[:, :, heights.shape[-1] // 2]
+    lift = centre - wheel_radius
+    close = torch.where(miss, 0.0, torch.clamp(1.0 - lift / max_height, 0.0, 1.0))
+    v = asset.data.site_lin_vel_w[:, site_cfg.site_ids, :]  # [B, W, 3]
+    w = asset.data.body_link_ang_vel_w[:, wheel_body_cfg.body_ids, :]  # [B, W, 3]
+    vx = v[..., 0] - wheel_radius * w[..., 1]
+    vy = v[..., 1] + wheel_radius * w[..., 0]
+    slip = torch.clamp(torch.sqrt(vx * vx + vy * vy), max=max_slip)
+    weight = close * (airborne & (v[..., 2] < 0.0)).float()
+    return torch.sum(slip * weight, dim=1)
+
+
 def _grounded_axles(
     env: "ManagerBasedRlEnv",
     sensor_name: str,

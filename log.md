@@ -5,7 +5,59 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Phase 1 schedules: payload and pushes from 600, heading ramp 600–1200, action_rate from 1200; Phase 2 from 0
+## Landing terms: wheel_landing_impulse and wheel_landing_approach_slip
+
+**What:**
+- `mdp/rewards.py`, two new terms (use with negative weights):
+  - `wheel_landing_impulse`: for each wheel in its first `landing_window`
+    (0.04 s) of contact, the step-mean horizontal contact force |F_xy| over
+    the sensor's physics substeps (world frame), clamped at 400 N; × step_dt
+    it is the horizontal impulse [N·s] the ground gave the landing wheel.
+  - `wheel_landing_approach_slip`: for each airborne wheel whose axle moves
+    down, the would-be contact-point speed |v_axle + ω_wheel × (−R ẑ)|_xy
+    (the `wheel_contact_slip` formula), clamped at 3 m/s, weighted
+    `clamp(1 − lift / 0.03 m, 0, 1)` (lift from `foot_terrain_patch`).
+- `phase1_env_cfg_split_vpies.py`: both added, ramped 0 → −0.02 (impulse)
+  and 0 → −3.0 (approach) over iterations **600–1200**.
+- `phase2_env_cfg_split_vpies.py`: both fixed at −0.02 / −3.0, their ramps
+  removed with Phase 1's others.
+- `wheel_contact_slip` and its 800–2800 ramp (−0.5 → −2) are unchanged for
+  now; its end weight is to be revisited once these two have run.
+
+**Why:** measured on `2026-11-22_00-43-26/model_4700_jit.pt` (plain
+MuJoCo, flat, wheel frictionloss 3 N·m as at the end of Phase 1, encoder
+bias ±0.015 + obs noise ×1), at touchdown (normal > 10 N):
+
+| cmd vx | v_axle_x | R·ω_leg | true slip v_cp_x | backward impulse, first 40 ms | stance \|v_cp\| after 40 ms |
+|---|---|---|---|---|---|
+| 1.0 | 0.80 | 0.37 | 0.43 (p90 0.63) | 0.75 N·s (p90 1.65) | 0.01 |
+| 2.0 | 0.60 | 0.53 | 0.07 (p90 0.47) | 0.26 N·s (p90 1.16) | 0.01 |
+| 3.0 | 0.86 | 0.75 | 0.11 (p90 0.93) | 0.41 N·s (p90 0.92) | 0.02 |
+
+v_axle overstates slip (the locked wheel rolls on its rim with the leg), but
+the landing still slides and brakes the robot with ~10 N on average; stance
+barely slides, so the load-weighted `wheel_contact_slip` (−0.43/s at the end
+of that run) prices little of it. Raw rates of the new terms on those
+rollouts: impulse 19–28 N·s/s, approach 0.10–0.15/s, so the chosen weights
+cost about −0.3 to −0.55/s each on that gait.
+
+**Ramp from 0, 600–1200:** a robot that never lands pays nothing, which is
+the trap of `2026-11-21_19-13-19` (slip −4 from the start, stood still to
+iteration 255); the ramp waits for the trot and ends with the std floor's
+release. mjlab keeps zero-weight terms active (just not computed), so the
+ramps switch them on.
+
+**Checked (CPU):** hand-made batch gives the expected values (impulse:
+100 / 25 / 400 N clamp, wheels outside the window ignored; approach: 1.0 +
+0.5 for lift 0 / 1.5 cm, 0 for a wheel rolling at ground speed, grounded,
+ascending, or with a missed ray); both phases build, weights and ramps
+printed; `wheels_ground_contact` history 4 = decimation.
+
+**Watch:** `Episode_Reward/wheel_landing_*` (expect ~−0.3 to −0.55/s at full
+weight), `trot_gait` and the flat cap through 600–1200; re-measure landing
+slip / impulse on the new run with the scratch script.
+
+## `4568c3e` Ramp schedules: payload and pushes after the trot forms, per-term penalty windows
 
 **What:** `config/dhav1w/phase1_env_cfg_split_vpies.py` (iterations, 24 env
 steps each):
