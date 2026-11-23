@@ -1,0 +1,113 @@
+seed: 42
+num_steps_per_env: 24
+max_iterations: 2500
+obs_groups:
+  actor: !!python/tuple
+  - actor
+  critic: !!python/tuple
+  - critic
+save_interval: 100
+experiment_name: mjlab/dhav1w_phase14
+run_name: p14
+logger: tensorboard
+wandb_project: mjlab
+wandb_tags: !!python/tuple []
+resume: false
+load_run: .*
+load_checkpoint: model_\d+\.pt
+clip_actions: 100.0
+upload_model: true
+class_name: OnPolicyRunner
+actor:
+  hidden_dims: !!python/tuple
+  - 512
+  - 256
+  - 128
+  activation: elu
+  obs_normalization: false
+  cnn_cfg: null
+  distribution_cfg:
+    class_name: GaussianDistribution
+    init_std: 1.0
+    std_type: scalar
+    std_range: !!python/tuple
+    - 1.0e-06
+    - 0.35
+  rnn_type: null
+  rnn_hidden_dim: 256
+  rnn_num_layers: 1
+  class_name: xterra_loco.mjlab.rl.phase10_model:MirrorPhaseAdaptiveModel
+  estimator_hidden_dims: !!python/tuple
+  - 256
+  - 128
+  estimator_activation: elu
+  estimator_target_group: estimator_target
+  wheel_ff:
+    half_track: 0.1976
+    radius: 0.086
+    scale: 5.0
+    ramp_updates: 500
+  latent_dim: 32
+  policy_frames: 6
+  conv_channels: !!python/tuple
+  - 64
+  - 64
+  conv_kernels: !!python/tuple
+  - 5
+  - 3
+  conv_strides: !!python/tuple
+  - 2
+  - 1
+  encoder_activation: elu
+  extrinsics_group: extrinsics
+  decoder_hidden_dims: !!python/tuple
+  - 128
+  decoder_activation: elu
+  phase_group: gait_phase
+  policy_dt: 0.02
+  gait_freq: !!python/tuple
+  - 1.6
+  - 0.4
+  - 2.0
+  - 5.2
+  mirror: true
+critic:
+  hidden_dims: !!python/tuple
+  - 512
+  - 256
+  - 128
+  activation: elu
+  obs_normalization: false
+  cnn_cfg: null
+  distribution_cfg: null
+  rnn_type: null
+  rnn_hidden_dim: 256
+  rnn_num_layers: 1
+  class_name: MLPModel
+algorithm:
+  num_learning_epochs: 5
+  num_mini_batches: 8
+  learning_rate: 0.0001
+  schedule: adaptive
+  gamma: 0.99
+  lam: 0.95
+  entropy_coef: 0.0003
+  desired_kl: 0.01
+  max_grad_norm: 1.0
+  value_loss_coef: 1.0
+  use_clipped_value_loss: true
+  clip_param: 0.2
+  normalize_advantage_per_mini_batch: false
+  optimizer: adam
+  share_cnn_encoders: false
+  class_name: xterra_loco.mjlab.rl.phase7_adaptive:AdaptivePPO
+  estimator_learning_rate: 0.001
+  symmetry_cfg:
+    use_data_augmentation: true
+    use_mirror_loss: false
+    mirror_loss_coeff: 0.0
+    data_augmentation_func: xterra_loco.mjlab.rl.symmetry:dhav1w_symmetry
+  extrinsics_coef: 1.0
+  extrinsics_learning_rate: 0.0005
+  extrinsics_epochs: 1
+  cat_enabled: true
