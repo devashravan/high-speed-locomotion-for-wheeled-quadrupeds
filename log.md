@@ -5,7 +5,33 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Stage 1 leg std: cap 1.0, floor 0.6 held to 600
+## Bigger obstacle fields: blocks to +-21 m, hurdles to +-26 m
+
+**What:** `config/dhav1w/base_env_cfg_split_vpies.py` (so Phase 1 and Phase 2):
+- blocks: placement half-side 9 → 21 m, `count_range` (60, 140) → (342, 798)
+  (same density, scaled by area), `max_tries` 8000 → 45600;
+- hurdles: outermost ring 12 → 26 m (rings every 1.8–2.4 m, as before).
+- Episode length and tile size unchanged (10 s, 100 m tiles).
+
+**Why:** at the obstacle caps (2.0 / 2.5 m/s) the robot left the ±9 / ±12 m
+fields after ~5 s of a 10 s episode, so about half of every obstacle episode
+was on flat ground, and row promotion (≥ 90 % of commanded distance) was
+judged mostly on that flat part. The new half-sides are cap × 10 s (+1 m for
+blocks).
+
+**Cost:** terrain boxes ~2.4k → ~12.2k (blocks 1,991 → 11,355; hurdles
+352 → 876, counted on CPU from the real generators). Every terrain box is
+checked in every env each physics step, so step time may rise; not measured
+yet. Block generation 0.2 s → 2.6 s for 20 tiles.
+
+**Temporary:** first timing run on GPU. If too slow, fall back to blocks
+±15 m (~5.7k boxes) or a lower outer density; hurdles stay at ±26 m.
+
+**Watch:** collection time per iteration vs `4bad61c`; contact overflow
+warnings; `Curriculum/` caps and rows for blocks and hurdles (promotion
+should get slower, since the run is now judged on obstacles).
+
+## `4bad61c` Stage 1 leg std: cap 1.0, floor 0.6 held to 600
 
 **What:** `config/dhav1w/split_vpies_rl_cfg.py`, stage 1 only (Phase 1 task):
 - std cap (`std_range` upper) 0.6 → 1.0 (`_SOFTLOCK_STD_CAP`); init std stays 0.6.
