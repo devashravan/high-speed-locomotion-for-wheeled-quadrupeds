@@ -184,3 +184,13 @@ Judge report fixes after the first real run (Roll model_1999, 23 Nov):
   (calibrates out sim contact spikes and the front-rear load split); m g / 4 only without a
   standing run. Both ratios are in the placement table.
 
+## 6. Comparison videos by point (23 Nov 2026)
+
+`scripts/record_compare_dhav1w.sh <label> <policy_jit.pt>`: 16 videos (MuJoCo eval, own deploy.yaml
+top speed, no heading hold, all in spec) grouped by the six points of the Deva 2999 vs Roll 1999
+comparison: p1 body height (standing, flat dash), p2 10 kg payload x+7 / y+-7 / corner, p3 leg use
+(rolling at 2 m/s, half-speed turn), p4 placement (spin, max-speed turn at the safe wz), p5 heading
+drift (uneven 5 cm x 2), p6 stepping (bars / step / blocks 10 cm, stacked worst case). Writes
+`videos/compare/<label>/index.md` with one row per video (status, height, tilt, off line, heading,
+calf margin, foot force, clearance).
+
