@@ -652,11 +652,18 @@ def terrain_speed_caps_from_tracking(
     cooldown_steps: int = 480,
     fall_conf_z: float = 0.0,
     fall_at_location: bool = False,
+    clamp_to_start: bool = False,
 ) -> dict[str, torch.Tensor]:
     """Per-terrain ``||cmd_xy||`` cap, raised while the robot tracks it.
 
     ``fall_at_location``: count a fall for a column only if it happened on that
     column (any row), as in :func:`terrain_levels_tracking`.
+
+    ``clamp_to_start``: a resumed checkpoint brings its own caps, so a new
+    ``start`` in ``caps`` would be ignored. With this on, a column whose saved
+    state was made under a different start (or none) is pulled down to the new
+    start once, and its half-filled window is dropped; a column already at that
+    start is left alone, so later resumes keep the learned caps.
 
     ``caps``: ``{sub-terrain name: (start, ceiling)}`` [m/s]. Each named column
     runs its own exam on the twist term's terrain-cap band (``tcap_*``
@@ -716,6 +723,15 @@ def terrain_speed_caps_from_tracking(
     for name, (start, _ceil) in caps.items():
         if name not in state:
             state[name] = _fresh_tcap_state(start)
+        elif clamp_to_start and state[name].get("start_applied") != float(start):
+            # Resumed state from a different start: pull the cap down to the new
+            # start once, drop the half-filled window, then let the exam move it.
+            st = state[name]
+            st["cap"] = min(st["cap"], float(start))
+            st["last"] = 0.0
+            for k in ("err", "mag", "cnt", "eps", "falls"):
+                st[k] = 0.0
+        state[name]["start_applied"] = float(start)
     env._xt_speed_tcap = state
 
     if env.common_step_counter > 0 and env_ids.numel() > 0:
