@@ -14,7 +14,11 @@ Change vs SpeedUnlock: ``curriculum["speed_levels"]`` takes HwSafe's bars
 (``CAP_UP_ERR`` / ``CAP_UP_FRAC``: raise only while the at-cap error is below
 max(0.35, 0.10 x cap); ``CAP_DOWN_ERR`` / ``CAP_DOWN_FRAC``: lower above
 max(0.5, 0.14 x cap); ``CAP_MAX_DROP``: never more than 0.2 m/s below the best
-cap). Everything else of SpeedUnlock stays (measured leg motors, latency,
+cap). On a resume the best cap starts at the restored cap
+(``reset_best_on_resume``, 2026-11-24): model_36899 carries cap 5.8 with best
+6.2, which put the 0.2 m/s floor at 6.0, so run 2026-11-24_00-27-32 had its
+cap lifted 5.8 -> 6.0 by the first exam and pinned there with 0.97-1.09 m/s of
+at-cap error against the 0.84 m/s lowering bar. Everything else of SpeedUnlock stays (measured leg motors, latency,
 relaxed terms, ``touchdown_rim_match``). Actor observations, actions, network
 and deploy contract unchanged.
 """
@@ -42,5 +46,6 @@ def dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_sp
             max_abs_err_up=CAP_UP_ERR, max_abs_err_up_frac=CAP_UP_FRAC,
             max_abs_err_down=CAP_DOWN_ERR, max_abs_err_down_frac=CAP_DOWN_FRAC,
             max_drop_below_best=CAP_MAX_DROP,
+            reset_best_on_resume=True,
         )
     return cfg

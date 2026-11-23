@@ -234,8 +234,18 @@ def speed_from_tracking(
     accel_ref_windows: int = 3,
     accel_min_count: int = 50,
     fall_at_location: bool = False,
+    reset_best_on_resume: bool = False,
 ) -> dict[str, torch.Tensor]:
     """Fleet-wide forward speed cap gated on tracking AT the cap.
+
+    ``reset_best_on_resume``: when a resume restores the speed state, start the
+    best cap at the restored cap instead of the checkpoint's best. Otherwise
+    ``max_drop_below_best`` measures from a best the checkpoint reached in its
+    own task: model_36899 carries cap 5.8 with best 6.2, so on a 0.2 m/s
+    drop limit the floor was 6.0 and the first exam's "lower" lifted the cap to
+    6.0, where it stayed with 1.0 m/s of at-cap error against a 0.84 m/s bar.
+    A restore is detected as the best cap differing from the value this
+    function last wrote (``_xt_best_cap_written``, never checkpointed).
 
     ``fall_at_location``: count an exam fall only if it happened on an
     ``exam_terrains`` column (the env's own column when None), not after the
@@ -390,6 +400,13 @@ def speed_from_tracking(
             name = f"_xt_speed_win_rise_{k}"
             setattr(env, name, getattr(env, name, 0.0) + v)
 
+    if reset_best_on_resume:
+        written = getattr(env, "_xt_best_cap_written", None)
+        best = getattr(env, "_xt_speed_best_cap_x", None)
+        if written is not None and best is not None and best != written:
+            print(f"[INFO] speed exam: restored best cap {best:.2f} reset to the restored cap "
+                  f"{env._xt_speed_cap_x:.2f} (reset_best_on_resume)")
+            env._xt_speed_best_cap_x = env._xt_speed_cap_x
     # Before the exam: a cap restored from a checkpoint saved without this key
     # counts as reached.
     env._xt_speed_best_cap_x = max(getattr(env, "_xt_speed_best_cap_x", env._xt_speed_cap_x), env._xt_speed_cap_x)
@@ -436,6 +453,7 @@ def speed_from_tracking(
 
     cap = env._xt_speed_cap_x
     env._xt_speed_best_cap_x = max(getattr(env, "_xt_speed_best_cap_x", cap), cap)
+    env._xt_best_cap_written = env._xt_speed_best_cap_x
     term.cfg.ranges.lin_vel_x = (-min(x_reverse, cap), cap)
 
     return {
