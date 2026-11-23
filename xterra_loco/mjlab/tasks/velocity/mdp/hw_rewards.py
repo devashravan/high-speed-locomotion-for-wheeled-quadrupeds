@@ -11,7 +11,7 @@ Only small edits, marked in the docstrings. Use them from env configs as
   ``leg_torque_soft_limit``, ``joint_speed_over_no_load``, ``leg_pair_clearance``.
 
 New on hw-clean (bottom of the file): the flight budget by speed band, the
-body-rise cap and the low-speed rolling term of the hardware-ready line.
+terrain-independent body-rise cap and the low-speed rolling term of the hardware-ready line.
 """
 
 from __future__ import annotations
@@ -554,41 +554,67 @@ def flight_budget_excess(
 
 def body_rise_excess(
     env: "ManagerBasedRlEnv",
-    height_sensor_name: str,
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
     pose_command_name: str = "base_pose",
+    wheel_radius: float = 0.086,
     margin: float = 0.0,
     hop_max: float = 0.015,
     band: float = 0.02,
-    tau_s: float = 0.5,
     grace_s: float = 0.5,
 ) -> torch.Tensor:
-    """Trunk too high, normalised by ``band`` [m]; the larger of two parts:
+    """Trunk too high, normalised by ``band`` [m]; the larger of two parts, both
+    independent of the terrain (no height rays: driving off a curb or an
+    obstacle is not a rise):
 
-    * **above the default stance**: ``h - (h0 + margin)``, ``h0`` the pose
-      command's ``default_height`` (the default standing position, never raised
-      on hw-clean; the PD stance sags ~3-5 cm below it, so this only fires on a
-      stand-tall posture);
-    * **hop**: ``h - mean_h - hop_max``, ``mean_h`` an exponential mean of the
-      trunk height (time constant ``tau_s``), so a flight phase may lift the
-      body at most ``hop_max`` (1.5 cm) above where it rides.
+    * **stand-tall** (while any wheel is down): the mean, over the GROUNDED
+      wheels, of the hip-to-axle height in the base frame (``-z_b`` of the axle
+      site; the hips sit at base z 0) above ``h0 - wheel_radius + margin``,
+      ``h0`` the pose command's ``default_height``. 0.3545 m at the default pose;
+      the PD stance sags below it, so this fires only when the stance legs
+      extend past the default standing position (never raised on hw-clean).
+    * **hop** (while all wheels are off the ground): the trunk's world z above
+      its height at the last step a wheel touched (the take-off), past
+      ``hop_max``. A drop off a step lowers z, so only a real hop is charged.
 
-    ``h`` is the mean of the height sensor's rays below the base."""
-    nominal = float(env.command_manager.get_term(pose_command_name).cfg.default_height)
-    h = env.scene[height_sensor_name].data.heights.mean(dim=1)
-    # One update per env step, shared by every caller (reward and CaT).
-    key = f"_xt_rise_ema_{height_sensor_name}"
+    ``sensor_name`` is the wheel contact sensor (``track_air_time=True``);
+    ``site_cfg`` the axle sites in the sensor's wheel order (FL, FR, RL, RR).
+    State: one update per env step, shared by the reward and the CaT term."""
+    from mjlab.utils.lab_api.math import quat_apply_inverse
+
+    # Nested in the CaT observation's params, the cfg arrives unresolved.
+    if isinstance(site_cfg.site_ids, slice):
+        site_cfg.resolve(env.scene)
+    asset: Entity = env.scene[site_cfg.name]
+    sensor: ContactSensor = env.scene[sensor_name]
+    air = sensor.data.current_air_time
+    assert air is not None, f"{sensor_name} needs track_air_time=True"
+    down = air <= 0.0                                              # [B, W]
+    grounded = down.any(dim=1)                                     # [B]
+    z = asset.data.root_link_pos_w[:, 2]
+
+    key = "_xt_rise_takeoff_z"
     step = int(env.common_step_counter)
     cache = getattr(env, key, None)
-    if cache is not None and cache[0] == step and cache[1].shape == h.shape:
-        ema = cache[1]
+    if cache is not None and cache[0] == step and cache[1].shape == z.shape:
+        takeoff = cache[1]
     else:
-        prev = cache[1] if cache is not None and cache[1].shape == h.shape else h.clone()
+        prev = cache[1] if cache is not None and cache[1].shape == z.shape else z.clone()
         fresh = env.episode_length_buf <= 1
-        alpha = min(float(env.step_dt) / max(tau_s, 1e-6), 1.0)
-        ema = torch.where(fresh, h, prev + alpha * (h - prev))
-        setattr(env, key, (step, ema))
-    over = torch.maximum(h - nominal - margin, h - ema - hop_max)
-    c = torch.clamp(over / max(band, 1e-6), min=0.0, max=1.0)
+        takeoff = torch.where(grounded | fresh, z, prev)
+        setattr(env, key, (step, takeoff))
+
+    rel_w = asset.data.site_pos_w[:, site_cfg.site_ids, :] - asset.data.root_link_pos_w.unsqueeze(1)
+    B, W, _ = rel_w.shape
+    quat = asset.data.root_link_quat_w.unsqueeze(1).expand(B, W, 4)
+    leg_h = -quat_apply_inverse(quat.reshape(-1, 4), rel_w.reshape(-1, 3)).view(B, W, 3)[..., 2]
+    n_down = down.float().sum(dim=1)
+    mean_h = (leg_h * down.float()).sum(dim=1) / n_down.clamp(min=1.0)
+    nominal = float(env.command_manager.get_term(pose_command_name).cfg.default_height) - float(wheel_radius)
+
+    tall = torch.where(grounded, mean_h - nominal - margin, torch.zeros_like(z))
+    hop = torch.where(grounded, torch.zeros_like(z), z - takeoff - hop_max)
+    c = torch.clamp(torch.maximum(tall, hop) / max(band, 1e-6), min=0.0, max=1.0)
     return c * _after_grace(env, grace_s)
 
 

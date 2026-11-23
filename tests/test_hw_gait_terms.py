@@ -46,16 +46,45 @@ def test_flight_budget_spawn_grace():
     assert hw.flight_budget_excess(env, "wc", "ref").item() == 0.0
 
 
-def test_body_rise_absolute_and_hop():
-    # first call seeds the mean at h: only the absolute part can fire
-    env = _env([[0.0] * 4] * 2, [[1.0, 0, 0]] * 2, heights=[[0.40, 0.40], [0.46, 0.46]])
-    c = hw.body_rise_excess(env, "hs")
-    assert c[0].item() == 0.0 and abs(c[1].item() - (0.46 - 0.44049) / 0.02) < 1e-4
-    # next step, a 3 cm hop above the ridden height (still below nominal): hop part fires
+def _rise_env(air, base_z, axle_z_b, ep_steps=100):
+    """Level trunk (identity quat) at world z ``base_z``; axles at base-frame z ``axle_z_b``."""
+    B = len(air)
+    root = torch.zeros(B, 3)
+    root[:, 2] = torch.tensor(base_z)
+    sites = root.unsqueeze(1).repeat(1, 4, 1)
+    sites[..., 2] += torch.tensor(axle_z_b)
+    env = _env(air, [[1.0, 0, 0]] * B, ep_steps=ep_steps)
+    env.scene["robot"] = SimpleNamespace(data=SimpleNamespace(
+        root_link_pos_w=root, root_link_quat_w=torch.tensor([[1.0, 0, 0, 0]] * B), site_pos_w=sites))
+    return env
+
+
+_AXLES = SimpleNamespace(name="robot", site_ids=[0, 1, 2, 3])
+_H0 = 0.44049 - 0.086
+
+
+def test_body_rise_stand_tall_on_grounded_legs():
+    # env 0: default stance; env 1: stance legs 4 cm longer (stand tall); env 2: only the
+    # airborne swing leg is long (ignored); env 3: on a 10 cm step-down (trunk high above the
+    # ground below, legs nominal) -> 0, the terrain does not matter
+    air = [[0.0] * 4, [0.0] * 4, [0.0, 0.0, 0.0, 0.1], [0.0] * 4]
+    legs = [[-_H0] * 4, [-_H0 - 0.04] * 4, [-_H0, -_H0, -_H0, -_H0 - 0.08], [-_H0] * 4]
+    env = _rise_env(air, [0.44, 0.48, 0.44, 0.54], legs)
+    c = hw.body_rise_excess(env, "wc", _AXLES)
+    assert torch.allclose(c, torch.tensor([0.0, 1.0, 0.0, 0.0]), atol=1e-4)
+
+
+def test_body_rise_hop_from_takeoff():
+    legs = [[-_H0] * 4] * 2
+    env = _rise_env([[0.0] * 4] * 2, [0.42, 0.42], legs)
+    assert hw.body_rise_excess(env, "wc", _AXLES).abs().max().item() < 1e-4   # grounded: take-off stored
+    # next step, all wheels up: env 0 rose 3 cm (hop), env 1 dropped 5 cm (driving off a step)
     env.common_step_counter = 1
-    env.scene["hs"].data.heights = torch.tensor([[0.43, 0.43], [0.46, 0.46]])
-    c = hw.body_rise_excess(env, "hs")
-    assert c[0].item() > 0.0
+    env.scene["wc"].data.current_air_time = torch.tensor([[0.02] * 4] * 2)
+    env.scene["robot"].data.root_link_pos_w[:, 2] = torch.tensor([0.45, 0.37])
+    env.scene["robot"].data.site_pos_w[..., 2] = env.scene["robot"].data.root_link_pos_w[:, 2:3] - _H0
+    c = hw.body_rise_excess(env, "wc", _AXLES)
+    assert abs(c[0].item() - (0.03 - 0.015) / 0.02) < 1e-4 and c[1].item() == 0.0
 
 
 def test_low_speed_airborne_wheels():

@@ -38,7 +38,7 @@ Pick the donor checkpoint by evaluation (below), not the last one.
   - Yaw clamped to the envelope, so over-asked turns pay only the safe part.
   - The policy observes the raw `twist`; the deploy contract is unchanged.
 - **Flight budget** (`flight_budget_excess`, reward -5 and CaT): <= 0.02 s airborne below 4.5 m/s, up to 0.10 s from 5.0 m/s.
-- **Body rise** (`body_rise_excess`, reward -2 and CaT): never above the default stance height, and a hop <= 1.5 cm above the ridden height.
+- **Body rise** (`body_rise_excess`, reward -2 and CaT, terrain-independent): grounded legs never longer than at the default stance (hip-to-axle 0.3545 m in the base frame), and in a flight the trunk <= 1.5 cm above its take-off height.
 - **Rolling** (`low_speed_airborne_wheels`): wheels stay down up to 2.8 m/s; lateral commands are exempt.
 - **Gait terms** (diagonal sync, no pair lifts, stride regularity, 3 cm swing clearance, stance stroke) ramp in from 3.2 m/s.
 - **Stance:** wheels under the hips and track width (Deva); left-right and front-rear clearance (Arpit, `axis="x"` for the tyres).

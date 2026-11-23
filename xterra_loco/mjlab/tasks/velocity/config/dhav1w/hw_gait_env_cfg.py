@@ -65,8 +65,10 @@ ACTOR_HISTORY = 12
 
 # ---------------------------------------------------------------- robot facts
 NOMINAL_HEIGHT = 0.44049                       # base above the ground at the default pose (constants)
-NOMINAL_AXLE_X = (0.0056, 0.0056, -0.0842, -0.0842)  # axle x vs hip in the base frame, FL FR RL RR
+NOMINAL_AXLE_X = (0.2291, 0.2291, -0.3077, -0.3077)  # axle x vs the BASE origin (base frame), FL FR RL RR,
+                                                     # default pose: hip x +-0.2235 plus 0.0056 / -0.0842 (Deva)
 NOMINAL_TRACK = (0.3952, 0.3952)               # left-right axle distance, front / rear
+WHEEL_RADIUS = 0.086
 WHEEL_GEOMS = tuple(f"{leg}_wheel_collision" for leg in LEG_ORDER)
 WHEEL_BODIES = tuple(f"{leg}_wheel" for leg in LEG_ORDER)
 LEG_JOINTS = (".*_hip_joint", ".*_thigh_joint", ".*_calf_joint")
@@ -223,7 +225,9 @@ def _observations(cfg: ManagerBasedRlEnvCfg, play: bool) -> None:
             "flight_params": {"sensor_name": "wheels_ground_contact", "command_name": "twist_ref",
                               "v_fly0": V_FLY0, "v_fly1": V_FLY1, "ground_max_s": GROUND_MAX_S,
                               "fly_max_s": FLY_MAX_S, "band_s": 0.04},
-            "rise_params": {"height_sensor_name": "base_clearance", "margin": 0.0, "hop_max": 0.015, "band": 0.02},
+            "rise_params": {"sensor_name": "wheels_ground_contact",
+                            "site_cfg": SceneEntityCfg("robot", site_names=AXLE_SITES),
+                            "wheel_radius": WHEEL_RADIUS, "margin": 0.0, "hop_max": 0.015, "band": 0.02},
         })},
         concatenate_terms=True,
         enable_corruption=False,
@@ -245,11 +249,12 @@ def _rewards(cfg: ManagerBasedRlEnvCfg) -> None:
     R["track_ang_vel_z"] = RewardTermCfg(func=xr.track_ang_vel_z_percmd_safe_exp, weight=1.5,
                                          params={"command_name": ref, "k": 0.4, "std_min": 0.1, "std_max": 0.5})
     R["overspeed"] = RewardTermCfg(func=xr.overspeed, weight=-1.0, params={"command_name": ref})
-    # Straight lines (no heading controller in the hidden sim): 1 s mean offsets.
+    # Straight lines (no heading controller in the hidden sim): 1 s mean offsets, on the
+    # reference, so an over-asked yaw is charged only against its safe (envelope) part.
     R["track_bias_yaw"] = RewardTermCfg(func=hw.track_bias_avg, weight=-3.0,
-                                        params={"command_name": tw, "axis": "yaw", "dead_zone": 0.01})
+                                        params={"command_name": ref, "axis": "yaw", "dead_zone": 0.01})
     R["track_bias_y"] = RewardTermCfg(func=hw.track_bias_avg, weight=-3.0,
-                                      params={"command_name": tw, "axis": "y", "dead_zone": 0.02})
+                                      params={"command_name": ref, "axis": "y", "dead_zone": 0.02})
 
     # ---- posture and stance (never above the nominal height)
     for k in ("base_height", "flat_orientation", "lin_vel_z", "ang_vel_xy", "joint_deviation_hip",
@@ -261,8 +266,8 @@ def _rewards(cfg: ManagerBasedRlEnvCfg) -> None:
     R["base_height"].params = {**R["base_height"].params, "height_sensor_name": "base_clearance",
                                "max_error": 0.3, "over_height_gain": 1.0}
     R["body_rise"] = RewardTermCfg(func=hw.body_rise_excess, weight=-2.0,
-                                   params={"height_sensor_name": "base_clearance", "margin": 0.0, "hop_max": 0.015,
-                                           "band": 0.02})
+                                   params={"sensor_name": wc, "site_cfg": axles, "wheel_radius": WHEEL_RADIUS,
+                                           "margin": 0.0, "hop_max": 0.015, "band": 0.02})
     R["axle_under_hip"] = RewardTermCfg(func=hw.axle_under_hip, weight=-1.0,
                                         params={"site_cfg": axles, "nominal_x": NOMINAL_AXLE_X, "band": 0.04})
     R["axle_track_width"] = RewardTermCfg(func=hw.axle_track_width, weight=-1.0,

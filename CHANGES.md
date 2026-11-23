@@ -122,3 +122,18 @@ Robust3 1000 on a 40 m flat dash at 7.5 m/s: airborne 49 %, flights 85 / 109 ms
 - Wilson-bounded grid exams.
 
 Before stage 2, check the reward breakdown at iteration ~200 on the GPU run.
+
+## 3. HwGait fixes after the first Roll launch (23 Nov 2026)
+
+Audit: project doc `claude/hw-roll-audit-23nov.md`. All three tasks change; restart Roll from scratch.
+
+- `axle_under_hip`: `NOMINAL_AXLE_X` was the axle x relative to the HIP (0.0056 / -0.0842) while the
+  term measures from the BASE origin, so the default stance read 0.73 m of drift and the term pulled
+  the wheels ~22 cm in under the body. Now `(0.2291, 0.2291, -0.3077, -0.3077)` (Deva's values; FK checked).
+- `track_bias_yaw` / `track_bias_y` read `twist_ref` instead of the raw `twist`: an over-asked yaw
+  (15 % of samples) was charged ~-2/step for turning only at the safe envelope rate.
+- `body_rise_excess` no longer uses the terrain rays (a step or obstacle drop saturated it, in the reward
+  and in CaT, on ~35 % of the terrain). Stand-tall part: mean hip-to-axle height of the grounded legs in
+  the base frame above `default_height - wheel_radius` (0.3545 m). Hop part: during whole-robot flight,
+  trunk world z above its take-off height, past 1.5 cm. New params `sensor_name`, `site_cfg`, `wheel_radius`.
+  Tests updated (`tests/test_hw_gait_terms.py`).
