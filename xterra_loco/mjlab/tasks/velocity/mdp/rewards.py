@@ -3416,7 +3416,10 @@ def _stride_state(
     previous touchdown and ``prev_stroke`` the stroke of the stance in between.
     State restarts at every episode start (no event until a full stance).
 
-    Returns ``{"liftoff", "touchdown": [B, 4] bool, "stroke", "period",
+    Also at liftoff the ``stance`` [s]: from the touchdown step to the last
+    step in contact, both included (so one contact step is ``step_dt``).
+
+    Returns ``{"liftoff", "touchdown": [B, 4] bool, "stroke", "stance", "period",
     "prev_stroke": [B, 4]}`` (values are 0 where the event did not happen).
     """
     from mjlab.utils.lab_api.math import quat_apply_inverse
@@ -3460,12 +3463,15 @@ def _stride_state(
 
     stroke_now = torch.where(liftoff, st["td_x"] - st["last_x"], nan)
     lift_ok = liftoff & torch.isfinite(stroke_now)
+    stance_now = now - air * env.step_dt - st["td_t"] + env.step_dt  # last contact step - touchdown step + 1 step
+    stance_ok = lift_ok & torch.isfinite(stance_now)
     period_now = torch.where(touchdown, now - st["td_t"], nan)
     td_ok = touchdown & torch.isfinite(period_now) & torch.isfinite(st["stroke"])
     out = {
         "liftoff": lift_ok,
         "touchdown": td_ok,
         "stroke": torch.where(lift_ok, stroke_now, zero),
+        "stance": torch.where(stance_ok, stance_now, zero),
         "period": torch.where(td_ok, period_now, zero),
         "prev_stroke": torch.where(td_ok, st["stroke"], zero),
     }
@@ -3505,6 +3511,34 @@ def stride_stroke_length(
     s = _stride_state(env, sensor_name, site_cfg)
     excess = torch.clamp(s["stroke"] - min_stroke, min=0.0, max=max_stroke - min_stroke)
     pay = (excess * s["liftoff"].float()).sum(dim=1) / env.step_dt
+    return speed_gate(env, command_name, v0, v1) * pay
+
+
+def stance_duration(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    command_name: str,
+    ref_stance: float,
+    min_stance: float,
+    min_stroke: float,
+    v0: float = 3.2,
+    v1: float = 4.2,
+) -> torch.Tensor:
+    """Shorter stances with a full stroke: at each liftoff,
+    ``clamp((ref_stance - stance) / (ref_stance - min_stance), 0, 1)`` summed
+    over legs, divided by the step time (one stance pays ``weight x`` its
+    shortening), paid in proportion to :func:`speed_gate`.
+
+    Only a stance that swept at least ``min_stroke`` counts, so a quick touch
+    without a stroke earns nothing. With the wheels near their top speed the
+    body speed is about ``rim speed + stroke / stance``: at a capped stroke a
+    faster stride needs a shorter stance, not a longer one or a longer flight.
+    ``stance`` comes from :func:`_stride_state` (20 ms resolution)."""
+    s = _stride_state(env, sensor_name, site_cfg)
+    ok = s["liftoff"] & (s["stance"] > 0.0) & (s["stroke"] >= min_stroke)
+    gain = torch.clamp((ref_stance - s["stance"]) / max(ref_stance - min_stance, 1e-6), min=0.0, max=1.0)
+    pay = (gain * ok.float()).sum(dim=1) / env.step_dt
     return speed_gate(env, command_name, v0, v1) * pay
 
 
@@ -4323,6 +4357,34 @@ def leg_pair_clearance(
     total = torch.zeros(B, device=y.device)
     for left, right in pairs:
         gap = y[:, left] - y[:, right]
+        total += torch.square(torch.clamp(min_gap - gap, min=0.0) / scale)
+    return total
+
+
+def leg_pair_clearance_xz(
+    env: "ManagerBasedRlEnv",
+    site_cfg: SceneEntityCfg,
+    pairs: tuple[tuple[int, int], ...],
+    min_gap: float,
+    scale: float = 0.05,
+) -> torch.Tensor:
+    """Fore-aft counterpart of :func:`leg_pair_clearance`: the axle-to-axle
+    distance of same-side front/rear pairs in the base x-z plane (``pairs``
+    index ``site_cfg``'s sites), ``sum ((min_gap - gap) / scale)^2`` over pairs
+    closer than ``min_gap`` [m]. The front and rear wheel of a side turn in the
+    same plane, so they hit when their axles come within a wheel diameter
+    (2 x 0.086 m), whatever the lateral gap. Use a negative weight."""
+    from mjlab.utils.lab_api.math import quat_apply_inverse
+
+    asset: Entity = env.scene[site_cfg.name]
+    p = asset.data.site_pos_w[:, site_cfg.site_ids, :] - asset.data.root_link_pos_w.unsqueeze(1)
+    B, W, _ = p.shape
+    quat = asset.data.root_link_quat_w.unsqueeze(1).expand(B, W, 4)
+    pb = quat_apply_inverse(quat.reshape(-1, 4), p.reshape(-1, 3)).view(B, W, 3)
+    total = torch.zeros(B, device=pb.device)
+    for a, b in pairs:
+        d = pb[:, a, :] - pb[:, b, :]
+        gap = torch.sqrt(d[:, 0] ** 2 + d[:, 2] ** 2)
         total += torch.square(torch.clamp(min_gap - gap, min=0.0) / scale)
     return total
 

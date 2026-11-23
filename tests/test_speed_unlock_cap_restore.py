@@ -36,8 +36,8 @@ def _same_except_cap(a, b):
     for k in a.curriculum:
         pa, pb = dict(a.curriculum[k].params), dict(b.curriculum[k].params)
         if k == "speed_levels":
-            for c in CAP_KEYS:
-                pa.pop(c), pb.pop(c)
+            for c in CAP_KEYS + ("reset_best_on_resume",):
+                pa.pop(c, None), pb.pop(c, None)
         assert pa == pb, k
 
 
@@ -48,6 +48,7 @@ def test_cap_restore_takes_hwsafe_bars_only():
     assert {k: p_cr[k] for k in CAP_KEYS} == {
         "max_abs_err_up": 0.35, "max_abs_err_up_frac": 0.1, "max_abs_err_down": 0.5,
         "max_abs_err_down_frac": 0.14, "max_drop_below_best": 0.2}
+    assert p_cr["reset_best_on_resume"] is True  # 3d00868: 36899's best cap 6.2 would floor the cap at 6.0
     _same_except_cap(cr, su)
     assert asdict(cr.commands["twist"]) == asdict(su.commands["twist"])
     assert asdict(load_rl_cfg(CR)) == asdict(load_rl_cfg(SU))
