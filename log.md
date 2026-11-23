@@ -5,7 +5,32 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## More pure lateral / yaw commands; track_lin_vel_y 1 → 2
+## Shrink the obstacle fields to blocks ±15 m, hurdles ±18 m (GPU out of memory)
+
+**What:** `base_env_cfg_split_vpies.py` (Phase 1 and Phase 2), same density:
+- blocks: half-side 21 → **15 m**, `_BLOCK_COUNT` (342, 798) → **(173, 403)**,
+  `_BLOCKS_MAX_TRIES` 45600 → 23000;
+- hurdles: outermost ring 26 → **18 m**.
+
+**Why:** the first Phase 1 run with `8954dc8`'s fields crashed at env creation
+with a Warp CUDA out-of-memory in `mjwarp.create_render_context`, allocating
+606,437,376 bytes: the terrain-height sensors' BVH, sized envs × geoms
+(4096 × ~12.3k × 12 bytes), with several arrays that size. The GPU is shared
+(about 6 GB of 16 GB free).
+
+**Result (counted on CPU from the real generators, both phases):** 5,736
+block boxes (row 0: 173, row 19: 383) + 572 hurdle bars = **6,308** obstacle
+boxes, against ~12.2k before and ~2.4k originally; each BVH array about
+310 MB at 4096 envs. At the caps (blocks 2.0, hurdles 2.5 m/s) the robot
+stays on the fields for ~7.5 s / ~7 s of a 10 s episode, against ~4.5–5 s
+with the original ±9 / ±12 m.
+
+**If it still doesn't fit:** `--num_envs 2048` on the command line.
+
+**Watch:** that the run starts; collection time per iteration; blocks and
+hurdles `level_mean`.
+
+## `941c5af` More pure lateral / yaw commands; track_lin_vel_y 1 → 2
 
 **What:** `phase1_env_cfg_split_vpies.py` (Phase 2 inherits both):
 - axis-only lane `rel_axis_only_envs` 0.10 → **0.30**. The lane is drawn only
