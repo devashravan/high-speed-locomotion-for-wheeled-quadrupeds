@@ -5,7 +5,35 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Shrink the obstacle fields to blocks ±15 m, hurdles ±18 m (GPU out of memory)
+## Back to the original obstacle fields: blocks ±9 m, hurdles ±12 m
+
+**What:** `base_env_cfg_split_vpies.py` restored to its content before
+`8954dc8` (byte-identical to `4bad61c`), as a new commit, not `git revert`
+(that would also undo those commits' `log.md` entries):
+- blocks: half-side **9 m**, `_BLOCK_COUNT` **(60, 140)**, `_BLOCKS_MAX_TRIES`
+  **8000**;
+- hurdles: outermost ring **12 m**;
+- docstring and comments as they were.
+
+This undoes `8954dc8` (±21 / ±26 m) and `6667ac7` (±15 / ±18 m). No other
+commit on the branch touched this file or `xterra_loco/mjlab/terrains/`.
+
+**Why:** even at ±15 / ±18 m (~6.3k boxes) iterations were too slow on the
+shared GPU (iteration times old vs new: not recorded). The bigger fields
+fixed a coverage problem that was only inferred (the robot leaves the field
+after ~5 s at the cap), never shown to hurt obstacle skill, while slower
+iterations delay testing every other change on the branch. The 0.65
+row-promotion ratio and the obstacle caps were tuned on ±9 / ±12 m.
+
+**Checked (CPU):** both phases build (train and play); obstacle boxes counted
+from the real generators: 1,995 blocks + 348 hurdle bars = 2,343.
+
+**Open again:** at the obstacle caps about half of each blocks / hurdles
+episode is on flat ground, and row promotion is judged mostly there. A
+possible later fix that costs no geoms: judge promotion only on the part of
+the episode spent on the obstacle field.
+
+## `6667ac7` Shrink the obstacle fields to blocks ±15 m, hurdles ±18 m (GPU out of memory)
 
 **What:** `base_env_cfg_split_vpies.py` (Phase 1 and Phase 2), same density:
 - blocks: half-side 21 → **15 m**, `_BLOCK_COUNT` (342, 798) → **(173, 403)**,

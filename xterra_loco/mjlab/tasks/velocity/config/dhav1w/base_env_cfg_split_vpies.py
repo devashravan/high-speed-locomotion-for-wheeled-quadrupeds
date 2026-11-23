@@ -42,15 +42,14 @@ Scene
       wheels of a pair differ by 7 cm, front-rear by 8 cm, p95, on the top
       row). It replaced Perlin swells ~8 m long, under which the wheels of a
       pair differed by < 1 cm.
-      ``blocks``: separate box blocks, 5 -> 15 cm, 173 -> 403 in the central
-      30 x 30 m, sides 0.3-0.8 m, 0.6 m apart. They catch one wheel at a time.
+      ``blocks``: separate box blocks, 5 -> 15 cm, 60 -> 140 in the central
+      18 x 18 m, sides 0.3-0.8 m, 0.6 m apart. They catch one wheel at a time.
       ``hurdles``: concentric square rings of 10 cm deep bars around the
-      spawn, every 1.8-2.4 m out to 18 m, 4 -> 12 cm. Every path crosses them.
+      spawn, every 1.8-2.4 m out to 12 m, 4 -> 12 cm. Every path crosses them.
     Every terrain box geom is checked in every env each physics step, so the
-    obstacle count is a cost: ~5.7k blocks + ~570 hurdle bars over all rows,
-    ~6.3k terrain geoms (the +-9 / +-12 m fields had ~2.4k; +-21 / +-26 m,
-    ~12.3k, ran out of GPU memory). At the caps they last ~7-7.5 s of a 10 s
-    episode. Every
+    obstacles are laid out for encounters per geom (~2000 blocks + ~370
+    hurdle bars over all rows, ~2400 terrain geoms; the earlier layout had
+    ~1300). Every
     stage trains on the same columns, so column ids and the critic's terrain
     distribution never change across a warm start.
 Commands
@@ -169,24 +168,16 @@ _UNEVEN_STEP = 0.005  # m height quantisation
 # Every terrain box geom is checked in every env each physics step (the
 # broadphase runs over the whole terrain), so obstacles are laid out for
 # encounters per geom. Blocks: one wheel at a time; hurdles: every path.
-# At +-9 / +-12 m an at-cap Phase 1 run (blocks 2.0 m/s, hurdles 2.5 m/s)
-# left the fields after ~5 s of a 10 s episode, so half of each obstacle
-# episode was on flat ground and row promotion was judged mostly there.
-# Fields reaching the full 10 s (+-21 / +-26 m, ~12.3k boxes) ran out of GPU
-# memory at env creation: the terrain-height sensors' BVH is sized envs x
-# geoms (606 MB per array at 4096 envs). +-15 / +-18 m (~6.3k boxes) covers
-# ~7.5 s (blocks) and ~7 s (hurdles). Block count scales with the area (same
-# density as the old +-9 m field).
 _BLOCK_HEIGHT = (0.05, 0.15)  # m, row 0 -> top row; each block U[0.6, 1] x this
-_BLOCK_COUNT = (173, 403)  # blocks inside the placement square, row 0 -> top row
+_BLOCK_COUNT = (60, 140)  # blocks inside the placement square, row 0 -> top row
 _BLOCK_SIZE = (0.3, 0.8)  # m block side, x and y drawn independently
 _BLOCK_GAP = 0.6  # m flat ground between blocks (no impassable clusters)
-_BLOCKS_MAX_RADIUS = 15.0  # m half-side of the placement square
-_BLOCKS_MAX_TRIES = 23000
+_BLOCKS_MAX_RADIUS = 9.0  # m half-side of the placement square
+_BLOCKS_MAX_TRIES = 8000
 _HURDLE_HEIGHT = (0.04, 0.12)  # m, row 0 -> top row; each ring U[0.8, 1] x this
 _HURDLE_DEPTH = 0.10  # m along the direction of travel
 _HURDLE_SPACING = (1.8, 2.4)  # m between rings, drawn per ring
-_HURDLES_MAX_RADIUS = 18.0  # m half-side of the outermost ring
+_HURDLES_MAX_RADIUS = 12.0  # m half-side of the outermost ring
 
 # The actor model's W_l: the env must hand it exactly this many frames.
 _ACTOR_HISTORY = dhav1w_split_vpies_softlock_ppo_runner_cfg(wheels_locked=True).actor.history_long
