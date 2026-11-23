@@ -43,12 +43,13 @@ Events (payload and pushes ramp in, see below; play keeps the nominal robot)
     locked wheels a trot carries the robot on two legs, and at 48 kg a
     stance leg peaks near ~470 N, past what the knee gives at mid-stride
     speed; 38 kg peaks near ~370 N.
-  - Payload ramp (``payload_envelope``): no payload for the first 200
-    iterations, then the mass bound and every shift start at half (7.5 kg,
-    +-3.5 / +7 cm) and reach full 500 iterations later.
+  - Payload ramp (``payload_envelope``): no payload for the first 600
+    iterations (the leg std floor's hold, while the trot forms), then the
+    mass bound and every shift start at half (7.5 kg, +-3.5 / +7 cm) and
+    reach full 500 iterations later (1100).
   - Pushes 50-250 N for 0.1-0.2 s in a random horizontal direction, every
     3-6 s (PDF: 250 N for 0.1 s). ``push_ramp`` scales the force from 0 at
-    iteration 300 to full at 800: a 250 N x 0.2 s push gives a locked-wheel
+    iteration 600 to full at 1100 (after the trot forms, as the payload): a 250 N x 0.2 s push gives a locked-wheel
     robot ~2 m/s, which it can only answer by stepping.
   - Yaw moment +-1.5 N m per episode (0 in 30 % of envs).
   - Wheel friction U(0.3, 1.5), the same on all four wheels, re-drawn every
@@ -59,7 +60,10 @@ Events (payload and pushes ramp in, see below; play keeps the nominal robot)
 Rewards
   - Base terms changed here:
       ``action_rate`` -0.08 -> -0.01, ramped back to -0.08 over iterations
-      800 -> 2800 with the lock (``action_rate_ramp``), and ``smoothness``
+      1200 -> 2800 (``action_rate_ramp``): it starts once the leg std floor
+      is gone (rl cfg, 0.6 to 600, 0 at 1200), since mostly it prices the
+      action noise, which the policy cannot lower while the floor holds it.
+      ``smoothness``
       -0.04 -> -0.005: at the base weights from the start they mostly
       priced the exploration noise, so the first run cut its std and stood
       still; run 2026-11-21_19-48-06 left at -0.01 was jerky by 1900.
@@ -75,8 +79,10 @@ Rewards
       ``flat_orientation`` -2.5 -> -5, ``ang_vel_xy`` -0.05 -> -0.1: roll
       swung +-3-5 deg per stride on flat and reached 18 deg on blocks.
       ``heading_hold`` -0.5, ramped to -2 (stage 2's weight, so the critic
-      sees no jump at the unlock) over iterations 800 -> 2800 with the lock
-      (``heading_hold_ramp``).
+      sees no jump at the unlock) over iterations 600 -> 1200
+      (``heading_hold_ramp``): at full weight a weaving first gait sits at
+      the 0.5 rad clip, which standing still avoids, so it waits for the
+      trot, but not for the lock.
   - Gait, all gated on ANY motion command (``gate_on="moving"``, open from
     0.1 to 0.3 m/s, a turn counted at |wz| x 0.3 m), so pure lateral and
     pure yaw commands step too:
@@ -163,8 +169,12 @@ _STEPS_PER_ITER = 24  # rollout length of the split runner cfg
 # ---- wheels: the soft lock ----
 _WHEEL_LOCK_START = 14.0  # N m, the wheel motor's stall torque: rigid
 _WHEEL_LOCK_END = 3.0  # N m, ~35 N at the contact before the wheel turns
-_WHEEL_LOCK_RAMP_ITERS = (800, 2800)  # trot learned by ~500, pushes full at 800
-_PENALTY_RAMP_ITERS = _WHEEL_LOCK_RAMP_ITERS  # slip, heading and action-rate weights, same window
+_WHEEL_LOCK_RAMP_ITERS = (800, 2800)  # trot learned by ~500
+# Reward-weight ramp windows (iterations). Slip ramps with the lock; heading
+# once the trot forms; action rate once the leg std floor is gone (rl cfg).
+_CONTACT_SLIP_RAMP_ITERS = _WHEEL_LOCK_RAMP_ITERS
+_HEADING_HOLD_RAMP_ITERS = (600, 1200)
+_ACTION_RATE_RAMP_ITERS = (1200, 2800)
 
 # ---- commands ----
 _TARGET = 3.5  # m/s flat ceiling (uneven too)
@@ -187,7 +197,7 @@ _WHEEL_GEOMS = tuple(f"{leg}_wheel_collision" for leg in LEG_ORDER)
 _FRICTION = (0.3, 1.5)  # wheel mu, whole run
 _ENCODER_BIAS = (-0.015, 0.015)
 _PUSH_FORCE_N = (50.0, 250.0)  # full range; the push_ramp schedule scales it
-_PUSH_RAMP_ITERS = (300, 800)  # no pushes before, full after
+_PUSH_RAMP_ITERS = (600, 1100)  # no pushes before, full after
 _PUSH_DURATION_S = (0.1, 0.2)
 _PUSH_COOLDOWN_S = (3.0, 6.0)
 _YAW_MOMENT_NM = (-1.5, 1.5)
@@ -206,7 +216,7 @@ _PAYLOAD_HALF_SIZE = (0.10, 0.08, 0.05)  # m, eval_scenario_dhav1w.py's box
 # The nominal robot at its default stance, base frame: the shift's reference.
 _ROBOT_MASS = 22.914  # kg
 _ROBOT_COM = (-0.031, 0.0, -0.086)  # m
-_PAYLOAD_HOLD_ITERS = 200  # no payload before the ramp
+_PAYLOAD_HOLD_ITERS = 600  # no payload before the ramp
 _PAYLOAD_ENVELOPE_START = 0.5
 _PAYLOAD_RAMP_ITERS = 500
 
@@ -231,7 +241,7 @@ _TRACK_K = 0.3  # base 0.4: per-command std = k |cmd|, std_max = k x target
 # Torso: roll swung +-3-5 deg per stride on flat and to 18 deg on blocks.
 _FLAT_ORIENTATION_WEIGHT = -5.0  # base -2.5
 _ANG_VEL_XY_WEIGHT = -0.1  # base -0.05
-# Ramped with the wheel lock (see _PENALTY_RAMP_ITERS): light while the gait forms.
+# Ramped over _HEADING_HOLD_RAMP_ITERS: light while the gait forms.
 _HEADING_HOLD_WEIGHT = (-0.5, -2.0)  # start (the base's), end (stage 2's)
 _OVER_HEIGHT_GAIN = 1.0  # base_height: per m above the commanded height
 
@@ -597,10 +607,10 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
             "end_step": _WHEEL_LOCK_RAMP_ITERS[1] * _STEPS_PER_ITER,
         },
     )
-    for name, (w0, w1) in (
-        ("wheel_contact_slip", _CONTACT_SLIP_WEIGHT),
-        ("heading_hold", _HEADING_HOLD_WEIGHT),
-        ("action_rate", _ACTION_RATE_WEIGHT),
+    for name, (w0, w1), (i0, i1) in (
+        ("wheel_contact_slip", _CONTACT_SLIP_WEIGHT, _CONTACT_SLIP_RAMP_ITERS),
+        ("heading_hold", _HEADING_HOLD_WEIGHT, _HEADING_HOLD_RAMP_ITERS),
+        ("action_rate", _ACTION_RATE_WEIGHT, _ACTION_RATE_RAMP_ITERS),
     ):
         cfg.curriculum[f"{name}_ramp"] = CurriculumTermCfg(
             func=reward_weight_ramp,
@@ -608,8 +618,8 @@ def dhav1w_phase1_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
                 "term_name": name,
                 "start_weight": w0,
                 "end_weight": w1,
-                "start_step": _PENALTY_RAMP_ITERS[0] * _STEPS_PER_ITER,
-                "end_step": _PENALTY_RAMP_ITERS[1] * _STEPS_PER_ITER,
+                "start_step": i0 * _STEPS_PER_ITER,
+                "end_step": i1 * _STEPS_PER_ITER,
             },
         )
 

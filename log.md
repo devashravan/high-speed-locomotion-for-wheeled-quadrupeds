@@ -5,7 +5,48 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Log forward tracking below the cap, per column (no gate)
+## Phase 1 schedules: payload and pushes from 600, heading ramp 600–1200, action_rate from 1200; Phase 2 from 0
+
+**What:** `config/dhav1w/phase1_env_cfg_split_vpies.py` (iterations, 24 env
+steps each):
+
+| Schedule | Before | Now |
+|---|---|---|
+| payload | none to 200, half → full 200–700 | none to **600**, half → full **600–1100** |
+| pushes | 0 → full 300–800 | 0 → full **600–1100** |
+| `heading_hold` −0.5 → −2 | 800–2800 | **600–1200** |
+| `action_rate` −0.01 → −0.08 | 800–2800 | **1200–2800** |
+| wheel lock 14 → 3 N·m | 800–2800 | unchanged |
+| `wheel_contact_slip` −0.5 → −2 | 800–2800 | unchanged (revisit with the touchdown term) |
+
+The shared `_PENALTY_RAMP_ITERS` is split into one window per reward ramp.
+
+**Why:**
+- Payload and pushes waited only for iteration 200 / 300, while the trot is
+  still forming (target `trot_gait` > 0.3 by ~300). Now they start when the
+  leg std floor's hold ends (600) and are full before the lock softens much.
+- `action_rate` mostly prices action noise (∝ std²: about −0.65/s at std
+  0.6 and −0.08). The policy can't lower that noise while the floor holds the
+  std, so the ramp starts once the floor is gone (1200).
+- `heading_hold` at full weight puts a weaving first gait at its 0.5 rad
+  clip, which standing still avoids; it needs a trot, not the lock, so it
+  ramps over the floor release. Evidence is thin: the only run with it heavy
+  from the start (`2026-11-21_19-13-19`) also had slip −4.
+
+**Phase 2** (`phase2_env_cfg_split_vpies.py`) would inherit the 600 hold,
+which a warm-started walking policy doesn't need, so it sets its own: payload
+half → full over **0–500**, pushes 0 → full over **0–500** (before this
+change: payload from 200, pushes 300–800). Its heading / action_rate / slip
+are fixed weights, unaffected.
+
+**Checked (CPU):** built Phase 1 and Phase 2 env cfgs and printed every
+schedule (P1 payload hold 600 + 500, pushes 600–1100; P2 payload hold 0 +
+500, pushes 0–500); play builds have no curricula.
+
+**Watch:** `Curriculum/*_ramp/*`, `Curriculum/payload/envelope`; whether the
+trot forms by ~300 and holds through 600–1100 when payload and pushes arrive.
+
+## `5de9024` Log forward tracking below the cap, per column (no gate)
 
 **What:**
 - `mdp/commands.py`: a third accumulator band, **mid**, for x, y and yaw:

@@ -38,8 +38,10 @@ Events
     standing-start dashes, 250 N push catches) are out of reach, those envs
     held the flat column's error above the promotion bar, and the flat cap
     fell from 5.3 to ~4.1 m/s as the floor went 0.12 -> 0.04.
-  - The warm start resets the step counter, so the payload hold and ramp and
-    the push ramp run again from iteration 0.
+  - The warm start resets the step counter, so the payload and push ramps run
+    again. Phase 1 holds both off until iteration 600 while its trot forms;
+    the warm-started policy already walks, so here they start at iteration 0:
+    payload half -> full over 0-500, push force 0 -> full over 0-500.
 Rewards (everything else as Phase 1)
   - Gait terms (``trot_gait``, ``wheel_air_time``, ``swing_clearance``) gated
     on the legs' share of the command, ||(max(|vx| - 2.75, 0), vy)||
@@ -108,6 +110,10 @@ _EPISODE_LENGTH_S = 8.0
 
 # ---- events ----
 _FRICTION = (0.3, 1.5)  # wheel mu, whole run (Phase 1's floor went to 0.04)
+# Payload and push ramps from iteration 0 (Phase 1 holds them to 600).
+_STEPS_PER_ITER = 24  # rollout length of the split runner cfg
+_PAYLOAD_HOLD_ITERS = 0
+_PUSH_RAMP_ITERS = (0, 500)
 
 # ---- commands and curriculum ----
 _TARGET = 6.5  # m/s flat ceiling
@@ -157,10 +163,14 @@ def dhav1w_phase2_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     if not play:
         cfg.episode_length_s = _EPISODE_LENGTH_S
 
-    # ================= events: friction without the low tail =================
+    # ================= events: friction without the low tail; payload and pushes from 0 =================
     if not play:
         cfg.curriculum.pop("friction_floor", None)  # gone from Phase 1 (soft-lock ladder)
         cfg.events["foot_friction"].params["ranges"] = _FRICTION
+        cfg.curriculum["payload"].params["hold_steps"] = _PAYLOAD_HOLD_ITERS * _STEPS_PER_ITER
+        push = cfg.curriculum["push_ramp"].params
+        push["start_step"] = _PUSH_RAMP_ITERS[0] * _STEPS_PER_ITER
+        push["end_step"] = _PUSH_RAMP_ITERS[1] * _STEPS_PER_ITER
 
     # ================= rewards =================
     for name in _GAIT_TERMS:
