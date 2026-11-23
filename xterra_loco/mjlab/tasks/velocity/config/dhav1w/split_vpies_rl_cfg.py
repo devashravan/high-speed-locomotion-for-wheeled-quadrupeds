@@ -11,12 +11,17 @@ Stage 1, :func:`dhav1w_split_vpies_softlock_ppo_runner_cfg` (from scratch,
 ``wheels_locked=True``): the legs learn to walk and run on held wheels; the
 whole forward command goes to the leg head and the wheel targets are 0. The
 env holds the wheels with a joint frictionloss that it lowers during training
-(the soft lock). PPO: entropy 0.002, std cap 0.6, init std 0.6, lr 1e-3 (at
-0.005 every leg std sat at the 0.6 cap from iteration ~600 on). Leg std
-floor 0.45 up to iteration 1000, down to 0 by 1500 (``leg_std_floor``, see
-rl/split_vpies_ppo.py): with the std projection fixed, the thigh and calf
-stds fell to ~0.3 by iteration 500 (run 2026-11-21_19-48-06) and the trot
-formed ~400 iterations later than in the run whose bug held them at 0.6.
+(the soft lock). PPO: entropy 0.002, init std 0.6, std cap 1.0, lr 1e-3.
+Leg std floor 0.6 up to iteration 600, down to 0 by 1200 (``leg_std_floor``,
+see rl/split_vpies_ppo.py). Across the earlier runs the trot formed in the
+order of early leg std: ~0.6 (run 2026-11-16_15-46-19, held there by the
+since-fixed clamp bug) reached trot_gait >= 0.5 by ~200 iterations, 0.32-0.45
+by ~1000-1100. Holding 0.6 to 600 gives 2-3x margin on that run, and the
+release ends before the wheel lock loosens much (ramp 800 -> 2800). The cap
+is a safety net, not a pin (floor = cap froze the std): 1.0 is about
++-0.25 rad on thigh / calf; if the leg stds sit at 1.0, it binds. That run
+also had entropy 0.005, a fixed lock, other terrains and rewards, so the
+anchor is not isolated.
 
 Stage 2, :func:`dhav1w_split_vpies_unlocked_ppo_runner_cfg` (warm start,
 ``wheels_locked=False``): the forward command splits on every history frame,
@@ -62,7 +67,8 @@ _UNLOCK_WHEEL_STD = 0.2
 # ---- stage 1 ----
 # The soft-lock ramp ends at iteration 2800; ~3200 more at the final lock.
 _SOFTLOCK_MAX_ITERATIONS = 6000
-_LEG_STD_FLOOR = (0.45, 1000, 1500)  # floor, held until iteration, 0 at iteration
+_SOFTLOCK_STD_CAP = 1.0  # upper end of std_range (init stays 0.6)
+_LEG_STD_FLOOR = (0.6, 600, 1200)  # floor, held until iteration, 0 at iteration
 
 # ---- stage 2 (unused in stage 1: cap 0 with the wheels locked) ----
 _SPLIT_CAP = 32.0  # rad/s
@@ -83,7 +89,7 @@ class Dhav1wSplitVpiesRunner(XTerraSplitVpiesRunner):
 def dhav1w_split_vpies_softlock_ppo_runner_cfg(
     wheels_locked: bool,
     entropy_coef: float = 0.002,
-    std_cap: float = 0.6,
+    std_cap: float = _SOFTLOCK_STD_CAP,
     init_std: float = 0.6,
     learning_rate: float = 1.0e-3,
 ) -> RslRlOnPolicyRunnerCfg:

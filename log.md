@@ -1,10 +1,40 @@
 # Change log: branch `shravan-split-arch`
 
-One entry per commit (headed by its subject; find the hash with `git log`),
+One entry per commit, headed by `<hash> <subject>` (the hash is added in the
+next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Remove the mirror symmetry breakers β and δ
+## Stage 1 leg std: cap 1.0, floor 0.6 held to 600
+
+**What:** `config/dhav1w/split_vpies_rl_cfg.py`, stage 1 only (Phase 1 task):
+- std cap (`std_range` upper) 0.6 → 1.0 (`_SOFTLOCK_STD_CAP`); init std stays 0.6.
+- `leg_std_floor` (0.45, 1000, 1500) → (0.6, 600, 1200): legs held at ≥ 0.6
+  up to iteration 600, floor falls linearly to 0 at 1200. Wheels excluded.
+- Entropy stays 0.002. Phase 2 unchanged: cap 0.5 (the warm start projects
+  the donor's std into it), floor off.
+
+**Why:** handoff §4.1. Trot discovery followed early leg std across runs:
+`15-46-19` (std ~0.6, frozen by the old clamp bug) hit `trot_gait` ≥ 0.5 by
+~200 iterations; runs at 0.32–0.45 took ~1000–1100. Holding to 600 gives 2–3×
+margin, and the release ends before the wheel lock loosens much (ramp
+800 → 2800). With floor = cap = 0.6 the std would be frozen, so the cap is
+raised to 1.0 as a safety net (≈ ±0.25 rad on thigh/calf); 4.0 (uncapped)
+was rejected since entropy keeps pushing std up early.
+
+**Not isolated:** `15-46-19` also had entropy 0.005, a fixed lock, other
+terrains and rewards. This is a guess anchored on that run.
+
+**Checked (CPU):** registered Phase 1 cfg has `std_range` (1e-6, 1.0), init
+0.6, floor (0.6, 600, 1200); Phase 2 has (1e-6, 0.5), floor off. Floor
+schedule: 0.6 to 600, 0.3 at 900, 0 at 1200. Actors build, JIT == eager.
+
+**Watch in TB:** `Policy/std/dim_*` for the 12 leg dims. Sitting at 1.0 → the
+cap binds, raise it. Success: `trot_gait` > 0.3 by ~300. No stable trot by
+~500 → hold longer. Std stuck near 0.6 after release with noisy tracking →
+hold was too long.
+
+## `5fe6115` Remove the mirror symmetry breakers β and δ
 
 **What:** deleted `mirror_bias` (β, gated output weighting) and
 `diagonal_obs_offset` (δ, 0.005 rad on FL/RR thigh+calf `joint_pos`) from the
