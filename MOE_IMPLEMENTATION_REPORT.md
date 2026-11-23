@@ -1285,7 +1285,7 @@ scenario sweep replaced it.
 ## M. Stages, in commit order
 
 All of these resume a checkpoint of the same network, except the scratch line
-(M.10) and the SpeedUnlock scratch run (M.14). The robot, actuators, PD gains,
+(M.10) and the SpeedUnlock scratch tasks (M.14, M.16–M.18). The robot, actuators, PD gains,
 action scales and clips, the actor observation terms and `deploy.yaml` stay
 unchanged throughout. The one exception is the H30 phase tasks (M.9), which
 change the history length.
@@ -1308,6 +1308,8 @@ change the history length.
 | M.14 | 323685e | `…SpeedUnlockScratch` | scratch | 2026-11-23_17-20-18_scratch_explore | SpeedUnlock from scratch: std caps off, entropy 0.01 |
 | M.15 | b88e31d | `…SpeedUnlockAcs` | 36899 | 2026-11-23_17-30-12 | Adaptive command scheduling on half the sprint lane |
 | M.16 | 246d93d | `…SpeedUnlockTile40Scratch` | scratch | – | Falls charged to the tile they happen on; 40 m tiles, 20 s episodes |
+| M.17 | 73df4ca | `…SpeedUnlockTile40PrivScratch` | scratch | – | Tile40 plus payload, wheel friction and push wrench in the critic (414 → 432 inputs) |
+| M.18 | 73df4ca | `…SpeedUnlockTile40PrivLat1Scratch` | scratch (or M.17) | – | Tile40Priv with lateral commands to ±1 m/s, the ceiling growing 0.5 → 1.0 m/s with the terrain row |
 
 Training-side fixes in the same period:
 - **239c9eb.** `--resume` and `--warm_start` restart at the checkpoint's own
@@ -1540,6 +1542,10 @@ entropy 0.01. The run stopped by accident at 2200. TensorBoard at that point:
 - The smoothness and action-rate costs grew by about 40 %.
 - Yaw error rose from 1.08 to 1.36.
 
+`model_2200.pt` is truncated on the server: 7.9 MB of a ~16.8 MB file, no zip
+central directory, and its `_jit.pt` export is missing. The last intact
+checkpoint is `model_2000` (`runs/scratch_su_cands/`).
+
 No sweep yet.
 
 ### M.15 SpeedUnlockAcs (b88e31d), resumes 36899
@@ -1573,6 +1579,82 @@ better on every line:
   rough ground (uneven 8 cm 26.5 against 29.8 s, bars 32.1 against 39.0).
 - **Worse:** 99 against 105 passes, 19 front–rear wheel hits against 6, and a
   flat dash 0.16 s slower.
+
+### M.16 SpeedUnlockTile40Scratch (246d93d)
+
+**Problem.** The grid is 20 rows (difficulty, along x) by one column per
+sub-terrain (along y) of 24 m tiles, and robots spawn at the tile centre with a
+random heading. From rest at 2.5 m/s² a robot leaves its tile after about
+2.4 s at 5 m/s, so a sprinter spends ~12 % of a 30 s episode on the tile it is
+graded for. Yet every curriculum charged falls to the spawn tile:
+- `terrain_levels` demoted the spawn row for a fall one row harder
+- `terrain_speed_caps` counted it against the spawn column's cap
+- the flat speed exam failed a robot that stumbled after running onto random_rough
+
+No tile size or episode length fixes this alone: 60 m tiles with 10 s episodes
+still keep no 6 m/s run on its tile.
+
+**Changes:**
+- **Fall grading by location** (`fall_at_location`, opt-in, on
+  `terrain_levels_tracking`, `speed_from_tracking`,
+  `terrain_speed_caps_from_tracking`, `terrain_band_speed_caps_from_tracking`).
+  The base position at reset is where the episode ended.
+  - A fall demotes only on the env's own column at or below its row.
+  - It counts for a column's cap only on that column.
+  - It fails the flat exam only on flat ground.
+  - Tracking-ratio promotion and demotion are unchanged.
+  - Logged: `Curriculum/terrain_levels/offtile_frac`, `offtile_fall_frac`, `fall_at/<terrain>`.
+- **40 m tiles at the same density.** Obstacle and block counts scale with
+  area (150 → 417, 8–50 → 22–139), and the Perlin `scale` with the side
+  (8 → 13.3). random_rough, drop, stair hills and pyramid slopes don't depend
+  on the tile size. A pyramid keeps its slope, so its peak grows (0.4 slope:
+  ~4.4 → ~7.6 m).
+- **20 s episodes** (from 30). A straight 5 m/s run now spends ~27 % of the
+  episode on its tile.
+- **`apply_tile40(cfg)`** applies all three to any task. It finds the curricula
+  by function, not by term name. It raises on `terrain_levels_vel`, on
+  sub-terrain types with no density rule, or when no curriculum supports the
+  grading. It works on 72 of the 75 registered tasks; the 3 Phase1 /
+  HighSpeed tasks are refused.
+
+RL config: the scratch-explore one (M.14), so SpeedUnlockScratch checkpoints resume.
+
+### M.17 SpeedUnlockTile40PrivScratch (73df4ca)
+
+SpeedUnlock randomises payload (0 / 10–15 kg, ±7 cm COM), wheel friction
+(0.25–1.5, also mid-episode), pushes (200–300 N) and a yaw moment (±1.5 N·m),
+but its 414-input critic sees none of them. It has to average the returns of a
+loaded robot on ice and an empty one on grip.
+
+Added to the critic only, 414 → 432 inputs:
+
+| Term | Size | Source |
+|---|---|---|
+| `payload` | 8 | base payload mass, system mass, base COM, principal moments, off the randomised model |
+| `wheel_friction` | 4 | each wheel's live sliding friction |
+| `external_wrench` | 6 | push force and yaw moment on the trunk, in its frame |
+
+These are the terms of RefScratchExplore (M.10), which trained with them.
+`gait_phase` is left out, because the critic already gets `foot_contact` and
+`foot_air_time`. A new critic input can't be loaded from any checkpoint
+(loading is strict), so this trains from scratch. The actor and `deploy.yaml`
+are unchanged.
+
+### M.18 SpeedUnlockTile40PrivLat1Scratch (73df4ca)
+
+Tile40Priv with lateral commands up to ±1 m/s (from ±0.6). Each env's ceiling
+follows its own terrain row: `0.5 + 0.5 × row / 19` m/s
+(`XTerraVelocityCommandCfg.lateral_cap_by_row`, opt-in). Every lane that draws
+a lateral command uses it: the uniform sample, turning sprints, at-cap, pure
+sidesteps and probes (which ask up to min(1.2 × cap, cap + 0.5) on purpose).
+Play, eval and `deploy.yaml` use ±1 m/s. The network is Tile40Priv's, so an
+M.17 checkpoint resumes here.
+
+Yaw is unchanged: commands are clipped to |ωz| ≤ 3 / |vx| (`max_lat_acc`
+3 m/s², under the ~3.3 m/s² rollover bound with the payload up, and equal to
+`track_yaw_at_speed`'s target).
+
+M.16–M.18 have no training run yet.
 
 ## N. The measured leg motor and the fastest checkpoints
 
