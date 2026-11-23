@@ -174,3 +174,13 @@ stance and posture at every speed and 100 m field dashes.
   (FK reproduces axle-hip 0.0056 / -0.0842 m, track 0.3952 m, tyre gap 0.365 m; a hips-abducted,
   rear-tucked run fails exactly those checks); markdown tables aligned.
 
+Judge report fixes after the first real run (Roll model_1999, 23 Nov):
+- 100 m dashes are now graded on heading drift (no heading control in the hidden sim): FAIL
+  above 2 m off the line at 100 m or 10 deg peak heading error (WARN 1 m / 5 deg). model_1999's
+  uneven 5 cm dashes ended 2-29 m off the line with 14-25 deg and used to pass.
+- Command-onset ratio: baseline floored at 10 rad/s^2, so a step from standing (baseline ~0)
+  no longer reads 24x.
+- Contact force: the p95 at rolling speeds is divided by the same p95 measured standing still
+  (calibrates out sim contact spikes and the front-rear load split); m g / 4 only without a
+  standing run. Both ratios are in the placement table.
+

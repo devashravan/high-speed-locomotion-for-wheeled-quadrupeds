@@ -55,8 +55,13 @@ TRACK_TOL = 0.03               # mean track width within nominal +-3 cm: "tucked
 TRACK_SWING = 0.05             # p5 not 5 cm narrower than nominal: "legs swinging inward"
 TYRE_GAP_FAIL, TYRE_GAP_WARN = 0.02, 0.04   # front-rear tyre gap, same side [m]: "leave a safe gap"
 CLEAR_FAIL, CLEAR_WARN = 0.02, 0.04         # cross-leg geom clearance [m] (SelfContactProbe)
-FORCE_FAIL, FORCE_WARN = 2.5, 1.5           # p95 foot force / static per-wheel load at rolling speeds (<= 3 m/s)
+FORCE_FAIL, FORCE_WARN = 2.5, 1.5           # p95 foot force at rolling speeds (<= 3 m/s) / the same p95
+                                            # measured standing still (calibrates out sim contact spikes and the
+                                            # front-rear load split); m g / 4 only if there is no standing run
 ONSET_WARN = 3.0               # PROVISIONAL: peak leg accel in 0.5 s after a command step / steady p95
+ONSET_FLOOR = 10.0             # rad/s^2: floor of that baseline (a standing robot's ~0 would inflate the ratio)
+DASH_LAT_FAIL, DASH_LAT_WARN = 2.0, 1.0       # m off the line at the end of a 100 m dash (no heading hold)
+DASH_HEAD_FAIL, DASH_HEAD_WARN = 10.0, 5.0    # deg peak heading error over a dash
 VX_TOL_ABS, VX_TOL_REL = 0.20, 0.10         # vx tracking
 WZ_STRAIGHT_FAIL, WZ_STRAIGHT_WARN = 0.05, 0.03   # rad/s mean yaw on a pure vx command
 VY_STRAIGHT = 0.10             # m/s mean vy on a pure vx command
@@ -195,11 +200,13 @@ def main() -> int:
                 higher_bad=False, run=r["id"], unit="rad")
 
     # ---- posture / placement / smoothness from the time series ----
-    stand_h = float("nan")
+    stand_h = stand_f = float("nan")
     for r in runs:
         if r["ok"] and r["case"] == "stand_still" and r["ts"] is not None:
             ts = r["ts"]; settle = float(r["meta"]["args"].get("settle_s", 1.0))
-            stand_h = float(np.median(ts["height"][ts["t"] >= settle + 1.0]))
+            calm = ts["t"] >= settle + 1.0
+            stand_h = float(np.median(ts["height"][calm]))
+            stand_f = float(np.percentile(ts["grf_foot_max"][calm], 95))
     for r in runs:
         if not r["ok"] or r["ts"] is None:
             continue
@@ -278,10 +285,14 @@ def main() -> int:
         mass = float(meta.get("mass_total_kg") or 22.9)
         roll_spd = valid & (np.abs(cmdx) > 0.05) & (np.abs(cmdx) <= 3.0) & (ts["pushing"] < 0.5)
         if flat and roll_spd.sum() > 25:
-            ratio = float(np.percentile(ts["grf_foot_max"][roll_spd], 95)) / (mass * G / 4)
-            C.grade("Heavy leg use / large contact forces", "foot force p95 / static load (<= 3 m/s)", ratio,
+            f95 = float(np.percentile(ts["grf_foot_max"][roll_spd], 95))
+            ref, ref_name = (stand_f, "standing p95") if math.isfinite(stand_f) and stand_f > 1.0 \
+                else (mass * G / 4, "m g / 4")
+            ratio = f95 / ref
+            C.grade("Heavy leg use / large contact forces", f"foot force p95 / {ref_name} (<= 3 m/s)", ratio,
                     FORCE_FAIL, FORCE_WARN, run=r["id"])
             info["force_ratio"] = ratio
+            info["force_ratio_mg4"] = f95 / (mass * G / 4)
         # sudden motion on a command step: peak leg accel right after a step vs steady p95
         acc = np.abs(np.diff(ts["jvel"][:, LEG_COLS], axis=0)) / POLICY_DT
         acc = np.concatenate([acc[:1], acc]).max(axis=1)
@@ -293,9 +304,11 @@ def main() -> int:
                 w[i:i + int(0.5 / POLICY_DT)] = True
             calm = valid & ~w & (ts["pushing"] < 0.5)
             if calm.sum() > 25 and (w & valid).any():
-                C.grade("Sudden motion on a command", "peak leg accel after a step / steady p95 (PROVISIONAL)",
-                        float(acc[w & valid].max() / max(np.percentile(acc[calm], 95), 1e-6)), 1e9, ONSET_WARN,
-                        run=r["id"], rule=f"WARN > {ONSET_WARN:g} (provisional)")
+                base = max(float(np.percentile(acc[calm], 95)), ONSET_FLOOR)
+                C.grade("Sudden motion on a command", "peak leg accel after a step / max(steady p95, floor) (PROVISIONAL)",
+                        float(acc[w & valid].max() / base), 1e9, ONSET_WARN, run=r["id"],
+                        rule=f"WARN > {ONSET_WARN:g} (provisional; floor {ONSET_FLOOR:g} rad/s^2)")
+                info["onset_peak_acc"] = float(acc[w & valid].max())
         if valid.any():
             info["leg_acc_p95"] = float(np.percentile(acc[valid], 95))
 
@@ -331,6 +344,17 @@ def main() -> int:
                 C.grade("Not tracking VY (stability risk)", f"|vy - {cy:g}| at vx {cx:g}", abs(s["vy_mean"] - cy),
                         max(VY_TOL_ABS, VY_TOL_REL * abs(cy)), run=r["id"], unit="m/s")
 
+    # ---- 100 m dashes: heading drift (the hidden sim has no heading control) ----
+    for r in runs:
+        if not r["ok"] or r["group"] != "R" or r["m"].get("fell") or not r["m"].get("completed"):
+            continue
+        m = r["m"]
+        lat, head = m.get("lateral_final_m"), m.get("heading_err_peak_deg")
+        C.grade("Yawing during a pure VX command", "dash: off the line at 100 m",
+                abs(lat) if lat is not None else None, DASH_LAT_FAIL, DASH_LAT_WARN, run=r["id"], unit="m")
+        C.grade("Yawing during a pure VX command", "dash: peak heading error",
+                abs(head) if head is not None else None, DASH_HEAD_FAIL, DASH_HEAD_WARN, run=r["id"], unit="deg")
+
     # ---- standing and kicks ----
     for r in runs:
         if not r["ok"]:
@@ -365,7 +389,9 @@ def main() -> int:
     L = [f"# Judge gate: {'PASS' if nfail == 0 else 'FAIL'} ({nfail} FAIL, {nwarn} WARN, {npass} PASS checks)", "",
          f"Policy `{policy}`  ", f"Limits: {limits}  ",
          f"Runs: {sum(r['ok'] for r in runs)}/{len(runs)} produced metrics. All runs are IN SPEC (no payload above 10 kg).",
-         f"Standing height: {_f(stand_h, 3)} m (default stance {NOMINAL_HEIGHT} m).", "",
+         f"Standing height: {_f(stand_h, 3)} m (default stance {NOMINAL_HEIGHT} m). "
+         f"Standing foot force p95: {_f(stand_f, 1)} N (m g / 4 = {_f(22.9 * G / 4, 1)} N for the bare robot): "
+         "the reference for the contact-force check.", "",
          "## By judge item", "", "| judge item | FAIL | WARN | PASS | worst check (value, rule, run) |", "|---|---|---|---|---|"]
     items = []
     for x in rows:
@@ -394,13 +420,14 @@ def main() -> int:
     L += ttable("Yaw at high friction", lambda x: x["run"].startswith("F/") and abs(x["cmd_wz"]) > 0)
     # posture / placement per run
     L += ["", "## Posture and placement per run (flat)", "",
-          "| run | height mean | p5 | p95 | hip p95 rad | front axle vs hip | rear axle vs hip | tyre gap | foot force / static | leg accel p95 |",
-          "|---|---|---|---|---|---|---|---|---|---|"]
+          "| run | height mean | p5 | p95 | hip p95 rad | front axle vs hip | rear axle vs hip | tyre gap | foot force / standing | foot force / mg4 | leg accel p95 |",
+          "|---|---|---|---|---|---|---|---|---|---|---|"]
     for rid, i in per_run.items():
         if "h_mean" in i or "hip_p95" in i:
             L.append(f"| {rid} | {_f(i.get('h_mean'), 3)} | {_f(i.get('h_p5'), 3)} | {_f(i.get('h_p95'), 3)} | "
                      f"{_f(i.get('hip_p95'), 3)} | {_f(i.get('front_vs_hip'), 3)} | {_f(i.get('rear_vs_hip'), 3)} | "
-                     f"{_f(i.get('tyre_gap'), 3)} | {_f(i.get('force_ratio'))} | {_f(i.get('leg_acc_p95'), 0)} |")
+                     f"{_f(i.get('tyre_gap'), 3)} | {_f(i.get('force_ratio'))} | {_f(i.get('force_ratio_mg4'))} | "
+                     f"{_f(i.get('leg_acc_p95'), 0)} |")
     # field dashes
     L += ["", "## 100 m field dashes (no heading hold)", "", "| run | status | time s | vx held | vx mean | tilt peak | lateral at end m | heading err peak deg | CoT |",
           "|---|---|---|---|---|---|---|---|---|"]
