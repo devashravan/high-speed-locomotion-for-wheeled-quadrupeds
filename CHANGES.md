@@ -147,3 +147,7 @@ Audit: project doc `claude/hw-roll-audit-23nov.md`. All three tasks change; rest
 (line hold on dashes, heading hold on the braking runs, via `BRAKE_HOLD`). Our gait report in
 `eval_scenario_dhav1w.py` is unchanged. Dry runs: 114 / 93 / 114 (line) runs.
 
+`scripts/_sweep_summary.py` marks every run above the judge's 10 kg payload cap **OUT OF SPEC**
+(a `spec` column in `summary.csv`, a tag on each row and group, and its own headline line). The
+verdict and the exit code count in-spec runs only; out-of-spec results are a margin, never a requirement.
+
