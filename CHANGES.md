@@ -137,3 +137,13 @@ Audit: project doc `claude/hw-roll-audit-23nov.md`. All three tasks change; rest
   the base frame above `default_height - wheel_radius` (0.3545 m). Hop part: during whole-robot flight,
   trunk world z above its take-off height, past 1.5 cm. New params `sensor_name`, `site_cfg`, `wheel_radius`.
   Tests updated (`tests/test_hw_gait_terms.py`).
+
+## 4. Deva's 114-run scenario sweep back (23 Nov 2026)
+
+`scripts/eval_scenario_dhav1w.sh` runs Deva's original 114 cases again by default: group C is
+10 / 15 / 20 / 25 kg x 7 COM shifts (28 runs; the judge's in-spec cap is 10 kg, so
+`SWEEP_PAYLOADS=10` gives the 93-run in-spec sweep). Heading hold stays off by default (judge,
+16 Nov: no heading control in the hidden sim); `HEADING_HOLD=line` reproduces Deva's driver exactly
+(line hold on dashes, heading hold on the braking runs, via `BRAKE_HOLD`). Our gait report in
+`eval_scenario_dhav1w.py` is unchanged. Dry runs: 114 / 93 / 114 (line) runs.
+

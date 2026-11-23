@@ -14,16 +14,16 @@
 # policy is tested at the top speed it claims (and that the evaluator reads).
 # Track runs are 100 m from standing with NO heading hold: the judge (16 Nov)
 # confirmed the hidden sim eval has no heading control, so the policy must keep
-# its own heading. HEADING_HOLD=line (or heading) brings Deva's original driver
-# back, for diagnosis only.
+# its own heading. HEADING_HOLD=line brings Deva's original driver back exactly
+# (line hold on dashes, heading hold on the braking runs).
 #
 #   A  dash:      max vx on flat and on uneven (6 cm bumps + potholes)
 #   B  control:   drift (no heading hold), spin at +-max wz, turn at max vx +- max wz,
 #                 backward at min vx, max vy (if nonzero), stop from max vx, random commands
-#   C  payload:   10 kg x whole-robot COM shift {none, +-7 cm x, +-7 cm y,
-#                 +14 cm z, corner (+7, +7, +14)} at max vx. 10 kg is the problem
-#                 statement's payload and the judge's stated cap (16 Nov, CLAUDE.md
-#                 section 1); the original sweep also ran 15 / 20 / 25 kg.
+#   C  payload:   10 / 15 / 20 / 25 kg x whole-robot COM shift {none, +-7 cm x, +-7 cm y,
+#                 +14 cm z, corner (+7, +7, +14)} at max vx: Deva's original 114-run
+#                 sweep. The judge caps the spec at 10 kg (16 Nov): SWEEP_PAYLOADS=10
+#                 gives the 93-run in-spec sweep.
 #   D  push:      250 N, 0.1 s: standing, half and max vx (left and right), outward in a
 #                 turn, forward while braking, backward at max vx, three alternating
 #   E  terrain:   uneven 4 / 8 cm, 10 cm bars, blocks, step, mixed chain, at max vx
@@ -76,6 +76,10 @@ PY="${PY:-python}"
 # (braking runs).
 HEADING_HOLD="${HEADING_HOLD:-off}"
 case "$HEADING_HOLD" in off|line|heading) ;; *) echo "HEADING_HOLD must be off, line or heading" >&2; exit 2 ;; esac
+# Braking runs: Deva's original held the heading there (line on everything else).
+BRAKE_HOLD="$HEADING_HOLD"; [ "$HEADING_HOLD" = line ] && BRAKE_HOLD=heading
+# Payload masses of group C: Deva's original 10 15 20 25 (114 runs); 10 = in spec (93).
+SWEEP_PAYLOADS="${SWEEP_PAYLOADS:-10 15 20 25}"
 RUN="$(basename "$(dirname "$CKPT")")"
 STEM="$(basename "${CKPT%.*}")"
 OUT="${OUT:-$REPO/analysis/scenario_sweep_dhav1w/$RUN/$STEM}"
@@ -144,12 +148,12 @@ case_ B backward 0 --cmd-vel min 0 0 --distance 30 --heading-hold "$HEADING_HOLD
 if awk "BEGIN{exit !($VY_MAX > 0)}"; then
   case_ B lateral 0 --cmd-vel 0 max 0 --duration 10
 fi
-case_ B stop_from_max 0 "${STOP[@]}" --heading-hold "$HEADING_HOLD"
+case_ B stop_from_max 0 "${STOP[@]}" --heading-hold "$BRAKE_HOLD"
 case_ B random_cmds 1 --cmd-random 3 5 --duration 30
 
-# C. payload x whole-robot COM shift, at max vx. 10 kg only: the judge capped the
-# payload at the problem statement's 10 kg (16 Nov); 15 / 20 / 25 kg were removed.
-for kg in 10; do
+# C. payload x whole-robot COM shift, at max vx. Default 10 / 15 / 20 / 25 kg (Deva's
+# original); the judge's in-spec cap is 10 kg (16 Nov): SWEEP_PAYLOADS=10.
+for kg in $SWEEP_PAYLOADS; do
   case_ C "m${kg}_none" 0 "${DASH[@]}" --payload-kg "$kg" --com-shift 0 0 0
   case_ C "m${kg}_x+7" 0 "${DASH[@]}" --payload-kg "$kg" --com-shift 0.07 0 0
   case_ C "m${kg}_x-7" 0 "${DASH[@]}" --payload-kg "$kg" --com-shift -0.07 0 0
@@ -169,7 +173,7 @@ case_ D max_right 1 "${DASH[@]}" "${PUSH[@]}" --push-side right
 # A left turn throws the body right: pushing right adds to it (and left for a right turn).
 case_ D turn_left_out 0 "${TURN_L[@]}" "${PUSH[@]}" --push-times 5 --push-side right
 case_ D turn_right_out 0 "${TURN_R[@]}" "${PUSH[@]}" --push-times 5 --push-side left
-case_ D brake_front 0 "${STOP[@]}" --heading-hold "$HEADING_HOLD" "${PUSH[@]}" \
+case_ D brake_front 0 "${STOP[@]}" --heading-hold "$BRAKE_HOLD" "${PUSH[@]}" \
   --push-times 8.3 --push-side front
 case_ D max_back 1 "${DASH[@]}" "${PUSH[@]}" --push-side back
 case_ D max_three 1 "${DASH[@]}" "${PUSH[@]}" --push-count 3 --push-side alternate
@@ -191,7 +195,7 @@ case_ F split_left_ice 0 "${DASH[@]}" --friction-lanes 0:2:0.2
 case_ F split_right_ice 0 "${DASH[@]}" --friction-lanes=-2:0:0.2
 # Full speed onto mu 0.2 at ~5 s, then brake on it at 10 s.
 case_ F drop_and_brake 0 --cmd-schedule "0:max,0,0" "10:0,0,0" --duration 16 \
-  --heading-hold "$HEADING_HOLD" --friction-strips "$MU_X0:1000:0.2"
+  --heading-hold "$BRAKE_HOLD" --friction-strips "$MU_X0:1000:0.2"
 case_ F turn_mu_0.3 0 "${TURN_L[@]}" --friction 0.3
 
 # G. sim-to-real at max vx, flat (0 ms latency is A/dash_flat)
@@ -214,7 +218,7 @@ case_ H stack_bars 1 "${DASH[@]}" "${STACK[@]}" --terrain bars --terrain-height 
 
 echo "[sweep] policy : $CKPT"
 echo "[sweep] limits : vx [$VX_MIN, $VX_MAX] m/s, vy max $VY_MAX m/s, wz [$WZ_MIN, $WZ_MAX] rad/s (deploy.yaml)"
-echo "[sweep] groups : $GROUPS_SEL, seeds $SEEDS, jobs $JOBS, heading hold $HEADING_HOLD"
+echo "[sweep] groups : $GROUPS_SEL, seeds $SEEDS, jobs $JOBS, heading hold $HEADING_HOLD (brakes $BRAKE_HOLD), payloads $SWEEP_PAYLOADS kg"
 echo "[sweep] out    : $OUT"
 echo "[sweep] runs   : ${#CASES[@]}"
 
