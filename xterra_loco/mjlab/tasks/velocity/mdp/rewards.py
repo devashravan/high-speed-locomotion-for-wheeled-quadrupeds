@@ -3033,8 +3033,19 @@ def wheel_air_time(
     split_speed: float = 0.0,
     stall_cfg: dict | None = None,
     stall_max_air: float | None = None,
+    fast_speeds: tuple[float, float] | None = None,
+    fast_max_air: float | None = None,
 ) -> torch.Tensor:
-    """Swing time paid once per touchdown, x :func:`speed_gate`: sum over the
+    """``fast_speeds`` = (v_lo, v_hi) with ``fast_max_air`` (both None =
+    unchanged): the cap blends from ``max_air`` at a forward command
+    |cmd_x| <= v_lo to ``fast_max_air`` at >= v_hi (:func:`_speed_blend`).
+    Pay per wheel-second is about ``f x min(T_air - min_air, cap - min_air)``
+    at stride rate f: with a cap above the swing a stride takes, fewer and
+    longer swings earn more; capped at the swing of the target cadence, more
+    strides earn more. A4 model_300 at 5.7 m/s: knee on its torque-speed
+    curve 35 % of the swing, 4 % of the stance, no wheel down 53 % of the time.
+
+    Swing time paid once per touchdown, x :func:`speed_gate`: sum over the
     wheels landing this step of ``clamp(last_air_time - min_air, 0,
     max_air - min_air)``. A lift shorter than ``min_air`` s (a wobble) pays
     nothing; holding a wheel up past ``max_air`` earns nothing extra. The
@@ -3049,13 +3060,25 @@ def wheel_air_time(
     last_air = sensor.data.last_air_time
     assert last_air is not None
     landed = sensor.compute_first_contact(env.step_dt).float()
-    paid = torch.clamp(last_air - min_air, min=0.0, max=max_air - min_air) * landed
+    if fast_speeds is None or fast_max_air is None:
+        paid = torch.clamp(last_air - min_air, min=0.0, max=max_air - min_air) * landed
+    else:
+        a = _speed_blend(env, command_name, *fast_speeds)
+        cap = (max_air + a * (fast_max_air - max_air)).unsqueeze(1)
+        paid = torch.minimum(torch.clamp(last_air - min_air, min=0.0), cap - min_air) * landed
     if stall_max_air is not None and stall_cfg is not None:
         _, from_stall = _wheel_stall_state(env, **stall_cfg)
         paid_stall = torch.clamp(last_air - min_air, min=0.0, max=stall_max_air - min_air) * landed
         paid = torch.where(from_stall, paid_stall, paid)
     gate = speed_gate(env, command_name, v0, v1, gate_on, split_speed=split_speed)
     return (_stall_open_gate(env, gate, stall_cfg) * paid).sum(dim=1)
+
+
+def _speed_blend(env: "ManagerBasedRlEnv", command_name: str, v_lo: float, v_hi: float) -> torch.Tensor:
+    """``[B]`` in [0, 1]: 0 at a forward command |cmd_x| <= ``v_lo``, 1 at
+    >= ``v_hi``, linear between."""
+    vx = env.command_manager.get_command(command_name)[:, 0].abs()
+    return torch.clamp((vx - v_lo) / max(v_hi - v_lo, 1e-6), min=0.0, max=1.0)
 
 
 def _terrain_column_value(env: "ManagerBasedRlEnv", default: float, by_column: dict[str, float] | None) -> torch.Tensor:
@@ -3093,8 +3116,17 @@ def swing_clearance(
     stall_cfg: dict | None = None,
     stall_max_height: float | None = None,
     max_height_by_column: dict[str, float] | None = None,
+    fast_speeds: tuple[float, float] | None = None,
+    fast_max_height_by_column: dict[str, float] | None = None,
 ) -> torch.Tensor:
     """Peak swing height paid once per touchdown, x :func:`speed_gate`.
+
+    ``fast_speeds`` = (v_lo, v_hi) with ``fast_max_height_by_column`` (both
+    None = unchanged): per column, the cap blends from its normal value at a
+    forward command |cmd_x| <= v_lo to the fast value at >= v_hi (columns not
+    named keep their normal cap). Knee travel per swing grows with the lift:
+    thigh 0.25 m, calf 0.221 m, stance hip-axle 0.39 m, a lift from the knee
+    alone takes ~0.40 rad at 6 cm and ~0.28 rad at 4 cm.
 
     Optional (both None = unchanged): ``max_height_by_column`` sets the cap
     per curriculum terrain column (``{"flat": 0.04, "uneven": 0.08}``; other
@@ -3126,10 +3158,15 @@ def swing_clearance(
     swinging = air > 0.0
     peak = torch.where(swinging, torch.maximum(peak, lift), peak)
     landed = contact.compute_first_contact(env.step_dt)
-    if stall_max_height is None and max_height_by_column is None:
+    fast = fast_speeds is not None and fast_max_height_by_column is not None
+    if stall_max_height is None and max_height_by_column is None and not fast:
         paid = torch.clamp(peak, min=0.0, max=max_height) * landed.float()
     else:
-        cap = _terrain_column_value(env, max_height, max_height_by_column).unsqueeze(1)
+        cap = _terrain_column_value(env, max_height, max_height_by_column)
+        if fast:
+            cap_fast = _terrain_column_value(env, max_height, {**(max_height_by_column or {}), **fast_max_height_by_column})
+            cap = cap + _speed_blend(env, command_name, *fast_speeds) * (cap_fast - cap)
+        cap = cap.unsqueeze(1)
         lift = torch.clamp(peak, min=0.0)
         paid = torch.minimum(lift, cap)
         if stall_max_height is not None and stall_cfg is not None:
@@ -3912,3 +3949,26 @@ def launch_speed_deficit(
     st["t"] = t.clone()
     active = (t < window_s) & (st["jump"] >= min_jump)
     return torch.clamp(cmd_x.abs() - v, min=0.0) * active.float()
+
+
+def joint_upper_stop(
+    env: "ManagerBasedRlEnv",
+    asset_cfg: SceneEntityCfg,
+    margin: float = 0.03,
+) -> torch.Tensor:
+    """Joints pressed toward their upper (hard) limit [-]: ``sum_j
+    (max(0, q_j - (q_max_j - margin)) / margin)^2``: 0 until ``margin`` rad
+    short of the stop, 1 at the stop, 4 at ``margin`` past it. Quadratic, so
+    its gradient is 0 where it starts. Use with a negative weight.
+
+    For the calves the upper limit is the extension stop (-0.86 rad), where a
+    straight leg rests on the joint limit: in MuJoCo a soft constraint takes
+    the load for free, on hardware a hard stop does. ``joint_pos_limits``
+    (-1 per rad past 90 % of the range) barely prices it: A4 model_300 at a
+    5.5 m/s dash had a rear calf past the stop 34 % of the time, up to
+    0.077 rad deep, and paid ~0.04/s for it."""
+    asset: Entity = env.scene[asset_cfg.name]
+    q = asset.data.joint_pos[:, asset_cfg.joint_ids]
+    q_max = asset.data.joint_pos_limits[:, asset_cfg.joint_ids, 1]
+    over = torch.clamp(q - (q_max - margin), min=0.0) / margin
+    return torch.sum(over * over, dim=1)

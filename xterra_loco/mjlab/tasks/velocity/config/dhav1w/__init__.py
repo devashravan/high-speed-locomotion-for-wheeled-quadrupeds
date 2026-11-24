@@ -53,6 +53,8 @@ from .phase2_env_cfg_split_vpies_sweep import dhav1w_phase2_split_vpies_sweep_en
 from .split_vpies_sweep_rl_cfg import dhav1w_split_vpies_sweep_ppo_runner_cfg
 from .phase2_env_cfg_split_vpies_launch import dhav1w_phase2_split_vpies_launch_env_cfg
 from .split_vpies_launch_rl_cfg import dhav1w_split_vpies_launch_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_cadence import dhav1w_phase2_split_vpies_cadence_env_cfg
+from .split_vpies_cadence_rl_cfg import dhav1w_split_vpies_cadence_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -248,5 +250,17 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_launch_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_launch_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_launch_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "cadence" (Exp A5): A4 with a lighter swing near top speed (4 cm
+# flat lift, 0.16 s air cap, phased in from 4.5 to 5.5 m/s), the stroke window
+# where the legs stroke, the rear knees off their extension stop and a CaT
+# wheel-gap guard. Warm-start from A4 model_300.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesCadence-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_cadence_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_cadence_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_cadence_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )
