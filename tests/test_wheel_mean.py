@@ -130,11 +130,42 @@ def test_it_runs_with_the_mirror_loss_on_and_measures_the_unmirrored_pass():
     assert "moe/sym_loss" in out and out["moe/wheel_mean_over_frac"] > 0.9
 
 
+def test_the_coefficient_warms_up_from_zero_over_the_runs_own_updates():
+    alg = _build(wheel_mean_coef=0.5, wheel_mean_warmup_iters=4)
+    assert alg.wheel_mean_coef_now() == 0.0  # the first update takes no step on the term
+    seen, grads = [], []
+    for k in range(6):
+        _rollout(alg, k + 1)
+        out = alg.update()
+        seen.append(out["moe/wheel_mean_coef"])
+        grads.append(out["moe/wheel_mean_grad_norm"])
+    assert seen == pytest.approx([0.0, 0.125, 0.25, 0.375, 0.5, 0.5])
+    assert all(g >= 0 for g in grads) and alg.wheel_mean_coef_now() == pytest.approx(0.5)
+
+
+def test_warm_up_counts_updates_of_this_run_not_the_checkpoints_update_count():
+    a = _build(wheel_mean_coef=0.5, wheel_mean_warmup_iters=4)
+    for k in range(5):
+        _rollout(a, k + 1)
+        a.update()
+    saved = a.save()
+    b = _build(wheel_mean_coef=0.5, wheel_mean_warmup_iters=4)
+    b.load(saved, None, True)
+    assert b._route_iter == a._route_iter > 4 and b.wheel_mean_coef_now() == 0.0  # a resume warms up again
+
+
+def test_without_warm_up_the_full_coefficient_applies_at_once():
+    alg = _build(wheel_mean_coef=0.5, wheel_mean_warmup_iters=0)
+    assert alg.wheel_mean_coef_now() == 0.5
+
+
 def test_bad_arguments_are_refused():
     with pytest.raises(ValueError):
         _build(wheel_mean_limit=0.0)
     with pytest.raises(ValueError):
         _build(wheel_mean_coef=-1.0)
+    with pytest.raises(ValueError):
+        _build(wheel_mean_warmup_iters=-1)
     with pytest.raises(ValueError):
         _build(wheel_action_ids=())
 
@@ -144,7 +175,7 @@ def test_limit_is_the_wheel_clip_over_the_action_scale():
     a = load_rl_cfg(TASK).algorithm
     assert a.wheel_mean_limit == pytest.approx(DHAV1W_WHEEL_VEL_LIMIT / DHAV1W_WHEEL_ACTION_SCALE[".*_wheel_joint"])
     assert a.wheel_mean_limit == pytest.approx(9.0)
-    assert 0.0 < a.wheel_mean_coef < 1.0
+    assert 0.0 < a.wheel_mean_coef < 1.0 and a.wheel_mean_warmup_iters == 100
 
 
 def test_rl_cfg_changes_only_the_algorithm_class_and_the_two_new_fields():
@@ -153,7 +184,7 @@ def test_rl_cfg_changes_only_the_algorithm_class_and_the_two_new_fields():
     assert new == old  # actor, critic, obs groups, clip, steps, names
     assert na.pop("class_name").endswith("moe_wheel_mean_ppo:MoeWheelMeanPPO")
     assert oa.pop("class_name").endswith("moe_std_schedule_ppo:MoeStdSchedulePPO")
-    assert {k for k in na if k not in oa} == {"wheel_mean_coef", "wheel_mean_limit"}
+    assert {k for k in na if k not in oa} == {"wheel_mean_coef", "wheel_mean_limit", "wheel_mean_warmup_iters"}
     assert {k: v for k, v in na.items() if k in oa} == oa
     assert load_rl_cfg(TASK).clip_actions == 100.0  # deploy contract: raw action clip untouched
 

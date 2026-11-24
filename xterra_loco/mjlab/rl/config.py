@@ -158,3 +158,5 @@ class MoeWheelMeanPpoCfg(MoeStdSchedulePpoCfg):
     wheel_mean_limit: float = 9.0
     """Executable range of the raw wheel action: the wheel target clip / the wheel action scale
     (45 rad/s / 5 rad/s per unit)."""
+    wheel_mean_warmup_iters: int = 0
+    """Updates of the run over which ``wheel_mean_coef`` ramps linearly from 0 (restarts on every resume)."""

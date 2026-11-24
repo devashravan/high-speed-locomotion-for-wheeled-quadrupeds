@@ -33,6 +33,10 @@ from .moe_fly_trot_scratch_settle_rl_cfg import dhav1w_moe_fly_trot_scratch_sett
 # Executable range of the raw wheel action: the target clip over the action scale (= 9).
 WHEEL_MEAN_LIMIT = DHAV1W_WHEEL_VEL_LIMIT / DHAV1W_WHEEL_ACTION_SCALE[".*_wheel_joint"]
 WHEEL_MEAN_COEF = 0.05  # PROVISIONAL, see the module docstring
+# The first smoke resume of model_4400 had a first-update KL of 1.08-1.11 at LR 1e-5 with the term's gradient norm at
+# 146 (x 0.05 = 7.3 vs the actor's clip 1.0); from the second update on it was ~3 and the KL 0.012-0.014. The
+# coefficient ramps from 0 over the first 100 updates of the run so the first steps are not taken on the term.
+WHEEL_MEAN_WARMUP_ITERS = 100
 
 
 def dhav1w_moe_fly_trot_wheel_mean_ppo_runner_cfg(**moe_kwargs) -> RslRlOnPolicyRunnerCfg:
@@ -41,6 +45,7 @@ def dhav1w_moe_fly_trot_wheel_mean_ppo_runner_cfg(**moe_kwargs) -> RslRlOnPolicy
     assert isinstance(alg, MoeStdSchedulePpoCfg) and alg.std_stages, "builds on the staged-std algorithm"
     fields = {f.name: getattr(alg, f.name) for f in dataclasses.fields(alg) if f.name != "class_name"}
     cfg.algorithm = MoeWheelMeanPpoCfg(
-        **fields, wheel_mean_coef=WHEEL_MEAN_COEF, wheel_mean_limit=WHEEL_MEAN_LIMIT
+        **fields, wheel_mean_coef=WHEEL_MEAN_COEF, wheel_mean_limit=WHEEL_MEAN_LIMIT,
+        wheel_mean_warmup_iters=WHEEL_MEAN_WARMUP_ITERS,
     )
     return cfg

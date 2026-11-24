@@ -21,6 +21,12 @@ variable the environment's clip sees), not on the sampled action, and adds no
 parameter: the actor, the distribution and the checkpoints are unchanged, so a
 resume loads strictly.
 
+``wheel_mean_warmup_iters`` ramps the coefficient linearly from 0 over the first updates of THIS run
+(a counter that starts at 0 on every start or resume, not the checkpoint's update count): the first
+smoke resume of model_4400 had a first-update KL of ~1.1 at LR 1e-5 with the unweighted term's
+gradient norm at 146 (x 0.05 = 7.3 against the actor's clip of 1.0), later ~3, so the term dominated
+the first step. The first update runs with the term at 0.
+
 Logged under ``Loss/moe/``: ``wheel_mean_abs`` (mean ``|mu|`` over the wheel
 dims), ``wheel_mean_over_frac`` (share of the wheel means beyond the limit),
 ``wheel_mean_excess`` (mean hinge, in action units), ``wheel_mean_loss`` (the
@@ -50,20 +56,31 @@ class MoeWheelMeanPPO(MoeStdSchedulePPO):
         storage,
         wheel_mean_coef: float = 0.0,
         wheel_mean_limit: float = 9.0,
+        wheel_mean_warmup_iters: int = 0,
         **kwargs,
     ) -> None:
         super().__init__(actor, critic, storage, **kwargs)
         if not self.wheel_action_ids:
             raise ValueError("wheel_mean_coef needs wheel_action_ids")
-        if wheel_mean_coef < 0.0 or wheel_mean_limit <= 0.0:
-            raise ValueError("wheel_mean_coef must be >= 0 and wheel_mean_limit > 0")
+        if wheel_mean_coef < 0.0 or wheel_mean_limit <= 0.0 or wheel_mean_warmup_iters < 0:
+            raise ValueError("wheel_mean_coef and wheel_mean_warmup_iters must be >= 0 and wheel_mean_limit > 0")
         self.wheel_mean_coef = float(wheel_mean_coef)
         self.wheel_mean_limit = float(wheel_mean_limit)
+        self.wheel_mean_warmup_iters = int(wheel_mean_warmup_iters)
+        self._wm_updates = 0  # updates of this run; not saved, so every start or resume warms up again
         self._wm_first = True
+
+    def wheel_mean_coef_now(self) -> float:
+        """``wheel_mean_coef`` ramped linearly from 0 over ``wheel_mean_warmup_iters`` updates of this run."""
+        if self.wheel_mean_warmup_iters <= 0:
+            return self.wheel_mean_coef
+        return self.wheel_mean_coef * min(1.0, self._wm_updates / self.wheel_mean_warmup_iters)
 
     def update(self) -> dict[str, float]:
         self._wm_first = True
-        return super().update()
+        out = super().update()
+        self._wm_updates += 1
+        return out
 
     def _extra_actor_loss(self, batch) -> torch.Tensor | None:
         # Take the mean of THIS minibatch's PPO pass before the parent runs: the mirror loss re-runs
@@ -84,8 +101,10 @@ class MoeWheelMeanPPO(MoeStdSchedulePPO):
             grads = torch.autograd.grad(term, params, retain_graph=True, allow_unused=True)
             sq = sum(float(g.square().sum()) for g in grads if g is not None)
             self._add("wheel_mean_grad_norm", sq**0.5 * self._num_updates_hint())
-        if self.wheel_mean_coef > 0.0:
-            extra = self.wheel_mean_coef * term
+        coef = self.wheel_mean_coef_now()
+        self._acc["wheel_mean_coef"] = coef * self._num_updates_hint()  # logged as the value (divided back)
+        if coef > 0.0:
+            extra = coef * term
             loss = extra if loss is None else loss + extra
         return loss
 
