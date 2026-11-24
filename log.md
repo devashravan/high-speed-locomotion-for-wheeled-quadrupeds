@@ -5,7 +5,32 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## New soft-lock Phase 2; the unlocked phase becomes Phase 3
+## Phase 2: hip_abduction_splay -10
+
+**What:** new reward `hip_abduction_splay` (`rewards.py`, after
+`axle_track_width`), added to Phase 2 only at -10 per rad:
+- per pair (front, rear) the in/out part of the two hips,
+  `d = ((q_L - q0_L) - (q_R - q0_R)) / 2`; all hip axes are +x, so d < 0 is
+  both wheels in;
+- 0.4 s moving average, reset to 0 on episode reset;
+- `clamp(|mean d| - 2 deg, 0)`, summed over the two pairs.
+
+The lean part `(q_L + q_R) / 2` (payload COM, turns) is free; steps and
+lateral stepping average out, so no command gate.
+
+**Why:** model_3000 (run 2026-11-23_22-34-19) on flat held the rear hips
+9-10 deg in at 3-3.5 m/s (peaks 15 deg) and the front 3-4 deg out at
+1-2 m/s, with and without sensor noise (CPU probe, 3 N m lock).
+`axle_track_width` (-5) charged the ~13 cm rear narrowing only ~-0.5/s.
+Raising `axle_track_width` to -20 instead was dropped: it measures the same
+narrowing. Watch top speed: why the policy tucks is not known.
+
+**Checked (CPU):** on a fake env the 3 m/s posture gives 0.124 rad past the
+band, -1.24/s at -10; a common lean of 9 deg and a +-5 deg lateral swing
+give 0; an episode reset restarts the average. Phase 2 builds (train and
+play) with the term on the four hips in FL FR RL RR order.
+
+## `755b058` New soft-lock Phase 2; the unlocked phase becomes Phase 3
 
 **What:**
 - `phase2_env_cfg_split_vpies.py` (stage 2, wheels unlocked) renamed to

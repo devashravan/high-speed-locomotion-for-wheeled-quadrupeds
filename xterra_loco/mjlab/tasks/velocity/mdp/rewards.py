@@ -3382,6 +3382,41 @@ def axle_track_width(
     return drift.sum(dim=1)
 
 
+def hip_abduction_splay(
+    env: "ManagerBasedRlEnv",
+    asset_cfg: SceneEntityCfg,
+    band: float = 0.035,
+    tau: float = 0.4,
+) -> torch.Tensor:
+    """Hips held at their default ab/adduction on average, per pair: sum over
+    the front and rear pairs of ``clamp(|mean_d| - band, 0)`` [rad], with
+    ``d = ((q_L - q0_L) - (q_R - q0_R)) / 2`` the pair's in/out (mirrored)
+    part. ``asset_cfg`` lists the hip joints FL, FR, RL, RR
+    (``preserve_order=True``). On dhav1w every hip axis is +x, so d > 0 is
+    both wheels out (splay) and d < 0 both in (tuck). ``mean_d`` is an
+    exponential moving average (time constant ``tau`` s), kept on the env and
+    reset to 0 on episode reset, as in :func:`axle_track_width`.
+
+    Free: the pair's common part ``(q_L + q_R) / 2`` (both hips turning the
+    same way: leaning over a payload's COM, into a turn), and lateral steps,
+    turns and push catches, which swing the hips out and back within the
+    average and the band. Use with a negative weight. Not gated."""
+    asset: Entity = env.scene[asset_cfg.name]
+    jids = asset_cfg.joint_ids
+    q = asset.data.joint_pos[:, jids] - asset.data.default_joint_pos[:, jids]
+    d = torch.stack([q[:, 0] - q[:, 1], q[:, 2] - q[:, 3]], dim=1) * 0.5
+
+    mean_d = getattr(env, "_xt_hip_splay_mean", None)
+    if mean_d is None or mean_d.shape != d.shape:
+        mean_d = torch.zeros_like(d)
+    fresh = (env.episode_length_buf <= 1).unsqueeze(1)
+    mean_d = torch.where(fresh, torch.zeros_like(d), mean_d)
+    alpha = min(env.step_dt / tau, 1.0)
+    mean_d = mean_d + alpha * (d - mean_d)
+    env._xt_hip_splay_mean = mean_d
+    return torch.clamp(torch.abs(mean_d) - band, min=0.0).sum(dim=1)
+
+
 def wheel_braking_slip(
     env: "ManagerBasedRlEnv",
     sensor_name: str,

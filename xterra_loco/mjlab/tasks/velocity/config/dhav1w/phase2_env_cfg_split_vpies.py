@@ -19,13 +19,28 @@ Rewards
 Events
   - Payload and push ramps from iteration 0 over 500 iterations (Phase 1 holds
     both off until 600 while its trot forms; the donor already trots).
+Rewards added
+  - ``hip_abduction_splay`` -10 per rad: per pair (front, rear) the in/out
+    part of the two hips, ``(q_L - q_R) / 2`` (all hip axes +x, so < 0 is
+    both wheels in), on a 0.4 s average, charged past 2 deg. The lean part
+    ``(q_L + q_R) / 2`` (payload COM, turns) is free, and steps average out.
+    model_3000 held the rear hips 9-10 deg in at 3-3.5 m/s (peaks 15 deg) and
+    the front 3-4 deg out at 1-2 m/s, with and without sensor noise; at the
+    3 m/s posture this is ~-1.2/s against ~5-6/s of tracking.
+    ``axle_track_width`` (-5, the same narrowing through the axle positions,
+    ~-0.5/s there) stays as Phase 1's.
 Curriculum
   - Terrain rows and speed caps restart from row 0 and 0.5 m/s (curriculum
     state is not in checkpoints).
 """
 
 from mjlab.envs import ManagerBasedRlEnvCfg
+from mjlab.managers.reward_manager import RewardTermCfg
+from mjlab.managers.scene_entity_config import SceneEntityCfg
 
+from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
+
+from .env_cfgs import LEG_ORDER
 from .phase1_env_cfg_split_vpies import (
     _ACTION_RATE_WEIGHT,
     _CONTACT_SLIP_WEIGHT,
@@ -53,6 +68,9 @@ _FIXED_WEIGHTS = {
     "wheel_landing_impulse": _LANDING_IMPULSE_WEIGHT[1],
     "wheel_landing_approach_slip": _LANDING_APPROACH_WEIGHT[1],
 }
+_HIP_SPLAY_WEIGHT = -10.0  # per rad past the band, summed over the two pairs
+_HIP_SPLAY_BAND = 0.035  # rad (2 deg), on the averaged in/out part
+_HIP_SPLAY_TAU = 0.4  # s
 
 
 def dhav1w_phase2_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
@@ -66,6 +84,19 @@ def dhav1w_phase2_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     for name, weight in _FIXED_WEIGHTS.items():
         cfg.curriculum.pop(f"{name}_ramp", None)
         cfg.rewards[name].weight = weight
+
+    # ================= rewards: posture =================
+    cfg.rewards["hip_abduction_splay"] = RewardTermCfg(
+        func=xr.hip_abduction_splay,
+        weight=_HIP_SPLAY_WEIGHT,
+        params={
+            "asset_cfg": SceneEntityCfg(
+                "robot", joint_names=tuple(f"{leg}_hip_joint" for leg in LEG_ORDER), preserve_order=True
+            ),
+            "band": _HIP_SPLAY_BAND,
+            "tau": _HIP_SPLAY_TAU,
+        },
+    )
 
     if play:
         return cfg
