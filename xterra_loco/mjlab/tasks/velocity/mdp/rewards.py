@@ -155,6 +155,52 @@ def zero_command_speed(
     return lin_zero * speed + all_zero * wz_scale * yaw
 
 
+def axis_gated_zero_command(
+    env: ManagerBasedRlEnv,
+    command_name: str = "twist",
+    command_threshold: float = 0.05,
+    deadzone: float = 0.03,
+    yaw_deadzone: float = 0.03,
+    max_speed: float = 1.0,
+    max_yaw_rate: float = 1.0,
+    wheel_radius: float = 0.086,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+    wheel_cfg: SceneEntityCfg = SceneEntityCfg("robot", joint_names=(".*_wheel_joint",)),
+) -> torch.Tensor:
+    """Per-axis penalty on motion along an axis whose command is zero. Use a negative weight.
+
+    * body vx (base frame, m/s) only while the commanded vx is within ``command_threshold`` of zero;
+    * body vy only while the commanded vy is;
+    * yaw rate (rad/s) only while the commanded yaw rate is;
+    * mean wheel rim speed (``|joint_vel| * wheel_radius``, m/s) only while the WHOLE twist command is
+      zero (a commanded spin or sidestep needs spinning wheels).
+
+    Each term is the excess over a dead zone, clamped: ``min(relu(|v| - deadzone), max)``. The dead zone
+    is the noise floor of the commanded-zero axes in the 4400 sweep (B/lateral, B/spin_*, D/stand_*:
+    mean |v| 0.006-0.040 m/s, 95th percentile 0.02-0.16 m/s including push recovery, mean |wz|
+    0.008-0.058 rad/s), so a policy already at that floor pays nothing and only drift above it is charged.
+    Unlike :func:`zero_command_speed`, which charges ``||v_xy||`` whenever the LINEAR command is zero,
+    a commanded sidestep is not charged for its vy, and a commanded forward speed is not charged for
+    sway the policy needs, while an axis commanded to zero is held there."""
+    asset: Entity = env.scene[asset_cfg.name]
+    command = env.command_manager.get_command(command_name)
+    assert command is not None
+    v = asset.data.root_link_lin_vel_b
+    wz = asset.data.root_link_ang_vel_b[:, 2]
+    zero_x = (command[:, 0].abs() < command_threshold).float()
+    zero_y = (command[:, 1].abs() < command_threshold).float()
+    zero_w = (command[:, 2].abs() < command_threshold).float()
+
+    def excess(x: torch.Tensor, dz: float, hi: float) -> torch.Tensor:
+        return torch.clamp(torch.relu(x.abs() - dz), max=hi)
+
+    pen = zero_x * excess(v[:, 0], deadzone, max_speed)
+    pen = pen + zero_y * excess(v[:, 1], deadzone, max_speed)
+    pen = pen + zero_w * excess(wz, yaw_deadzone, max_yaw_rate)
+    rim = asset.data.joint_vel[:, wheel_cfg.joint_ids].abs().mean(dim=1) * wheel_radius
+    return pen + zero_x * zero_y * zero_w * excess(rim, deadzone, max_speed)
+
+
 def feet_air_time_variance(
     env: ManagerBasedRlEnv,
     sensor_name: str = "feet_ground_contact",

@@ -96,6 +96,20 @@ def _column_ids(env: "ManagerBasedRlEnv", names: tuple[str, ...] | None) -> torc
     return torch.tensor([cols.index(n) for n in names if n in cols], dtype=torch.long)
 
 
+def _self_collided(env: "ManagerBasedRlEnv", env_ids: torch.Tensor, term_name: str) -> torch.Tensor:
+    """Which of the finishing episodes ``env_ids`` had a self-contact.
+
+    Read from the episode sum of the reward term ``term_name`` (``self_collision``: a
+    negative-weight contact count), which the reward manager still holds when the curriculum
+    runs (``ManagerBasedRlEnv._reset_idx`` computes the curricula before it resets the rewards).
+    The judge fails any self-contact, so a window can charge a collision to the cap whether or
+    not the episode was terminated by it."""
+    sums = getattr(env.reward_manager, "_episode_sums", None)
+    if sums is None or term_name not in sums:
+        raise ValueError(f"fail_on_self_collision needs the reward term '{term_name}'")
+    return sums[term_name][env_ids] != 0.0
+
+
 def terrain_levels_tracking(
     env: "ManagerBasedRlEnv",
     env_ids: torch.Tensor,
@@ -235,8 +249,20 @@ def speed_from_tracking(
     accel_min_count: int = 50,
     fall_at_location: bool = False,
     reset_best_on_resume: bool = False,
+    fail_on_self_collision: bool = False,
+    self_collision_term: str = "self_collision",
+    raise_ceiling: float | None = None,
 ) -> dict[str, torch.Tensor]:
     """Fleet-wide forward speed cap gated on tracking AT the cap.
+
+    ``fail_on_self_collision``: an exam episode with any self-contact (episode sum of the reward
+    term ``self_collision_term`` is non-zero) counts as a fall, so the cap only rises while the
+    exam runs collision-free, as the judge requires.
+
+    ``raise_ceiling`` (None = off): the cap may not be RAISED above this value; a cap already above
+    it (a resumed checkpoint's) is kept, not lowered. Freezes the fleet cap at a value while the
+    terrain curriculum catches up (the report's "do not raise the fleet cap while at-cap tracking
+    and terrain mastery fail").
 
     ``reset_best_on_resume``: when a resume restores the speed state, start the
     best cap at the restored cap instead of the checkpoint's best. Otherwise
@@ -362,7 +388,10 @@ def speed_from_tracking(
     if env.common_step_counter > 0:
         cnt = term.metrics["band_x_cnt"][env_ids]
         in_band = cnt > 0
-        fell = env.termination_manager.terminated[env_ids] & in_band
+        fell = env.termination_manager.terminated[env_ids]
+        if fail_on_self_collision:
+            fell = fell | _self_collided(env, env_ids, self_collision_term)
+        fell = fell & in_band
         # A fall during a SPRINT segment (twist's sprint lane: a 3.5-6 m/s
         # command above the cap that never certifies) is not a fall at the cap:
         # the episode only had at-cap steps in an earlier segment. Charging it
@@ -447,6 +476,8 @@ def speed_from_tracking(
             if max_drop_below_best is not None:
                 floor = max(floor, env._xt_speed_best_cap_x - max_drop_below_best)
             cap = min(max(cap, floor), x_max)
+            if raise_ceiling is not None and cap > env._xt_speed_cap_x:
+                cap = min(cap, max(float(raise_ceiling), env._xt_speed_cap_x))
             if cap != env._xt_speed_cap_x:
                 env._xt_speed_cap_x = cap
                 env._xt_speed_last_change = env.common_step_counter
@@ -654,8 +685,15 @@ def terrain_speed_caps_from_tracking(
     fall_at_location: bool = False,
     clamp_to_start: bool = False,
     promote_abs_err: float | None = None,
+    fail_on_self_collision: bool = False,
+    self_collision_term: str = "self_collision",
 ) -> dict[str, torch.Tensor]:
     """Per-terrain ``||cmd_xy||`` cap, raised while the robot tracks it.
+
+    ``fail_on_self_collision``: an episode with any self-contact (episode sum of the reward term
+    ``self_collision_term`` is non-zero) counts as a fall in the column's window, so a cap rises
+    only on collision-free route completion (the judge fails any self-contact) and falls on
+    collisions as it does on falls. Off (default) = terminations only.
 
     ``promote_abs_err``: also raise on a window whose mean ``||cmd_xy - v_xy||``
     [m/s] is below this, even if ``rel_err`` is above ``promote_err`` (as the
@@ -747,7 +785,10 @@ def terrain_speed_caps_from_tracking(
         types = terrain.terrain_types[env_ids].long()
         cnt = term.metrics["tcap_cnt"][env_ids]
         in_band = cnt > 0
-        fell = env.termination_manager.terminated[env_ids] & in_band
+        fell = env.termination_manager.terminated[env_ids]
+        if fail_on_self_collision:
+            fell = fell | _self_collided(env, env_ids, self_collision_term)
+        fell = fell & in_band
         sprint = getattr(term, "is_sprint_env", None)
         if sprint is not None:
             fell = fell & ~sprint[env_ids]

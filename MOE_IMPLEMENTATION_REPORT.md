@@ -4,6 +4,10 @@ Branch `Arpit_MoE` (from `main` 21d2684). Paper: He et al., *Front. Robot. AI*
 13:1788395 (2026). Design rationale and the audit behind it:
 [MOE_PHASE0_AUDIT.md](MOE_PHASE0_AUDIT.md).
 
+**Update 2026-11-25.** The newest line is the scratch Settle run (M.20): its `model_4400` passes 103/114 with a 19.90 s
+flat dash (M.20.2) and is the base of the next five stages (M.21, M.22). An earlier std-schedule bug had switched the
+adaptive learning rate off in that line (M.21). The statement below is from 2026-11-23 and still holds for the submission.
+
 **Status (updated 2026-11-23).** The policy in `submission/` is **`model_35900`**
 of task `xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearH12BlendXml-Dhav1w-Phase1`,
 run `2026-11-16_18-54-10_m3bestv2conts6_sprinttrotstrideleglearh12blendxml`.
@@ -1310,6 +1314,10 @@ change the history length.
 | M.16 | 246d93d | `…SpeedUnlockTile40Scratch` | scratch | – | Falls charged to the tile they happen on; 40 m tiles, 20 s episodes |
 | M.17 | 73df4ca | `…SpeedUnlockTile40PrivScratch` | scratch | – | Tile40 plus payload, wheel friction and push wrench in the critic (414 → 432 inputs) |
 | M.18 | 73df4ca | `…SpeedUnlockTile40PrivLat1Scratch` | scratch (or M.17) | – | Tile40Priv with lateral commands to ±1 m/s, the ceiling growing 0.5 → 1.0 m/s with the terrain row |
+| M.19 | 559c68e | `…Tile40PrivLat1LowCaps` | M.18 `model_1200` | 2026-11-24_03-48-05 | Per-terrain speed caps start at 2.0 m/s |
+| M.20 | b6d31ad | `…Tile40PrivLat12AbsCapsSettleScratch` | M.19 `model_3200` | 2026-11-24_19-11-42 → `model_4400` (best, 103/114) | Lateral 1.2, absolute-error cap exams, self-collision −20, staged std caps (adaptive LR silently off: M.21) |
+| M.21 | 934bd78, 305e01f | `…Tile40PrivLat12AbsCapsWheelMean` | M.20 `model_4400` | 2026-11-25 (smoke) | std-schedule shadow bug fixed; hinge on the wheel actor mean beyond ±9 with warm-up |
+| M.22 | – | `…AbsCapsClear`, `Success`, `Robust`, `All` | M.20 `model_4400` | – | Report stages 2–5: self-collision termination; collision-aware exams; stacked disturbances + axis-gated standstill; all together |
 
 Training-side fixes in the same period:
 - **239c9eb.** `--resume` and `--warm_start` restart at the checkpoint's own
@@ -1847,7 +1855,7 @@ Task `...SpeedUnlockTile40PrivLat12AbsCapsSettleScratchH12BlendXml-Dhav1w-Phase1
 built on M.19's env config. New files only: `..._tile40_priv_lat12_abs_caps_h12_env_cfg.py`,
 `moe_fly_trot_scratch_settle_rl_cfg.py`, `xterra_loco/mjlab/rl/moe_std_schedule_ppo.py`,
 `tests/test_std_schedule.py`. The network, the critic input and `deploy.yaml`
-contract are unchanged, so an M.19 checkpoint resumes. Not trained yet. Why
+contract are unchanged, so an M.19 checkpoint resumes. Trained 2026-11-24 to 25 (results in M.20.1-M.20.4). Why
 `model_3200` and why a resume rather than a warm start: 3200 is the last
 checkpoint before the fall-over escalation (M.19); a resume keeps the fleet cap
 (4.7 m/s), the terrain caps, the optimizer and the learning rate, while a warm
@@ -1906,6 +1914,274 @@ trot terms may not change the gait (earlier attempts did not); the std caps at
 3200 (drop 5.0, uneven 5.5, rough 5.0, obstacles 4.25) are the ones in force just
 before M.19's collapse, so the run is watched for `fell_over` above ~2 and stopped
 if it persists.
+
+#### M.20.1 Run and training curves (2026-11-24 → 25)
+
+Run `moe_speed_unlock_scratch/phase1/2026-11-24_19-11-42_tile40_lat12_abscaps_settle`, resumed from the M.19
+(LowCaps) `model_3200`; read from TensorBoard up to iteration 6126 (the run continued past 7000).
+
+- **Resume transient.** Reward fell from −1 to −35 by iteration 3320 and turned positive only at ~3600; fall-overs
+  0.5–0.7 per iteration; `error_vel_xy` 0.03 → 2.4–2.9. What caused it is **not** the learning rate: see M.21 (the
+  run's real LR was a frozen 1.139e-4, not the logged 1e-3).
+- **Latest values (iteration 6126, last-50 mean).** Reward 74.9; episode length 971 of 1000; `fell_over` 0.281,
+  `time_out` 4.04, `base_contact` 0.005; mean std 0.422 (wheel dims on their 0.50 cap); fleet speed cap 6.10 m/s
+  (reached at ~4500, flat since); at-cap absolute error 0.714 m/s (0.2 at the start of the resume, 0.55 at 4000,
+  0.80 at 4600); terrain level mean 13.7 (max 19); MoE route accuracy 0.981, fast-expert share 0.173, 0 dead experts.
+- **Per-terrain caps** (m/s, start → 6126): blocks 1.0 → 3.31, drop 5.0 → 5.0, uneven 5.5 → 5.43, random_rough
+  5.0 → 4.5, obstacles 4.5 → 4.25. Training fall fractions: obstacles 14.0 %, blocks 12.7 %, drop 9.0 %,
+  random_rough 4.3 %, uneven 2.6 %, flat 2.7 %.
+- **The three evaluated checkpoints** (100-iteration windows):
+
+| Iter | Reward | `fell_over` | Mean std | `self_collision` penalty | `leg_pair_clearance_xz` | Std stage |
+|---|---|---|---|---|---|---|
+| 4400 | 37.6 | 0.467 | 0.81 | −0.0120 | −0.0016 | 1.5 |
+| 4800 | 57.6 | 0.425 | 0.62 | −0.0267 | −0.0045 | 2 |
+| 5400 | 73.0 | 0.388 | 0.42 | −0.0110 | −0.0021 | 3 |
+
+- **The `self_collision` penalty did not predict the sweep.** 4400 (−0.012) scores 103/114 and 4800 (−0.027) 87/114,
+  but 5400 (−0.011, the lowest of the three) scores 97 with more self-collision runs (16) than 4400 (9). Reward, fall
+  rate and the penalty are not usable for checkpoint choice here, as in the scratch line (M.10).
+
+#### M.20.2 Scenario sweeps of 4400, 4800 and 5400 (114 runs, server, `deploy_vx5p5.yaml` / `deploy_vx6.0.yaml`)
+
+Same sweep as L / N (groups A–H, 3 seeds where random). The sweep scripts evaluated the legs on the plain DC model of
+`deploy.yaml` (hip / thigh 40 N·m, 19.03 rad/s; calf 80 N·m, 9.52 rad/s), while the run trained on the measured leg
+curve (M.13), so the legs are tested slightly harder than trained. Pass = no fall, finished, no self-collision
+(`scripts/_sweep_summary.py`).
+
+| | 4400 @5.5 | 4800 @5.5 | 5400 @5.5 | 5400 @6.0 |
+|---|---|---|---|---|
+| **Passed** | **103/114** | 87 | 97 | 94 |
+| A (dash, 4) | 4/4 | 1/4 | 3/4 | 3/4 |
+| B, C, D, F | all pass | all pass | all pass | all pass |
+| E (terrain, 18) | 12/18 | 1/18 | 8/18 | 5/18 |
+| G (sim2real, 11) | 11/11 | 10/11 | 11/11 | 11/11 |
+| H (stacked, 9) | 4/9 | 3/9 | 3/9 | 3/9 |
+| Runs with a self-collision | 9 | 25 | 16 | 19 |
+| Runs with a fall / not finished | 5 | 7 | 6 | 6 |
+| Runs with body contact | 11 | – | 10 | 8 |
+| Flat dash (100 m, line hold) | 19.90 s, 5.16 m/s held | 19.99 s, 5.13 | 19.63 s, 5.19 | 19.62 s, 5.19 |
+| Uneven dash s0 (6 cm) | 24.60 s, 4.44 | 24.00 s (fail) | 24.02 s, 4.51 | 24.32 s, 4.58 |
+| `max_three` (3 pushes) | 20.08 s | 20.37 s | 19.82 s | 19.83 s |
+| `m25_none` (25 kg) | 22.85 s, 4.52 | – | 23.73 s, 4.31 | 24.18 s, 4.23 |
+| Latency 30 ms | 19.04 s | self-collision | 19.04 s | 19.00 s |
+| `kp_1.2` | 18.38 s, 5.63 | – | 18.31 s, 5.60 | 18.22 s, 5.64 |
+| `stack_flat` | 21.34 s, 4.87 | 20.77 s, 4.98 | 21.89 s, 4.66 | 22.11 s, 4.62 |
+
+- **What fails.**
+  - 4400: `blocks_10cm` ×3 and `mixed` ×3 (self-collision 0.00–0.03 s), `stack_bars` ×3 and `stack_uneven` ×2
+    (falls by roll or pitch above 70° plus self-collision).
+  - 5400 adds `step_10cm` ×3 (a deterministic 0.13 s self-collision at 2.43 s, min clearance −0.021 m),
+    `uneven_8cm` s0, `dash_uneven` s2, and at 6.0 also `bars_10cm` ×3 and a fall by trunk contact on `blocks_10cm`
+    s2 (body contact 0.73 s on s0).
+  - 4800 fails 17 of 18 terrain cases, almost all by self-collision.
+- **Body contact** sits in `blocks_10cm`, `mixed` and the stacked cases in every sweep; it is not the failure reason
+  by itself (the reason is the self-collision or the fall).
+- **Commanding 6.0 instead of 5.5 gave nothing** (flat 19.62 s vs 19.63 s, held 5.19 m/s both) and added `bars_10cm`.
+  The flat held speed saturates at ~5.2 m/s, rolling carries ~3.3 m/s of it (wheels 38–40 rad/s × 0.086 m) and leg
+  stroke the rest.
+- **Payload cost** (4400, held vx): 10 kg 5.00, 15 kg 4.86, 20 kg 4.70, 25 kg 4.52; worst 25 kg shifted COM
+  y+7 / y−7 / corner / x−7: 4.06 / 4.03 / 4.21 / 4.30 m/s.
+- **Pushes** (250 N × 0.1 s): all 23 D cases pass for every checkpoint.
+
+**Wheel speed above 45 rad/s.** The wheel target is clipped at ±45 rad/s (action 9 × scale 5), but the PHYSICAL wheel
+passes it: runs with a wheel peak above 45 rad/s: 60 (4400), 49 (5400 @5.5), 48 (5400 @6.0); above 48: 19 / 24 / 27;
+above 50: 4 / 9 / 12; maximum 52.2 / 51.2 / 50.9.
+
+| Group | Share of time with a wheel > 45 rad/s (4400 / 5400) | Wheel peak (4400 / 5400) |
+|---|---|---|
+| C payload | 4.70 % / 2.49 % | 48.5 / 49.0 |
+| H stacked | 1.63 % / 1.45 % | 51.7 / 50.2 |
+| E terrain | 0.76 % / 1.46 % | 50.2 / 50.8 |
+| A dash (uneven runs) | 1.39 % / 1.77 % | 49.8 / 50.2 |
+| D pushes | 0.04 % / 0.10 % | 48.7 / 48.7 |
+| F friction, G sim2real | 0 % | 42–44 |
+
+- Worst payload cases (4400): `m25_z+14` 11.5 % of the time above 45 rad/s (peak 47.0), `m25_y−7` 10.0 %,
+  `m25_x−7` 9.0 %, `m20_y+7` 8.4 % (peak 48.3). The flat dash never exceeds 45 (peak 42.1–42.8, above 40 for ~57 %).
+- The policy's raw wheel action is **13–15** (a 66–75 rad/s target) against a clip of 9, so the executed target sits on
+  the clip on 96–99 % of the steps (`target_clip_frac`, median 0.97–0.99), and wheel torque is saturated on 87–100 %.
+  The excess above 45 is physical (ground or an unloaded wheel spinning up: total GRF 168 N vs 224 N average in the push
+  run), not the target. The README treats 40 rad/s as the reachable maximum; whether the judge fails above 40 or 45 is
+  unknown. M.21 addresses the saturated target; the physical overspeed is not addressed.
+
+**Leg motors, per group** (peak torque N·m / peak joint speed rad/s, after 2 s; max over the cases of the group;
+4400 / 5400):
+
+| Group | Hip | Thigh | Calf |
+|---|---|---|---|
+| A | 24.6/6.1 · 26.4/6.5 | 40.0/13.9 · 40.0/15.3 | 50.9/11.1 · 53.8/12.3 |
+| C payload | **40.0**/3.9 · **40.0**/3.3 | 40.0/15.0 · 38.0/12.3 | 65.4/9.2 · 70.9/9.8 |
+| D pushes | 20.7/5.9 · 26.4/6.9 | 32.2/13.8 · 38.7/11.4 | 55.5/9.1 · 60.8/10.0 |
+| E terrain | 31.8/10.8 · 32.8/10.2 | 40.0/21.2 · 40.0/19.4 | 77.5/13.6 · 64.6/13.1 |
+| H stacked | **40.0**/14.5 · **40.0**/14.8 | 40.0/22.5 · 40.0/16.8 | 80.0/14.3 · 80.0/13.9 |
+
+- **Hip (abduction)** is at its 40 N·m limit under payload with a lateral COM shift: `m25_y+7` holds FL and RL hips at
+  40 N·m for 48 % of the time (mean |τ| 22.5 / 19.6 N·m against 8.7 / 9.0 on the other two). Those payload cases pass.
+- **Thigh** uses ~50 % of its no-load speed on the flat dash (p99 9–10 of 19.03 rad/s; rear thighs p95 6.3–6.7, front
+  9.0–9.2 at 4800) and reaches 21–22 rad/s and 40 N·m on terrain and stacked cases.
+- **Calf** is speed-bound on the DC model (flat peak 8.7 rad/s at 4400, 9.8 at 5400, against 9.52): front calves above
+  80 % of no-load for 12–14 % of the time, rear 24–26 % (4800 flat dash). Against the measured 12.15 rad/s the flat
+  peak is 72 %. Runs with a leg joint above the judge's reported 12.15 rad/s: 13 / 21 / 18 of 114 (4400 / 5400@5.5 /
+  5400@6.0; 8 for 4800), mostly bars, blocks, mixed, step and the uneven dash; runs above the DC no-load speed:
+  35 / 74 / 79.
+- **Wheel:** torque rms 2.2 N·m on the flat dash against ~2 N·m left at 39 rad/s; wheel speed above 80 % of no-load for
+  ~80 % of the time. Extra speed has to come from the legs.
+
+#### M.20.3 Single runs and the yaw drift (local, 2026-11-24 → 25)
+
+Local commands used `runs/lowcaps_cands/` (the 4400 / 5400 files of this run; the folder name is historical) with an
+explicit `--cmd-vel`, because that folder's `deploy.yaml` carries the training START limits (vx ±0.5). The sweeps on the
+server used the correct `deploy_vx5p5.yaml` / `deploy_vx6.0.yaml`, so the sweep numbers do not depend on it.
+
+- **5400, flat, 5 m/s, three 250 N pushes (`view_push`):** 20.34 s, held 5.02 m/s; accel to 90 % in 1.36 s over 3.71 m;
+  roll peak −7.6°, CoT 0.680, power 761 W (peak 1091 W); wheel peak 48.8 rad/s (above 40 for 56.7 %, above 45 for ~0.1 %
+  of wheel samples); legs torque-saturated 20.7 %, wheels 98.7 %; pushes at 4.0 / 12.0 / 15.9 s survived with lateral
+  excursions 0.40 / 0.53 / 0.44 m.
+- **5400, blocks 10 cm, 5.5 m/s (`view_blocks`):** mean 3.83 m/s, body contact 0.111 s at 8.2 s (x = 26.4 m): the trunk
+  fell from 0.49 to 0.355 m above the terrain in 0.25 s while vx fell 3.6 → 3.0 m/s, pitch and roll stayed within ±3°
+  (a vertical sag, not a tip-over), all four calves were moving at 6–8.7 rad/s and the FR calf peaked at 13.6 rad/s over
+  the run. The cause is a hypothesis (a leg could not extend fast enough after a block edge); the geom that touched is
+  not in the logs.
+- **5400, uneven 8 cm, 5 m/s (`view_uneven`):** 25.37 s, tilt 20°, height min 0.317 m, self-collision 0.007 s (would fail
+  the judge), calf speed 1.39 × the DC no-load.
+- **Yaw drift without heading hold** (`--cmd-vel v 0 0`, 25 s, flat). The sweep's heading hold (`line`) hides it:
+  with it `wz_mean` is −0.0004 rad/s at 5.2 m/s. Without it (mean yaw rate, rad/s):
+
+| Command (m/s) | 1.5 | 2.5 | 3.0 | 3.4 | 3.8 | 4.2 | 4.6 | 5.5 |
+|---|---|---|---|---|---|---|---|---|
+| 4400 | −0.020 | +0.012 | +0.034 | **+0.090** | +0.039 | −0.006 | −0.007 | +0.035 |
+| 5400 | – | – | −0.050 | −0.009 | +0.003 | – | +0.041 | +0.029 |
+
+  4400 at 3.4 m/s turns 108° in 21 s (50 m lateral); it is also where the thigh motion goes from 0.002 rad (rolling,
+  3.0 m/s) to 0.07 rad (stepping). 5400's pattern differs (largest at 3.0 and 4.6), so the peak at the gait change is
+  specific to a checkpoint, not general. The bias is deterministic per checkpoint and speed: **the three seeds gave
+  identical results** (`--seed` only matters with noise, random friction or random commands), so the replications carry no
+  information. The robot is blind with 12 frames of history and cannot integrate heading; the judge's hidden sim reportedly
+  has no heading controller. From 3.0 m/s the wheel speed pins at 38.3–38.4 rad/s, so the wheels have no differential
+  authority and steering has to come from the legs (hypothesis; not proven).
+- **Zero-command noise floor** (4400, sweep B/D, outside the pushes): mean |v| on a commanded-zero axis 0.006–0.040 m/s
+  (95th percentile 0.02–0.16 with push recovery), mean |wz| 0.008–0.058 rad/s; stand wheel speed 0.09 rad/s. Used for the
+  dead zone of M.22's standstill penalty.
+
+#### M.20.4 Conclusion
+
+- **4400 is the best verified checkpoint of the line (103/114)**, level with 43200 (103) and below 36899 (105); its flat
+  dash (19.90 s) is as fast as any robust checkpoint. 5400 is ~1.4 % faster on flat ground and loses 6–9 sweep runs, all
+  to terrain self-collisions. Nothing after 4400 is better on terrain; 4500 is the only unswept candidate with the same
+  training penalties as 4400.
+- Speeds are the same as the earlier lines: held ~5.2 m/s on flat, 3.6–4.6 on obstacles, 4.0–4.5 with heavy payload.
+- The line's open problems: terrain self-collisions (E), stacked cases (H), the saturated wheel target and the wheel
+  peaks above 45 rad/s, and the yaw bias. M.21 and M.22 build the next stages from these.
+
+### M.21 Std-schedule bug, WheelMean (stage 1; 934bd78, 305e01f)
+
+**The bug (fixed).** `MoeStdSchedulePPO` stored its `StdSchedule` on `self.schedule`, which is PPO's learning-rate
+schedule string (`"adaptive"`), so `self.schedule == "adaptive"` was False in `moe_ppo.update`. The adaptive LR never
+stepped, `Loss/moe/kl_all` / `kl_kept` were never logged, and `XTerraOnPolicyRunner._restore_learning_rate`
+returned early. Every run of the Settle line had it (M.20). Evidence: TensorBoard `Loss/learning_rate` is exactly
+1.0e-3 for iterations 3204–6962 (the cached config value) and the run has no `kl_*` tags, while the optimizer's LR in
+`model_3200`, `4400`, `4800` and `5400` is the same 1.1390625e-4 (1e-5 × 1.5⁶; it never changed). The LowCaps run
+(`MoeRoutePPO`) shows the LR moving between 1e-5 and 2.6e-4. So the real LR was a frozen 1.14e-4. The staged caps now live on
+`self.std_schedule`; `tests/test_std_schedule.py::test_the_adaptive_learning_rate_schedule_is_not_shadowed_by_the_std_schedule`
+covers it, and `scripts/audit_versions.py` checks it. (RSL-RL's own `PPO.load` does not sync the LR either, issue #221;
+the repo's runner is the workaround and only runs while the schedule is `adaptive`.)
+
+**WheelMean** (`xterra_loco/mjlab/rl/moe_wheel_mean_ppo.py`, `MoeWheelMeanPpoCfg`, `moe_fly_trot_wheel_mean_rl_cfg.py`,
+task `…Tile40PrivLat12AbsCapsWheelMeanH12BlendXml…`, env = the Settle task's):
+
+- Loss `wheel_mean_coef × mean(relu(|μ_wheel| − 9)²)` on the Gaussian mean of the wheel dims on the minibatch's own PPO
+  pass (9 = the 45 rad/s clip over the 5 rad/s action scale). Zero inside the range; no new parameters, so checkpoints
+  resume strictly. The mean is read before the parent's mirror loss re-runs the actor.
+- `wheel_mean_coef` 0.05 is **provisional**. The run logs `wheel_mean_grad_norm` (gradient of the unweighted term on the
+  actor) next to the actor's clip of 1.0, so the coefficient is calibrated from the first iterations.
+- **Warm-up** (`wheel_mean_warmup_iters` 100, 305e01f): the first smoke resume of 4400 had a first-update KL of 1.08–1.11
+  at LR 1e-5 with the term's gradient norm at 146 (0.05 × 146 = 7.3 against the clip of 1.0). With the coefficient ramped
+  from 0 over the first 100 updates of the run (a counter that restarts on every resume, not saved), the first-update KL
+  is 0.012: the penalty at full strength was the cause.
+- Logs (`Loss/moe/`): `wheel_mean_abs`, `wheel_mean_abs_w0..3`, `wheel_mean_over_frac`, `wheel_sample_over_frac` (share of
+  sampled raw actions beyond ±9, i.e. clipped), `wheel_mean_excess`, `wheel_mean_loss`, `wheel_mean_grad_norm`,
+  `wheel_mean_coef`.
+
+**Smoke runs** (server, 4400 → 4419, LR 1e-5):
+
+| | No warm-up | Warm-up |
+|---|---|---|
+| First-update `kl_all` | 1.08 | **0.012** |
+| `kl_all` afterwards | 0.012–0.014 | 0.010–0.017 |
+| LR | 1e-5 → 1.5e-5 (adaptive) | 1e-5 → 2.25e-5 |
+| Reward 4400 → 4419 | −0.27 → 16.0 | −0.27 → 18.4 |
+| Fall-overs, self-collision | ~0 | 0, ~0 |
+| `wheel_mean_excess` | 0.80 → ~0.05 (over-range share 14 % → 3–6 %) | 1.10 → 5.5 at 4410 (penalty still ~0.005) |
+
+The warm-up run shows the policy's natural wheel mean (~12 at speed) coming back while the penalty is near zero; the full
+coefficient was only observed in the no-warm-up run. 20 iterations show nothing about flat speed or the sweep.
+
+**Tests:** `tests/test_wheel_mean.py` (hinge values, pull into range, coefficient 0 ≡ no term, mirror loss, warm-up,
+cfg deltas, strict resume of 4400); `tests/test_std_schedule.py` (16). The 2500-iteration stage-1 run is queued by
+`scripts/mjlab/queue_stages.sh wheel_mean`.
+
+### M.22 Stages 2–5 of the report's plan (not trained yet)
+
+Source: `DHAV_Hy_Current_Stage_Solutions_for_Claude_Code.md`. Each stage resumes `model_4400` of M.20 and trains 2500
+iterations with `--learning_rate 1e-5`, so each differs from the Settle line by one change and the last by all of them:
+
+| # | Stage (task `…Tile40PrivLat12AbsCaps` + name) | Change on top of AbsCapsSettle | RL config |
+|---|---|---|---|
+| 1 | `WheelMean` (M.21) | Wheel actor-mean hinge beyond ±9, warm-up 100 updates | Settle + WheelMean PPO |
+| 2 | `Clear` | `terminations["self_collision"]`: any `self_contact` force above 1 N ends the episode (the judge fails any self-contact) | Settle |
+| 3 | `Success` | `fail_on_self_collision` in the terrain-cap and fleet-cap exams; fleet cap raise ceiling 6.1 m/s | Settle |
+| 4 | `Robust` | Payload-free share 0.25 → 0.10, push cooldown 5–10 → 3–6 s; `zero_command_speed` → `axis_gated_zero_command` | Settle |
+| 5 | `All` | Stages 2 + 3 + 4 together | Settle + WheelMean PPO |
+
+Files: `…_abs_caps_{clear,success,robust,all}_h12_env_cfg.py` (each has an `apply_*` helper that `All` reuses),
+`mdp/curriculums.py` (`_self_collided`, `fail_on_self_collision` and `raise_ceiling`), `mdp/rewards.py`
+(`axis_gated_zero_command`), `__init__.py` (four tasks), `tests/test_report_stages.py` (18).
+
+- **Clear (2).** Evidence: the Settle env charges a self-contact only as a reward (−20 per contact step) and the sweeps
+  fail 9 / 16 / 19 / 25 runs (4400 / 5400@5.5 / 5400@6.0 / 4800) on it. The termination is a failure (`time_out=False`) and the cap
+  exams count it as a fall. Risk: ShortStance's probe (M.20-era CapRestoreAcs env) had a policy not trained with it fall on
+  19–20 of 32 envs in 5.5 s, so the first iterations will show shorter episodes (`Episode_Termination/self_collision`,
+  `Train/mean_episode_length`). The existing clearance terms (`leg_pair_clearance_xz`, `leg_pair_clearance`) are kept; the
+  report's CaT-style stochastic termination and per-pair margins (needs a geometric clearance, unavailable for geoms in
+  mjlab 1.5.3 here) are not implemented.
+- **Success (3).** Evidence: the fleet cap sat at 6.1 m/s from ~4500 while the at-cap error rose to 0.71 m/s; blocks and
+  obstacles kept 12.7 % / 14.0 % training falls; no cap exam saw a non-terminating self-contact. The exams read the
+  `self_collision` reward's episode sum (the curriculum runs before the reward reset, `_reset_idx`). Not implemented: extra
+  sampling at the current cap and the adjacent speed bin while a window is undecided, and per-terrain × speed-bin tables.
+- **Robust (4).** The single factors of the judge's stack pass in the sweep and `stack_flat` passes 3/3, but `stack_uneven` /
+  `stack_bars` fail (5 of 6 for 4400, by roll or pitch falls), so the failures need terrain together with load and pushes.
+  Only the FREQUENCY of the combination is raised (ranges unchanged). A local one-factor-out attempt did not reproduce the
+  server's `stack_uneven` fall (the local `full` run passed), so the factor is unknown: `scripts/stack_ablation.sh` runs the
+  diagnosis (full stack, each factor removed, terrain alone; uneven and bars; seeds) and should be run on the server before
+  a later stacked curriculum is designed. The standstill penalty is per axis with a 0.03 dead zone from the measured noise
+  floor (M.20.3); weight −2 as the term it replaces.
+- **All (5).** `apply_robust(apply_success(apply_clear(cfg)))` on the Settle env with the WheelMean algorithm.
+
+**Report items and where they went**
+
+| Report item | Status |
+|---|---|
+| 2.1 Resume LR | Repo already restores the checkpoint LR; the real cause was the std-schedule shadow bug (M.21), fixed. `scripts/audit_versions.py` records versions and checks both |
+| 2.2 Warp parity | `audit_versions.py` finds the `_polytope4` → `_polytope3` fallback in the local mujoco-warp 3.10.0.3 (a marker, not the commit); the CPU↔Warp replay of failing states was not done (needs the server build) |
+| 3 Self-collision | Stage 2 (termination, existing clearance kept); CaT and per-pair margins not done; body-contact geom classification not done (not in the logs) |
+| 4 Wheel saturation | Stage 1; Beta/squashed distribution not done; physical overspeed above 45 not addressed |
+| 5 Curriculum | Stage 3 (collision-aware exams, fleet cap freeze); adaptive command scheduling kept as it is |
+| 6 Actuators | The sweep's `--actuator-model measured` vs the default DC model are the two profiles; the knee-speed barrier `calf_over_no_load` already reads the measured curve; per-joint work logs not added |
+| 7 Payload hip | Monitor only: 28/28 payload cases pass; no hip reward added |
+| 8 Stacked | Stage 4 (frequency) and `scripts/stack_ablation.sh` (diagnosis) |
+| 9 Symmetry / MoE / standstill | The mirror loss (`symmetry_coef` 0.3) and the MoE are unchanged; axis-gated standstill in stage 4 |
+| 10 Checkpoint selection | `scripts/rank_sweeps.py` applies the lexicographic rule to sweep folders (4400 ranks first: 9 self-collision runs, 5 falls, 13 knee runs) |
+| 6.4 / Phase E | Leg propulsion, gait clock / CPG: not started (separate from-scratch branches) |
+
+**Running them.** `scripts/mjlab/queue_stages.sh` trains the five in order (`DRY_RUN=1` prints the commands; a smoke run is
+`ITERS=20 NUM_ENVS=256 scripts/mjlab/queue_stages.sh clear`). Afterwards sweep each stage's checkpoints (same deploy yaml and
+actuator model) and rank them with `scripts/rank_sweeps.py`. What to watch: stage 1 `kl_all` 0.005–0.02 and `wheel_mean_excess`
+→ 0; stage 2 `Episode_Termination/self_collision` and episode length; stage 3 `Curriculum/speed_levels/speed_cap_x` flat at
+6.1 and the per-terrain caps; stage 4 `Episode_Reward/axis_zero_command`; all stages the flat dash and `target_clip_frac`.
+
+**Tests:** `tests/test_report_stages.py` (18, including strict resume of 4400 onto each stage), `tests/test_wheel_mean.py`,
+`tests/test_std_schedule.py`, plus the MoE PPO / route / task tests (96). Nothing has trained on the GPU.
 
 ## N. The measured leg motor and the fastest checkpoints
 
@@ -2004,3 +2280,13 @@ on the measured one.
    - 35900 is the fast one: 95/114, 19.22 s, and its knee peaks above
      12.15 rad/s in 62 runs.
    - Whichever ships, `deploy.yaml`'s vx stays 5.5 (N.2).
+
+6. **Wheel target saturated and wheel peaks above 45 rad/s (2026-11-25).** The raw wheel action is 13–15 against a clip of 9
+   (target clipped on 96–99 % of steps), and the physical wheel reaches 48–52 rad/s on payload, stacked, terrain and push
+   cases (M.20.2). M.21 addresses the first; the judge's wheel-speed rule is unknown.
+7. **Yaw bias without heading hold (2026-11-25).** Mean yaw rate −0.05…+0.09 rad/s depending on checkpoint and speed (4400:
+   +0.09 at 3.4 m/s = 108° in 21 s); the sweep's line hold hides it (M.20.3).
+8. **Terrain self-collisions and stacked cases remain** for the whole M.20 line (9 / 16 / 19 / 25 runs; H 3-4/9). M.22 tests
+   one change each on them.
+9. **Hip abduction at its 40 N·m limit** under 25 kg with a lateral COM shift (48 % of the time on one leg pair); those cases
+   pass, so it is monitored only.

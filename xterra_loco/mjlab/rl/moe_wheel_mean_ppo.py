@@ -29,7 +29,8 @@ the first step. The first update runs with the term at 0.
 
 Logged under ``Loss/moe/``: ``wheel_mean_abs`` (mean ``|mu|`` over the wheel
 dims), ``wheel_mean_over_frac`` (share of the wheel means beyond the limit),
-``wheel_mean_excess`` (mean hinge, in action units), ``wheel_mean_loss`` (the
+``wheel_sample_over_frac`` (share of the SAMPLED raw wheel actions beyond the limit, i.e. clipped by the
+environment), ``wheel_mean_abs_w0..3`` (per wheel), ``wheel_mean_excess`` (mean hinge, in action units), ``wheel_mean_loss`` (the
 loss before the coefficient) and ``wheel_mean_grad_norm`` (L2 norm of its
 gradient on the actor, measured on the first minibatch of each update, for
 calibrating the coefficient against ``max_grad_norm``). They are logged also at
@@ -95,6 +96,12 @@ class MoeWheelMeanPPO(MoeStdSchedulePPO):
             self._add("wheel_mean_over_frac", (wheel_mu > self.wheel_mean_limit).float().mean())
             self._add("wheel_mean_excess", torch.relu(wheel_mu - self.wheel_mean_limit).mean())
             self._add("wheel_mean_loss", term)
+            # What the environment executes: a sampled raw action beyond the limit is clipped to the
+            # +-45 rad/s target (the sweep's ``target_clip_frac``). Per wheel (FL, FR, RL, RR order).
+            sampled = batch.actions[:, list(self.wheel_action_ids)].abs()
+            self._add("wheel_sample_over_frac", (sampled > self.wheel_mean_limit).float().mean())
+            for i in range(wheel_mu.shape[1]):
+                self._add(f"wheel_mean_abs_w{i}", wheel_mu[:, i].mean())
         if self._wm_first:
             self._wm_first = False
             params = [p for p in self.actor.parameters() if p.requires_grad]
