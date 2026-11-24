@@ -2131,7 +2131,7 @@ iterations with `--learning_rate 1e-5`, so each differs from its base by one cha
 | 1 | `WheelMean` (M.21) | AbsCapsSettle + wheel actor-mean hinge beyond ±9, warm-up 100 updates (already training: keeps the Settle ceilings) | Settle + WheelMean PPO |
 | – | `Ceil` | AbsCapsSettle with every per-terrain command-cap ceiling +0.5 m/s: rough / obstacles / uneven 5.5 → 6.0, blocks / drop 5.0 → 5.5 (the base of 2–5; `queue_stages.sh ceil` runs it alone) | Settle |
 | 2 | `Clear` | Ceil + `terminations["self_collision"]`: any `self_contact` force above 1 N ends the episode (the judge fails any self-contact) | Settle |
-| 3 | `Success` | Ceil + `fail_on_self_collision` in the terrain-cap and fleet-cap exams; fleet cap raise ceiling 6.1 m/s | Settle |
+| 3 | `Success` | Ceil + `fail_on_self_collision` in the terrain-cap and fleet-cap exams; fleet cap raise ceiling 6.5 m/s (the exam still gates every raise) | Settle |
 | 4 | `Robust` | Ceil + payload-free share 0.25 → 0.10, push cooldown 5–10 → 3–6 s; `zero_command_speed` → `axis_gated_zero_command` | Settle |
 | 5 | `All` | Ceil + stages 2 + 3 + 4 together | Settle + WheelMean PPO |
 
@@ -2169,7 +2169,7 @@ Files: `…_abs_caps_{clear,success,robust,all}_h12_env_cfg.py` (each has an `ap
 | 2.2 Warp parity | `audit_versions.py` finds the `_polytope4` → `_polytope3` fallback in the local mujoco-warp 3.10.0.3 (a marker, not the commit); the CPU↔Warp replay of failing states was not done (needs the server build) |
 | 3 Self-collision | Stage 2 (termination, existing clearance kept); CaT and per-pair margins not done; body-contact geom classification not done (not in the logs) |
 | 4 Wheel saturation | Stage 1; Beta/squashed distribution not done; physical overspeed above 45 not addressed |
-| 5 Curriculum | Stage 3 (collision-aware exams, fleet cap freeze); adaptive command scheduling kept as it is |
+| 5 Curriculum | Stage 3 (collision-aware exams, fleet cap raise ceiling 6.5); adaptive command scheduling kept as it is |
 | 6 Actuators | The sweep's `--actuator-model measured` vs the default DC model are the two profiles; the knee-speed barrier `calf_over_no_load` already reads the measured curve; per-joint work logs not added |
 | 7 Payload hip | Monitor only: 28/28 payload cases pass; no hip reward added |
 | 8 Stacked | Stage 4 (frequency) and `scripts/stack_ablation.sh` (diagnosis) |
@@ -2181,13 +2181,13 @@ Files: `…_abs_caps_{clear,success,robust,all}_h12_env_cfg.py` (each has an `ap
 "max" commands from it, so every sweep needs a copy with the limits to test at: `python scripts/make_sweep_deploy.py
 <run>/params/deploy.yaml` writes `deploy_vx6p0.yaml` (vx [−1.0, 6.0], vy ±1.2, wz ±1.5; only the `twist_command` block changes).
 The M.20.2 sweeps used vx 5.5, vy ±0.5, wz ±1.0, so re-sweep `model_4400` with the new file before comparing; wz 1.5 is beyond
-the trained ±1.1. The fleet cap raise ceiling of stages 3 and 5 (6.1 m/s) is the checkpoint's cap, not a limit of the file.
+the trained ±1.1. The fleet cap raise ceiling of stages 3 and 5 (6.5 m/s) is a training setting, not a limit of the file.
 
 **Running them.** `scripts/mjlab/queue_stages.sh` trains the five in order (`DRY_RUN=1` prints the commands; a smoke run is
 `ITERS=20 NUM_ENVS=256 scripts/mjlab/queue_stages.sh clear`). Afterwards sweep each stage's checkpoints (same deploy yaml and
 actuator model) and rank them with `scripts/rank_sweeps.py`. What to watch: stage 1 `kl_all` 0.005–0.02 and `wheel_mean_excess`
-→ 0; stage 2 `Episode_Termination/self_collision` and episode length; stage 3 `Curriculum/speed_levels/speed_cap_x` flat at
-6.1 and the per-terrain caps; stage 4 `Episode_Reward/axis_zero_command`; all stages the flat dash and `target_clip_frac`.
+→ 0; stage 2 `Episode_Termination/self_collision` and episode length; stage 3 `Curriculum/speed_levels/speed_cap_x` (6.1 now, at most 6.5)
+and the per-terrain caps; stage 4 `Episode_Reward/axis_zero_command`; all stages the flat dash and `target_clip_frac`.
 
 **Tests:** `tests/test_report_stages.py` (19, including strict resume of 4400 onto each stage), `tests/test_wheel_mean.py`,
 `tests/test_std_schedule.py`, plus the MoE PPO / route / task tests (96). Nothing has trained on the GPU.

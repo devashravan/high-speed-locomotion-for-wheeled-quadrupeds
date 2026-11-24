@@ -942,7 +942,7 @@ register_mjlab_task(
     runner_cls=Dhav1wMoeStrideRunner,
 )
 
-# ...AbsCapsSuccess: collision-aware terrain and fleet cap exams (a self-contacting episode counts as a fall) and the fleet cap frozen at 6.1 m/s; Settle RL config.
+# ...AbsCapsSuccess: collision-aware terrain and fleet cap exams (a self-contacting episode counts as a fall) and the fleet cap raise ceiling 6.5 m/s; Settle RL config.
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiStableFastNoRefLat15SpeedUnlockTile40PrivLat12AbsCapsSuccessH12BlendXml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_success_h12_env_cfg(),

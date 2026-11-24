@@ -1,4 +1,4 @@
-"""...Tile40PrivLat12AbsCapsSuccess: the AbsCapsCeil env (AbsCapsSettle with the per-terrain cap ceilings +0.5) with collision-aware, frozen speed caps.
+"""...Tile40PrivLat12AbsCapsSuccess: the AbsCapsCeil env (AbsCapsSettle with the per-terrain cap ceilings +0.5) with collision-aware speed-cap exams and a bounded fleet cap.
 
 Stage 3 of the report's plan (MOE_IMPLEMENTATION_REPORT.md, M.22). Evidence from the Settle run (TensorBoard,
 iterations 3200 -> 7000): the fleet cap reached 6.1 m/s at iteration ~4500 and stayed, while the at-cap absolute
@@ -13,9 +13,10 @@ Changes (curricula only; rewards, events, commands, observations, terminations a
   collision-free route completion (its one-sided 95 % Wilson bound on the failure share must be under 0.10,
   ``fall_conf_z`` 1.645, as before) and falls when collisions pile up, and the fleet cap exam is collision-free
   as well.
-* ``speed_levels.raise_ceiling`` = ``FLEET_CAP_FREEZE`` (6.1, the cap of model_4400): the fleet cap cannot be
-  raised past what the checkpoint reached while the terrain caps catch up. A cap already above it is kept.
-  (The ceiling ``x_max`` 7.5 and the other bars are unchanged.)
+* ``speed_levels.raise_ceiling`` = ``FLEET_CAP_RAISE_CEILING`` (6.5): model_4400's fleet cap is 6.1 m/s; the exam still
+  decides every raise (at-cap error under ``max(0.35, 0.10 x cap)`` and collision-free, so none while the error is
+  0.71 m/s), but a raise stops at 6.5 while the terrain caps catch up (6.5 is also the ``cap_full`` of the tracking
+  weights). A cap already above it is kept. The curriculum's own ceiling ``x_max`` 7.5 and the other bars are unchanged.
 
 Not done here (listed in M.22): sampling extra episodes at the current cap and the adjacent speed bin while a
 window is undecided, and per-terrain x per-speed-bin success tables.
@@ -27,7 +28,7 @@ from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_u
     dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_ceil_h12_env_cfg,
 )
 
-FLEET_CAP_FREEZE = 6.1  # [m/s] model_4400's fleet speed cap (Curriculum/speed_levels/speed_cap_x)
+FLEET_CAP_RAISE_CEILING = 6.5  # [m/s] the fleet cap may be raised up to this (model_4400's cap is 6.1)
 
 
 def apply_success(cfg: ManagerBasedRlEnvCfg, play: bool = False) -> ManagerBasedRlEnvCfg:
@@ -38,7 +39,7 @@ def apply_success(cfg: ManagerBasedRlEnvCfg, play: bool = False) -> ManagerBased
     caps = cfg.curriculum["terrain_speed_caps"]
     caps.params = {**caps.params, "fail_on_self_collision": True}
     speed = cfg.curriculum["speed_levels"]
-    speed.params = {**speed.params, "fail_on_self_collision": True, "raise_ceiling": FLEET_CAP_FREEZE}
+    speed.params = {**speed.params, "fail_on_self_collision": True, "raise_ceiling": FLEET_CAP_RAISE_CEILING}
     return cfg
 
 

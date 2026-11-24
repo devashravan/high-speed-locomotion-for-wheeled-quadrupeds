@@ -88,7 +88,7 @@ def test_success_changes_only_the_two_cap_exams(sigs):
     cur = load_env_cfg(SUCCESS).curriculum
     assert cur["terrain_speed_caps"].params["fail_on_self_collision"] is True
     sp = cur["speed_levels"].params
-    assert sp["fail_on_self_collision"] is True and sp["raise_ceiling"] == 6.1
+    assert sp["fail_on_self_collision"] is True and sp["raise_ceiling"] == 6.5
     base = load_env_cfg(CEIL).curriculum
     for k in ("terrain_speed_caps", "speed_levels"):  # nothing else in them moved
         old = dict(base[k].params)
