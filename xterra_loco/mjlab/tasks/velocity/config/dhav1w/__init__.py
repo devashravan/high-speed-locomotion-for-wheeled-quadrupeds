@@ -74,6 +74,7 @@ from .sprint_trot_stride_leg_clear_fly_trot_h12_env_cfg import dhav1w_sprint_tro
 from .moe_fly_trot_explore_rl_cfg import dhav1w_moe_fly_trot_explore_ppo_runner_cfg
 from .moe_fly_trot_scratch_explore_rl_cfg import dhav1w_moe_fly_trot_scratch_explore_ppo_runner_cfg
 from .moe_fly_trot_scratch_settle_rl_cfg import dhav1w_moe_fly_trot_scratch_settle_ppo_runner_cfg
+from .moe_fly_trot_wheel_mean_rl_cfg import dhav1w_moe_fly_trot_wheel_mean_ppo_runner_cfg
 from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_h12_env_cfg import (
     dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_h12_env_cfg,
 )
@@ -886,6 +887,21 @@ register_mjlab_task(
         play=True
     ),
     rl_cfg=dhav1w_moe_fly_trot_scratch_settle_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClearFlyTrotRsiStableFastNoRefLat15SpeedUnlockTile40PrivLat12AbsCapsWheelMean
+# (moe_fly_trot_wheel_mean_rl_cfg.py; the env is the AbsCapsSettleScratch task's, unchanged): resumes a Settle
+# checkpoint (model_4400) with a squared-hinge penalty on the raw wheel actor mean beyond +-9 (the 45 rad/s wheel
+# target clip over the 5 rad/s action scale). Model_4400 / 5400 output 13-15, so the wheel target sits on the clip
+# on 96-99 % of the steps. Same network, deploy contract and std schedule: Settle checkpoints resume strictly.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiStableFastNoRefLat15SpeedUnlockTile40PrivLat12AbsCapsWheelMeanH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_h12_env_cfg(
+        play=True
+    ),
+    rl_cfg=dhav1w_moe_fly_trot_wheel_mean_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeStrideRunner,
 )
 

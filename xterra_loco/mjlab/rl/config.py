@@ -147,3 +147,14 @@ class MoeStdSchedulePpoCfg(MoeRoutePpoCfg):
     """Updates over which each stage ramps linearly to its caps."""
     std_speed_quantile: float = 0.95
     """Quantile of the batch's true ``|vx|`` (smoothed) tested against ``start_speed``."""
+
+
+# --- MoE-route with a penalty on the wheel actor mean beyond the clip (moe_wheel_mean_ppo.py) ---
+@dataclass
+class MoeWheelMeanPpoCfg(MoeStdSchedulePpoCfg):
+    class_name: str = "xterra_loco.mjlab.rl.moe_wheel_mean_ppo:MoeWheelMeanPPO"
+    wheel_mean_coef: float = 0.0
+    """Weight of ``mean(relu(|mu_wheel| - wheel_mean_limit)^2)`` in the actor loss (0 = logged only)."""
+    wheel_mean_limit: float = 9.0
+    """Executable range of the raw wheel action: the wheel target clip / the wheel action scale
+    (45 rad/s / 5 rad/s per unit)."""

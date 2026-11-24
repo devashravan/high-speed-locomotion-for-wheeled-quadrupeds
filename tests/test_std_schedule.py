@@ -117,7 +117,7 @@ def test_caps_come_down_over_updates_not_at_once():
     wheels, legs = list(WHEELS), [i for i in range(p.numel()) if i not in WHEELS]
     caps, seen = [], []
     for k in range(21):
-        caps.append(alg.schedule.levels(alg._route_iter))  # what this update projects onto
+        caps.append(alg.std_schedule.levels(alg._route_iter))  # what this update projects onto
         _rollout(alg, k + 1)
         alg.update()
         seen.append((float(p[wheels].max().detach()), float(p[legs].max().detach())))
@@ -128,7 +128,7 @@ def test_caps_come_down_over_updates_not_at_once():
     wheel_caps = [c[0] for c in caps if c is not None]
     assert max(a - b for a, b in zip(wheel_caps, wheel_caps[1:])) <= (4.0 - 2.0) / 10 + 1e-6  # gentle steps
     assert seen[-1][0] <= 2.0 + 1e-5 and seen[-1][1] <= 0.8 + 1e-5
-    assert alg.schedule.stage >= 0  # (the fake batch's speed also starts stage 1 once the ramp is done)
+    assert alg.std_schedule.stage >= 0  # (the fake batch's speed also starts stage 1 once the ramp is done)
 
 
 def test_entropy_coef_and_logs_follow_the_stage():
@@ -151,8 +151,8 @@ def test_the_stage_state_is_saved_and_a_resume_carries_on_mid_ramp():
     saved = a.save()
     b = _build()
     b.load(saved, None, True)
-    assert b._route_iter == a._route_iter and b.schedule.stage == a.schedule.stage
-    assert b.schedule.levels(b._route_iter) == pytest.approx(a.schedule.levels(a._route_iter))
+    assert b._route_iter == a._route_iter and b.std_schedule.stage == a.std_schedule.stage
+    assert b.std_schedule.levels(b._route_iter) == pytest.approx(a.std_schedule.levels(a._route_iter))
 
 
 def test_an_old_checkpoint_without_the_state_starts_at_stage_zero():
@@ -161,12 +161,27 @@ def test_an_old_checkpoint_without_the_state_starts_at_stage_zero():
     saved.pop("xt_std_schedule", None)
     b = _build()
     b.load(saved, None, True)
-    assert b.schedule.stage == -1
+    assert b.std_schedule.stage == -1
+
+
+def test_the_adaptive_learning_rate_schedule_is_not_shadowed_by_the_std_schedule():
+    """``self.schedule`` is PPO's learning-rate schedule string: the staged caps must not replace it, or the adaptive
+    learning rate and its KL logs are off (Settle run: LR frozen at the resumed value, no ``Loss/moe/kl_all``)."""
+    for kw in ({}, {"std_stages": ()}):
+        alg = _build(**kw)
+        assert alg.schedule == "adaptive"
+    alg = _build()
+    assert isinstance(alg.std_schedule, StdSchedule)
+    lr0 = alg.learning_rate
+    _rollout(alg, 1)
+    out = alg.update()
+    assert "moe/kl_all" in out
+    assert alg.learning_rate != lr0 or [g["lr"] for g in alg.optimizer.param_groups] != [lr0] * len(alg.optimizer.param_groups)
 
 
 def test_without_stages_it_is_moe_route_ppo():
     alg = _build(std_stages=())
-    assert alg.schedule is None
+    assert alg.std_schedule is None and alg.schedule == "adaptive"
     _rollout(alg)
     assert "moe/std_stage" not in alg.update()
 

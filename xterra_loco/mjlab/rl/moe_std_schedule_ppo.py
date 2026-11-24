@@ -22,6 +22,13 @@ previous stage's targets, so no update changes a cap by more than
 The stage state is saved with the checkpoint, so a resume carries on mid-ramp.
 A checkpoint without it (a resume from before this algorithm) starts at stage 0
 as soon as its first update has run.
+
+The staged caps live on ``self.std_schedule``. ``self.schedule`` is PPO's learning-rate
+schedule string (``"adaptive"``); the first version of this class stored the
+:class:`StdSchedule` on it, which switched the adaptive learning rate and its KL logs
+off for every run of this algorithm (Tile40PrivLat12AbsCapsSettle: ``Loss/learning_rate``
+flat at the cfg's 1e-3 in TensorBoard while the optimizer sat at the resumed checkpoint's
+1.139e-4 from ``model_3200`` to ``model_5400``, no ``Loss/moe/kl_all``).
 """
 
 from __future__ import annotations
@@ -105,16 +112,16 @@ class MoeStdSchedulePPO(MoeRoutePPO):
             raise ValueError("std_stages replaces wheel_std_max / leg_std_max; leave them None")
         if not 0.0 < std_speed_quantile < 1.0:
             raise ValueError("std_speed_quantile must be in (0, 1)")
-        self.schedule = StdSchedule(std_stages, std_ramp_iters) if std_stages else None
+        self.std_schedule = StdSchedule(std_stages, std_ramp_iters) if std_stages else None
         self.std_speed_quantile = float(std_speed_quantile)
         self._speed_ema: float | None = None
         self._speed_acc: list[float] = []
 
     # ------------------------------------------------------------- update
     def update(self) -> dict[str, float]:
-        if self.schedule is None:
+        if self.std_schedule is None:
             return super().update()
-        levels = self.schedule.levels(self._route_iter)
+        levels = self.std_schedule.levels(self._route_iter)
         if levels is not None:  # the base class projects onto these after every step
             self.wheel_std_max, self.leg_std_max, self.entropy_coef = levels
         self._speed_acc = []
@@ -123,11 +130,11 @@ class MoeStdSchedulePPO(MoeRoutePPO):
             q = sum(self._speed_acc) / len(self._speed_acc)
             self._speed_ema = q if self._speed_ema is None else 0.9 * self._speed_ema + 0.1 * q
         w, g = self._largest_stds()
-        if self.schedule.advance(self._route_iter, self._speed_ema, (w, g, self.entropy_coef)):
-            k = self.schedule.stage
+        if self.std_schedule.advance(self._route_iter, self._speed_ema, (w, g, self.entropy_coef)):
+            k = self.std_schedule.stage
             print(f"[INFO] std stage {k} started at update {self._route_iter}: caps -> "
-                  f"wheel {self.schedule.stages[k][2]:g}, leg {self.schedule.stages[k][3]:g}, "
-                  f"entropy_coef {self.schedule.stages[k][4]:g} (from {w:.3g} / {g:.3g}, speed "
+                  f"wheel {self.std_schedule.stages[k][2]:g}, leg {self.std_schedule.stages[k][3]:g}, "
+                  f"entropy_coef {self.std_schedule.stages[k][4]:g} (from {w:.3g} / {g:.3g}, speed "
                   f"{self._speed_ema if self._speed_ema is not None else float('nan'):.2f} m/s)")
         return out
 
@@ -139,7 +146,7 @@ class MoeStdSchedulePPO(MoeRoutePPO):
 
     def _extra_actor_loss(self, batch) -> torch.Tensor | None:
         loss = super()._extra_actor_loss(batch)
-        if self.schedule is not None:
+        if self.std_schedule is not None:
             with torch.no_grad():
                 vx = batch.observations[self._raw_actor.estimator_target_group][:, 0].abs().float()
                 self._speed_acc.append(float(torch.quantile(vx, self.std_speed_quantile)))
@@ -147,9 +154,9 @@ class MoeStdSchedulePPO(MoeRoutePPO):
 
     def _extra_logs(self, num_updates: int) -> dict[str, float]:
         log = super()._extra_logs(num_updates)
-        if self.schedule is not None:
-            levels = self.schedule.levels(self._route_iter)
-            log["moe/std_stage"] = float(self.schedule.stage)
+        if self.std_schedule is not None:
+            levels = self.std_schedule.levels(self._route_iter)
+            log["moe/std_stage"] = float(self.std_schedule.stage)
             log["moe/entropy_coef"] = float(self.entropy_coef)
             if levels is not None:
                 log["moe/std_cap_wheel"], log["moe/std_cap_leg"] = levels[0], levels[1]
@@ -160,13 +167,13 @@ class MoeStdSchedulePPO(MoeRoutePPO):
     # ---------------------------------------------------------- checkpoint
     def save(self) -> dict:
         saved = super().save()
-        if self.schedule is not None:
-            saved[_STD_KEY] = self.schedule.state_dict()
+        if self.std_schedule is not None:
+            saved[_STD_KEY] = self.std_schedule.state_dict()
         return saved
 
     def load(self, loaded_dict: dict, load_cfg: dict | None, strict: bool) -> bool:
         resume = super().load(loaded_dict, load_cfg, strict)
         state = loaded_dict.get(_STD_KEY)
-        if self.schedule is not None and state is not None:
-            self.schedule.load_state_dict(state)
+        if self.std_schedule is not None and state is not None:
+            self.std_schedule.load_state_dict(state)
         return resume
