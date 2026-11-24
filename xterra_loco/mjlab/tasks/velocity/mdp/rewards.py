@@ -3972,3 +3972,40 @@ def joint_upper_stop(
     q_max = asset.data.joint_pos_limits[:, asset_cfg.joint_ids, 1]
     over = torch.clamp(q - (q_max - margin), min=0.0) / margin
     return torch.sum(over * over, dim=1)
+
+
+def swing_negative_work(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    asset_cfg: SceneEntityCfg,
+    contact_force: float = 10.0,
+    max_power: float = 500.0,
+) -> torch.Tensor:
+    """Braking (negative) mechanical power of the leg joints of legs in the
+    air [W]: ``sum_legs sum_joints max(0, -tau * omega) * swinging``. Use with
+    a negative weight.
+
+    ``asset_cfg`` names two joints per leg, legs in the contact sensor's order
+    (FL FR RL RR), e.g. ``(FL_thigh, FL_calf, FR_thigh, FR_calf, ...)``. A leg
+    is swinging when none of the step's physics substeps had its wheel above
+    ``contact_force``. Stance is not priced: absorbing a landing or braking the
+    body stays free. ``max_power`` bounds each joint's term (a back-driven
+    joint can briefly exceed any physical figure).
+
+    Why: A4 model_300 (MuJoCo, 5.7 m/s command, 5.38 actual) in the swing puts
+    +46-50 W per leg into the knee while the thigh absorbs -47 W (front) and
+    -29 W (rear): the knee's fold throws the leg forward and the thigh brakes
+    it. Pricing the braking leaves two cheap answers, a softer knee fold or a
+    thigh-driven swing, the thigh being the joint with spare speed (27-43 % of
+    no-load at the 95th percentile, vs 85-100 % for the knee)."""
+    asset: Entity = env.scene[asset_cfg.name]
+    contact: ContactSensor = env.scene[sensor_name]
+    fh = contact.data.force_history
+    assert fh is not None, "swing_negative_work: contact sensor needs force_history"
+    swinging = ~torch.any(torch.norm(fh, dim=-1) > contact_force, dim=-1)  # [B, W]
+    tau = asset.data.qfrc_actuator[:, asset_cfg.joint_ids]
+    omega = asset.data.joint_vel[:, asset_cfg.joint_ids]
+    neg = torch.clamp(-tau * omega, min=0.0, max=max_power)  # [B, 2W]
+    B, W = swinging.shape
+    per_leg = neg.view(B, W, -1).sum(dim=-1)
+    return torch.sum(per_leg * swinging.float(), dim=1)

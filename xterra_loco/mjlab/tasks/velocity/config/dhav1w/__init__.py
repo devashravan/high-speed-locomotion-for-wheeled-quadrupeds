@@ -55,6 +55,8 @@ from .phase2_env_cfg_split_vpies_launch import dhav1w_phase2_split_vpies_launch_
 from .split_vpies_launch_rl_cfg import dhav1w_split_vpies_launch_ppo_runner_cfg
 from .phase2_env_cfg_split_vpies_cadence import dhav1w_phase2_split_vpies_cadence_env_cfg
 from .split_vpies_cadence_rl_cfg import dhav1w_split_vpies_cadence_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_legwork import dhav1w_phase2_split_vpies_legwork_env_cfg
+from .split_vpies_legwork_rl_cfg import dhav1w_split_vpies_legwork_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -262,5 +264,16 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_cadence_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_cadence_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_cadence_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "legwork" (Exp A6): A4 with the swing's thigh braking priced
+# (swing_negative_work) and a soft rear knee stop guard. Warm-start from A4
+# model_300.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesLegwork-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_legwork_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_legwork_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_legwork_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )
