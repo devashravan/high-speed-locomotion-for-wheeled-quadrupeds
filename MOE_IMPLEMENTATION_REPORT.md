@@ -1654,7 +1654,194 @@ Yaw is unchanged: commands are clipped to |ωz| ≤ 3 / |vx| (`max_lat_acc`
 3 m/s², under the ~3.3 m/s² rollover bound with the payload up, and equal to
 `track_yaw_at_speed`'s target).
 
-M.16–M.18 have no training run yet.
+M.16–M.17 have no training run yet. M.18 trained to iteration ~1337 (run
+`2026-11-24_00-20-22_tile40_priv_lat1_scratch`) and was resumed from
+`model_1200` as M.19.
+
+### M.19 Tile40PrivLat1LowCaps (559c68e), resumes M.18 `model_1200`
+
+**Problem.** M.18 started its per-terrain speed caps at 3.0 (blocks, drop), 4.0
+(obstacles) and 4.5 (random_rough, uneven) while the fleet cap was 0.5 m/s. A
+command is cut to the lower of the two and the cap exam only counts steps above
+0.75 × the column's cap, so no command ever reached a band. `Metrics/twist/tcap_cnt`
+stayed 0 for 1,337 iterations and every `terrain_speed_caps/fall_frac`, `fall_lo`,
+`fall_hi` and `rel_err` was NaN.
+
+**Change.**
+- Every hard column starts at 2.0 m/s (floor 1.0, was 2.0); ceilings, step and
+  bars are M.18's.
+- New `clamp_to_start` option on `terrain_speed_caps_from_tracking` (off by
+  default): a resumed checkpoint's saved caps are pulled to the new start once.
+  The network is unchanged, so an M.18 checkpoint resumes.
+
+**Run** `2026-11-24_03-48-05_tile40_priv_lat1_lowcaps` (experiment
+`mjlab/dhav1w_moe_speed_unlock_scratch`, checkpoints every 200), iterations
+1204 → ~7700, then evaluated at 3200, 6000 and 7600.
+
+#### Training curves
+
+| Iterations | What happened |
+|---|---|
+| 1200–3200 | Fleet cap 1.9 → 4.7 m/s, terrain row 3 → 12, flat at-cap falls 0 %, no dead experts after ~2000, fast-expert share 0.10. |
+| 3450–3800 | `Episode_Termination/fell_over` 0.75 → 3.9, `time_out` 3.8 → 1.9. Flat-column fall rate 4.7 % (2800) → 13 % (3200) → 30 % (3500) → 68 % (3600+). The fleet exam's at-cap fall rate went to 24–37 %; terrain caps fell (rough 5.0 → ~1.5–2.0 by 4000). 3200 is the last checkpoint before it. |
+| 4000–7700 | Recovered by ~5600. Fleet cap climbed 4.7 → 6.2 (flat at-cap falls 0.9 %, at-cap error 0.86 m/s), terrain row 12.4, `base_contact` 0. |
+
+Problems in the log:
+- **Blocks, drop and uneven stayed at the 1.0 floor** from ~2800 / ~4000 to the
+  end. Their windows read `rel_err` 0.13–0.17 (about 0.14 m/s of noise, which is
+  14 % of a 1.0 m/s command) with 2–8 % falls: between `promote_err` 0.12 and
+  `demote_err` 0.20, so the cap neither rose nor fell. These terrains were
+  trained at ≤ 1 m/s.
+- **Action noise only grew.** `mean_std` 0.95 → 1.7; wheel stds on their 4.0 cap
+  (about 20 rad/s of noise on a ±45 rad/s clip); leg stds 0.8–1.0; entropy ~27.
+  The scratch-explore cfg has `entropy_coef` 0.01 and no per-group std caps.
+- `mean_reward` is negative (about −14) and flat from 4000: not a guide, because
+  the curriculum keeps raising the difficulty.
+
+#### Sweep results (scenario sweep, 114 runs, measured motors, `deploy.yaml` vx 5.5, vy ±1.0, wz ±1.1)
+
+| | 3200 | 6000 | 7600 | (36899 / 43200) |
+|---|---|---|---|---|
+| **Passed** | **93** | **93** | **92** | 105 / 103 |
+| A dash (4) | 3 | 3 | 3 | |
+| B control (11) | 11 | 11 | 11 | |
+| C payload (28) | 28 | 28 | 28 | |
+| D push (23) | 23 | 23 | 23 | |
+| E terrain (18) | **4** | **4** | **4** | |
+| F friction (10) | 10 | 10 | 10 | |
+| G sim2real (11) | 11 | 11 | 10 | |
+| H stacked (9) | **3** | **3** | **3** | |
+
+Every failure is on a non-flat surface or in the one 30 ms latency run of 7600.
+All failures are self-collisions or falls; the harness does not record which body
+pair collides.
+
+| Failed | 3200 | 6000 | 7600 |
+|---|---|---|---|
+| A `dash_uneven` | s0: self-collision 22 ms at 76 m | s2: 10 ms | s1: ≤ 5 ms |
+| E `bars_10cm` (0/3) | 130 ms at the first bar | 100 ms | 150 ms |
+| E `step_10cm` (0/3) | 19 ms at the first step | falls (roll), 250 ms | 150 ms |
+| E `blocks_10cm` (0/3) | falls (pitch) at 58–72 m | self-collision, 1 fall | 2 self-collisions, 1 roll fall |
+| E `mixed` (0/3) | 2 self-collisions, 1 pitch fall at 14.5 m | 3 pitch falls | 2 pitch falls, 1 self-collision |
+| E `uneven_8cm` | s0, s2: 3–7 ms | s0, s1 | s0, s2 |
+| E passes | `uneven_4cm` 3/3, `uneven_8cm_s1` | same | same |
+| G | none | none | `latency_30ms`: 10 ms self-collision |
+| H `stack_bars` (0/3) | falls within 6–8 m | falls within 6–8 m | falls within 6–8 m |
+| H `stack_uneven` (0/3) | roll / pitch falls at 12–39 m | pitch falls | roll / pitch falls |
+| H `stack_flat` | 3/3 | 3/3 | 3/3 |
+
+- Bars and steps give the same result for every seed (the terrain is
+  deterministic): one contact at the first obstacle at about 3.8 m, at 3.6–3.8 m/s
+  while still accelerating to 5.5. The run finishes the 100 m afterwards
+  (bars 41.6 s, step 28.6 s at 3200).
+- Falls: E 4 / 7 / 3 of the 18 and H 6 / 6 / 6 of the 9 (3200 / 6000 / 7600).
+  The other failures are self-collisions with no fall.
+- Terrain did not improve after 3200: the same 14 of 18 group E cases fail at
+  all three checkpoints.
+
+#### Speed (dash from rest, 100 m, line hold)
+
+| | 3200 | 6000 | 7600 | 36899 |
+|---|---|---|---|---|
+| Flat dash time [s] | 20.40 | 20.52 | **20.03** | 19.98 |
+| Flat vx held / mean [m/s] | 5.05 / 5.08 | 4.98 / 5.04 | 5.11 / 5.14 | |
+| Flat peak speed [m/s] | 5.21 | 5.17 | 5.27 | |
+| Fastest case of the sweep, peak [m/s] | 5.71 | 5.64 | 5.73 | |
+| Uneven 6 cm dash, 3 seeds [s] | 25.7–26.9 | 24.6–25.1 | 23.2–24.7 | |
+| Uneven vx held / mean [m/s] | 4.4–4.5 / 3.8–4.0 | 4.3 / 4.1 | 4.4–4.6 / 4.1–4.4 | |
+| Payload (C), 28 cases: dash [s] mean (range), held [m/s] | 22.6 (21.1–24.8), 4.56 | 22.4 (20.5–25.2), 4.57 | 21.5 (20.0–23.8), 4.77 | |
+| Friction (F): dash [s] | 20.4–21.3 | 20.4–21.6 | 20.0–20.9 | |
+| Latency 10 / 20 / 30 ms: dash [s] | 20.1 / 19.6 / 19.4 | 20.3 / 19.8 / 19.5 | 19.7 / 19.3 / 19.2 | |
+
+Speed rose 3200 → 7600 on flat, under payload and on uneven ground, but the
+longer-trained policies lean further forward (next table).
+
+#### Yaw, off-direction, pitch and roll
+
+Flat dash, seed 0 (angles in degrees; pitch negative = nose down):
+
+| | 3200 | 6000 | 7600 |
+|---|---|---|---|
+| Pitch mean / peak | −2.2 / −4.0 | −4.1 / −4.9 | **−6.2 / −6.9** |
+| Roll mean / peak | −0.9 / −2.5 | −0.6 / −3.1 | −0.1 / 1.9 |
+| Tilt peak | 4.0 | 4.9 | 6.9 |
+| Roll std / dominant frequency | 0.80° / 3.4 Hz | 0.93° / 3.2 Hz | 0.45° / 3.1 Hz |
+| Yaw-rate error rms [rad/s] | 0.24 | 0.14 | 0.07 |
+| Lateral error peak [m] | 0.06 | 0.06 | −0.04 |
+| Heading error peak [°] | 3.0 | 1.7 | −1.5 |
+| Off-track fraction | 0 | 0 | 0 |
+| Drift with no heading hold, 100 m: sideways / final heading | 30.8 m / 42° | 72.9 m / 72° | −17.1 m / −20° |
+
+Uneven 6 cm dash (3 seeds; peaks are magnitudes):
+
+| | 3200 | 6000 | 7600 |
+|---|---|---|---|
+| Pitch peak [°] | 6.2–8.9 | 7.4–7.8 | 9.1–11.3 |
+| Roll peak [°] | 8.5–9.4 | 7.3–9.7 | 7.4–8.9 |
+| Heading error peak [°] | 7.3–8.9 | 9.6–10.3 | 12.0–15.0 |
+| Lateral error peak [m] | 0.19–0.35 | 0.35–0.41 | 0.34–0.50 |
+| Yaw-rate error rms [rad/s] | 0.25–0.27 | 0.30–0.32 | 0.31–0.36 |
+
+Turning at speed (command max vx and max |wz|, 10 s; the yaw command is clipped to
+3 / |vx| by `max_lat_acc`):
+
+| | 3200 | 6000 | 7600 |
+|---|---|---|---|
+| Left: vx held / yaw rate held [rad/s] | 4.33 / 0.82 | 4.44 / 0.77 | 4.60 / 0.77 |
+| Right: vx held / yaw rate held | 3.94 / −0.87 | 4.44 / −0.81 | 4.61 / −0.79 |
+| vx error rms, left / right [m/s] | 1.26 / 1.56 | 1.03 / 1.02 | **0.84 / 0.80** |
+| Yaw-rate error rms, left / right [rad/s] | 0.52 / 0.45 | 0.57 / 0.59 | 0.59 / 0.56 |
+| Pitch peak, left / right [°] | −3.3 / 3.6 | −5.8 / −7.1 | −6.3 / −6.9 |
+| Roll peak, left / right [°] | 2.5 / −3.3 | −4.1 / 2.6 | 2.7 / 2.8 |
+| Roll std, left / right [°] | 0.98 / 0.86 | 1.02 / 1.06 | 1.00 / 1.28 |
+| Distance covered in the 10 s [m] | −2.6 / 1.8 | −7.4 / −10.8 | −11.3 / −8.7 |
+
+Other control cases (all pass at every checkpoint): spin in place ±1 rad/s with
+yaw error 0.07–0.25 rad/s and pitch peak ≤ 3.3°; backward at −0.4 m/s tilt ≤ 4.5°;
+stop from 5 m/s in 38.8–39.7 m with tilt ≤ 6.9°; random commands with vx / yaw /
+vy error rms 0.09–0.22 / 0.10–0.15 / 0.06–0.10 and tilt ≤ 7.4°.
+
+Push recovery (D): all 23 survive at every checkpoint. Peak tilt from the
+250 N pushes grows with training: 1.6–6.8° (3200), 3.4–9.7° (6000), 1.2–12.1°
+(7600). The slowest recoveries are at 7600: `max_three` 3.1 / 0.34 / 1.2 s,
+`max_right_s1` 2.8 s, `max_left` 1.4 / 0.3 / 1.3 s. The same cases recover in
+0.2 / 0.7 / 0.4 s, 1.0 s and 0.04–0.16 s at 3200, and in 0.08–0.2 s at 6000.
+Backward max push: 1.4–1.8 s at all three.
+
+#### What was seen in the viewer
+
+- High-speed turning looks better than before: lower error and a better gait. The
+  numbers agree on the forward-speed error (vx error rms 1.26 / 1.56 → 0.84 /
+  0.80 m/s) but not on yaw rate: its error rises slightly (0.52 / 0.45 → 0.59 /
+  0.56 rad/s).
+- Uneven ground at about 5 m/s is handled better: held 4.4–4.6 m/s (mean 4.1–4.4)
+  with brief contacts (3–10 ms) in the few failures.
+- Pitch is a little larger. Measured: mean pitch −2.2° → −4.1° → −6.2° (nose down)
+  on the flat dash, tilt peak 4.0° → 4.9° → 6.9°, push tilt up to 12° at 7600.
+- Asymmetric gait while yawing at speed: the front-left leg lifts higher than the
+  others and the rear-left leg swings wider. Not measured: the harness does not
+  record joint trajectories per leg in a table. The wide rear leg may relate to
+  the self-collisions, which are about same-side or crossing legs on obstacles.
+- At 6000 and 7600 the roll seems to oscillate. The metrics do not show a clear
+  roll oscillation on flat ground: roll std on the flat dash is 0.80° / 0.93° /
+  0.45° at a stride-frequency 3.1–3.4 Hz at all three. The measured hints are the
+  rising roll std in right turns (0.86° → 1.06° → 1.28°) and the slower push
+  recovery at 7600.
+
+#### Conclusion
+
+- 3200 and the later checkpoints pass every flat-surface scenario; all of the 21–22
+  failures are terrain (E and H) or one 30 ms latency self-collision.
+- Neither 6000 nor 7600 improved terrain; they only sped up flat running and tilted
+  further forward.
+- Causes found: blocks, drop and uneven columns trained at ≤ 1 m/s (dead band
+  between the promote and demote bars), action noise at 4× the wheel cap of the
+  line that reached 105, and a fall-over escalation after iteration ~3450.
+- None of the three beats 36899 (105/114) or 43200 (103/114). 36899 stays the
+  robust base.
+- Next (planned): Lat12AbsCapsSettle: lateral commands 0.5 → 1.2 m/s by
+  row, a terrain-cap exam that can also promote on an absolute error below
+  0.25 m/s, wheel std cap 0.5 / leg 0.40 / entropy 0.002, resuming `model_3200`.
 
 ## N. The measured leg motor and the fastest checkpoints
 
