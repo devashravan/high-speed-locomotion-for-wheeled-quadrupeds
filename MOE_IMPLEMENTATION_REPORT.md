@@ -1839,9 +1839,73 @@ Backward max push: 1.4–1.8 s at all three.
   line that reached 105, and a fall-over escalation after iteration ~3450.
 - None of the three beats 36899 (105/114) or 43200 (103/114). 36899 stays the
   robust base.
-- Next (planned): Lat12AbsCapsSettle: lateral commands 0.5 → 1.2 m/s by
-  row, a terrain-cap exam that can also promote on an absolute error below
-  0.25 m/s, wheel std cap 0.5 / leg 0.40 / entropy 0.002, resuming `model_3200`.
+- Next: M.20 (Lat12AbsCapsSettle), resuming `model_3200`.
+
+### M.20 SpeedUnlockTile40PrivLat12AbsCapsSettleScratch, resumes M.19 `model_3200`
+
+Task `...SpeedUnlockTile40PrivLat12AbsCapsSettleScratchH12BlendXml-Dhav1w-Phase1`,
+built on M.19's env config. New files only: `..._tile40_priv_lat12_abs_caps_h12_env_cfg.py`,
+`moe_fly_trot_scratch_settle_rl_cfg.py`, `xterra_loco/mjlab/rl/moe_std_schedule_ppo.py`,
+`tests/test_std_schedule.py`. The network, the critic input and `deploy.yaml`
+contract are unchanged, so an M.19 checkpoint resumes. Not trained yet. Why
+`model_3200` and why a resume rather than a warm start: 3200 is the last
+checkpoint before the fall-over escalation (M.19); a resume keeps the fleet cap
+(4.7 m/s), the terrain caps, the optimizer and the learning rate, while a warm
+start would restart the curricula at a 0.5 m/s cap and terrain row 0 (about 3,000
+iterations of climbing).
+
+Each change and the evidence for it:
+
+| Change | Was → now | Why |
+|---|---|---|
+| Lateral command | ±1.0 → ±1.2 m/s; ceiling 0.5 → 1.2 linear with the row (0 to 19) | The user's request; `deploy.yaml` records ±1.2. |
+| Terrain-cap exam | new `promote_abs_err` 0.25 m/s: a window also promotes on a small absolute error | Blocks, drop and uneven sat at the 1.0 m/s floor from iteration ~2800: `rel_err` 0.13–0.17 (0.14 m/s of noise on a 1.0 m/s command) lay between `promote_err` 0.12 and `demote_err` 0.20. These columns were trained at ≤ 1 m/s and 14 of 18 terrain cases failed. At 3 m/s a 0.25 m/s error is 8 %, so higher caps still need a tracked command. |
+| Fleet speed-cap raise | at-cap error < 0.7 m/s → < `max(0.35, 0.10 × cap)` (0.47 at 4.7, 0.62 at 6.2) | The cap climbed to 6.2 m/s with 0.86 m/s of error. Lowering bar and best-cap drop unchanged. |
+| `sprint_pitch` | −20 → −10 | The policy's mean pitch went −2.2° → −6.2° nose down while speeding up, and the penalty fights the lean the sprint needs. |
+| `self_collision` | −1 → −20 | The weight acts per contact step on a 0.02 s step: a 0.13 s contact cost about −0.14 against ~0.08 per step of speed reward, and the judge fails any self-collision. At −20 it costs about −2.8 (~70 % of a fall). No termination on self-contact. |
+| `leg_pair_clearance_xz` | new, −2 (ShortStance's term: same-side axles FL–RL, FR–RR closer than 0.19 m in the base x-z plane) | Front-rear same-side wheel clashes are the main sweep failure of the fast policies and `leg_pair_clearance` checks left-right gaps only. |
+| `diagonal_swing`, `non_diagonal_lift` | +1 → +2, −1 → −2 | The trot pays a diagonal pair in the air and charges two wheels up that are not a diagonal pair. In the run they were +0.085 and −0.14 per second against ~4 per second of speed pay. Four earlier reward-only gait stages did not move the gait, so this is a first cheap step. |
+| `zero_command_speed` | new, −2: `‖v_xy‖` while the linear command is zero, plus ½·`|wz|` when the yaw command is zero too (clamped at 1 m/s and 1 rad/s) | The sweep's standing cases drift (`stand_speed_rms` 0.11–0.14 m/s with the 250 N push, `stand_creep_m` 0.19–0.60 m) and spin in place has vx 0.05–0.10 m/s. `no_command_motion` squares the speed (a 0.1 m/s creep costs 0.01 × −0.005) and needs every command axis at zero. Here 0.1 m/s costs −0.2 per second. The 15 % share of zero-command envs is unchanged. |
+
+**Staged action noise** (`MoeStdSchedulePPO`, config `MoeStdSchedulePpoCfg`).
+- Why: M.19's stds only grew (mean 0.95 → 1.7, wheels on the 4.0 cap, entropy
+  ~27) and the fall-over rate rose 0.75 → 3.9 after iteration 3450. The line that
+  reached 105/114 trained at wheel 0.25 / leg 0.40 / entropy 0.002. One cap that
+  low would change the wheel noise 8× on the first update, so the caps and the
+  entropy coefficient move in stages.
+- Each stage ramps linearly over 300 updates and starts after the previous ramp,
+  once its iteration is reached or the batch's 95th-percentile true `|vx|`
+  (smoothed) reaches its speed. The first ramp leaves from the current largest
+  std, so nothing jumps at the resume.
+
+| Stage | Start iteration | or speed | Wheel cap | Leg cap | `entropy_coef` |
+|---|---|---|---|---|---|
+| 0 | 3200 | none | 2.5 | 0.80 | 0.006 |
+| 1 | 3800 | 5.0 m/s | 1.5 | 0.60 | 0.004 |
+| 2 | 4400 | 5.3 m/s | 1.0 | 0.50 | 0.003 |
+| 3 | 5000 | 5.6 m/s | 0.5 | 0.40 | 0.002 |
+
+- A cap moves by at most ~0.005 per update (wheel) and ~0.0007 (leg). It only
+  binds where the std is above it.
+- The stage state is saved in the checkpoint, so a resume carries on mid-ramp;
+  a checkpoint without it starts at stage 0 after its first update.
+- Logged: `Loss/moe/std_stage`, `std_cap_wheel`, `std_cap_leg`, `entropy_coef`,
+  `speed_ema`. The speed thresholds are untested guesses; the iteration fallback
+  makes the stages run regardless.
+
+Curriculum code: `terrain_speed_caps_from_tracking` gained `promote_abs_err` and
+`clamp_to_start` (both off by default, so other tasks are unchanged;
+`clamp_to_start` pulls a resumed checkpoint's saved caps to a new start, used by
+M.19). Reward code: `zero_command_speed` in `mdp/rewards.py`.
+
+**Tests**: `tests/test_std_schedule.py` (15) plus the 60 MoE-PPO tests and 154
+curriculum / speed-cap tests pass. Nothing has run on the GPU.
+
+**Open**: the cap exam uses guessed speed thresholds for the noise stages; the
+trot terms may not change the gait (earlier attempts did not); the std caps at
+3200 (drop 5.0, uneven 5.5, rough 5.0, obstacles 4.25) are the ones in force just
+before M.19's collapse, so the run is watched for `fell_over` above ~2 and stopped
+if it persists.
 
 ## N. The measured leg motor and the fastest checkpoints
 

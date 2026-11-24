@@ -122,6 +122,39 @@ def no_command_base_velocity(
     return no_command * penalty
 
 
+def zero_command_speed(
+    env: ManagerBasedRlEnv,
+    command_name: str = "twist",
+    command_threshold: float = 0.1,
+    wz_scale: float = 0.5,
+    max_speed: float = 1.0,
+    max_yaw_rate: float = 1.0,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Linear penalty on base speed while the LINEAR command is zero.
+
+    ``||v_xy||`` [m/s] (base frame, clamped at ``max_speed``) whenever
+    ``||cmd_xy|| < command_threshold``, so a pure spin in place is held to zero
+    translation too, plus ``wz_scale * |w_z|`` (clamped at ``max_yaw_rate``) when
+    the yaw command is also zero. Use a negative weight.
+
+    :func:`no_command_base_velocity` squares the speed: a 0.1 m/s creep costs
+    0.01 of it (weight -0.005 in Phase1), so nothing pulls the last few cm/s out
+    and the sweep's standing and spinning cases drift at 0.05-0.14 m/s
+    (``stand_speed_rms`` 0.11-0.14, ``spin_*`` vx 0.05-0.10). The L1 form keeps a
+    constant gradient down to zero, and it is gated on the linear command alone,
+    which the all-axes gate of the squared term is not. Bounded by the clamps;
+    a push at standstill (~0.5 m/s for half a second) costs about 0.5 at -2."""
+    asset: Entity = env.scene[asset_cfg.name]
+    command = env.command_manager.get_command(command_name)
+    assert command is not None
+    lin_zero = (torch.norm(command[:, :2], dim=1) < command_threshold).float()
+    all_zero = lin_zero * (command[:, 2].abs() < command_threshold).float()
+    speed = torch.norm(asset.data.root_link_lin_vel_b[:, :2], dim=1).clamp(max=max_speed)
+    yaw = asset.data.root_link_ang_vel_b[:, 2].abs().clamp(max=max_yaw_rate)
+    return lin_zero * speed + all_zero * wz_scale * yaw
+
+
 def feet_air_time_variance(
     env: ManagerBasedRlEnv,
     sensor_name: str = "feet_ground_contact",

@@ -131,3 +131,19 @@ class MoeRoutePpoCfg(MoePpoCfg):
     otherwise start the high-speed regime untrained."""
     symmetry_coef: float = 0.0
     """Weight of the left/right mirror loss on the mean action (0 = off)."""
+
+
+# --- MoE-route with staged std caps and entropy (moe_std_schedule_ppo.py) -------
+@dataclass
+class MoeStdSchedulePpoCfg(MoeRoutePpoCfg):
+    class_name: str = "xterra_loco.mjlab.rl.moe_std_schedule_ppo:MoeStdSchedulePPO"
+    std_stages: tuple[tuple[float, ...], ...] = ()
+    """``(start_iter, start_speed, wheel_cap, leg_cap, entropy_coef)`` per stage
+    (replaces ``wheel_std_max`` / ``leg_std_max``, which must stay None).
+    A stage starts once the previous ramp is done and the update count reaches
+    ``start_iter`` or the batch's ``|vx|`` quantile reaches ``start_speed``
+    (<= 0: iteration only)."""
+    std_ramp_iters: int = 300
+    """Updates over which each stage ramps linearly to its caps."""
+    std_speed_quantile: float = 0.95
+    """Quantile of the batch's true ``|vx|`` (smoothed) tested against ``start_speed``."""

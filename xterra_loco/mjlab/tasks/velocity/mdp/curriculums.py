@@ -653,8 +653,17 @@ def terrain_speed_caps_from_tracking(
     fall_conf_z: float = 0.0,
     fall_at_location: bool = False,
     clamp_to_start: bool = False,
+    promote_abs_err: float | None = None,
 ) -> dict[str, torch.Tensor]:
     """Per-terrain ``||cmd_xy||`` cap, raised while the robot tracks it.
+
+    ``promote_abs_err``: also raise on a window whose mean ``||cmd_xy - v_xy||``
+    [m/s] is below this, even if ``rel_err`` is above ``promote_err`` (as the
+    fleet exam's ``max_abs_err_up``). A relative bar alone is unfair at low
+    speed: with ~0.14 m/s of tracking noise a column at a 1.0 m/s cap shows
+    ``rel_err`` 0.14 and is stuck between ``promote_err`` 0.12 and
+    ``demote_err`` 0.20 for good (Tile40PrivLat1LowCaps, blocks / drop /
+    uneven from iteration ~2800). None (default) = off.
 
     ``fall_at_location``: count a fall for a column only if it happened on that
     column (any row), as in :func:`terrain_levels_tracking`.
@@ -762,6 +771,7 @@ def terrain_speed_caps_from_tracking(
         st = state[name]
         if st["cnt"] >= min_count and st["eps"] >= min_episodes:
             rel = st["err"] / max(st["mag"], 1e-6)
+            abs_err = st["err"] / max(st["cnt"], 1.0)
             ff = st["falls"] / max(st["eps"], 1.0)
             ff_lo, ff_hi = wilson_bounds(st["falls"], st["eps"], fall_conf_z)
             st["rel_err"], st["fall_frac"], st["fall_lo"], st["fall_hi"] = rel, ff, ff_lo, ff_hi
@@ -769,7 +779,8 @@ def terrain_speed_caps_from_tracking(
                 st[k] = 0.0
             if env.common_step_counter - st["last"] >= cooldown_steps:
                 cap = st["cap"]
-                if rel < promote_err and ff_hi < max_fall_frac_up:
+                err_ok = rel < promote_err or (promote_abs_err is not None and abs_err < promote_abs_err)
+                if err_ok and ff_hi < max_fall_frac_up:
                     cap += step
                 elif rel > demote_err or ff_lo > min_fall_frac_down:
                     cap -= step

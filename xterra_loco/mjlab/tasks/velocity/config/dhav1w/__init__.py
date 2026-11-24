@@ -73,6 +73,10 @@ from .sprint_trot_stride_leg_clear_hw_safe_h12_env_cfg import dhav1w_sprint_trot
 from .sprint_trot_stride_leg_clear_fly_trot_h12_env_cfg import dhav1w_sprint_trot_stride_leg_clear_fly_trot_h12_env_cfg
 from .moe_fly_trot_explore_rl_cfg import dhav1w_moe_fly_trot_explore_ppo_runner_cfg
 from .moe_fly_trot_scratch_explore_rl_cfg import dhav1w_moe_fly_trot_scratch_explore_ppo_runner_cfg
+from .moe_fly_trot_scratch_settle_rl_cfg import dhav1w_moe_fly_trot_scratch_settle_ppo_runner_cfg
+from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_h12_env_cfg import (
+    dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_h12_env_cfg,
+)
 from .sprint_trot_stride_leg_clear_fly_trot_long_flight_h12_env_cfg import (
     dhav1w_sprint_trot_stride_leg_clear_fly_trot_long_flight_h12_env_cfg,
 )
@@ -867,6 +871,21 @@ register_mjlab_task(
         play=True
     ),
     rl_cfg=dhav1w_moe_fly_trot_scratch_explore_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
+
+# SprintTrotStrideLegClearFlyTrotRsiStableFastNoRefLat15SpeedUnlockTile40PrivLat12AbsCapsSettleScratch
+# (sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_h12_env_cfg.py,
+# moe_fly_trot_scratch_settle_rl_cfg.py): LowCaps with lateral commands up to +-1.2 m/s (0.5 -> 1.2 with the
+# terrain row), terrain caps that also promote on a small absolute error, and the action noise brought down
+# (wheel std 0.5, leg 0.40, entropy 0.002). Same network: LowCaps checkpoints resume.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiStableFastNoRefLat15SpeedUnlockTile40PrivLat12AbsCapsSettleScratchH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_h12_env_cfg(
+        play=True
+    ),
+    rl_cfg=dhav1w_moe_fly_trot_scratch_settle_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoeStrideRunner,
 )
 
