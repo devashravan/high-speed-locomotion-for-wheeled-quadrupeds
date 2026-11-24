@@ -18,6 +18,11 @@
   and actor (``split_vpies_rl_cfg.py``): a leg head and a wheel head. Phase 1
   (wheels locked) trains from scratch; Phase 2 unlocks the wheels
   (second function in the same file) and warm-starts from it.
+* Split-head VPIES fine-tune: ``xTerra-Mjlab-Velocity-HighSpeedSplitVpiesFt<Change>-Dhav1w-Phase3``
+  (``phase3_env_cfg_split_vpies_ft.py``, ``split_vpies_ft_rl_cfg.py``): one change
+  per run, each warm-started from a trained Phase 2 policy at lr 1e-4. No
+  ``<Change>``: the control; ``Speed``: sprint lane on flat; ``Yaw``:
+  turn-at-speed lane.
 """
 
 from mjlab.tasks.registry import register_mjlab_task
@@ -43,6 +48,12 @@ from .phase4_env_cfg_wff_vpies import dhav1w_phase4_wff_vpies_env_cfg
 from .wheel_ff_vpies_rl_cfg import dhav1w_wheel_ff_vpies_ppo_runner_cfg
 from .phase1_env_cfg_split_vpies import dhav1w_phase1_split_vpies_env_cfg
 from .phase2_env_cfg_split_vpies import dhav1w_phase2_split_vpies_env_cfg
+from .phase3_env_cfg_split_vpies_ft import (
+    dhav1w_phase3_split_vpies_ft_env_cfg,
+    dhav1w_phase3_split_vpies_ft_speed_env_cfg,
+    dhav1w_phase3_split_vpies_ft_yaw_env_cfg,
+)
+from .split_vpies_ft_rl_cfg import dhav1w_split_vpies_ft_ppo_runner_cfg
 from .split_vpies_rl_cfg import (
     Dhav1wSplitVpiesRunner,
     dhav1w_split_vpies_softlock_ppo_runner_cfg,
@@ -199,3 +210,19 @@ register_mjlab_task(
     rl_cfg=dhav1w_split_vpies_unlocked_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )
+
+# Split-head VPIES fine-tune (phase3_env_cfg_split_vpies_ft.py,
+# split_vpies_ft_rl_cfg.py). Phase 3: one change per run, warm-started from a
+# trained Phase 2 policy (model_2999.pt) at lr 1e-4.
+for _suffix, _env_fn in (
+    ("", dhav1w_phase3_split_vpies_ft_env_cfg),
+    ("Speed", dhav1w_phase3_split_vpies_ft_speed_env_cfg),
+    ("Yaw", dhav1w_phase3_split_vpies_ft_yaw_env_cfg),
+):
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeedSplitVpiesFt{_suffix}-Dhav1w-Phase3",
+        env_cfg=_env_fn(),
+        play_env_cfg=_env_fn(play=True),
+        rl_cfg=dhav1w_split_vpies_ft_ppo_runner_cfg(),
+        runner_cls=Dhav1wSplitVpiesRunner,
+    )

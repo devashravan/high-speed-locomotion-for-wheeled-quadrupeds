@@ -219,6 +219,12 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self.is_axis_only_env = torch.zeros(
             self.num_envs, dtype=torch.bool, device=self.device
         )
+        # TURN-AT-SPEED lane (``rel_turn_at_speed_envs``): envs whose forward
+        # command is fast get a yaw command near the turn envelope. They never
+        # certify a cap (a turn costs forward speed).
+        self.is_turn_at_speed_env = torch.zeros(
+            self.num_envs, dtype=torch.bool, device=self.device
+        )
         self.probe_axis = torch.zeros(
             self.num_envs, dtype=torch.long, device=self.device
         )
@@ -603,6 +609,41 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 self.vel_command_w[ids] = cmd
                 self.is_axis_only_env[ids] = True
 
+        # ---- turn-at-speed lane ----
+        # Yaw commands are uniform on [-cap, cap] and then shrunk by
+        # ``max_turn_accel / |vx|``, so a fast env is almost never asked for a
+        # turn near what it can do (and the at-cap lane keeps a sampled, mostly
+        # small yaw). This lane gives a share of the envs commanded faster than
+        # ``turn_at_speed_min_vx`` a yaw rate near the envelope
+        # ``min(cap_yaw, turn_at_speed_accel / |vx|)``: magnitude uniform on
+        # ``[turn_at_speed_min_frac, 1]`` of it, random sign. The forward
+        # command stays as sampled (at-cap envs included), y is zeroed.
+        # Non-standing, non-heading, non-forward-only envs only; disjoint from
+        # the sprint, over-cap, low-speed and axis-only lanes.
+        self.is_turn_at_speed_env[env_ids] = False
+        ts_frac = float(getattr(self.cfg, "rel_turn_at_speed_envs", 0.0))
+        if ts_frac > 0.0:
+            vx = self.vel_command_b[env_ids, 0]
+            sel = torch.rand(n, device=self.device) < ts_frac
+            sel &= vx.abs() > float(self.cfg.turn_at_speed_min_vx)
+            sel &= ~self.is_standing_env[env_ids] & ~self.is_heading_env[env_ids]
+            sel &= ~self.is_forward_env[env_ids]  # forward-only envs keep y = yaw = 0
+            sel &= ~self.is_sprint_env[env_ids] & ~self.is_overcap_env[env_ids]
+            sel &= ~self.is_lowspeed_env[env_ids] & ~self.is_axis_only_env[env_ids]
+            ids = env_ids[sel]
+            if ids.numel() > 0:
+                lim = torch.clamp(
+                    float(self.cfg.turn_at_speed_accel) / self.vel_command_b[ids, 0].abs(),
+                    max=caps[2][ids],
+                )
+                lo_f = float(self.cfg.turn_at_speed_min_frac)
+                mag = lim * (lo_f + torch.rand_like(lim) * (1.0 - lo_f))
+                sign = torch.where(torch.rand_like(lim) < 0.5, -1.0, 1.0)
+                self.vel_command_b[ids, 1] = 0.0
+                self.vel_command_b[ids, 2] = sign * mag
+                self.vel_command_w[ids] = self.vel_command_b[ids]
+                self.is_turn_at_speed_env[ids] = True
+
         # ---- probe lane ----
         self.is_probe_env[env_ids] = False
         frac = float(getattr(self.cfg, "rel_probe_envs", 0.0))
@@ -614,6 +655,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         sel &= ~self.is_atcap_env[env_ids]
         sel &= ~self.is_axis_only_env[env_ids]
         sel &= ~self.is_sprint_env[env_ids]
+        sel &= ~self.is_turn_at_speed_env[env_ids]
         # Columns with an over-cap lane get no probes: it is their probe.
         if oc_frac is not None:
             sel &= oc_frac <= 0.0
@@ -672,6 +714,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self.metrics["sprint_v_sum"] += torch.where(self.is_sprint_env, v_xy[:, 0], zero)
         self.metrics["sprint_cnt"] += self.is_sprint_env.float()
         off_cap = self.is_probe_env | self.is_sprint_env | self.is_overcap_env
+        off_cap = off_cap | self.is_turn_at_speed_env
         certifies = ~off_cap & (self.time_since_resample >= settle)
         # ``band_*_seen`` ignores the settle; standing envs are excluded
         # explicitly because right after a reset their sampled command is
@@ -789,6 +832,19 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     yaw command each resample (50/50), magnitude uniform on
     ``[axis_only_min_frac * cap, cap]`` with random sign. 0.0 disables."""
     axis_only_min_frac: float = 0.4
+    rel_turn_at_speed_envs: float = 0.0
+    """Fraction of the non-standing, non-heading, non-forward-only envs
+    commanded faster than ``turn_at_speed_min_vx`` that get a yaw command near
+    the turn envelope ``min(cap_yaw, turn_at_speed_accel / |vx|)`` (magnitude
+    uniform on ``[turn_at_speed_min_frac, 1]`` of it, random sign, y = 0).
+    They never certify a cap. 0.0 (default) disables the lane."""
+    turn_at_speed_min_vx: float = 2.5
+    """|vx| [m/s] above which an env can enter the turn-at-speed lane."""
+    turn_at_speed_accel: float = 2.5
+    """Centripetal acceleration ``|vx * wz|`` [m/s^2] of the lane's envelope.
+    Keep it at or under ``max_turn_accel``, which clips every yaw command."""
+    turn_at_speed_min_frac: float = 0.6
+    """Lower edge of the lane's yaw magnitude, as a fraction of the envelope."""
     terrain_speed_caps: dict[str, float] = field(default_factory=dict)
     """``{sub_terrain name: max ||cmd_xy||}``, applied after every lane in
     curriculum mode. Empty (default) caps nothing."""
