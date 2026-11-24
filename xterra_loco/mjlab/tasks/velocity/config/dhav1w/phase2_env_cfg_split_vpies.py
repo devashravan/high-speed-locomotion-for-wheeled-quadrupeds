@@ -15,8 +15,8 @@ Wheels
 Rewards
   - Phase 1's weight ramps removed, weights fixed at their end values:
     ``wheel_contact_slip`` -2, ``action_rate`` -0.04,
-    ``wheel_landing_impulse`` -0.02, ``wheel_landing_approach_slip`` -3
-    (``heading_hold``: below).
+    ``wheel_landing_approach_slip`` -3 (``heading_hold`` and
+    ``wheel_landing_impulse``: below).
 Events
   - Payload and push ramps from iteration 0 over 500 iterations (Phase 1 holds
     both off until 600 while its trot forms; the donor already trots).
@@ -39,6 +39,15 @@ Rewards changed
     observation noise (0.4-1.4 without): ~-0.3/s now. The 1 s actor history
     sees a drift this size in the gyro. Pushes now leave a heading error to
     correct, bounded by the 0.5 rad clip.
+  - ``wheel_landing_impulse`` -0.1 per N s (Phase 1 ends at -0.02) with
+    ``braking_only`` and a 20 ms window (Phase 1: 40 ms, any direction):
+    only the force opposing the trunk's horizontal motion, in a wheel's
+    first 20 ms of contact. model_3000 at 3 m/s braked -67 to -87 N in the
+    first ~7 ms of each stance, turning to push-off by ~15 ms; per stance
+    front -0.77 to -0.93 / +0.63 N s, rear -0.7 / +1.0 N s; front wheels
+    bounced in 10-23 of ~30 landings, each bounce braking again (the
+    contact timer restarts). A 40 ms window covered ~60 % of the ~70 ms
+    stance and charged the push-off too. ~-1.0/s at 3 m/s.
 Curriculum
   - Terrain rows and speed caps restart from row 0 and 0.5 m/s (curriculum
     state is not in checkpoints).
@@ -55,7 +64,6 @@ from .phase1_env_cfg_split_vpies import (
     _ACTION_RATE_WEIGHT,
     _CONTACT_SLIP_WEIGHT,
     _LANDING_APPROACH_WEIGHT,
-    _LANDING_IMPULSE_WEIGHT,
     _WHEEL_LOCK_END,
     _wheel_lock_event,
     dhav1w_phase1_split_vpies_env_cfg,
@@ -73,13 +81,14 @@ _PUSH_RAMP_ITERS = (0, 500)
 _FIXED_WEIGHTS = {
     "wheel_contact_slip": _CONTACT_SLIP_WEIGHT[1],
     "action_rate": _ACTION_RATE_WEIGHT[1],
-    "wheel_landing_impulse": _LANDING_IMPULSE_WEIGHT[1],
     "wheel_landing_approach_slip": _LANDING_APPROACH_WEIGHT[1],
 }
 _HIP_SPLAY_WEIGHT = -10.0  # per rad past the band, summed over the two pairs
 _HIP_SPLAY_BAND = 0.035  # rad (2 deg), on the averaged in/out part
 _HIP_SPLAY_TAU = 0.4  # s
 _HEADING_HOLD_WEIGHT = -4.0  # Phase 1 ends at -2
+_LANDING_IMPULSE_WEIGHT = -0.1  # per N s of braking impulse (Phase 1 ends at -0.02, any direction)
+_LANDING_WINDOW = 0.02  # s of contact (Phase 1: 0.04)
 
 
 def dhav1w_phase2_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
@@ -99,6 +108,12 @@ def dhav1w_phase2_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     heading = cfg.rewards["heading_hold"]
     heading.weight = _HEADING_HOLD_WEIGHT
     heading.params = {**heading.params, "keep_ref_on_resample": True}
+
+    # ================= rewards: braking at touchdown only =================
+    cfg.curriculum.pop("wheel_landing_impulse_ramp", None)
+    landing = cfg.rewards["wheel_landing_impulse"]
+    landing.weight = _LANDING_IMPULSE_WEIGHT
+    landing.params = {**landing.params, "landing_window": _LANDING_WINDOW, "braking_only": True}
 
     # ================= rewards: posture =================
     cfg.rewards["hip_abduction_splay"] = RewardTermCfg(

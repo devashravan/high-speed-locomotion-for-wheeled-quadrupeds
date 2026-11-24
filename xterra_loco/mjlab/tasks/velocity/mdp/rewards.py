@@ -2893,6 +2893,9 @@ def wheel_landing_impulse(
     sensor_name: str,
     landing_window: float = 0.04,
     max_force: float = 400.0,
+    braking_only: bool = False,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+    min_speed: float = 0.1,
 ) -> torch.Tensor:
     """Horizontal contact force on the wheels that just landed [N], summed
     over the wheels in their first ``landing_window`` s of contact.
@@ -2907,12 +2910,26 @@ def wheel_landing_impulse(
     ~0.01 m/s and is left to :func:`wheel_contact_slip`. Every horizontal
     direction counts (braking, pushing, sideways). The sensor's history must
     cover the whole step (``history_length`` >= decimation).
+
+    ``braking_only``: count only the part of the force opposing the trunk's
+    horizontal motion, ``max(F_xy . v_hat_xy, 0)`` per substep (the sensor
+    reports the force ON THE GROUND, standing z < 0, so this is the backward
+    push on the robot), 0 while the trunk moves slower than ``min_speed``
+    m/s. Push-off and sideways forces are then free.
     Use with a negative weight."""
     sensor: ContactSensor = env.scene[sensor_name]
-    fh = sensor.data.force_history  # [B, W, H, 3], world frame
+    fh = sensor.data.force_history  # [B, W, H, 3], world frame, force on the ground
     ct = sensor.data.current_contact_time
     assert fh is not None and ct is not None
-    f_xy = torch.clamp(torch.norm(fh[..., :2], dim=-1).mean(dim=-1), max=max_force)  # [B, W]
+    if braking_only:
+        asset: Entity = env.scene[asset_cfg.name]
+        v_xy = asset.data.root_link_lin_vel_w[:, :2]
+        speed = torch.norm(v_xy, dim=-1, keepdim=True)
+        v_hat = torch.where(speed > min_speed, v_xy / speed.clamp(min=1e-6), torch.zeros_like(v_xy))
+        f_dir = (fh[..., :2] * v_hat[:, None, None, :]).sum(dim=-1).clamp(min=0.0)  # [B, W, H]
+        f_xy = torch.clamp(f_dir.mean(dim=-1), max=max_force)  # [B, W]
+    else:
+        f_xy = torch.clamp(torch.norm(fh[..., :2], dim=-1).mean(dim=-1), max=max_force)  # [B, W]
     landing = (ct > 0.0) & (ct <= landing_window)
     return torch.sum(f_xy * landing.float(), dim=1)
 

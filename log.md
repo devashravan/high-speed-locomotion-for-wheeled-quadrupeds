@@ -5,7 +5,32 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Phase 2: heading_hold -4, reference kept across slow resamples
+## Phase 2: wheel_landing_impulse -0.1, braking only, 20 ms
+
+**What:**
+- `wheel_landing_impulse` (`rewards.py`): new option `braking_only`
+  (default off, so Phases 1 and 3 are unchanged): per substep
+  `max(F_xy . v_hat_xy, 0)`, the part of the wheel force opposing the
+  trunk's horizontal motion, 0 below 0.1 m/s of trunk speed. The sensor
+  reports the force on the ground (checked on CPU: standing z = -51 to
+  -57 N per wheel; trunk given +1.5 m/s, sum Fx = +45 to +110 N), so this
+  is the backward push on the robot.
+- Phase 2: weight -0.02 -> -0.1 per N s, window 40 -> 20 ms, `braking_only`.
+
+**Why:** model_3000 at 3 m/s (CPU probe, bounces < 15 ms merged): -67 to
+-87 N in the first ~7 ms of each stance, push-off from ~15 ms; per stance
+front -0.77 to -0.93 / +0.63 N s, rear -0.7 / +1.0 N s; front wheels
+bounced in 10-23 of ~30 landings. No better than model_4700 (0.26-0.75 N s
+per touchdown). The 40 ms window covered ~60 % of the ~70 ms stance and
+charged push-off as braking. Expected ~-1.0/s at 3 m/s. Watch top speed
+and front-wheel loading (the policy could land lighter on the front).
+
+**Checked (CPU, fake env, 3 m/s along +x):** braking 80 N -> 80; push-off,
+sideways, trunk under 0.1 m/s, contact time 30 ms, and a +x ground force
+while moving -x -> 0 (without the option: 80, 30, 50, 80, 0, 80). Phase 2
+builds (train and play) with -0.1, 20 ms and the option.
+
+## `20a9c76` Phase 2: heading_hold -4, reference kept across slow resamples
 
 **What:**
 - `heading_hold` (`rewards.py`): new option `keep_ref_on_resample`
