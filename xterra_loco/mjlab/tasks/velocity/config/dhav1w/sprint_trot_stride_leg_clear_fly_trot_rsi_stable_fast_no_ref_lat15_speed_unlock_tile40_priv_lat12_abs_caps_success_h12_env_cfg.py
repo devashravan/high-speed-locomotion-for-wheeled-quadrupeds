@@ -1,4 +1,4 @@
-"""...Tile40PrivLat12AbsCapsSuccess: the AbsCapsSettle env with collision-aware, frozen speed caps.
+"""...Tile40PrivLat12AbsCapsSuccess: the AbsCapsCeil env (AbsCapsSettle with the per-terrain cap ceilings +0.5) with collision-aware, frozen speed caps.
 
 Stage 3 of the report's plan (MOE_IMPLEMENTATION_REPORT.md, M.22). Evidence from the Settle run (TensorBoard,
 iterations 3200 -> 7000): the fleet cap reached 6.1 m/s at iteration ~4500 and stayed, while the at-cap absolute
@@ -23,8 +23,8 @@ window is undecided, and per-terrain x per-speed-bin success tables.
 
 from mjlab.envs import ManagerBasedRlEnvCfg
 
-from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_h12_env_cfg import (
-    dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_h12_env_cfg,
+from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_ceil_h12_env_cfg import (
+    dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_ceil_h12_env_cfg,
 )
 
 FLEET_CAP_FREEZE = 6.1  # [m/s] model_4400's fleet speed cap (Curriculum/speed_levels/speed_cap_x)
@@ -46,7 +46,7 @@ def dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_sp
     play: bool = False,
 ) -> ManagerBasedRlEnvCfg:
     return apply_success(
-        dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_h12_env_cfg(
+        dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_ceil_h12_env_cfg(
             play=play
         ),
         play,

@@ -2124,19 +2124,22 @@ cfg deltas, strict resume of 4400); `tests/test_std_schedule.py` (16). The 2500-
 ### M.22 Stages 2–5 of the report's plan (not trained yet)
 
 Source: `DHAV_Hy_Current_Stage_Solutions_for_Claude_Code.md`. Each stage resumes `model_4400` of M.20 and trains 2500
-iterations with `--learning_rate 1e-5`, so each differs from the Settle line by one change and the last by all of them:
+iterations with `--learning_rate 1e-5`, so each differs from its base by one change and the last by all of them:
 
-| # | Stage (task `…Tile40PrivLat12AbsCaps` + name) | Change on top of AbsCapsSettle | RL config |
+| # | Stage (task `…Tile40PrivLat12AbsCaps` + name) | Change on top of its base | RL config |
 |---|---|---|---|
-| 1 | `WheelMean` (M.21) | Wheel actor-mean hinge beyond ±9, warm-up 100 updates | Settle + WheelMean PPO |
-| 2 | `Clear` | `terminations["self_collision"]`: any `self_contact` force above 1 N ends the episode (the judge fails any self-contact) | Settle |
-| 3 | `Success` | `fail_on_self_collision` in the terrain-cap and fleet-cap exams; fleet cap raise ceiling 6.1 m/s | Settle |
-| 4 | `Robust` | Payload-free share 0.25 → 0.10, push cooldown 5–10 → 3–6 s; `zero_command_speed` → `axis_gated_zero_command` | Settle |
-| 5 | `All` | Stages 2 + 3 + 4 together | Settle + WheelMean PPO |
+| 1 | `WheelMean` (M.21) | AbsCapsSettle + wheel actor-mean hinge beyond ±9, warm-up 100 updates (already training: keeps the Settle ceilings) | Settle + WheelMean PPO |
+| – | `Ceil` | AbsCapsSettle with every per-terrain command-cap ceiling +0.5 m/s: rough / obstacles / uneven 5.5 → 6.0, blocks / drop 5.0 → 5.5 (the base of 2–5; `queue_stages.sh ceil` runs it alone) | Settle |
+| 2 | `Clear` | Ceil + `terminations["self_collision"]`: any `self_contact` force above 1 N ends the episode (the judge fails any self-contact) | Settle |
+| 3 | `Success` | Ceil + `fail_on_self_collision` in the terrain-cap and fleet-cap exams; fleet cap raise ceiling 6.1 m/s | Settle |
+| 4 | `Robust` | Ceil + payload-free share 0.25 → 0.10, push cooldown 5–10 → 3–6 s; `zero_command_speed` → `axis_gated_zero_command` | Settle |
+| 5 | `All` | Ceil + stages 2 + 3 + 4 together | Settle + WheelMean PPO |
+
+The higher ceilings let a column that keeps passing its exam (tracking error under the promotion bar and the one-sided Wilson bound on the failure share under 0.10) keep climbing: in the Settle run uneven stood at 5.43 of its 5.5 and drop at its 5.0. Only the ceilings move, never the starts, steps or bars, so a cap rises only where the exam still passes. Stage 1 has no ceiling change (it was already training), so stages 2–5 differ from it by the ceilings as well as by their own change; `Ceil` alone separates the two effects.
 
 Files: `…_abs_caps_{clear,success,robust,all}_h12_env_cfg.py` (each has an `apply_*` helper that `All` reuses),
 `mdp/curriculums.py` (`_self_collided`, `fail_on_self_collision` and `raise_ceiling`), `mdp/rewards.py`
-(`axis_gated_zero_command`), `__init__.py` (four tasks), `tests/test_report_stages.py` (18).
+(`axis_gated_zero_command`), `__init__.py` (four tasks), `tests/test_report_stages.py` (19).
 
 - **Clear (2).** Evidence: the Settle env charges a self-contact only as a reward (−20 per contact step) and the sweeps
   fail 9 / 16 / 19 / 25 runs (4400 / 5400@5.5 / 5400@6.0 / 4800) on it. The termination is a failure (`time_out=False`) and the cap
@@ -2174,13 +2177,19 @@ Files: `…_abs_caps_{clear,success,robust,all}_h12_env_cfg.py` (each has an `ap
 | 10 Checkpoint selection | `scripts/rank_sweeps.py` applies the lexicographic rule to sweep folders (4400 ranks first: 9 self-collision runs, 5 falls, 13 knee runs) |
 | 6.4 / Phase E | Leg propulsion, gait clock / CPG: not started (separate from-scratch branches) |
 
+**Sweep deploy file.** A run's `params/deploy.yaml` carries the STARTING command limits (vx ±0.5), and the sweep takes its
+"max" commands from it, so every sweep needs a copy with the limits to test at: `python scripts/make_sweep_deploy.py
+<run>/params/deploy.yaml` writes `deploy_vx6p0.yaml` (vx [−1.0, 6.0], vy ±1.2, wz ±1.5; only the `twist_command` block changes).
+The M.20.2 sweeps used vx 5.5, vy ±0.5, wz ±1.0, so re-sweep `model_4400` with the new file before comparing; wz 1.5 is beyond
+the trained ±1.1. The fleet cap raise ceiling of stages 3 and 5 (6.1 m/s) is the checkpoint's cap, not a limit of the file.
+
 **Running them.** `scripts/mjlab/queue_stages.sh` trains the five in order (`DRY_RUN=1` prints the commands; a smoke run is
 `ITERS=20 NUM_ENVS=256 scripts/mjlab/queue_stages.sh clear`). Afterwards sweep each stage's checkpoints (same deploy yaml and
 actuator model) and rank them with `scripts/rank_sweeps.py`. What to watch: stage 1 `kl_all` 0.005–0.02 and `wheel_mean_excess`
 → 0; stage 2 `Episode_Termination/self_collision` and episode length; stage 3 `Curriculum/speed_levels/speed_cap_x` flat at
 6.1 and the per-terrain caps; stage 4 `Episode_Reward/axis_zero_command`; all stages the flat dash and `target_clip_frac`.
 
-**Tests:** `tests/test_report_stages.py` (18, including strict resume of 4400 onto each stage), `tests/test_wheel_mean.py`,
+**Tests:** `tests/test_report_stages.py` (19, including strict resume of 4400 onto each stage), `tests/test_wheel_mean.py`,
 `tests/test_std_schedule.py`, plus the MoE PPO / route / task tests (96). Nothing has trained on the GPU.
 
 ## N. The measured leg motor and the fastest checkpoints

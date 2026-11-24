@@ -75,6 +75,9 @@ from .moe_fly_trot_explore_rl_cfg import dhav1w_moe_fly_trot_explore_ppo_runner_
 from .moe_fly_trot_scratch_explore_rl_cfg import dhav1w_moe_fly_trot_scratch_explore_ppo_runner_cfg
 from .moe_fly_trot_scratch_settle_rl_cfg import dhav1w_moe_fly_trot_scratch_settle_ppo_runner_cfg
 from .moe_fly_trot_wheel_mean_rl_cfg import dhav1w_moe_fly_trot_wheel_mean_ppo_runner_cfg
+from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_ceil_h12_env_cfg import (
+    dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_ceil_h12_env_cfg,
+)
 from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_h12_env_cfg import (
     dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_h12_env_cfg,
 )
@@ -918,7 +921,17 @@ register_mjlab_task(
 )
 
 # Stages 2-5 of the report's plan (MOE_IMPLEMENTATION_REPORT.md, M.22), each resuming model_4400 of the AbsCapsSettle run
-# for 2500 iterations: one change on top of AbsCapsSettle, and the last one all of them. Same network and deploy contract.
+# for 2500 iterations: one change on top of AbsCapsCeil (Settle with the per-terrain cap ceilings +0.5), and the last one all of them. Same network and deploy contract.
+
+# ...AbsCapsCeil: every per-terrain command-cap ceiling +0.5 m/s (rough / obstacles / uneven 6.0, blocks / drop 5.5); the base of
+# the Clear, Success, Robust and All stages. Settle RL config.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiStableFastNoRefLat15SpeedUnlockTile40PrivLat12AbsCapsCeilH12BlendXml-Dhav1w-Phase1",
+    env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_ceil_h12_env_cfg(),
+    play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_ceil_h12_env_cfg(play=True),
+    rl_cfg=dhav1w_moe_fly_trot_scratch_settle_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
+    runner_cls=Dhav1wMoeStrideRunner,
+)
 
 # ...AbsCapsClear: a self-collision TERMINATION (any touch of the self_contact sensor above 1 N ends the episode, the judge fails any self-contact); the AbsCapsSettle env otherwise, Settle RL config.
 register_mjlab_task(

@@ -13,6 +13,8 @@
 #   success     Success     collision-aware terrain / fleet cap exams, fleet cap frozen at 6.1 m/s
 #   robust      Robust      stacked disturbances twice as frequent + per-axis standstill penalty
 #   all         All         clear + success + robust with the WheelMean algorithm
+#   ceil        Ceil        (not in the default order) only the per-terrain cap ceilings +0.5: the base of clear / success /
+#                           robust / all, so ceil alone isolates what the higher ceilings give
 #
 # Every stage starts from the same checkpoint, so each one is compared with the others (and with the
 # model_4400 baseline) on its own: run the 114-case sweep on the stage's checkpoints afterwards.
@@ -30,8 +32,8 @@ EXP="mjlab/dhav1w_moe_speed_unlock_scratch"
 BASE="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiStableFastNoRefLat15SpeedUnlockTile40PrivLat12AbsCaps"
 TAIL="H12BlendXml-Dhav1w-Phase1"
 
-declare -A TASK=( [wheel_mean]=WheelMean [clear]=Clear [success]=Success [robust]=Robust [all]=All )
-ORDER=(wheel_mean clear success robust all)
+declare -A TASK=( [wheel_mean]=WheelMean [ceil]=Ceil [clear]=Clear [success]=Success [robust]=Robust [all]=All )
+ORDER=(wheel_mean clear success robust all)  # 'ceil' is run only when named
 STAGES=("$@"); [ ${#STAGES[@]} -eq 0 ] && STAGES=("${ORDER[@]}")
 
 for s in "${STAGES[@]}"; do

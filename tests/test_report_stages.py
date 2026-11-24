@@ -22,7 +22,7 @@ from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
 B = ("xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiStableFastNoRef"
      "Lat15SpeedUnlockTile40PrivLat12AbsCaps")
 SUFFIX = "H12BlendXml-Dhav1w-Phase1"
-SETTLE, WHEEL = B + "SettleScratch" + SUFFIX, B + "WheelMean" + SUFFIX
+SETTLE, WHEEL, CEIL = B + "SettleScratch" + SUFFIX, B + "WheelMean" + SUFFIX, B + "Ceil" + SUFFIX
 CLEAR, SUCCESS, ROBUST, ALL = (B + n + SUFFIX for n in ("Clear", "Success", "Robust", "All"))
 
 
@@ -56,7 +56,7 @@ def _changed(a: dict, b: dict) -> dict[str, set]:
 @pytest.fixture(scope="module")
 def sigs():
     return {n: _sig(load_env_cfg(t)) for n, t in
-            (("settle", SETTLE), ("wheel", WHEEL), ("clear", CLEAR), ("success", SUCCESS), ("robust", ROBUST), ("all", ALL))}
+            (("settle", SETTLE), ("wheel", WHEEL), ("ceil", CEIL), ("clear", CLEAR), ("success", SUCCESS), ("robust", ROBUST), ("all", ALL))}
 
 
 # ------------------------------------------------------------------ deltas
@@ -64,31 +64,43 @@ def test_wheel_mean_stage_changes_no_env_term(sigs):
     assert _changed(sigs["settle"], sigs["wheel"]) == {}
 
 
+def test_ceil_raises_every_per_terrain_ceiling_by_half_a_metre_per_second(sigs):
+    assert _changed(sigs["settle"], sigs["ceil"]) == {"curriculum": {"terrain_speed_caps"}}
+    old = load_env_cfg(SETTLE).curriculum["terrain_speed_caps"].params
+    new = load_env_cfg(CEIL).curriculum["terrain_speed_caps"].params
+    assert {k: v for k, v in new.items() if k != "caps"} == {k: v for k, v in old.items() if k != "caps"}  # bars unchanged
+    assert set(new["caps"]) == set(old["caps"])
+    for name, (start, ceil) in old["caps"].items():
+        assert new["caps"][name] == (start, ceil + 0.5), name
+    assert {n: c[1] for n, c in new["caps"].items()} == {
+        "random_rough": 6.0, "obstacles": 6.0, "uneven": 6.0, "blocks": 5.5, "drop": 5.5}
+
+
 def test_clear_adds_only_the_self_collision_termination(sigs):
-    assert _changed(sigs["settle"], sigs["clear"]) == {"terminations": {"self_collision"}}
+    assert _changed(sigs["ceil"], sigs["clear"]) == {"terminations": {"self_collision"}}
     t = load_env_cfg(CLEAR).terminations["self_collision"]
     assert t.params == {"sensor_name": "self_contact", "force_threshold": 1.0} and not t.time_out
     assert t.func.__name__ == "illegal_contact"
 
 
 def test_success_changes_only_the_two_cap_exams(sigs):
-    assert _changed(sigs["settle"], sigs["success"]) == {"curriculum": {"terrain_speed_caps", "speed_levels"}}
+    assert _changed(sigs["ceil"], sigs["success"]) == {"curriculum": {"terrain_speed_caps", "speed_levels"}}
     cur = load_env_cfg(SUCCESS).curriculum
     assert cur["terrain_speed_caps"].params["fail_on_self_collision"] is True
     sp = cur["speed_levels"].params
     assert sp["fail_on_self_collision"] is True and sp["raise_ceiling"] == 6.1
-    base = load_env_cfg(SETTLE).curriculum
+    base = load_env_cfg(CEIL).curriculum
     for k in ("terrain_speed_caps", "speed_levels"):  # nothing else in them moved
         old = dict(base[k].params)
         assert {a: b for a, b in cur[k].params.items() if a in old} == old
 
 
 def test_robust_changes_the_events_and_the_standstill_term(sigs):
-    assert _changed(sigs["settle"], sigs["robust"]) == {
+    assert _changed(sigs["ceil"], sigs["robust"]) == {
         "rewards": {"zero_command_speed", "axis_zero_command"},
         "events": {"payload", "push_force"},
     }
-    ev, base = load_env_cfg(ROBUST).events, load_env_cfg(SETTLE).events
+    ev, base = load_env_cfg(ROBUST).events, load_env_cfg(CEIL).events
     assert ev["payload"].params["zero_frac"] == 0.10 and ev["push_force"].params["cooldown_s"] == (3.0, 6.0)
     for k in ("mass_range", "com_shift_x", "com_shift_y", "com_shift_z"):  # ranges are the parent's
         assert ev["payload"].params[k] == base["payload"].params[k]
@@ -98,7 +110,7 @@ def test_robust_changes_the_events_and_the_standstill_term(sigs):
 
 
 def test_all_is_the_union_of_the_three_env_changes(sigs):
-    ch = _changed(sigs["settle"], sigs["all"])
+    ch = _changed(sigs["ceil"], sigs["all"])
     assert ch == {
         "terminations": {"self_collision"},
         "curriculum": {"terrain_speed_caps", "speed_levels"},
@@ -113,7 +125,7 @@ def test_all_is_the_union_of_the_three_env_changes(sigs):
 
 def test_rl_cfgs_only_stage_one_and_five_use_the_wheel_mean_algorithm():
     settle = asdict(load_rl_cfg(SETTLE))
-    for t in (CLEAR, SUCCESS, ROBUST):
+    for t in (CEIL, CLEAR, SUCCESS, ROBUST):
         assert asdict(load_rl_cfg(t)) == settle
     assert load_rl_cfg(CLEAR).algorithm.class_name.endswith("moe_std_schedule_ppo:MoeStdSchedulePPO")
     assert asdict(load_rl_cfg(ALL)) == asdict(load_rl_cfg(WHEEL))
@@ -122,7 +134,7 @@ def test_rl_cfgs_only_stage_one_and_five_use_the_wheel_mean_algorithm():
 
 def test_all_stages_keep_the_deploy_contract_and_the_network():
     base = load_rl_cfg(SETTLE)
-    for t in (WHEEL, CLEAR, SUCCESS, ROBUST, ALL):
+    for t in (WHEEL, CEIL, CLEAR, SUCCESS, ROBUST, ALL):
         rl = load_rl_cfg(t)
         assert rl.actor == base.actor and rl.critic == base.critic and rl.obs_groups == base.obs_groups
         assert rl.clip_actions == 100.0

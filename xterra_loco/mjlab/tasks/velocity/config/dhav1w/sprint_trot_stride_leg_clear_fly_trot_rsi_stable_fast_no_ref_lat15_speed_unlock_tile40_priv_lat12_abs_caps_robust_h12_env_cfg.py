@@ -1,4 +1,4 @@
-"""...Tile40PrivLat12AbsCapsRobust: the AbsCapsSettle env with more stacked disturbances and a per-axis standstill penalty.
+"""...Tile40PrivLat12AbsCapsRobust: the AbsCapsCeil env (AbsCapsSettle with the per-terrain cap ceilings +0.5) with more stacked disturbances and a per-axis standstill penalty.
 
 Stage 4 of the report's plan (MOE_IMPLEMENTATION_REPORT.md, M.22).
 
@@ -30,7 +30,9 @@ from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
 
 from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_h12_env_cfg import (
     ZERO_COMMAND_SPEED_WEIGHT,
-    dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_h12_env_cfg,
+)
+from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_ceil_h12_env_cfg import (
+    dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_ceil_h12_env_cfg,
 )
 
 PAYLOAD_ZERO_FRAC = 0.10  # was 0.25 (share of episodes without payload)
@@ -58,7 +60,7 @@ def dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_sp
     play: bool = False,
 ) -> ManagerBasedRlEnvCfg:
     return apply_robust(
-        dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_h12_env_cfg(
+        dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_ceil_h12_env_cfg(
             play=play
         )
     )

@@ -1,4 +1,4 @@
-"""...Tile40PrivLat12AbsCapsClear: the AbsCapsSettle env with a self-collision TERMINATION.
+"""...Tile40PrivLat12AbsCapsClear: the AbsCapsCeil env (AbsCapsSettle with the per-terrain cap ceilings +0.5) with a self-collision TERMINATION.
 
 Stage 2 of the report's plan (MOE_IMPLEMENTATION_REPORT.md, M.22): the judge fails any self-contact, while
 the Settle line only charges it as a reward (``self_collision`` -20, a contact count): 4400 / 5400 have 9 / 16
@@ -22,8 +22,8 @@ from mjlab.tasks.velocity import mdp
 from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_cap_restore_acs_short_stance_h12_env_cfg import (
     SELF_CONTACT_FORCE,
 )
-from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_h12_env_cfg import (
-    dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_h12_env_cfg,
+from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_ceil_h12_env_cfg import (
+    dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_ceil_h12_env_cfg,
 )
 
 
@@ -42,7 +42,7 @@ def dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_sp
     play: bool = False,
 ) -> ManagerBasedRlEnvCfg:
     return apply_clear(
-        dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_h12_env_cfg(
+        dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_ceil_h12_env_cfg(
             play=play
         )
     )
