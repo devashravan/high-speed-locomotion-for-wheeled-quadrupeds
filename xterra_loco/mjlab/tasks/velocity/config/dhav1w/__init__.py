@@ -57,6 +57,8 @@ from .phase2_env_cfg_split_vpies_cadence import dhav1w_phase2_split_vpies_cadenc
 from .split_vpies_cadence_rl_cfg import dhav1w_split_vpies_cadence_ppo_runner_cfg
 from .phase2_env_cfg_split_vpies_legwork import dhav1w_phase2_split_vpies_legwork_env_cfg
 from .split_vpies_legwork_rl_cfg import dhav1w_split_vpies_legwork_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_wheelroom import dhav1w_phase2_split_vpies_wheelroom_env_cfg
+from .split_vpies_wheelroom_rl_cfg import dhav1w_split_vpies_wheelroom_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -275,5 +277,16 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_legwork_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_legwork_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_legwork_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "wheel room" (Exp A7): A6 with the wheel target soft limit moved up
+# 2 rad/s (knee / max 38 / 40 -> 40 / 42) and the curriculum starting at the
+# resumed run's caps. Warm-start from A6 resume model_1100.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesWheelroom-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_wheelroom_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_wheelroom_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_wheelroom_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )
