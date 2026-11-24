@@ -5,7 +5,34 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Measured leg torque-speed curve in training and eval
+## New soft-lock Phase 2; the unlocked phase becomes Phase 3
+
+**What:**
+- `phase2_env_cfg_split_vpies.py` (stage 2, wheels unlocked) renamed to
+  `phase3_env_cfg_split_vpies.py`, task `...-Phase2` → `...-Phase3`, function
+  `dhav1w_phase3_split_vpies_env_cfg`. No behaviour change. Docs updated;
+  run folders from before this commit still say `phase2`.
+- New `phase2_env_cfg_split_vpies.py`: stage 1 (soft lock), built on
+  Phase 1, for a warm start from Phase 1 (donor: run 2026-11-23_22-34-19,
+  `model_3000.pt`). The warm start resets the step counter, so:
+  - wheel lock fixed at 3 N m, `wheel_lock_ramp` removed;
+  - Phase 1's reward ramps removed, weights fixed at their end values
+    (`wheel_contact_slip` -2, `heading_hold` -2, `action_rate` -0.04,
+    `wheel_landing_impulse` -0.02, `wheel_landing_approach_slip` -3);
+  - payload and push ramps from iteration 0 over 500 (Phase 1: from 600).
+- `split_vpies_rl_cfg.py`: new `dhav1w_split_vpies_softlock_warm_ppo_runner_cfg`,
+  stage 1 PPO with the leg std floor off (it would push the donor's std,
+  0.46 at iteration 3000, back up to 0.6).
+
+**Why:** the posture, heading and touchdown fixes go into a soft-lock phase
+warm-started from model_3000; the wheels unlock only once that phase is good.
+Phase 3 still builds on Phase 1, not Phase 2 (decide when stage 2 starts).
+
+**Checked (CPU):** Phases 1, 2, 3 build (train and play); Phase 2 has the
+lock at 3 N m, only `push_ramp` left among the ramps, the fixed weights
+above, payload hold 0, push 0-500; the warm RL cfg has floor (0, 0, 0).
+
+## `290a42e` Measured leg torque-speed curve in training and eval
 
 **What:** the leg motors now follow the curve xTerra measured (torque
 sensor, all 12 units, P50 fit, motoring side), JOINT-side for hip and thigh:

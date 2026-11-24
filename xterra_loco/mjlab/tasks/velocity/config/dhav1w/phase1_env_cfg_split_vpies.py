@@ -69,7 +69,7 @@ Rewards
       End -0.04, not the base's -0.08: at -0.08 it was the largest penalty
       (-0.57/s against +1.35/s of track_lin_vel_x, run 2026-11-22_00-43-26),
       and the landing terms add ~-0.6 to -1.1/s; this keeps the total
-      penalty about where it was. Phase 2 keeps -0.04.
+      penalty about where it was. Phases 2 and 3 keep -0.04.
       ``smoothness``
       -0.04 -> -0.005: at the base weights from the start they mostly
       priced the exploration noise, so the first run cut its std and stood
@@ -85,8 +85,8 @@ Rewards
       last run held the flat cap at 2.8 m/s on a 14 % error.
       ``track_lin_vel_y`` 1 -> 2, to match x's doubled kernel: with x at
       2 + 1 + 1 (kernel, linear, averaged xy) against y's 1 + 1, run
-      2026-11-22_00-43-26 tracked |vy| > 0.6 m/s 18-22 % short. Phase 2
-      inherits it.
+      2026-11-22_00-43-26 tracked |vy| > 0.6 m/s 18-22 % short. Later phases
+      inherit it.
       ``flat_orientation`` -2.5 -> -5, ``ang_vel_xy`` -0.05 -> -0.1: roll
       swung +-3-5 deg per stride on flat and reached 18 deg on blocks.
       ``heading_hold`` -0.5, ramped to -2 (stage 2's weight, so the critic

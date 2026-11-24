@@ -114,6 +114,15 @@ def dhav1w_split_vpies_softlock_ppo_runner_cfg(
     return cfg
 
 
+def dhav1w_split_vpies_softlock_warm_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    """Stage 1 runner cfg for a soft-lock phase warm-started from an earlier
+    one: no leg std floor (it would push the donor's std back up to 0.6)."""
+    cfg = dhav1w_split_vpies_softlock_ppo_runner_cfg(wheels_locked=True)
+    assert isinstance(cfg.algorithm, SplitVpiesPpoCfg)
+    cfg.algorithm.leg_std_floor = (0.0, 0, 0)
+    return cfg
+
+
 def dhav1w_split_vpies_unlocked_ppo_runner_cfg(
     entropy_coef: float = 0.002,
     std_cap: float = _UNLOCKED_STD_CAP,
