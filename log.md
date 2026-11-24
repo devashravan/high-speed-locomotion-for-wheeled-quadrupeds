@@ -5,7 +5,30 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Phase 2: hip_abduction_splay -10
+## Phase 2: heading_hold -4, reference kept across slow resamples
+
+**What:**
+- `heading_hold` (`rewards.py`): new option `keep_ref_on_resample`
+  (default off, so Phases 1 and 3 are unchanged). When on, a command
+  resample keeps the heading reference if the previous and the new yaw
+  command are both within `max_yaw_cmd` (0.35 rad/s); it still resets at
+  episode start and on a resample into or out of a faster turn.
+- Phase 2: `heading_hold` -2 -> -4 with the option on.
+
+**Why:** model_3000 drifted 6-9 deg per 10 s at 1-3 m/s with encoder bias
+and observation noise (0.4-1.4 without; one noise seed). The reference reset
+every 4-5 s, so the error never passed ~3 deg (~-0.07/s at -2). The actor's
+1 s history can see a drift this size in the gyro. Watch: corrective turns
+after yaw-moment pushes (now not forgiven at the next resample; 0.5 rad
+clip).
+
+**Checked (CPU, fake env, 0.016 rad/s drift, resamples every 4.5 s, 10 s):**
+straight and slow-turn commands end at 9.1 deg error with the option
+(0.9 deg without), -0.32/s at -4 (-0.13/s at -4 without); a fast-turn
+segment in between still resets the reference. Phase 2 builds (train and
+play) with -4 and the option; `heading_hold_ramp` is not in its curricula.
+
+## `c500005` Phase 2: hip_abduction_splay -10
 
 **What:** new reward `hip_abduction_splay` (`rewards.py`, after
 `axle_track_width`), added to Phase 2 only at -10 per rad:

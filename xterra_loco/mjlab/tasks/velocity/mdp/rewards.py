@@ -809,6 +809,7 @@ def heading_hold(
     max_err: float = 0.5,
     max_yaw_cmd: float = 0.35,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+    keep_ref_on_resample: bool = False,
 ) -> torch.Tensor:
     """|heading - commanded heading|, clipped, for (near-)straight commands
     (|wz_cmd| <= ``max_yaw_cmd``); the commanded heading integrates the small
@@ -817,7 +818,12 @@ def heading_hold(
     driver does on the dash. Envs commanded to turn faster are exempt: with an
     integrated reference, ordinary yaw-tracking lag (~25 %) piled up ~1 rad per
     segment and the first Stage 3 run yanked the robot round at speed
-    (flat falls 0.05 -> 0.34 within 20 iterations). Resets at every resample."""
+    (flat falls 0.05 -> 0.34 within 20 iterations). Resets at every resample,
+    unless ``keep_ref_on_resample``: then a resample keeps the reference when
+    the previous and the new yaw command are both within ``max_yaw_cmd``
+    (straight, lateral, standing, slow turns), so slow drift builds up over
+    the episode instead of being forgiven every few seconds; it still resets
+    at episode start and on a resample into or out of a faster turn."""
     asset: Entity = env.scene[asset_cfg.name]
     yaw = asset.data.heading_w
     term = env.command_manager.get_term(command_name)
@@ -826,9 +832,18 @@ def heading_hold(
     if ref is None or ref.shape[0] != env.num_envs:
         ref = yaw.clone()
     since = getattr(term, "time_since_resample", None)
-    fresh = env.episode_length_buf <= 1
+    start = env.episode_length_buf <= 1
+    resampled = torch.zeros_like(start)
     if since is not None:
-        fresh = fresh | (since <= env.step_dt * 0.5)
+        resampled = since <= env.step_dt * 0.5
+    if keep_ref_on_resample:
+        prev_wz = getattr(env, "_xt_heading_prev_wz", None)
+        if prev_wz is None or prev_wz.shape != wz.shape:
+            prev_wz = wz.clone()
+        slow = (prev_wz.abs() <= max_yaw_cmd) & (wz.abs() <= max_yaw_cmd)
+        resampled = resampled & ~slow
+        env._xt_heading_prev_wz = wz.clone()
+    fresh = start | resampled
     ref = torch.where(fresh, yaw, ref + wz * env.step_dt)
     env._xt_heading_ref = ref
     err = torch.atan2(torch.sin(yaw - ref), torch.cos(yaw - ref)).abs()

@@ -14,8 +14,9 @@ Wheels
     removed).
 Rewards
   - Phase 1's weight ramps removed, weights fixed at their end values:
-    ``wheel_contact_slip`` -2, ``heading_hold`` -2, ``action_rate`` -0.04,
-    ``wheel_landing_impulse`` -0.02, ``wheel_landing_approach_slip`` -3.
+    ``wheel_contact_slip`` -2, ``action_rate`` -0.04,
+    ``wheel_landing_impulse`` -0.02, ``wheel_landing_approach_slip`` -3
+    (``heading_hold``: below).
 Events
   - Payload and push ramps from iteration 0 over 500 iterations (Phase 1 holds
     both off until 600 while its trot forms; the donor already trots).
@@ -29,6 +30,15 @@ Rewards added
     3 m/s posture this is ~-1.2/s against ~5-6/s of tracking.
     ``axle_track_width`` (-5, the same narrowing through the axle positions,
     ~-0.5/s there) stays as Phase 1's.
+Rewards changed
+  - ``heading_hold`` -4 (Phase 1 ends at -2) with ``keep_ref_on_resample``:
+    a resample keeps the heading reference when the old and new yaw
+    commands are both within 0.35 rad/s, so slow drift builds up over the
+    episode (it reset every 4-5 s, capping the error near 3 deg, ~-0.07/s).
+    model_3000 drifted 6-9 deg per 10 s at 1-3 m/s with encoder bias and
+    observation noise (0.4-1.4 without): ~-0.3/s now. The 1 s actor history
+    sees a drift this size in the gyro. Pushes now leave a heading error to
+    correct, bounded by the 0.5 rad clip.
 Curriculum
   - Terrain rows and speed caps restart from row 0 and 0.5 m/s (curriculum
     state is not in checkpoints).
@@ -44,7 +54,6 @@ from .env_cfgs import LEG_ORDER
 from .phase1_env_cfg_split_vpies import (
     _ACTION_RATE_WEIGHT,
     _CONTACT_SLIP_WEIGHT,
-    _HEADING_HOLD_WEIGHT,
     _LANDING_APPROACH_WEIGHT,
     _LANDING_IMPULSE_WEIGHT,
     _WHEEL_LOCK_END,
@@ -63,7 +72,6 @@ _PUSH_RAMP_ITERS = (0, 500)
 # ---- rewards: Phase 1's ramp end values, fixed ----
 _FIXED_WEIGHTS = {
     "wheel_contact_slip": _CONTACT_SLIP_WEIGHT[1],
-    "heading_hold": _HEADING_HOLD_WEIGHT[1],
     "action_rate": _ACTION_RATE_WEIGHT[1],
     "wheel_landing_impulse": _LANDING_IMPULSE_WEIGHT[1],
     "wheel_landing_approach_slip": _LANDING_APPROACH_WEIGHT[1],
@@ -71,6 +79,7 @@ _FIXED_WEIGHTS = {
 _HIP_SPLAY_WEIGHT = -10.0  # per rad past the band, summed over the two pairs
 _HIP_SPLAY_BAND = 0.035  # rad (2 deg), on the averaged in/out part
 _HIP_SPLAY_TAU = 0.4  # s
+_HEADING_HOLD_WEIGHT = -4.0  # Phase 1 ends at -2
 
 
 def dhav1w_phase2_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
@@ -84,6 +93,12 @@ def dhav1w_phase2_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     for name, weight in _FIXED_WEIGHTS.items():
         cfg.curriculum.pop(f"{name}_ramp", None)
         cfg.rewards[name].weight = weight
+
+    # ================= rewards: heading held across slow resamples =================
+    cfg.curriculum.pop("heading_hold_ramp", None)
+    heading = cfg.rewards["heading_hold"]
+    heading.weight = _HEADING_HOLD_WEIGHT
+    heading.params = {**heading.params, "keep_ref_on_resample": True}
 
     # ================= rewards: posture =================
     cfg.rewards["hip_abduction_splay"] = RewardTermCfg(
