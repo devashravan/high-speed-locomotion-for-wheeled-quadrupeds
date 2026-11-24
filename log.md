@@ -5,7 +5,35 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Phase 2: wheel_landing_impulse -0.1, braking only, 20 ms
+## Phase 2: landing impulse -0.02 braking only, heading clip 1.0 rad
+
+**What:** Phase 2 only.
+- `wheel_landing_impulse`: Phase 1's end weight and window (-0.02 per N s,
+  40 ms, now in `_FIXED_WEIGHTS`) with `8492ba2`'s `braking_only` kept
+  (`8492ba2` had -0.1 and 20 ms).
+- `heading_hold`: error clip `max_err` 0.5 -> 1.0 rad (weight -4 and
+  `keep_ref_on_resample` as `20a9c76`).
+
+**Why:** run 2026-11-24_16-42-07 (all of `755b058`..`8492ba2`) lost top
+speed: 3 m/s command 2.14-2.81 m/s against model_3000's 2.94, 3.5 m/s
+1.9-2.3 against 3.34. TensorBoard: the landing term sat at ~-0.55/s from
+iteration 800 to 5000, the largest new cost; the policy halved its
+touchdown braking with short, quick steps (260-300 touchdowns per 10 s
+against ~165). Splay (~-0.04/s) and the Phase 2 setup (cap back to ~3 m/s by
+iteration 1500) don't account for it. Sideways (+-1 m/s) drift grew to
+~50 deg per 10 s: with the reference kept across resamples the error passes
+the 0.5 rad clip, where the penalty stops growing. Braking only at -0.02
+is ~-0.2/s on model_3000's gait at 3 m/s, below Phase 1's any-direction
+~-0.55/s (which also charged the push-off from ~15 ms), so it is a weaker
+landing penalty than the donor's. If speed comes back, the -0.1 weight was
+the cause.
+
+**Checked (CPU, config only):** Phase 2 builds (train and play):
+landing weight -0.02, 40 ms, `braking_only`, no landing ramp; heading -4,
+`max_err` 1.0, `keep_ref_on_resample`; only `push_ramp` left among the
+ramps in training.
+
+## `8492ba2` Phase 2: wheel_landing_impulse -0.1, braking only, 20 ms
 
 **What:**
 - `wheel_landing_impulse` (`rewards.py`): new option `braking_only`
