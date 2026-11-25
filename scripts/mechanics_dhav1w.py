@@ -33,6 +33,15 @@ Run (one constant forward command ``--v`` from standing, ``--duration`` s):
     from touchdown to lift-off. Summary per leg: stance mean and spread,
     in-stance change, swing mean, and the drift of the stance mean over the
     run (a hip walking outward or inward).
+  * ``joints_<leg>.png`` (one per leg, FL / FR / RL / RR): for the hip,
+    thigh, calf and wheel of that leg, joint speed and applied torque over
+    the trace span with the DC-motor torque limits at that speed (dashed) and
+    stance shaded, and next to it the torque-speed plane over the steady
+    window (stance / swing points) with the motor envelope; wheels also show
+    the 40 rad/s hardware speed. Summary per joint: peak and mean |speed|,
+    peak and rms torque, share of samples on the torque limit (within 2 % of
+    the effort limit) and the share on it while driving (torque and speed
+    the same sign).
 
 Push battery (``--push-battery``): one push per rollout (``--push-force`` N for
 0.1 s), in every ``--push-dirs`` direction (body frame: front, back, left,
@@ -55,6 +64,7 @@ import json
 import shlex
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -65,6 +75,7 @@ import mujoco  # noqa: E402
 
 import eval_scenario_dhav1w as es  # noqa: E402
 import sim2sim_mujoco_dhav1w as drv  # noqa: E402
+from _actuator import ActuatorModel  # noqa: E402
 
 for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
@@ -77,6 +88,7 @@ MASS_KG = 22.914
 G = 9.81
 CONTACT_N = 10.0  # N, as the training contact sensor
 BOUNCE_AIR_S = (0.010, 0.040)  # s, as the leaderboard: a re-touch, not a stride
+WHEEL_HW_MAX = 40.0  # rad/s, hardware wheel speed (the model's 45 is the no-load intercept)
 
 
 def _col(leg: str, group: str) -> int:
@@ -442,6 +454,113 @@ def plot_battery(results: list[dict], traces: dict, path: Path, title: str, dirs
 
 
 # --------------------------------------------------------------------------- #
+def _actuator(policy: str) -> ActuatorModel:
+    """The DC-motor torque-speed clip the rollout applies (deploy.yaml, policy joint order, as the driver)."""
+    cfg = drv._resolve_deploy_cfg(policy, None)
+    return ActuatorModel(JOINTS, cfg["effort_limit"], cfg, SimpleNamespace(actuator_model="auto"))
+
+
+def _limits(act: ActuatorModel, j: int, dq: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(tau_min, tau_max) of joint ``j`` along a speed array, the DC-motor law of ``ActuatorModel.limits``."""
+    dq = np.asarray(dq, dtype=np.float64)
+    eff = float(act.effort[j])
+    if not act.active[j]:
+        return np.full_like(dq, -eff), np.full_like(dq, eff)
+    v = np.clip(dq, -act.v_corner[j], act.v_corner[j])
+    return (np.maximum(act.sat[j] * (-1.0 - v / act.v_nl[j]), -eff),
+            np.minimum(act.sat[j] * (1.0 - v / act.v_nl[j]), eff))
+
+
+def joint_stats(F: dict, win: np.ndarray, act: ActuatorModel) -> dict:
+    """Per joint over the steady window: speed and torque size, and the share of
+    samples on the torque-speed limit (within 2 % of the effort limit)."""
+    dq, tau = F["dq"][win], F["tau"][win]
+    out = {}
+    for leg in LEGS:
+        out[leg] = {}
+        for g in GROUPS:
+            j = _col(leg, g)
+            lo_j, hi_j = _limits(act, j, dq[:, j])
+            tol = 0.02 * act.effort[j]
+            on_hi, on_lo = tau[:, j] >= hi_j - tol, tau[:, j] <= lo_j + tol
+            out[leg][g] = {"absmax_dq": float(np.abs(dq[:, j]).max()), "mean_abs_dq": float(np.abs(dq[:, j]).mean()),
+                           "absmax_tau": float(np.abs(tau[:, j]).max()),
+                           "rms_tau": float(np.sqrt((tau[:, j] ** 2).mean())),
+                           "on_limit_share": float((on_hi | on_lo).mean()),
+                           "on_drive_limit_share": float((np.where(tau[:, j] >= 0, on_hi, on_lo)
+                                                          & (tau[:, j] * dq[:, j] > 0)).mean())}
+    return out
+
+
+def plot_leg_joints(F: dict, J: dict, act: ActuatorModel, leg: str, path: Path, title: str,
+                    t0: float, t1: float, win: np.ndarray):
+    """One leg: per joint (hip, thigh, calf, wheel) a time trace of speed and
+    torque with the instantaneous torque limits (left) and the torque-speed
+    plane with the motor envelope over the steady window (right)."""
+    plt = _plt()
+    i = LEGS.index(leg)
+    t = F["t"]
+    m = (t >= t0) & (t <= t1)
+    fig, axs = plt.subplots(4, 2, figsize=(16, 12), gridspec_kw={"width_ratios": [2.4, 1]})
+    for r, g in enumerate(GROUPS):
+        j = _col(leg, g)
+        dq, tau = F["dq"][:, j], F["tau"][:, j]
+        lo, hi = _limits(act, j, dq)
+        s = J[leg][g]
+        # ---- time trace ----
+        ax = axs[r, 0]
+        _bands(ax, t[m], F["con"][m, i], "tab:green", 0.12, "stance")
+        _bands(ax, t[m], F["push"][m], "red", 0.25, "push")
+        ax.plot(t[m], dq[m], lw=1, color="tab:blue", label="ω")
+        ax.set_ylabel(f"{g} ω [rad/s]", color="tab:blue", fontsize=9)
+        ax.tick_params(axis="y", colors="tab:blue")
+        if g == "wheel":
+            ax.axhline(WHEEL_HW_MAX, color="tab:blue", ls=":", lw=0.8)
+            ax.axhline(-WHEEL_HW_MAX, color="tab:blue", ls=":", lw=0.8)
+        tx = ax.twinx()
+        tx.plot(t[m], tau[m], lw=1, color="tab:red", label="τ")
+        tx.plot(t[m], hi[m], lw=0.8, ls="--", color="0.3", label="τ limit")
+        tx.plot(t[m], lo[m], lw=0.8, ls="--", color="0.3")
+        tx.set_ylabel("τ [N·m]", color="tab:red", fontsize=9)
+        tx.tick_params(axis="y", colors="tab:red")
+        ax.grid(alpha=0.3)
+        ax.set_title(f"{leg} {g}: |ω| max {s['absmax_dq']:.1f}, mean {s['mean_abs_dq']:.1f} rad/s;"
+                     f" |τ| max {s['absmax_tau']:.1f}, rms {s['rms_tau']:.1f} N·m;"
+                     f" on limit {100 * s['on_limit_share']:.0f} % (driving {100 * s['on_drive_limit_share']:.0f} %)",
+                     fontsize=9)
+        if r == 0:
+            h1, l1 = ax.get_legend_handles_labels()
+            h2, l2 = tx.get_legend_handles_labels()
+            ax.legend(h1 + h2, l1 + l2, loc="upper right", fontsize=8, ncol=4)
+        # ---- torque-speed plane ----
+        ax = axs[r, 1]
+        st = win & F["con"][:, i]
+        sw = win & ~F["con"][:, i]
+        ax.scatter(dq[sw], tau[sw], s=2, alpha=0.35, color="tab:orange", label="swing")
+        ax.scatter(dq[st], tau[st], s=2, alpha=0.35, color="tab:green", label="stance")
+        v_nl = float(act.v_nl[j]) if act.active[j] else 0.0
+        vmax = max(v_nl, float(np.abs(dq[win]).max())) * 1.05
+        vv = np.linspace(-vmax, vmax, 400)
+        elo, ehi = _limits(act, j, vv)
+        ax.plot(vv, ehi, color="k", lw=1, label="motor limit")
+        ax.plot(vv, elo, color="k", lw=1)
+        ax.axhline(0, color="0.5", lw=0.6)
+        ax.axvline(0, color="0.5", lw=0.6)
+        if g == "wheel":
+            ax.axvline(WHEEL_HW_MAX, color="tab:blue", ls=":", lw=0.8, label=f"hw max {WHEEL_HW_MAX:g}")
+            ax.axvline(-WHEEL_HW_MAX, color="tab:blue", ls=":", lw=0.8)
+        ax.set_xlabel("ω [rad/s]", fontsize=9)
+        ax.set_ylabel("τ [N·m]", fontsize=9)
+        ax.grid(alpha=0.3)
+        if r == 0:
+            ax.legend(loc="upper right", fontsize=7, markerscale=4)
+    axs[-1, 0].set_xlabel("time since the command started [s]")
+    fig.suptitle(title, fontsize=11)
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
 def _default_q(policy: str) -> np.ndarray:
     cfg = drv._resolve_deploy_cfg(policy, None)
     dj = cfg.get("default_joint_pos") or cfg.get("default_joint_positions")
@@ -480,6 +599,7 @@ def main():
     rec = Recorder(args.every)
     es.mujoco = _MujocoProxy(rec)
     default_q = _default_q(args.policy)
+    act = _actuator(args.policy)
     summary = {"label": args.label, "policy": args.policy, "v": args.v, "scenario_args": args.scenario_args}
 
     if not args.push_battery:
@@ -490,13 +610,16 @@ def main():
         S = {"fell": bool(M["metrics"].get("fell")), "fall_cause": M["metrics"].get("fall_cause"),
              "vx_mean_window": float(F["vx"][win].mean()),
              "footfall": footfall_stats(F, win), "energy": energy_stats(F, win),
-             "hip": hip_stats(F, win, default_q)}
+             "hip": hip_stats(F, win, default_q), "joints": joint_stats(F, win, act)}
         summary["run"] = S
         t0 = args.window_start
         plot_footfall(F, out_dir / "footfall.png", f"{args.label}: cmd {args.v:g} m/s, footfall", t0, t0 + args.plot_span)
         plot_footfall(F, out_dir / "footfall_full.png", f"{args.label}: cmd {args.v:g} m/s, whole run")
         plot_energy(S["energy"], out_dir / "energy.png", f"{args.label}: cmd {args.v:g} m/s, steady window from {t0:g} s")
         plot_hips(F, S["hip"], default_q, out_dir / "hip_stance.png", f"{args.label}: hip joints in stance", t0, t0 + args.plot_span)
+        for leg in LEGS:
+            plot_leg_joints(F, S["joints"], act, leg, out_dir / f"joints_{leg}.png",
+                            f"{args.label}: cmd {args.v:g} m/s, {leg} leg joint speed and torque", t0, t0 + args.plot_span, win)
         ff, en = S["footfall"], S["energy"]
         print(f"[mech] {args.label} v{args.v:g}: vx {S['vx_mean_window']:.2f}  strides/s {ff['strides_per_s']:.2f}  "
               f"bounce {ff['bounce_share']:.2f}  chatter {ff['chatter_share']:.2f}  no-wheel-down {ff['no_wheel_down']:.2f}  "
@@ -510,6 +633,10 @@ def main():
                   f"{np.degrees(h['stance_mean_sd_rad']):.2f}, change in stance "
                   f"{np.degrees(h['in_stance_change_rad']):+.2f} deg, drift "
                   f"{np.degrees(h['stance_drift_rad_per_s']):+.3f} deg/s")
+        for leg in LEGS:
+            print(f"       joints {leg}: " + "  ".join(
+                f"{g} |w|max {S['joints'][leg][g]['absmax_dq']:.1f} |tau|rms {S['joints'][leg][g]['rms_tau']:.1f} "
+                f"lim {100 * S['joints'][leg][g]['on_limit_share']:.0f}%" for g in GROUPS))
     else:
         phases = [round(k * args.stride_s / args.push_phases, 4) for k in range(args.push_phases)]
         results, traces = [], {}

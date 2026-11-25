@@ -59,6 +59,8 @@ from .phase2_env_cfg_split_vpies_legwork import dhav1w_phase2_split_vpies_legwor
 from .split_vpies_legwork_rl_cfg import dhav1w_split_vpies_legwork_ppo_runner_cfg
 from .phase2_env_cfg_split_vpies_wheelroom import dhav1w_phase2_split_vpies_wheelroom_env_cfg
 from .split_vpies_wheelroom_rl_cfg import dhav1w_split_vpies_wheelroom_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_landing import dhav1w_phase2_split_vpies_landing_env_cfg
+from .split_vpies_landing_rl_cfg import dhav1w_split_vpies_landing_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -288,5 +290,18 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_wheelroom_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_wheelroom_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_wheelroom_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "landing" (Exp A8): A7 plus penalties on how the front legs land
+# and swing (net stance braking, knee straightening against a braking thigh)
+# with a guard for each way around them, motor-region and self-clearance
+# guards, curriculum at model_200's caps. Rewards only; A7 actor. Warm-start
+# from A7 model_200.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesLanding-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_landing_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_landing_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_landing_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )

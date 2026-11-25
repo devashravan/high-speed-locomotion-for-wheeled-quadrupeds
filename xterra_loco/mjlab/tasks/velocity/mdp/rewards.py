@@ -4009,3 +4009,461 @@ def swing_negative_work(
     B, W = swinging.shape
     per_leg = neg.view(B, W, -1).sum(dim=-1)
     return torch.sum(per_leg * swinging.float(), dim=1)
+
+
+# --------------------------------------------------------------------------- #
+# Exp A8 "landing": front-leg touchdown, knee timing and their guards
+# --------------------------------------------------------------------------- #
+# Measured on A7 model_200 and s77 (rith-run Robust3 final) in MuJoCo at a 6.0
+# m/s command (2 kHz), see each docstring. Every term below is a penalty
+# (weight < 0): nothing can be farmed, a policy can only avoid the priced
+# situation. They read the simulator state for the REWARD only; none of it
+# reaches the actor's observation.
+
+
+def _forward_speed_gate(env: "ManagerBasedRlEnv", command_name: str, v0: float, v1: float) -> torch.Tensor:
+    """:func:`speed_gate` on |vx|, and 0 for a backward command: the A8 terms
+    describe a forward run (thigh "forward" swing, wheel "ahead" of the hip)."""
+    cmd = env.command_manager.get_command(command_name)
+    return speed_gate(env, command_name, v0, v1) * (cmd[:, 0] > 0.0).float()
+
+
+def _previous_step_value(env: "ManagerBasedRlEnv", key: str, value: torch.Tensor) -> torch.Tensor:
+    """The value of ``value`` one policy step ago (the current value on an
+    episode's first step), kept on the env under ``key``. Call once per step
+    per key: the reward manager evaluates each term once per step."""
+    prev = getattr(env, key, None)
+    if prev is None or prev.shape != value.shape:
+        prev = value.clone()
+    fresh = (env.episode_length_buf <= 1).unsqueeze(1)
+    out = torch.where(fresh, value, prev)
+    setattr(env, key, value.clone())
+    return out
+
+
+def _loaded_touchdown(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    wheel_ids: tuple[int, ...],
+    contact_force: float,
+    key: str,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """``(event, t_since)``, each ``[B, n]`` for the wheels ``wheel_ids``:
+    ``event`` on the first policy step of a LOADED stance (some physics
+    substep above ``contact_force``, after a step with none), ``t_since`` the
+    time from the oldest loaded substep of this step to now [s]. State kept on
+    the env under ``key`` (one key per calling term).
+
+    Not the sensor's ``compute_first_contact``: its air-time clock counts any
+    contact (``found > 0``), so a light kiss of the rim at full reach, before
+    the loaded landing, is a "touchdown" there. A7 model_200 at 6.0 m/s in the
+    training env: its first contacts land +2.8 cm ahead on average but +9.4 cm
+    at the 90th percentile, while its loaded (> 10 N) touchdowns in MuJoCo
+    stay within +4.8 cm."""
+    contact: ContactSensor = env.scene[sensor_name]
+    fh = contact.data.force_history
+    assert fh is not None, "_loaded_touchdown: contact sensor needs force_history"
+    down = torch.norm(fh[:, list(wheel_ids)], dim=-1) > contact_force  # [B, n, H], index 0 = newest
+    touching = down.any(dim=-1)
+    prev = getattr(env, key, None)
+    if prev is None or prev.shape != touching.shape:
+        prev = torch.zeros_like(touching)
+    fresh = (env.episode_length_buf <= 1).unsqueeze(1)
+    event = touching & ~prev & ~fresh
+    setattr(env, key, touching.clone())
+    h = down.shape[-1]
+    idx = torch.arange(h, device=down.device).expand_as(down)
+    oldest = torch.max(torch.where(down, idx, torch.zeros_like(idx)), dim=-1).values  # [B, n]
+    t_since = (oldest.float() + 0.5) * env.physics_dt
+    return event, t_since
+
+
+def front_stance_braking(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    asset_name: str = "robot",
+    wheel_ids: tuple[int, ...] = (0, 1),
+    contact_force: float = 10.0,
+    min_vertical_impulse: float = 2.0,
+    max_ratio: float = 0.5,
+    v0: float = 3.0,
+    v1: float = 4.0,
+) -> torch.Tensor:
+    """Net braking of each stance of the wheels ``wheel_ids`` (contact-sensor
+    columns, FL FR RL RR = 0 1 2 3), counted once at lift-off:
+    ``clamp(relu(-Jx) / max(Jz, min_vertical_impulse), 0, max_ratio)``, with
+    ``Jx`` the ground's horizontal impulse on the wheel along the heading and
+    ``Jz`` its vertical impulse over the stance, both summed over the physics
+    substeps of the sensor's ``force_history`` (needs history_length >=
+    decimation). Summed over the wheels, x :func:`_forward_speed_gate` at
+    lift-off, / step_dt so each stance counts ``weight x ratio``. Use with a
+    negative weight.
+
+    Raw impulse, no rolling-resistance add-back (unlike the brake check of
+    :func:`stance_sweep`): with it every stance of both policies below reads
+    "not braking", so the term would be inert. A7 model_200 (6.0 m/s): front
+    stances brake on net 97 % of the time, mean ratio 0.046, nearly all of it
+    (-0.27 of -0.27 N s) in the first 10 ms, and nothing is pushed back later
+    in the stance. s77: the first 10 ms brake harder (-0.41 N s), the rest of
+    the same stance pushes +0.38, mean ratio 0.002. Charging only the NET
+    braking of a stance prices landing off ground speed and not pushing back
+    within the stance, whatever does the pushing (thigh sweep, wheel torque).
+
+    Normalised by the stance's own vertical impulse, so unloading the front
+    wheels does not lower it; the floor ``min_vertical_impulse`` (a normal
+    stance carries ~11 N s) keeps a brief tap from dividing by ~0."""
+    asset: Entity = env.scene[asset_name]
+    contact: ContactSensor = env.scene[sensor_name]
+    fh = contact.data.force_history
+    assert fh is not None, "front_stance_braking: contact sensor needs force_history"
+    fh = fh[:, list(wheel_ids)]  # [B, n, H, 3]: the push of the wheel on the ground
+    heading = asset.data.heading_w
+    f = torch.stack((torch.cos(heading), torch.sin(heading)), dim=-1)  # [B, 2]
+    down = torch.norm(fh, dim=-1) > contact_force  # [B, n, H]
+    f_run = -(fh[..., 0] * f[:, None, None, 0] + fh[..., 1] * f[:, None, None, 1])
+    f_up = torch.clamp(-fh[..., 2], min=0.0)
+    jx_step = torch.sum(f_run * down.float(), dim=-1) * env.physics_dt  # [B, n]
+    jz_step = torch.sum(f_up * down.float(), dim=-1) * env.physics_dt
+    touching = down.any(dim=-1)
+
+    st = getattr(env, "_xt_front_brake_state", None)
+    if st is None or st["jx"].shape != jx_step.shape:
+        st = {"jx": torch.zeros_like(jx_step), "jz": torch.zeros_like(jz_step),
+              "on": torch.zeros_like(touching)}
+        env._xt_front_brake_state = st
+    fresh = (env.episode_length_buf <= 1).unsqueeze(1)
+    jx = torch.where(fresh, torch.zeros_like(jx_step), st["jx"]) + jx_step
+    jz = torch.where(fresh, torch.zeros_like(jz_step), st["jz"]) + jz_step
+    ended = st["on"] & ~fresh & ~touching
+    ratio = torch.clamp(torch.clamp(-jx, min=0.0) / torch.clamp(jz, min=min_vertical_impulse), max=max_ratio)
+    paid = ratio * ended.float()
+    st["jx"] = torch.where(touching, jx, torch.zeros_like(jx))
+    st["jz"] = torch.where(touching, jz, torch.zeros_like(jz))
+    st["on"] = touching
+    return paid.sum(dim=1) * _forward_speed_gate(env, command_name, v0, v1) / env.step_dt
+
+
+def motor_operating_region(
+    env: "ManagerBasedRlEnv",
+    asset_cfg: SceneEntityCfg,
+    max_excess: float = 1.0,
+) -> torch.Tensor:
+    """PD torque DEMAND outside the torque-speed region of each actuator (the
+    region :func:`mjlab.actuator.dc_actuator.dc_motor_clip` delivers): per
+    joint ``(excess / saturation_effort)^2``, excess clamped at ``max_excess``
+    x saturation, summed over the ``asset_cfg`` joints. 0 anywhere inside the
+    region. Use with a negative weight.
+
+    Port of the rith-run term (the motor-operating-region constraint of Shin
+    et al., arXiv 2312.17507, 2023, as a penalty). A demand outside the region
+    is clipped silently, so the leg does not do what the policy planned
+    exactly when it is fastest. A7 model_200 at 6.0 m/s has the calves on
+    their torque-speed limit 38 % of the time. The region is the linear curve
+    of the simulator, below the measured leg curve of xTerra at speed, so this
+    errs on the safe side. Actuators without ``saturation_effort`` are
+    skipped."""
+    asset: Entity = env.scene[asset_cfg.name]
+    n = asset.data.joint_pos.shape[1]
+    sel = torch.zeros(n, dtype=torch.bool, device=env.device)
+    sel[asset_cfg.joint_ids] = True
+    total = torch.zeros(env.num_envs, device=env.device)
+    for a in asset.actuators:
+        if getattr(a, "saturation_effort", None) is None:
+            continue
+        ids = a.target_ids
+        keep = sel[ids]
+        if not bool(keep.any()):
+            continue
+        q = asset.data.joint_pos[:, ids]
+        qd = asset.data.joint_vel[:, ids]
+        tau = a.stiffness * (asset.data.joint_pos_target[:, ids] - q)
+        tau = tau + a.damping * (asset.data.joint_vel_target[:, ids] - qd)
+        tau = tau + asset.data.joint_effort_target[:, ids]
+        sat, vnl, lim = a.saturation_effort, a.velocity_limit_motor, a.force_limit
+        v = torch.clamp(qd, min=-vnl * (1.0 + lim / sat), max=vnl * (1.0 + lim / sat))
+        top = torch.clamp(sat * (1.0 - v / vnl), max=lim)
+        bottom = torch.clamp(sat * (-1.0 - v / vnl), min=-lim)
+        excess = torch.clamp(tau - top, min=0.0) + torch.clamp(bottom - tau, min=0.0)
+        excess = torch.clamp(excess / sat, max=max_excess)
+        total = total + torch.sum(torch.square(excess) * keep.float(), dim=1)
+    return total
+
+
+def wheel_clearance(
+    env: "ManagerBasedRlEnv",
+    asset_cfg: SceneEntityCfg,
+    wheel_radius: float = 0.086,
+    margin: float = 0.06,
+) -> torch.Tensor:
+    """``sum over wheel pairs relu(2 r + margin - d)`` [m], ``d`` the distance
+    between two wheel centres (``asset_cfg.body_ids``: the four wheels). 0
+    while every pair of rims is more than ``margin`` apart. Speed-independent.
+    Use with a negative weight.
+
+    Port of the rith-run term (same-side wheels touched in their evals once 20
+    ms of action latency was added; ``self_collision`` only charges the
+    contact itself). A guard: the closest pair of A7 model_200 is FL-RL at
+    29.7 cm (s77: 31.9 cm at 7.7 m/s), against 2 r + 6 cm = 23.2 cm."""
+    asset: Entity = env.scene[asset_cfg.name]
+    p = asset.data.body_link_pos_w[:, asset_cfg.body_ids]  # [B, 4, 3]
+    d = torch.cdist(p, p)
+    lim = 2.0 * wheel_radius + margin
+    iu = torch.triu_indices(p.shape[1], p.shape[1], offset=1, device=p.device)
+    return torch.sum(torch.clamp(lim - d[:, iu[0], iu[1]], min=0.0), dim=1)
+
+
+def joint_default_offset_excess(
+    env: "ManagerBasedRlEnv",
+    asset_cfg: SceneEntityCfg,
+    upper: float | None = None,
+    lower: float | None = None,
+    scale: float = 0.1,
+    command_name: str | None = None,
+    v0: float = 0.0,
+    v1: float = 0.0,
+) -> torch.Tensor:
+    """Joints outside a band around their DEFAULT angle [-]: with
+    ``d = q - q_default``, ``sum_j ((relu(d - upper) + relu(lower - d)) /
+    scale)^2`` (a None side is open). Quadratic, so its gradient is 0 where it
+    starts. Optional :func:`_forward_speed_gate` with ``command_name``. Use
+    with a negative weight.
+
+    Used twice in A8:
+      - front thighs, ``upper`` +25 deg: the closest self pair in every eval is
+        the front knee and the trunk (``calf_collision1 | trunk_collision``),
+        and that gap depends on the BACKWARD angle of the front thigh alone
+        (posed model: 14.3 cm at default, 8.6 at +20 deg, ~7 at +25, 5.5 at
+        +30, 3.7 at +40; the knee angle moves it < 1.5 cm). A7 model_200
+        reaches +20.8 deg (8.3 cm in the eval), s77 +32 deg (4.8 cm at 7.7
+        m/s). A joint band, not a geometric distance, on purpose: a distance
+        guard could be met by splaying the knees out sideways, a thigh angle
+        cannot.
+      - front calves, ``lower`` -35 deg (speed-gated): the knee-timing term
+        favours keeping the knee folded through the forward swing; this caps
+        how deep (A7 folds to -18 deg in the swing, s77 -26 at 6.0 and -34 at
+        7.7), so the unfold still fits before touchdown."""
+    asset: Entity = env.scene[asset_cfg.name]
+    ids = asset_cfg.joint_ids
+    d = asset.data.joint_pos[:, ids] - asset.data.default_joint_pos[:, ids]
+    over = torch.zeros_like(d)
+    if upper is not None:
+        over = over + torch.clamp(d - upper, min=0.0)
+    if lower is not None:
+        over = over + torch.clamp(lower - d, min=0.0)
+    r = torch.sum(torch.square(over / scale), dim=1)
+    if command_name is not None:
+        r = r * _forward_speed_gate(env, command_name, v0, v1)
+    return r
+
+
+def front_touchdown_ahead(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    asset_cfg: SceneEntityCfg,
+    site_cfg: SceneEntityCfg,
+    wheel_ids: tuple[int, ...] = (0, 1),
+    x_max: float = 0.10,
+    x_scale: float = 0.05,
+    max_excess: float = 2.0,
+    contact_force: float = 10.0,
+    v0: float = 3.0,
+    v1: float = 4.0,
+) -> torch.Tensor:
+    """Per loaded touchdown of the wheels ``wheel_ids``
+    (:func:`_loaded_touchdown`): how far the axle lands ahead of its hip
+    (thigh link origin) along the heading beyond ``x_max``, in units of
+    ``x_scale``, clamped at ``max_excess``; summed, x
+    :func:`_forward_speed_gate`, / step_dt so each touchdown counts ``weight x
+    excess``. Use with a negative weight.
+
+    The touchdown is seen at the end of the policy step, after the stance has
+    swept the axle back at ``v_base - v_axle`` since the first loaded substep;
+    the position is moved back to that instant with ``x + (v_base - v_axle) x
+    t_since`` (the correction of the rith-run term, timed by substep).
+
+    A guard against over-reaching once A8 prices braking. A7 model_200 at 6.0
+    m/s lands its front axles +7.0 cm ahead in the training env (p90 9.3, max
+    10.8; velocity correction and interpolation between the policy steps agree
+    within 0.2 cm) and +3.6 (max 4.8) in the MuJoCo eval (different contact
+    model); s77 in the MuJoCo eval +7.7 at 6.0, +4.9 at 7.7. The rith-run
+    notes: landing 7.5 cm ahead (MuJoCo eval) pitched their robot nose-up and
+    turned the front leg against its sweep. ``asset_cfg.body_ids``: the thigh
+    links, ``site_cfg.site_ids``: the axle sites of the SAME legs as
+    ``wheel_ids``, in the same order."""
+    asset: Entity = env.scene[asset_cfg.name]
+    event, t_since = _loaded_touchdown(env, sensor_name, wheel_ids, contact_force, "_xt_td_ahead_on")
+    heading = asset.data.heading_w
+    f = torch.stack((torch.cos(heading), torch.sin(heading)), dim=-1)  # [B, 2]
+    hip = asset.data.body_link_pos_w[:, asset_cfg.body_ids, :2]
+    axle = asset.data.site_pos_w[:, site_cfg.site_ids, :2]
+    x = torch.sum((axle - hip) * f.unsqueeze(1), dim=-1)  # [B, n]
+    v_base = torch.sum(asset.data.root_link_lin_vel_w[:, :2] * f, dim=-1)
+    v_axle = torch.sum(asset.data.site_lin_vel_w[:, site_cfg.site_ids, :2] * f.unsqueeze(1), dim=-1)
+    x_td = x + (v_base.unsqueeze(1) - v_axle) * t_since
+    exc = torch.clamp((x_td - x_max) / max(x_scale, 1e-6), min=0.0, max=max_excess)
+    return torch.sum(exc * event.float(), dim=1) * _forward_speed_gate(env, command_name, v0, v1) / env.step_dt
+
+
+def front_swing_knee_overlap(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    asset_cfg: SceneEntityCfg,
+    wheel_ids: tuple[int, ...] = (0, 1),
+    contact_force: float = 10.0,
+    max_power: float = 500.0,
+    v0: float = 3.0,
+    v1: float = 4.0,
+) -> torch.Tensor:
+    """Knee straightening while the thigh brakes the forward swing of the leg
+    [W]: per leg in the air (no substep of the step above ``contact_force``),
+    when the thigh swings forward (``w_thigh < 0``) and brakes (``tau w < 0``)
+    while the knee straightens (``w_calf > 0``) and drives (``tau w > 0``),
+    ``min(P_calf, -P_thigh)``, each clamped at ``max_power``; summed over the
+    legs, x :func:`_forward_speed_gate`. Use with a negative weight.
+
+    The energy the knee throws into the leg that the thigh takes back out:
+    straightening the knee during the forward swing flings the wheel forward
+    and makes the leg 46 % heavier to stop (thigh-axis inertia 0.182 vs 0.125
+    kg m^2 folded), so the thigh brakes on its limit and reverses late. A7
+    model_200 at 6.0 m/s: 12 W per front leg (2 kHz; 15 W as a 50 Hz policy
+    samples it), s77 4 W (2.0 at 7.7). Rear legs read alike in both (~10 W),
+    so only the front legs are priced. The EARLY swing, where the knee folds
+    while the thigh stops the backward swing (``w_thigh > 0``), is not priced:
+    s77 does more of it than A7 and it lifts the wheel clear.
+
+    Guards for the ways around it: :func:`front_touchdown_thigh_forward`
+    (thigh stops braking and lands still swinging forward),
+    :func:`front_touchdown_knee_bend` (knee extends on the ground instead),
+    :func:`front_swing_floor` (knee extends early, the wheel drags),
+    :func:`joint_default_offset_excess` on the calves (fold too deep).
+    ``asset_cfg.joint_ids``: (thigh, calf) per leg, legs in ``wheel_ids``
+    order (``preserve_order``)."""
+    asset: Entity = env.scene[asset_cfg.name]
+    contact: ContactSensor = env.scene[sensor_name]
+    fh = contact.data.force_history
+    assert fh is not None, "front_swing_knee_overlap: contact sensor needs force_history"
+    swinging = ~torch.any(torch.norm(fh[:, list(wheel_ids)], dim=-1) > contact_force, dim=-1)  # [B, n]
+    jids = asset_cfg.joint_ids
+    w = asset.data.joint_vel[:, jids].view(env.num_envs, len(wheel_ids), 2)
+    p = asset.data.qfrc_actuator[:, jids].view(env.num_envs, len(wheel_ids), 2) * w
+    w_th, w_ca, p_th, p_ca = w[..., 0], w[..., 1], p[..., 0], p[..., 1]
+    m = swinging & (w_th < 0.0) & (p_th < 0.0) & (w_ca > 0.0) & (p_ca > 0.0)
+    overlap = torch.minimum(torch.clamp(p_ca, 0.0, max_power), torch.clamp(-p_th, 0.0, max_power))
+    return torch.sum(overlap * m.float(), dim=1) * _forward_speed_gate(env, command_name, v0, v1)
+
+
+def front_touchdown_thigh_forward(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    asset_cfg: SceneEntityCfg,
+    wheel_ids: tuple[int, ...] = (0, 1),
+    min_speed: float = 0.0,
+    speed_scale: float = 2.0,
+    max_excess: float = 2.0,
+    contact_force: float = 10.0,
+    v0: float = 3.0,
+    v1: float = 4.0,
+) -> torch.Tensor:
+    """Per loaded touchdown of the wheels ``wheel_ids``
+    (:func:`_loaded_touchdown`): the thigh still swinging the leg FORWARD one
+    policy step before the touchdown was seen,
+    ``clamp((min_speed - w_thigh_prev) / speed_scale, 0, max_excess)``; summed,
+    x :func:`_forward_speed_gate`, / step_dt. Use with a negative weight.
+
+    Guard for :func:`front_swing_knee_overlap`: the cheapest way around it is a
+    thigh that stops braking, so the leg overswings and lands while still
+    moving forward (a braking impact, nose-up). A wheel should land with its
+    leg already swinging back: A7 model_200 at 6.0 m/s, 10 ms before
+    touchdown, +3.1 rad/s (min +2.5; +1.6 at 4.5), s77 +5.2 (+6.6 at 7.7), so
+    it reads 0 on both. ``asset_cfg.joint_ids``: the thighs of ``wheel_ids``."""
+    asset: Entity = env.scene[asset_cfg.name]
+    w_prev = _previous_step_value(env, "_xt_prev_front_thigh_vel", asset.data.joint_vel[:, asset_cfg.joint_ids])
+    event, _ = _loaded_touchdown(env, sensor_name, wheel_ids, contact_force, "_xt_td_thigh_on")
+    exc = torch.clamp((min_speed - w_prev) / max(speed_scale, 1e-6), min=0.0, max=max_excess)
+    return torch.sum(exc * event.float(), dim=1) * _forward_speed_gate(env, command_name, v0, v1) / env.step_dt
+
+
+def front_touchdown_knee_bend(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    asset_cfg: SceneEntityCfg,
+    wheel_ids: tuple[int, ...] = (0, 1),
+    max_bend: float = 0.1396,
+    bend_scale: float = 0.1,
+    max_excess: float = 2.0,
+    contact_force: float = 10.0,
+    v0: float = 3.0,
+    v1: float = 4.0,
+) -> torch.Tensor:
+    """Per loaded touchdown of the wheels ``wheel_ids``
+    (:func:`_loaded_touchdown`): the knee more than
+    ``max_bend`` rad (8 deg) more bent than its default one policy step before
+    the touchdown was seen, in units of ``bend_scale``, clamped at
+    ``max_excess``; summed, x :func:`_forward_speed_gate`, / step_dt. Use with
+    a negative weight.
+
+    Guard for :func:`front_swing_knee_overlap`: delaying the knee past the
+    swing means landing bent and straightening on the ground, which pushes the
+    body up (more flight) and drops it at landing. A7 model_200 lands its
+    front knees at +1.6 deg from default (6.0 m/s; +9.6 at 4.5), s77 +14 (6.0)
+    and +4.5 (7.7): 0 on both. ``asset_cfg.joint_ids``: the calves of
+    ``wheel_ids``."""
+    asset: Entity = env.scene[asset_cfg.name]
+    ids = asset_cfg.joint_ids
+    d = asset.data.joint_pos[:, ids] - asset.data.default_joint_pos[:, ids]
+    d_prev = _previous_step_value(env, "_xt_prev_front_knee_offset", d)
+    event, _ = _loaded_touchdown(env, sensor_name, wheel_ids, contact_force, "_xt_td_knee_on")
+    exc = torch.clamp((-max_bend - d_prev) / max(bend_scale, 1e-6), min=0.0, max=max_excess)
+    return torch.sum(exc * event.float(), dim=1) * _forward_speed_gate(env, command_name, v0, v1) / env.step_dt
+
+
+def front_swing_floor(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    height_sensor_name: str,
+    site_cfg: SceneEntityCfg,
+    asset_cfg: SceneEntityCfg,
+    wheel_ids: tuple[int, ...] = (0, 1),
+    min_height: float = 0.015,
+    wheel_radius: float = 0.086,
+    contact_force: float = 10.0,
+    v0: float = 3.0,
+    v1: float = 4.0,
+) -> torch.Tensor:
+    """Wheel skimming the ground during the forward swing [-]: per leg in the
+    air (no substep above ``contact_force``) with its thigh swinging forward,
+    ``clamp((min_height - h) / min_height, 0, 1)``, ``h`` the height of the
+    rim above the terrain straight below the axle (the centre ray of the
+    height sensor, as :func:`swing_clearance`; a missed ray counts as clear);
+    summed, x :func:`_forward_speed_gate`. Use with a negative weight.
+
+    Guard for :func:`front_swing_knee_overlap`: straightening the knee early,
+    before the thigh brakes, keeps the wheel low through the forward swing (a
+    stub or trip). ``swing_clearance`` pays height up to its target but has no
+    floor. A7 model_200 at 6.0 m/s: lowest rim in the forward swing 3.1 cm
+    (min 2.4), s77 4.8 (6.0) / 6.5 (7.7): 0 on both.
+    ``site_cfg.site_ids``: all four axle sites in the frame order of the
+    height sensor; ``asset_cfg.joint_ids``: the thighs of ``wheel_ids``."""
+    asset: Entity = env.scene[asset_cfg.name]
+    contact: ContactSensor = env.scene[sensor_name]
+    fh = contact.data.force_history
+    assert fh is not None, "front_swing_floor: contact sensor needs force_history"
+    ids = list(wheel_ids)
+    swinging = ~torch.any(torch.norm(fh[:, ids], dim=-1) > contact_force, dim=-1)  # [B, n]
+    hs = env.scene[height_sensor_name]
+    n_sites = len(site_cfg.site_ids)
+    heights = hs.data.heights.view(env.num_envs, n_sites, -1)
+    mid = heights.shape[-1] // 2
+    centre = heights[:, :, mid][:, ids]
+    miss = (hs.data.distances < 0).view(env.num_envs, n_sites, -1)[:, :, mid][:, ids]
+    lift = centre - wheel_radius
+    low = torch.clamp((min_height - lift) / max(min_height, 1e-6), min=0.0, max=1.0)
+    fwd = asset.data.joint_vel[:, asset_cfg.joint_ids] < 0.0
+    m = swinging & fwd & ~miss
+    return torch.sum(low * m.float(), dim=1) * _forward_speed_gate(env, command_name, v0, v1)
