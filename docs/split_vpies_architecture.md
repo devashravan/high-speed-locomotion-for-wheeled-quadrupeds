@@ -1,7 +1,7 @@
 # Split-head VPIES ladder for DHAV-1W (branch `deva-split-arch`)
 
 Status as of 2026-11-18. This covers the architecture, the training strategy,
-stage 1 (Phases 1-2) and stage 2 (Phase 3; it was Phase 2 until 2026-11-24, so older run folders say `phase2`), what each run taught us, and what is
+stage 1 (Phases 1-3) and stage 2 (Phase 4; it was Phase 2 until 2026-11-24 and Phase 3 until 2026-11-25, so older run folders say `phase2` or `phase3`), what each run taught us, and what is
 still open. File paths are relative to the repo root.
 
 ## 1. The idea in one paragraph
@@ -120,7 +120,7 @@ actions. Checked equal to the eager model after every change.
 
 Shared by every phase so warm starts see the same network contract.
 
-- Simulation: 0.005 s × 4 = 50 Hz policy; 10 s episodes (Phase 3: 8 s).
+- Simulation: 0.005 s × 4 = 50 Hz policy; 10 s episodes (Phase 4: 8 s).
 - Contact: the evaluator's collision model (`EVAL_COLLISION`), self-collisions on.
 - Terrain: 100 m tiles, 20 rows, four columns, in order:
   - `flat` 0.30;
@@ -179,7 +179,7 @@ is what stage 2 needs from the wheels.
   caps): heading barely improved; a no-mirror Phase 1: did not work either.
   Both removed from the code.
 
-## 6. Stage 2: Phase 3, wheels unlocked (`phase3_env_cfg_split_vpies.py`, `split_vpies_unlocked_rl_cfg.py`)
+## 6. Stage 2: Phase 4, wheels unlocked (`phase4_env_cfg_split_vpies.py`, `split_vpies_unlocked_rl_cfg.py`)
 
 Warm start from `model_4500.pt`. The warm start resets optimizer, iteration
 count and curriculum (every cap back to 0.5 m/s, so the wheel head learns to
@@ -240,7 +240,7 @@ Measured per wheel (`analysis/hs_dhav1w/2026-11-18_13-34-29/model_1500_jit/wheel
 
 ## 8. Proposed next step (not written yet)
 
-Shape duty factor in Phase 3 and restart from `model_4500.pt`:
+Shape duty factor in Phase 4 and restart from `model_4500.pt`:
 
 - Remove the pay for flight: `wheel_air_time` capped at 0.10 s, `swing_clearance`
   at 4 cm, with stall swings keeping 0.25 s / 8 cm (new `stall_max_air`,
@@ -255,7 +255,7 @@ Shape duty factor in Phase 3 and restart from `model_4500.pt`:
     python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeedSplitVpies-Dhav1w-Phase1 \
         --experiment_name mjlab/dhav1w_split_vpies --logger tensorboard
 
-    python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeedSplitVpies-Dhav1w-Phase3 \
+    python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeedSplitVpies-Dhav1w-Phase4 \
         --experiment_name mjlab/dhav1w_split_vpies --logger tensorboard \
         --warm_start ~/Desktop/deva-split-arch/phase1/2026-11-17_03-52-53/model_4500.pt --max_iterations 3000
 

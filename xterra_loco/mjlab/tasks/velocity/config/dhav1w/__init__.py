@@ -45,6 +45,7 @@ from .phase1_env_cfg_split_vpies import dhav1w_phase1_split_vpies_env_cfg
 from .phase2_env_cfg_split_vpies import dhav1w_phase2_split_vpies_env_cfg
 from .phase2b_env_cfg_split_vpies import dhav1w_phase2b_split_vpies_env_cfg
 from .phase3_env_cfg_split_vpies import dhav1w_phase3_split_vpies_env_cfg
+from .phase4_env_cfg_split_vpies import dhav1w_phase4_split_vpies_env_cfg
 from .split_vpies_rl_cfg import (
     Dhav1wSplitVpiesRunner,
     dhav1w_split_vpies_softlock_ppo_runner_cfg,
@@ -213,13 +214,23 @@ register_mjlab_task(
     runner_cls=Dhav1wSplitVpiesRunner,
 )
 
-# Phase 3: stage 2, wheels unlocked; the wheels carry the command up to
-# 2.75 m/s, the legs the rest (target 6.5 m/s). Warm-start from the last
-# soft-lock phase.
+# Phase 3: still soft-locked, fine-tune of Phase 2b for top speed (sharper
+# forward tracking, lower swing at speed, flat ceiling 4 m/s).
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpies-Dhav1w-Phase3",
     env_cfg=dhav1w_phase3_split_vpies_env_cfg(),
     play_env_cfg=dhav1w_phase3_split_vpies_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_softlock_warm_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 4: stage 2, wheels unlocked; the wheels carry the command up to
+# 2.75 m/s, the legs the rest (target 6.5 m/s). Warm-start from the last
+# soft-lock phase.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpies-Dhav1w-Phase4",
+    env_cfg=dhav1w_phase4_split_vpies_env_cfg(),
+    play_env_cfg=dhav1w_phase4_split_vpies_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_unlocked_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )

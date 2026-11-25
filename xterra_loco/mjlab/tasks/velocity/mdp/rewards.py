@@ -3191,6 +3191,9 @@ def swing_clearance(
     gate_on: str = "vx",
     split_speed: float = 0.0,
     stall_cfg: dict | None = None,
+    fast_max_height: float | None = None,
+    fast_v0: float = 2.5,
+    fast_v1: float = 3.0,
 ) -> torch.Tensor:
     """Peak swing height paid once per touchdown, x :func:`speed_gate`.
 
@@ -3201,8 +3204,13 @@ def swing_clearance(
     Higher steps pay up to ``max_height`` m; holding a wheel up longer pays
     nothing extra (:func:`wheel_air_time` covers swing time). With
     ``stall_cfg`` (the params of :func:`wheel_stall`), a swing that started
-    from a stall is paid in full whatever the gate. In
-    [0, 4 max_height] on a touchdown step, else 0."""
+    from a stall is paid in full whatever the gate.
+
+    With ``fast_max_height`` the cap moves from ``max_height`` to it as the
+    rewarded forward speed (|vx| of :func:`_twist_reference`, so an obstacle
+    column's command is read at its column's cap) goes from ``fast_v0`` to
+    ``fast_v1``: a lower lift at speed, a smaller knee fold per stride. In
+    [0, 4 max(max_height, fast_max_height)] on a touchdown step, else 0."""
     contact: ContactSensor = env.scene[sensor_name]
     air = contact.data.current_air_time
     assert air is not None
@@ -3219,7 +3227,14 @@ def swing_clearance(
     swinging = air > 0.0
     peak = torch.where(swinging, torch.maximum(peak, lift), peak)
     landed = contact.compute_first_contact(env.step_dt)
-    paid = torch.clamp(peak, min=0.0, max=max_height) * landed.float()
+    if fast_max_height is None:
+        paid = torch.clamp(peak, min=0.0, max=max_height)
+    else:
+        vx = _twist_reference(env, command_name)[:, 0].abs()
+        frac = torch.clamp((vx - fast_v0) / max(fast_v1 - fast_v0, 1e-6), min=0.0, max=1.0)
+        cap = (max_height + (fast_max_height - max_height) * frac).unsqueeze(1)
+        paid = torch.minimum(torch.clamp(peak, min=0.0), cap)
+    paid = paid * landed.float()
     # Reset on touchdown, on stance and on episode reset.
     keep = swinging & (env.episode_length_buf > 0).unsqueeze(1)
     env._xt_swing_peak = torch.where(keep, peak, torch.zeros_like(peak))

@@ -5,7 +5,52 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Phase 2b: leaky heading reference, fine-tune from Phase 2 model_1600
+## Phase 3: top-speed fine-tune from Phase 2b model_1000; unlocked phase becomes Phase 4
+
+**What:**
+- Renamed the unlocked (stage 2) phase: `phase3_env_cfg_split_vpies.py` →
+  `phase4_env_cfg_split_vpies.py`, function `dhav1w_phase4_split_vpies_env_cfg`,
+  task `...-Phase3` → `...-Phase4`. No behaviour change. Docs updated; old
+  run folders say `phase2` or `phase3`.
+- `swing_clearance` (`rewards.py`): new options `fast_max_height` (default
+  None, so other phases are unchanged), `fast_v0`, `fast_v1`: the cap moves
+  from `max_height` to `fast_max_height` as the rewarded |vx| goes from
+  `fast_v0` to `fast_v1`.
+- New task `...-Phase3` (`phase3_env_cfg_split_vpies.py`, on top of
+  Phase 2b, same warm RL cfg), warm start from Phase 2b run
+  2026-11-25_14-37-27 `model_1000.pt`:
+  - `track_lin_vel_x` and `track_avg_lin_vel_xy` k 0.3 → 0.2 (std at a
+    3.5 m/s command 1.05 → 0.7 m/s);
+  - `swing_clearance` cap 5 cm up to 2.5 m/s, 3 cm from 3.0 m/s;
+  - flat and uneven ceiling 3.5 → 4.0 m/s (obstacles stay 2.5 / 2.0);
+  - speed caps start at model_1000's: flat 3.3, uneven 3.1, hurdles 2.0,
+    blocks 1.4 m/s.
+
+**Why:** model_1000's joint_stats (flat): at 3.0-3.5 m/s commands the rear
+knees run at 11.2-11.7 rad/s (92-96 % of the 12.17 rad/s zero-torque
+speed), on that limit 13-14 % of the time at 3.5: they fold at -11 in swing
+and push off at +11-12 with ~0 torque. Stance is ~0.08 s of a ~0.28 s
+stride. The rear thighs peak at 7.5 rad/s and 30 N m (full 38.7 N m to
+9.94 rad/s) and move the wheel ~0.35 m/s per rad/s against the knee's
+~0.19. The training flat cap stalled at 3.3 on ~16 % error, not at its 3.5
+ceiling. The wheels top out at 3.44 m/s in stage 2, so 6.5 m/s needs
+~3.2 m/s or more from the legs. A sharper kernel pays ~0.95/s instead of
+~0.65/s for closing the last 0.4 m/s at 3.5; less paid lift at speed means
+a smaller knee fold per stride. A higher stance was rejected: the knee rate
+that keeps the wheel on the ground through stance scales with
+1 / sin(knee angle), and the rear knee (79 deg) is already near 90 deg.
+
+**Checked (CPU):** Phase 2b, 3 and 4 build; Phase 3 vs 2b differs only in
+the k / std_max of the two kernels, the swing options, the ceiling (obstacle
+fractions recomputed, ceilings still 2.5 / 2.0) and the start caps; play
+range -1 to 4 m/s. Fake env, 8 cm swings: paid 5 / 5 / 4 / 3 / 3 cm at 1.0 /
+2.5 / 2.75 / 3.0 / 3.5 m/s; without the option 5 cm at every speed.
+
+**Watch:** rear knee time on limit (13 % at 3.5), rear thigh peak speed
+(7.5 rad/s), stance fraction, falls, landing impulse. The lower cap only
+stops paying for lift past 3 cm; nothing penalises a higher swing.
+
+## `8190318` Phase 2b: leaky heading reference, fine-tune from Phase 2 model_1600
 
 **What:**
 - `heading_hold` (`rewards.py`): new option `ref_tau` (s, default None, so
