@@ -5,7 +5,44 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Phase 2: landing impulse -0.02 braking only, heading clip 1.0 rad
+## Phase 2b: leaky heading reference, fine-tune from Phase 2 model_1600
+
+**What:**
+- `heading_hold` (`rewards.py`): new option `ref_tau` (s, default None, so
+  Phases 1-3 are unchanged): each step the reference is pulled toward the
+  actual heading with this time constant, so a steady drift r settles at
+  an error of ~r x `ref_tau`.
+- New task `...-Phase2b` (`phase2b_env_cfg_split_vpies.py`, on top of
+  Phase 2, same warm RL cfg): `ref_tau` 1 s (weight -4, 1 rad clip and
+  `keep_ref_on_resample` as Phase 2); speed caps start at model_1600's
+  (`start_cap_by_column`: flat 3.2, uneven 2.9, hurdles 1.4, blocks
+  1.2 m/s); payload and pushes at full from iteration 0.
+
+**Why:** run 2026-11-24_23-40-10 model_1600 matches or beats model_3000
+(flat 2.86 m/s at 3.0, rear hips +-2.4 deg, braking -0.49 N s per
+touchdown, forward drift +0.6 deg per 10 s) except pure lateral +-1 m/s:
++21 / -16 deg per 10 s (model_3000 +1.9 / +2.8). Neither actor nor critic
+observes the heading reference; Phase 2's kept reference charged drift
+built up over many seconds, past the actor's 1 s history, with a sign it
+cannot see. The leak charges only the last ~1 s of drift, about Phase 1's
+strength (~-0.06/s per deg/s of drift at -4, Phase 1 ~-0.08). Phase 2
+spent ~800 iterations climbing the flat cap back from 0.5 m/s, most of a
+500-1000 iteration fine-tune; the donor trained with full payload and
+pushes. Phase 2 stays the record of model_1600.
+
+**Checked (CPU):** fake env, 2.1 deg/s drift, resamples every 4.5 s:
+error 1.8 / 2.0 / 2.1 deg at 2 / 5 / 10 s with the leak (4.1 / 10.4 /
+20.9 without), -0.13/s at -4 (-0.73/s without); a 0.3 rad kick decays to
+0.11 rad after 1 s, 0.005 after 4 s; an exactly tracked 0.3 rad/s slow turn
+gives 0 error. Phase 2b builds (train and play) and is registered; reward
+weights as Phase 2; Phase 2's config unchanged (no `ref_tau`, payload start
+0.5, push ramp to iteration 500, no start caps).
+
+**Watch:** lateral yaw drift in eval; terrain rows restart from row 0
+(only the speed caps start high), so the obstacle columns spend the first
+few hundred iterations on easy rows.
+
+## `3947710` Phase 2: landing impulse -0.02 braking only, heading clip 1.0 rad
 
 **What:** Phase 2 only.
 - `wheel_landing_impulse`: Phase 1's end weight and window (-0.02 per N s,

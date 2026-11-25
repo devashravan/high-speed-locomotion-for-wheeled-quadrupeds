@@ -810,6 +810,7 @@ def heading_hold(
     max_yaw_cmd: float = 0.35,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
     keep_ref_on_resample: bool = False,
+    ref_tau: float | None = None,
 ) -> torch.Tensor:
     """|heading - commanded heading|, clipped, for (near-)straight commands
     (|wz_cmd| <= ``max_yaw_cmd``); the commanded heading integrates the small
@@ -823,7 +824,14 @@ def heading_hold(
     the previous and the new yaw command are both within ``max_yaw_cmd``
     (straight, lateral, standing, slow turns), so slow drift builds up over
     the episode instead of being forgiven every few seconds; it still resets
-    at episode start and on a resample into or out of a faster turn."""
+    at episode start and on a resample into or out of a faster turn.
+
+    ``ref_tau`` (s, None = off): a leaky reference, pulled toward the actual
+    heading with this time constant each step. A steady drift r then settles
+    at an error of ~r x ``ref_tau``, so the term charges the drift of the last
+    ~``ref_tau`` seconds, which the actor can see in its history; neither the
+    actor nor the critic observes the reference itself, so an error built up
+    over many seconds is one they cannot tell the sign of."""
     asset: Entity = env.scene[asset_cfg.name]
     yaw = asset.data.heading_w
     term = env.command_manager.get_term(command_name)
@@ -844,7 +852,11 @@ def heading_hold(
         resampled = resampled & ~slow
         env._xt_heading_prev_wz = wz.clone()
     fresh = start | resampled
-    ref = torch.where(fresh, yaw, ref + wz * env.step_dt)
+    ref_next = ref + wz * env.step_dt
+    if ref_tau is not None:
+        lag = torch.atan2(torch.sin(yaw - ref_next), torch.cos(yaw - ref_next))
+        ref_next = ref_next + lag * min(env.step_dt / float(ref_tau), 1.0)
+    ref = torch.where(fresh, yaw, ref_next)
     env._xt_heading_ref = ref
     err = torch.atan2(torch.sin(yaw - ref), torch.cos(yaw - ref)).abs()
     return torch.clamp(err, max=max_err) * (wz.abs() <= max_yaw_cmd).float()
