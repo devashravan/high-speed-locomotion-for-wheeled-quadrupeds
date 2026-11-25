@@ -5,7 +5,41 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Timing script for exported policies (Raspberry Pi 4B)
+## Split VPIES: actor history 50 -> 20 frames, wheel feed-forward window 25 -> 20
+
+**What:** `split_vpies_rl_cfg.py`: `history_long` 20 (`_HISTORY_LONG`) and
+`wheel_ff_window` 20 (`_WHEEL_FF_WINDOW`) for every split task, stage 1 and 2.
+The env's actor history follows (`_ACTOR_HISTORY` in
+`base_env_cfg_split_vpies.py` reads the RL cfg). The actor's terms, order and
+per-frame size (60) are unchanged; its input is 60 x 20 = 1200 (was 3000).
+Both long encoders' time axes go 20 -> 5 -> 5 -> 5 (was 50 -> 13); the
+conv stack's receptive field (40 frames) covers the window. `history_short`
+stays 5. Task and experiment names are unchanged (this branch only).
+
+**Why:** the final eval runs the policy on a Raspberry Pi 4B. 20 frames
+(0.4 s) still holds a full stride at 3.5 m/s (~0.28 s); the leg velocity
+estimator reads only the long encoder, so the window must hold one stride.
+The feed-forward window must be <= the history (the model refuses to build
+otherwise); 20 (0.4 s) is the closest to the 0.5 s ramp stage 2 used.
+A 10-frame (0.2 s) ramp was considered and rejected: a step to the 2.75 m/s
+wheel share would ask ~14 m/s^2 of the feed-forward.
+
+**Architecture change:** train from scratch (Phase 1 onward); no warm start
+from any 50-frame checkpoint. Commit the checkpoint with this config.
+
+**Checked (CPU):** Phase 1, 2, 2b, 3, 4 build, train and play: actor group
+history 20, 7 terms; RL cfg history 20 / short 5 / window 20, Phase 1-3
+locked, Phase 4 unlocked, experiment `mjlab/dhav1w_split_vpies`. The actor
+model builds at width 1200 (540,774 params); its JIT matches the eager
+model exactly (max diff 0) in stage 1 and stage 2 (wheel head given random
+last-layer weights so the wheel path is exercised). `deploy.yaml` not
+written (needs a live env); its history comes from the actor group's
+`history_length`, 20.
+
+**Watch:** v_hat noise at low speed (0.5-1 m/s, slower strides); check
+`deploy.yaml`'s `history_size` is 20 in the first run's `params/`.
+
+## `62d29fe` Timing script for exported policies (Raspberry Pi 4B)
 
 **What:** new `scripts/time_policy_dhav1w.py`: times one or more `*_jit.pt`
 policies at batch 1 (input width read from the `frame_index` buffer, or

@@ -63,6 +63,12 @@ from .wheel_ff_vpies_rl_cfg import dhav1w_wheel_ff_vpies_ppo_runner_cfg
 
 # ---- both stages ----
 _UNLOCK_WHEEL_STD = 0.2
+# Actor history W_l (frames, 50 Hz) and the wheel feed-forward's command
+# window (frames, <= W_l). 20 frames (0.4 s) for the Raspberry Pi 4B: one
+# stride at 3.5 m/s is ~14 frames; the long encoder's time axis goes
+# 20 -> 5 -> 5 -> 5. The window was 25 (0.5 s) with 50 frames.
+_HISTORY_LONG = 20
+_WHEEL_FF_WINDOW = 20
 
 # ---- stage 1 ----
 # The soft-lock ramp ends at iteration 2800; ~3200 more at the final lock.
@@ -105,6 +111,8 @@ def dhav1w_split_vpies_softlock_ppo_runner_cfg(
         wheels_locked=bool(wheels_locked),
         unlock_wheel_std=_UNLOCK_WHEEL_STD,
     )
+    cfg.actor.history_long = _HISTORY_LONG
+    cfg.actor.wheel_ff_window = _WHEEL_FF_WINDOW
     cfg.algorithm = SplitVpiesPpoCfg(
         **{k: v for k, v in vars(cfg.algorithm).items() if k != "class_name"},
         leg_std_floor=_LEG_STD_FLOOR,

@@ -63,7 +63,7 @@ Commands
     of the actor history raw: m/s and rad/s, no noise, no scale (as
     ``env_cfgs.py`` builds it). Keep it that way.
 Observations
-  - Actor: phase1's terms, history = the model's ``history_long`` (50), read
+  - Actor: phase1's terms, history = the model's ``history_long`` (20), read
     from ``dhav1w_split_vpies_softlock_ppo_runner_cfg`` so the two cannot drift (the
     runner also checks it at startup).
   - Critic: phase1's.
