@@ -4,6 +4,10 @@ Branch `Arpit_MoE` (from `main` 21d2684). Paper: He et al., *Front. Robot. AI*
 13:1788395 (2026). Design rationale and the audit behind it:
 [MOE_PHASE0_AUDIT.md](MOE_PHASE0_AUDIT.md).
 
+**Update 2026-11-26.** Stages 1–4 (WheelMean, Clear, Success, Robust) were trained from `model_4400` and swept on a new
+93-case suite (M.23). **Clear** (self-collision termination) is the best stage: `clear_6800` scores 85/93 with 5
+self-collision runs and a 19.36 s dash, and it is the base of the next stage.
+
 **Update 2026-11-25.** The newest line is the scratch Settle run (M.20): its `model_4400` passes 103/114 with a 19.90 s
 flat dash (M.20.2) and is the base of the next five stages (M.21, M.22). An earlier std-schedule bug had switched the
 adaptive learning rate off in that line (M.21). The statement below is from 2026-11-23 and still holds for the submission.
@@ -2121,7 +2125,7 @@ coefficient was only observed in the no-warm-up run. 20 iterations show nothing 
 cfg deltas, strict resume of 4400); `tests/test_std_schedule.py` (16). The 2500-iteration stage-1 run is queued by
 `scripts/mjlab/queue_stages.sh wheel_mean`.
 
-### M.22 Stages 2–5 of the report's plan (not trained yet)
+### M.22 Stages 2–5 of the report's plan (results in M.23)
 
 Source: `DHAV_Hy_Current_Stage_Solutions_for_Claude_Code.md`. Each stage resumes `model_4400` of M.20 and trains 2500
 iterations with `--learning_rate 1e-5`, so each differs from its base by one change and the last by all of them:
@@ -2191,6 +2195,92 @@ and the per-terrain caps; stage 4 `Episode_Reward/axis_zero_command`; all stages
 
 **Tests:** `tests/test_report_stages.py` (19, including strict resume of 4400 onto each stage), `tests/test_wheel_mean.py`,
 `tests/test_std_schedule.py`, plus the MoE PPO / route / task tests (96). Nothing has trained on the GPU.
+
+### M.23 Results of stages 1–4 (WheelMean, Clear, Success, Robust), 2026-11-25 → 26
+
+Full data, error analysis, motor / posture / stance tables and training curves:
+[REPORT_stage_analysis.md](REPORT_stage_analysis.md). Literature review and the ranked next steps:
+[Findings_and_suggestions.md](Findings_and_suggestions.md). This section copies the main numbers.
+
+**Setup.** Each stage resumed `model_4400` (`--learning_rate 1e-5`, adaptive LR working: 2.3e-5 to 7.1e-5,
+`kl_all` 0.012–0.014) and trained 2500 iterations (4403 → 6899). `All` was still training at the last read (iteration
+4644) and has no sweep. `robust_6899` is left out because its sweep was incomplete.
+
+**New sweep.** There are now 93 cases: the C payloads above 10 kg are removed, because the judge's cap is 10 kg. The
+limits come from `deploy_vx6p0.yaml` (vx [−1, 6], vy ±1.2, wz ±1.5) and the legs use the DC motor model. These numbers
+do **not** compare with the 114-case sweeps in L–M.20. `model_4400` re-swept on the new suite scores 84/93.
+
+**Confounds.** Every stage run has a working adaptive LR, while the baseline's LR was frozen (M.21). Clear, Success and
+Robust also carry the `Ceil` +0.5 m/s per-terrain ceilings, and WheelMean does not. No ceiling-only run exists, so the
+gap between stages can't be pinned on the stage change alone.
+
+**All checkpoints** (sorted by: self-collision runs, then falls, then knee runs, then E+H passes, then flat dash):
+
+| Checkpoint | Pass /93 | Self-coll. runs | Falls | Knee > 12.15 runs | E+H | Flat dash s / vx held | Wheel > 45 runs |
+|---|---|---|---|---|---|---|---|
+| **clear 6800** | 85 | **5** | 6 | 8 | 19 | 19.36 / 5.32 | 38 |
+| **clear 6000** | **87** | 6 | 4 | 21 | **21** | 20.46 / 5.00 | 36 |
+| baseline 4400 | 84 | 8 | 6 | 11 | 18 | 19.96 / 5.15 | 42 |
+| clear 6899 | 83 | 9 | 5 | 13 | 18 | 19.67 / 5.22 | 38 |
+| success 6600 | 82 | 11 | 2 | 12 | 17 | 19.25 / 5.35 | 36 |
+| clear 4800 / 5400 | 78 / 79 | 12 / 13 | 6 / 5 | 6 / 10 | 12 / 14 | 20.43 / 19.95 | 36 / 39 |
+| wheel_mean 5400 / 5800 / 6400 | 75 / 74 / 75 | 14 / 15 / 15 | 7 / 5 / 6 | 9 / 6 / 2 | 9 / 10 / 11 | 19.51 / 19.28 / 19.39 | 33 / 42 / 27 |
+| success 6899 / 5400 / 4800 | 78 / 78 / 72 | 15 / 15 / 15 | 6 / 7 / 12 | 11 / 7 / 9 | 12 / 14 / 7 | 19.41 / 19.46 / **18.86** | 41 / 36 / 44 |
+| wheel_mean 4800 / 6899 | 74 / 72 | 18 / 20 | 4 / 4 | 3 / 6 | 10 / 9 | 19.87 / 19.44 | 31 / 37 |
+| robust 5400 / 6000 / 6600 / 5800 | 74 / 74 / 71 / 70 | 19 / 19 / 22 / 23 | 3 / 4 / 4 / 3 | 9 / 10 / 2 / 12 | 9 / 8 / 6 / 7 | 19.03 / 19.39 / 19.52 / 19.86 | 38 / 36 / 35 / 27 |
+| success 6000 | 70 | 23 | 4 | 18 | 7 | 19.98 | 38 |
+
+Groups B, C (≤ 10 kg), D and F pass for almost every checkpoint. The differences come from E (terrain), H (stacked)
+and the uneven dash.
+
+**Stage means, checkpoints from 5400 on:**
+
+| Stage | Pass /93 | Self-coll. runs | Falls | E+H | Flat dash s | Knee runs | Wheel > 45 runs |
+|---|---|---|---|---|---|---|---|
+| baseline (4400 only) | 84.0 | 8.0 | 6.0 | 18.0 | 19.96 | 11.0 | 42.0 |
+| wheel_mean | 74.0 | 16.0 | 5.5 | 9.8 | 19.40 | 5.8 | 34.8 |
+| **clear** | **83.5** | **8.2** | 5.0 | **18.0** | 19.86 | 13.0 | 37.8 |
+| success | 77.0 | 16.0 | 4.8 | 12.5 | 19.52 | 12.0 | 37.8 |
+| robust | 72.2 | 20.8 | **3.5** | 7.5 | 19.45 | 8.2 | 34.0 |
+
+**Pass rate by case family** (from 5400 on): `stack_bars` is **0** for every stage. `stack_uneven` is 0–0.08. Clear
+leads on blocks (0.50), mixed (0.67) and step (0.75), and keeps bars and uneven_8cm at 1.00. WheelMean drops
+`latency_30ms` to 0.50 and blocks / step to 0.00. Robust drops bars to 0.25 and blocks / step / mixed to 0.00.
+
+**Which bodies collide** (`metrics.json` contact pairs). In almost every run with a self-collision, the **same-side
+front and rear wheels** touch: FL–RL or FR–RR, wheel on wheel. Across stages FL–RL appears in 33–67 runs and FR–RR in
+18–64. Wheel on the other leg's lower calf (FL–RL_calf3, FR–RR_calf3) appears in 2–7 runs, and thigh on trunk in 1–2.
+Contacts are brief (median 0.011–0.07 s). They start mostly in the first 10 m of an obstacle field, at 3.3–4.7 m/s.
+In `stack_bars` the first self-contact is at x ≈ 3.8–4.0 m, the first bar, and the fall follows within ~2 s.
+
+**What each change did** (candidate links, not isolated):
+- **WheelMean** brought the fast expert's mean |wheel action| down to 8.4–8.5 (clear: 24–32) and knee-speed runs down
+  to 5.8. It doubled self-collision runs (16.0) and lost terrain and `latency_30ms`.
+- **Clear** (self-collision termination) cut the training `fell_over` to 0.11–0.12 (others 0.32–0.45) at the cost of
+  0.6–0.7 self-collision terminations per iteration. It has the worst training terrain fall fractions and the best
+  sweep terrain passes. Its sweep gain appears only from iteration 6000 on.
+- **Success** (exams that count collisions, fleet raise ceiling 6.5) doesn't act on the policy directly. It raised
+  the fleet cap earliest (6.40 at 4900) and produced the fastest checkpoint (4800: 18.86 s, 5.47 m/s) with 12 falls.
+- **Robust** (more payload and pushes, per-axis standstill) had the fewest falls but the most self-collisions, and no
+  gain on the stacked cases. `axis_zero_command` stays near −0.23 because it also charges sway and yaw while running.
+- **Ceil**: only the drop column used the higher ceiling (5.5). Blocks, obstacles, rough and uneven never reached their
+  old ceilings: their exams sit between the promote and demote bars.
+
+**Training metrics again failed to predict the sweep.** At 6850 the rewards of wheel_mean, clear and success are
+82.3 / 80.9 / 81.0, within one per-iteration sd, while their sweep means are 74.0 / 83.5 / 77.0. Passes are not
+monotonic in iteration: clear 78, 79, 87, 85, 83 for 4800 → 6899.
+
+**Speed.** Every checkpoint holds 5.0–5.5 m/s on flat ground. The wheel rim gives 3.22–3.30 m/s (37.5–38.3 rad/s) and
+the legs 1.76–2.23 m/s. `kp_1.2` adds 0.3–0.5 m/s without retraining, which points to leg-tracking headroom.
+
+**Conclusion.**
+- **Clear is the best stage.** `clear_6800` is the best-balanced checkpoint: 85/93, 5 self-collision runs (the fewest
+  of any checkpoint) and a 19.36 s dash.
+- `clear_6000` has the most passes (87/93, E 17/18, H 4/9) but is slower (20.46 s) and has 21 knee runs.
+- WheelMean, Success and Robust are not carried forward as they stand.
+- Still open: the same-side wheel clash, `stack_bars` / `stack_uneven`, the 5.5 m/s ceiling, wheel peaks above
+  45 rad/s, and the yaw drift without heading hold.
+- The next stage (M.24) resumes `clear_6800` and targets the wheel clash first (Findings rank 1).
 
 ## N. The measured leg motor and the fastest checkpoints
 
