@@ -5,7 +5,36 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Eval: per-joint stats and transient / steady windows; ignore .vscode
+## Timing script for exported policies (Raspberry Pi 4B)
+
+**What:** new `scripts/time_policy_dhav1w.py`: times one or more `*_jit.pt`
+policies at batch 1 (input width read from the `frame_index` buffer, or
+`--width`). It reports mean / median / p99 / max per call, both back to back
+and paced at `--rate` Hz (default 50) with a sleep per period like the robot
+loop. It needs only torch, so it runs unchanged on the Pi. No training code
+changed.
+
+**Why:** this branch cuts the actor history 50 -> 20 frames for the Pi 4B
+the final eval runs on, and the policy time there hasn't been measured.
+There's no Pi at hand, so the laptop's low-power E-core stands in for now.
+
+**Checked (CPU):** stage 2 policies, 1 thread, laptop (Core Ultra 9 285H):
+
+| Model | P-core back to back | LP E-core (cpu 14) paced 50 Hz: mean / p99 / max |
+|---|---|---|
+| `model_200_jit.pt` (Umang, 50 frames) | 0.47 ms | 3.9 / 4.6 / 7.1 ms |
+| current network, random weights, 50 frames | 0.45 ms | 3.7 / 4.4 / 5.8 ms |
+| same at 20 frames, `wheel_ff_window` 20 | 0.40 ms | 3.4 / 4.3 / 8.2 ms |
+
+The random-weight models are built from `dhav1w_split_vpies_unlocked_ppo_runner_cfg()`;
+their JIT matches the eager model exactly. With an A72 about 1.5-2x slower
+than the LP E-core, 20 frames should take ~5-7 ms on the Pi, inside the
+20 ms step.
+
+**Watch:** these are proxies. Time the real export on the Pi
+(`--threads 1`, ideally with `taskset`) and check throttling without a heatsink.
+
+## `edda53b` Eval: per-joint stats and transient / steady windows; ignore .vscode
 
 **What:**
 - `scripts/eval_policy_dhav1w.py`:
