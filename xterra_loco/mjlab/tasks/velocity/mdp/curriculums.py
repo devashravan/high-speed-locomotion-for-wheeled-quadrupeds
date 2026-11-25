@@ -293,6 +293,7 @@ def column_speed_and_terrain_levels(
     max_abs_err_down: float | None = None,
     row_promote_cap_by_column: dict[str, float] | None = None,
     start_cap_by_column: dict[str, float] | None = None,
+    min_cap_by_column: dict[str, float] | None = None,
 ) -> dict[str, torch.Tensor]:
     """One forward speed cap per terrain column; rows promote once it is reached.
 
@@ -333,6 +334,9 @@ def column_speed_and_terrain_levels(
     ``[x_min, ceiling]``) for the columns it names: a warm start from a policy
     already certified at a speed need not climb back to it at one ``step`` per
     episode. A resume restores the saved caps instead.
+    ``min_cap_by_column`` (m/s, None = off) raises the floor ``x_min`` of the
+    columns it names, so neither error nor falls can demote that column's
+    cap below it (a warm start's transient cannot walk a certified cap down).
 
     Terrain rows (per env, at episode end, except ``fixed_columns``). With
     ``r`` = the fraction of the commanded displacement covered (as in
@@ -376,7 +380,11 @@ def column_speed_and_terrain_levels(
     if unknown:
         raise ValueError(f"row_promote_cap_by_column names {unknown} not in sub_terrains {names}")
     row_bar = [min(c, float(row_cap.get(n, c))) for n, c in zip(names, ceil)]
-    floor = [min(float(x_min), c) for c in ceil]
+    min_cap = min_cap_by_column or {}
+    unknown = sorted(set(min_cap) - set(names))
+    if unknown:
+        raise ValueError(f"min_cap_by_column names {unknown} not in sub_terrains {names}")
+    floor = [min(max(float(x_min), float(min_cap.get(n, x_min))), c) for n, c in zip(names, ceil)]
     start_cap = start_cap_by_column or {}
     unknown = sorted(set(start_cap) - set(names))
     if unknown:

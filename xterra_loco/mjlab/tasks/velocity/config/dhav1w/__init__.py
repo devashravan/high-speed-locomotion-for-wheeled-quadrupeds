@@ -63,6 +63,10 @@ from .phase2_env_cfg_split_vpies_landing import dhav1w_phase2_split_vpies_landin
 from .split_vpies_landing_rl_cfg import dhav1w_split_vpies_landing_ppo_runner_cfg
 from .phase2_env_cfg_split_vpies_landing_settle import dhav1w_phase2_split_vpies_landing_settle_env_cfg
 from .split_vpies_landing_settle_rl_cfg import dhav1w_split_vpies_landing_settle_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_landing_hold import dhav1w_phase2_split_vpies_landing_hold_env_cfg
+from .split_vpies_landing_hold_rl_cfg import dhav1w_split_vpies_landing_hold_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_stride import dhav1w_phase2_split_vpies_stride_env_cfg
+from .split_vpies_stride_rl_cfg import dhav1w_split_vpies_stride_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -316,5 +320,28 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_landing_settle_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_landing_settle_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_landing_settle_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "landing, cap holds" (Exp A8c): A8b with the speed cap lowered when
+# the robot cannot hold it (demote_err 0.20 -> 0.12) and the flat cap starting
+# at 6.0. Warm-start from A8b model_500.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesLandingHold-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_landing_hold_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_landing_hold_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_landing_hold_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "stride" (Exp A9): A8c with a wider paid stroke window (front
+# -12..+16, rear -26..+2 cm), the front landing cap at 15 cm, a 7.0 m/s flat
+# ceiling and a floor under each certified cap (flat 5.5, uneven 4.8).
+# Warm-start from A8b model_500.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesStride-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_stride_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_stride_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_stride_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )
