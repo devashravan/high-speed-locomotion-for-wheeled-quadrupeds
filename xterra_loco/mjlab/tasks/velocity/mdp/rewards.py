@@ -4468,6 +4468,60 @@ def leg_pair_clearance_xz(
     return total
 
 
+def cylinder_pair_clearance(
+    pa: torch.Tensor, pb: torch.Tensor, axis_a: torch.Tensor, axis_b: torch.Tensor, radius: float, half_len: float,
+) -> torch.Tensor:
+    """Signed gap [m] between two equal cylinders (centres ``pa``, ``pb`` [B, 3], unit axes [B, 3]) about their
+    mean axis ``n``. The Minkowski difference of two parallel cylinders is a cylinder of radius ``2 radius`` and
+    half-length ``2 half_len``, so with ``ax = |d.n| - 2 a`` and ``rad = |d - (d.n) n| - 2 r``: outside,
+    ``sqrt(relu(ax)^2 + relu(rad)^2)``; overlapping, ``max(ax, rad)`` (negative, the shallower penetration).
+    Each axis is tilted by ``phi`` from ``n`` when the hips abduct differently, so each cylinder's reach along ``n``
+    is ``a = half_len cos(phi) + radius sin(phi)`` and across it ``r = radius cos(phi) + half_len sin(phi)``
+    (``cos(phi) = |axis_a + axis_b| / 2``, ``sin(phi) = |axis_a - axis_b| / 2``). Exact for parallel axes,
+    conservative otherwise: against ``mujoco.mj_geomDistance`` on dhav1w.xml (FL-RL wheels, random leg poses with
+    the hips over their full range) it missed no touch and read 0.8 cm low on average."""
+    s = axis_a + axis_b
+    cos_phi = 0.5 * s.norm(dim=-1)
+    sin_phi = 0.5 * (axis_a - axis_b).norm(dim=-1)
+    n = s / s.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+    d = pb - pa
+    along = (d * n).sum(-1)
+    ax = along.abs() - 2.0 * (half_len * cos_phi + radius * sin_phi)
+    rad = (d - along.unsqueeze(-1) * n).norm(dim=-1) - 2.0 * (radius * cos_phi + half_len * sin_phi)
+    outside = torch.sqrt(torch.relu(ax) ** 2 + torch.relu(rad) ** 2)
+    return torch.where((ax > 0) | (rad > 0), outside, torch.maximum(ax, rad))
+
+
+def wheel_pair_clearance(
+    env: "ManagerBasedRlEnv",
+    asset_cfg: SceneEntityCfg,
+    pairs: tuple[tuple[int, int], ...],
+    radius: float,
+    half_len: float,
+    safe_gap: float,
+    min_gap: float = -0.02,
+) -> torch.Tensor:
+    """Barrier on the geometric gap between the wheel cylinders of ``pairs`` (indices into ``asset_cfg``'s
+    wheel bodies, in order): ``sum (relu(safe_gap - c) / safe_gap)^2``, with ``c`` the gap of
+    :func:`cylinder_pair_clearance` clamped below at ``min_gap``. 0 beyond ``safe_gap``, 1 at touch. The wheel
+    axis is the wheel body's y axis, which wheel spin leaves unchanged and hip abduction tilts. Unlike
+    :func:`leg_pair_clearance_xz` it sees the lateral offset of the two wheels, so a pair stepping past each other
+    with the wheels side by side is not charged. Use a negative weight."""
+    from mjlab.utils.lab_api.math import quat_apply  # noqa: PLC0415
+
+    asset: Entity = env.scene[asset_cfg.name]
+    pos = asset.data.body_link_pos_w[:, asset_cfg.body_ids]
+    quat = asset.data.body_link_quat_w[:, asset_cfg.body_ids]
+    B, W, _ = pos.shape
+    y = torch.tensor((0.0, 1.0, 0.0), device=pos.device).expand(B * W, 3)
+    axes = quat_apply(quat.reshape(-1, 4), y).view(B, W, 3)
+    total = torch.zeros(B, device=pos.device)
+    for a, b in pairs:
+        c = cylinder_pair_clearance(pos[:, a], pos[:, b], axes[:, a], axes[:, b], radius, half_len).clamp_min(min_gap)
+        total += torch.square(torch.relu(safe_gap - c) / safe_gap)
+    return total
+
+
 # --------------------------------------------------------------------------- #
 # Roll attitude and pitch while accelerating                                  #
 # --------------------------------------------------------------------------- #
@@ -4547,3 +4601,142 @@ def touchdown_rim_match(
     v_fwd = (v_patch[..., :2] * fwd[:, None, :]).sum(-1)  # [B, W]
     brake = torch.clamp(v_fwd, min=0.0, max=float(max_slip))
     return (first.float() * brake.square()).sum(dim=1)
+
+
+# --------------------------------------------------------------------------- #
+# Wheel drive headroom (judges: no wheel demand at the motor's top speed)
+# --------------------------------------------------------------------------- #
+_WHEEL_JOINTS_CFG = SceneEntityCfg("robot", joint_names=(".*_wheel_joint",))
+_WHEEL_ACTION_TERMS = ("Vel_FL", "Vel_FR", "Vel_RL", "Vel_RR")
+
+
+def wheel_command_excess(
+    env: "ManagerBasedRlEnv",
+    target_limit: float,
+    action_scale: float,
+    norm: float = 4.5,
+    max_excess: float = 30.0,
+    action_term_names: tuple[str, ...] = _WHEEL_ACTION_TERMS,
+) -> torch.Tensor:
+    """Wheel velocity target asked beyond ``target_limit`` [rad/s], from the RAW action:
+    ``mean over wheels of min(relu(|a| action_scale - target_limit) / norm, max_excess)``. Use a negative weight.
+
+    The deploy clip (45 rad/s, ``WHEEL_NO_LOAD_SPEED``) is not touched: the term is on what the policy asks.
+    It reads the raw action, before the clip, because beyond the clip every action is the same target: a
+    term on the executed target is flat there and gives PPO no direction (the Settle line's wheel action
+    sits at p50 13, a 65 rad/s target, clipped on 98 % of steps; REPORT_stage_analysis.md 12.2). Linear,
+    so the pull is the same at any distance; ``max_excess`` bounds it for the value function."""
+    am = env.action_manager
+    cols = _action_term_cols(env, tuple(action_term_names))
+    target = am.action[:, cols].abs() * float(action_scale)
+    return torch.clamp((target - float(target_limit)) / float(norm), min=0.0, max=float(max_excess)).mean(dim=1)
+
+
+def wheel_speed_excess(
+    env: "ManagerBasedRlEnv",
+    speed_limit: float,
+    norm: float = 4.0,
+    asset_cfg: SceneEntityCfg = _WHEEL_JOINTS_CFG,
+) -> torch.Tensor:
+    """Wheel speed beyond ``speed_limit`` [rad/s]: ``mean over wheels of (relu(|w| - speed_limit) / norm)^2``.
+    Use a negative weight.
+
+    Under ``wheel_over_no_load`` (charges only past 45 rad/s, the back-driven range): 27-44 of 93 sweep runs
+    per checkpoint still peak above 45 rad/s, mostly at touchdowns and on obstacles (section 10)."""
+    asset: Entity = env.scene[asset_cfg.name]
+    w = asset.data.joint_vel[:, asset_cfg.joint_ids].abs()
+    return torch.square(torch.relu(w - float(speed_limit)) / float(norm)).mean(dim=1)
+
+
+def wheel_torque_at_speed(
+    env: "ManagerBasedRlEnv",
+    soft_limit: float = 0.85,
+    speed_lo: float = 30.0,
+    speed_hi: float = 38.0,
+    asset_cfg: SceneEntityCfg = _WHEEL_JOINTS_CFG,
+) -> torch.Tensor:
+    """Wheel torque near the motor's limit while the wheel runs near its top speed: ``mean over wheels of
+    gate(|w|) * (relu(use - soft_limit) / (1 - soft_limit))^2``, with ``use`` the DcMotor torque use
+    (:func:`dc_torque_use`: ``|tau| / 14 (1 - w / 45)``) and ``gate`` 0 below ``speed_lo``, 1 above
+    ``speed_hi`` rad/s. Use a negative weight.
+
+    This is the derating case the judges named: torque demanded on the motor's curve at top speed. On the
+    flat dash the wheels are torque-saturated 98.7 % of the time at ~38 rad/s (12.2). A target at 40.5 rad/s
+    with the wheel at 38 asks 0.5 x 2.5 = 1.25 N.m of the 2.2 available (use 0.57), so a policy that keeps
+    its target under :func:`wheel_command_excess`'s limit pays nothing here."""
+    asset: Entity = env.scene[asset_cfg.name]
+    use = dc_torque_use(env, asset, asset_cfg.joint_ids)
+    w = asset.data.joint_vel[:, asset_cfg.joint_ids].abs()
+    gate = torch.clamp((w - float(speed_lo)) / max(float(speed_hi) - float(speed_lo), 1e-6), 0.0, 1.0)
+    over = torch.relu(use - float(soft_limit)) / max(1.0 - float(soft_limit), 1e-6)
+    return (gate * torch.square(over)).mean(dim=1)
+
+
+# --------------------------------------------------------------------------- #
+# One-sided forward tracking: overshoot at low/mid commands, shortfall at high
+# --------------------------------------------------------------------------- #
+def track_lin_vel_x_overshoot(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    dead_zone: float = 0.05,
+    min_cmd: float = 0.2,
+    v_full: float = 4.0,
+    v_off: float = 5.0,
+    settle_s: float = 1.0,
+    max_err: float = 2.0,
+) -> torch.Tensor:
+    """Forward speed ABOVE the command [m/s]: ``relu((v_x - cmd_x) sign(cmd_x) - dead_zone)``, clamped at
+    ``max_err``, on envs commanded at least ``min_cmd``, fading from 1 at ``|cmd_x|`` = ``v_full`` to 0 at
+    ``v_off``, once ``settle_s`` has passed since the last twist resample (braking from a faster segment is
+    the transient term's). Use a negative weight.
+
+    The symmetric kernels charge an overshoot little (``track_lin_vel_x`` std 0.4 |cmd|), and two terms pay
+    for it: ``directional_progress`` up to 1.05 x the command and ``stance_retraction`` for any leg sweep. The
+    local speed ladder of model_4400 held 4.30 / 4.78 m/s on 4.2 / 4.6 commands (12.4), and at 3.0 the wheels
+    rolled at full speed (rim 3.29 m/s) with the legs braking."""
+    asset: Entity = env.scene["robot"]
+    term = env.command_manager.get_term(command_name)
+    cmd_x = env.command_manager.get_command(command_name)[:, 0]
+    e = (asset.data.root_link_lin_vel_b[:, 0] - cmd_x) * torch.sign(cmd_x)
+    over = torch.clamp(e - float(dead_zone), min=0.0, max=float(max_err))
+    mag = cmd_x.abs()
+    fade = torch.clamp((float(v_off) - mag) / max(float(v_off) - float(v_full), 1e-6), 0.0, 1.0)
+    active = mag >= float(min_cmd)
+    since = getattr(term, "time_since_resample", None)
+    if since is not None:
+        active = active & (since >= float(settle_s))
+    return over * fade * active.float()
+
+
+def track_lin_vel_x_shortfall(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    dead_zone: float = 0.1,
+    v0: float = 3.5,
+    v1: float = 5.0,
+    settle_s: float = 3.0,
+    max_err: float = 3.0,
+    exclude_sprint: bool = True,
+) -> torch.Tensor:
+    """Forward speed BELOW a high command [m/s]: ``relu((cmd_x - v_x) sign(cmd_x) - dead_zone)``, clamped at
+    ``max_err``, times :func:`speed_gate` (``v0 -> v1``), once ``settle_s`` has passed since the last resample
+    (0 -> 5 m/s takes 2.8-3.6 s, 9.1). Sprint-lane envs (commands above the cap) are exempt with
+    ``exclude_sprint``. Use a negative weight.
+
+    At 5-6 m/s the exp kernel's std is 2.0-2.4 m/s, so a 0.6 m/s shortfall keeps 94 % of
+    ``track_lin_vel_x``; the at-cap absolute error of the stage runs sat at 0.66-0.88 m/s (section 11), and
+    the sweep holds 5.0-5.5 m/s on a 6.0 command."""
+    asset: Entity = env.scene["robot"]
+    term = env.command_manager.get_term(command_name)
+    cmd_x = env.command_manager.get_command(command_name)[:, 0]
+    e = (cmd_x - asset.data.root_link_lin_vel_b[:, 0]) * torch.sign(cmd_x)
+    short = torch.clamp(e - float(dead_zone), min=0.0, max=float(max_err))
+    gate = speed_gate(env, command_name, v0, v1)
+    since = getattr(term, "time_since_resample", None)
+    if since is not None:
+        gate = gate * (since >= float(settle_s)).float()
+    if exclude_sprint:
+        sprint = getattr(term, "is_sprint_env", None)
+        if sprint is not None:
+            gate = gate * (~sprint).float()
+    return short * gate

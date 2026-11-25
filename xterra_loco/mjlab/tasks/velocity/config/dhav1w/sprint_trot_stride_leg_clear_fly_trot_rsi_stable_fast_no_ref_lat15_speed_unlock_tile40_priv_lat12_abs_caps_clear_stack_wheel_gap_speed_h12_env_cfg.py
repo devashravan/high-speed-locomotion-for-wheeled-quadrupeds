@@ -1,0 +1,19 @@
+"""...Tile40PrivLat12AbsCapsClearStackWheelGapSpeed: the clearance and the speed changes of M.25 together on
+the ClearStackWheel base, each applied by its own stage's ``apply_*`` so it is exactly what that stage trains
+with. The BOTH stage of M.25: compare it with Gap, Speed and the base on the same sweep.
+"""
+
+from mjlab.envs import ManagerBasedRlEnvCfg
+
+from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_gap_h12_env_cfg import apply_gap
+from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_h12_env_cfg import apply_clear_stack_wheel
+from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_speed_h12_env_cfg import apply_speed
+from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_h12_env_cfg import (
+    dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_h12_env_cfg,
+)
+
+
+def dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_gap_speed_h12_env_cfg(
+    play: bool = False,
+) -> ManagerBasedRlEnvCfg:
+    return apply_speed(apply_gap(apply_clear_stack_wheel(dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_h12_env_cfg(play=play), play)))

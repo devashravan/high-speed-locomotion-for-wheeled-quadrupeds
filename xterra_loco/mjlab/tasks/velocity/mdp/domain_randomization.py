@@ -263,8 +263,14 @@ class horizontal_push_impulse(_apply_body_impulse):
         exempt_speed_exam: bool = False,
         exempt_sprint_terrains: tuple[str, ...] = (),
         command_name: str = "twist",
+        stack: bool = False,
+        stack_cooldown_cut: float = 0.6,
     ) -> None:
-        """``lateral_frac`` of the pushes are aimed within ``lateral_half_angle``
+        """``stack=True``: in a stack episode of intensity ``s`` (:func:`stack_intensity`) the push draws its
+        full ranges whatever the row, and each cooldown is shortened by ``stack_cooldown_cut x min(s, 1)``
+        (5-10 s -> 2-4 s at ``s`` = 1). Off (default) = the draws below, unchanged.
+
+        ``lateral_frac`` of the pushes are aimed within ``lateral_half_angle``
         [rad] of the body's left or right (50/50); the rest keep a uniform
         heading. 0 (default) = every heading uniform.
 
@@ -295,7 +301,7 @@ class horizontal_push_impulse(_apply_body_impulse):
             self._asset.write_external_wrench_to_sim(zeros, zeros, env_ids=ids, body_ids=self._body_ids)
             self._active[ids] = False
             self._time_remaining[ids] = 0.0
-            self._interval_time_left[ids] = self._sample_cooldown(len(ids))
+            self._interval_time_left[ids] = self._stack_cooldown(ids, stack, stack_cooldown_cut)
 
         self._interval_time_left -= dt
         eligible = (~self._active) & (self._interval_time_left <= 0)
@@ -309,6 +315,8 @@ class horizontal_push_impulse(_apply_body_impulse):
         if level_scale and exempt_sprint_terrains:
             sprint = sprint_env_mask(self._env, ids, command_name, exempt_sprint_terrains)
             span = torch.where(sprint, torch.zeros_like(span), span)
+        if stack:
+            span = torch.where(stack_intensity(self._env, ids) > 0.0, torch.ones_like(span), span)
         lo, hi = force_magnitude
         mag = lo + torch.rand(n, device=self._device) * (hi - lo) * span
         heading = torch.rand(n, device=self._device) * (2.0 * torch.pi)
@@ -329,8 +337,16 @@ class horizontal_push_impulse(_apply_body_impulse):
         d_lo, d_hi = duration_s
         self._time_remaining[ids] = d_lo + torch.rand(n, device=self._device) * (d_hi - d_lo) * span
         self._active[ids] = True
-        self._interval_time_left[ids] = self._sample_cooldown(n)
+        self._interval_time_left[ids] = self._stack_cooldown(ids, stack, stack_cooldown_cut)
         self.time_since_push[ids] = 0.0  # the rewards after the next physics step see it
+
+    def _stack_cooldown(self, ids: torch.Tensor, stack: bool, cut: float) -> torch.Tensor:
+        """Next cooldown of ``ids``: the configured draw, shortened in stack episodes (``stack``)."""
+        cool = self._sample_cooldown(len(ids))
+        if stack:
+            s = stack_intensity(self._env, ids).clamp(max=1.0)
+            cool = cool * (1.0 - float(cut) * s)
+        return cool
 
 
 def time_since_push(env: "ManagerBasedRlEnv", event_name: str = "push_force") -> torch.Tensor | None:
@@ -522,8 +538,12 @@ class whole_body_payload:
         exempt_speed_exam: bool = True,
         corner_frac: float = 0.0,
         asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+        stack: bool = False,
     ) -> None:
-        """``corner_frac``: share of the carrying envs whose COM shift sits on a
+        """``stack=True``: an env in a stack episode of intensity ``s`` (:func:`stack_intensity`) always carries,
+        and its COM shift sits on a corner (as below) with probability ``min(s, 1)``. Off (default) = unchanged.
+
+        ``corner_frac``: share of the carrying envs whose COM shift sits on a
         corner of the box instead of inside it: x and y each at a random end of
         their range, z at the top of its range (the eval's ``stack`` case, +7 /
         +7 / +14 cm, which independent uniform draws almost never produce).
@@ -556,6 +576,21 @@ class whole_body_payload:
             )
             corner = (torch.rand(n, device=dev) < float(corner_frac)).unsqueeze(1)
             delta = torch.where(corner, corner_delta, delta)
+        if stack:
+            s = stack_intensity(env, env_ids)
+            in_stack = s > 0.0
+            if bool(in_stack.any()):
+                carry = carry | in_stack
+                m_p = torch.where(in_stack, u(mass_range), m_p)
+
+                def end_s(r: tuple[float, float]) -> torch.Tensor:
+                    return torch.where(torch.rand(n, device=dev) < 0.5, float(r[0]), float(r[1]))
+
+                corner_s = torch.stack(
+                    (end_s(com_shift_x), end_s(com_shift_y), torch.full((n,), float(com_shift_z[1]), device=dev)), dim=1
+                )
+                at_corner = in_stack & (torch.rand(n, device=dev) < s.clamp(max=1.0))
+                delta = torch.where(at_corner.unsqueeze(1), corner_s, delta)
         delta = delta * carry.unsqueeze(1).float()
         p = payload_position_for_com_shift(c0, m0, m_p.clamp_min(1e-6), delta)
 
@@ -645,6 +680,16 @@ def terrain_difficulty(env: "ManagerBasedRlEnv", env_ids: torch.Tensor) -> torch
     return (levels[env_ids].float() / span).clamp(0.0, 1.0).to(env.device)
 
 
+def stack_intensity(env: "ManagerBasedRlEnv", env_ids: torch.Tensor) -> torch.Tensor:
+    """``[len(env_ids)]`` stacked-disturbance intensity of the envs' current episodes (0 = not a stack
+    episode), from :func:`.curriculums.stack_levels`; zeros when no stack curriculum runs."""
+    from .curriculums import stack_scale  # noqa: PLC0415 (curriculums imports this module lazily)
+
+    ids = env_ids.to(env.device, dtype=torch.long)
+    sc = stack_scale(env)
+    return torch.zeros(ids.numel(), device=env.device) if sc is None else sc[ids]
+
+
 def speed_exam_env_mask(env: "ManagerBasedRlEnv", env_ids: torch.Tensor) -> torch.Tensor:
     """``[len(env_ids)]`` bool: env is in the speed exam's fixed group
     (``env._xt_speed_exam_env``, built by ``speed_from_tracking`` with
@@ -696,8 +741,12 @@ def wheel_friction_by_level(
     hard_split_frac: float = 0.0,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
     exempt_speed_exam: bool = False,
+    stack_range: tuple[float, float] | None = None,
 ) -> None:
-    """:func:`wheel_friction_mix` whose range and split-friction share move
+    """``stack_range`` (None = off): in a stack episode of intensity ``s`` (:func:`stack_intensity`) the
+    range moves from the row's toward ``stack_range`` by ``min(s, 1)`` (the sweep's stack draws 0.3-1.0).
+
+    :func:`wheel_friction_mix` whose range and split-friction share move
     from ``easy_*`` on terrain row 0 to ``hard_*`` on the last row
     (:func:`terrain_difficulty`, linear), so friction gets harder as an env
     climbs the terrain curriculum.
@@ -719,6 +768,10 @@ def wheel_friction_by_level(
     d = d.unsqueeze(1)
     lo = easy_range[0] + d * (hard_range[0] - easy_range[0])
     hi = easy_range[1] + d * (hard_range[1] - easy_range[1])
+    if stack_range is not None:
+        s = stack_intensity(env, env_ids).clamp(max=1.0).unsqueeze(1)
+        lo = lo + s * (float(stack_range[0]) - lo)
+        hi = hi + s * (float(stack_range[1]) - hi)
     split_frac = easy_split_frac + d * (hard_split_frac - easy_split_frac)
     shared = lo + torch.rand(n, 1, device=env.device) * (hi - lo)
     own = lo + torch.rand(n, g, device=env.device) * (hi - lo)
@@ -737,8 +790,12 @@ def actuator_latency(
     default_max_lag: int = 4,
     exempt_speed_exam: bool = True,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+    stack_lag: tuple[int, int] | None = None,
 ) -> None:
-    """One actuator latency per episode (``mode="reset"``), the same on every
+    """``stack_lag`` (None = off): an env in a stack episode draws its lag from ``U{stack_lag}`` physics steps
+    instead (the sweep's stack holds 20 ms = 4 steps at 5 ms; ``latency_30ms`` is 6).
+
+    One actuator latency per episode (``mode="reset"``), the same on every
     delayed actuator (legs and wheels share one command channel, as in the
     sweep's ``--latency-ms``): ``lag ~ U{min_lag .. L}`` physics steps, with
     ``L = env._xt_latency_max_lag`` from :func:`.curriculums.latency_levels`
@@ -756,6 +813,9 @@ def actuator_latency(
         return
     hi = int(getattr(env, "_xt_latency_max_lag", default_max_lag))
     lags = torch.randint(int(min_lag), max(hi, int(min_lag)) + 1, (env_ids.numel(),), device=env.device)
+    if stack_lag is not None:
+        s_lags = torch.randint(int(stack_lag[0]), int(stack_lag[1]) + 1, (env_ids.numel(),), device=env.device)
+        lags = torch.where(stack_intensity(env, env_ids) > 0.0, s_lags, lags)
     exam = getattr(env, "_xt_speed_exam_env", None)
     if exempt_speed_exam and exam is not None and exam.shape == (env.num_envs,):
         lags = torch.where(exam.to(env.device)[env_ids], torch.full_like(lags, int(min_lag)), lags)

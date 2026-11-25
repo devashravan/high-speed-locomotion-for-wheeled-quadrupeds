@@ -119,8 +119,12 @@ def terrain_levels_tracking(
     min_expected_m: float = 4.0,
     promote_ratio_by_terrain: dict[str, float] | None = None,
     fall_at_location: bool = False,
+    exclude_stack: bool = False,
 ) -> dict[str, torch.Tensor]:
     """Promote/demote terrain level on how much of the COMMANDED run was done.
+
+    ``exclude_stack``: an episode run under :func:`stack_levels`' stacked disturbances neither promotes nor
+    demotes (its outcome moves the stack level instead). Off (default) = every episode counts.
 
     ``fall_at_location``: a fast robot leaves its spawn tile within seconds (24 m
     tile, 5 m/s: ~2.4 s) and runs onto the next row (+-1 level) or another
@@ -197,6 +201,12 @@ def terrain_levels_tracking(
     if env.common_step_counter == 0:
         move_up = torch.zeros_like(move_up)
         move_down = torch.zeros_like(move_down)
+    if exclude_stack:
+        sc = stack_scale(env)
+        if sc is not None:
+            plain = sc[env_ids] <= 0.0
+            move_up = move_up & plain
+            move_down = move_down & plain
 
     terrain.update_env_origins(env_ids, move_up, move_down)
 
@@ -687,8 +697,13 @@ def terrain_speed_caps_from_tracking(
     promote_abs_err: float | None = None,
     fail_on_self_collision: bool = False,
     self_collision_term: str = "self_collision",
+    exclude_stack: bool = False,
 ) -> dict[str, torch.Tensor]:
     """Per-terrain ``||cmd_xy||`` cap, raised while the robot tracks it.
+
+    ``exclude_stack``: episodes run under :func:`stack_levels`' stacked disturbances are left out of the
+    column windows (their tracking and falls judge the stack level, not the column's cap). Off (default) =
+    every episode counts.
 
     ``fail_on_self_collision``: an episode with any self-contact (episode sum of the reward term
     ``self_collision_term`` is non-zero) counts as a fall in the column's window, so a cap rises
@@ -785,6 +800,11 @@ def terrain_speed_caps_from_tracking(
         types = terrain.terrain_types[env_ids].long()
         cnt = term.metrics["tcap_cnt"][env_ids]
         in_band = cnt > 0
+        if exclude_stack:
+            sc = stack_scale(env)
+            if sc is not None:
+                in_band = in_band & (sc[env_ids] <= 0.0)
+                cnt = cnt * in_band.float()
         fell = env.termination_manager.terminated[env_ids]
         if fail_on_self_collision:
             fell = fell | _self_collided(env, env_ids, self_collision_term)
@@ -797,7 +817,7 @@ def terrain_speed_caps_from_tracking(
             # after the robot ran onto another sub-terrain or the border.
             fell = _fell_on_columns(env, env_ids, fell, None)
         vals = torch.stack((
-            term.metrics["tcap_err"][env_ids], term.metrics["tcap_mag"][env_ids],
+            term.metrics["tcap_err"][env_ids] * in_band.float(), term.metrics["tcap_mag"][env_ids] * in_band.float(),
             cnt, in_band.float(), fell.float(),
         ), dim=1)
         sums = torch.zeros(len(names), 5, device=vals.device, dtype=vals.dtype)
@@ -1022,3 +1042,138 @@ def latency_levels(
     level = min(int(start_max_lag) + steps // max(int(steps_per_level), 1), int(final_max_lag))
     env._xt_latency_max_lag = level
     return {"max_lag": torch.tensor(float(level)), "max_ms": torch.tensor(level * env.physics_dt * 1e3)}
+
+
+def reward_weight_ramp(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    terms: tuple[str, ...],
+    ramp_steps: int,
+    max_gap: int = 500,
+) -> dict[str, torch.Tensor]:
+    """Ramp the weights of the reward ``terms`` linearly from 0 to their configured value over ``ramp_steps``
+    env steps of THIS run, then hold them.
+
+    For costs added on a resume that the checkpoint's policy violates at once (the wheel headroom terms on a
+    policy whose wheel action sits far past the clip): at full weight on the first update the advantage
+    jump moves the policy far in one step (WheelMean without its warm-up: first-update ``kl_all`` 1.08,
+    REPORT_stage_analysis.md 12.6). The ramp's origin is the first call; a jump of the env step counter by
+    more than ``max_gap`` between two calls (``--resume`` restoring it after the initial reset) moves the
+    origin with it, as in :func:`latency_levels`. Not saved: a resume starts the ramp again."""
+    del env_ids
+    rm = env.reward_manager
+    if not hasattr(env, "_xt_wramp_base"):
+        env._xt_wramp_base = {t: float(rm.get_term_cfg(t).weight) for t in terms}
+    now = int(env.common_step_counter)
+    if not hasattr(env, "_xt_wramp_t0"):
+        env._xt_wramp_t0 = env._xt_wramp_last = now
+    if now - env._xt_wramp_last > int(max_gap) or now < env._xt_wramp_last:
+        env._xt_wramp_t0 += now - env._xt_wramp_last
+    env._xt_wramp_last = now
+    frac = min(max((now - env._xt_wramp_t0) / max(int(ramp_steps), 1), 0.0), 1.0)
+    for t, w in env._xt_wramp_base.items():
+        rm.get_term_cfg(t).weight = w * frac
+    return {"frac": torch.tensor(frac)}
+
+
+def stack_scale(env: "ManagerBasedRlEnv") -> torch.Tensor | None:
+    """``[num_envs]`` stacked-disturbance intensity of each env's CURRENT episode (0 = not a stack episode),
+    written by :func:`stack_levels`; None when no stack curriculum runs."""
+    s = getattr(env, "_xt_stack_scale", None)
+    return s if s is not None and s.shape == (env.num_envs,) else None
+
+
+def stack_levels(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    terrains: tuple[str, ...],
+    command_name: str = "twist",
+    env_frac: float = 0.3,
+    start: float = 0.3,
+    step: float = 0.1,
+    min_level: float = 0.1,
+    max_level: float = 1.2,
+    draw_low: float = 0.6,
+    min_episodes: int = 300,
+    promote_pass: float = 0.75,
+    demote_pass: float = 0.5,
+    conf_z: float = 1.645,
+    min_progress: float = 0.6,
+    min_expected_m: float = 4.0,
+    self_collision_term: str = "self_collision",
+) -> dict[str, torch.Tensor]:
+    """Stacked-disturbance curriculum on the obstacle columns (the judge's group H, Findings rank 2).
+
+    Every single disturbance passes alone in the sweeps and ``stack_flat`` passes, but ``stack_bars`` fails
+    for all 20 checkpoints and ``stack_uneven`` for nearly all (REPORT_stage_analysis.md 4.6, 14.8); the
+    one-factor-out re-run (12.5) shows no single factor whose removal rescues clear_6800. In training the
+    factors are drawn independently (payload, row-scaled push and friction, latency up to 15 ms), so the
+    whole stack on an obstacle is rare, and the Robust stage's higher frequency everywhere did not help.
+
+    Here, at every reset, ``env_frac`` of the envs whose column is in ``terrains`` run a STACK episode with
+    intensity ``s ~ U(draw_low, 1) x level`` (the reset events with ``stack=True`` read it through
+    :func:`stack_scale`): at ``s`` = 1 payload carried for sure with the COM on the eval's corner, pushes at
+    full force every 2-4 s, wheel friction 0.3-1.0 and 20-25 ms of actuator latency (the sweep's stack: 10 kg
+    at +7/+7/+14 cm, three 250 N pushes, friction 0.3-1.0, 20 ms). The others keep the parent's draws.
+
+    The level moves on the finished stack episodes: a PASS is the judge's (no fall, no self-contact: episode
+    sum of ``self_collision_term`` is 0) and, when the episode asked for at least ``min_expected_m``, at least
+    ``min_progress`` of the commanded distance covered. Once ``min_episodes`` are pooled, the level goes up
+    by ``step`` if the one-sided Wilson lower bound on the pass rate (``conf_z``) is at least
+    ``promote_pass``, down if the upper bound is below ``demote_pass``, within ``[min_level, max_level]``.
+    ``max_level`` 1.2 lets the top draws exceed the eval stack.
+
+    Put this term LAST in ``cfg.curriculum``: the terrain curricula read this env's flag for the episode that
+    is ending (``exclude_stack``) before it is redrawn here. Speed-exam envs are never stack envs. State:
+    ``env._xt_stack`` (not saved: a resume starts at ``start``)."""
+    from .domain_randomization import speed_exam_env_mask, terrain_column_mask  # noqa: PLC0415
+
+    dev = env.device
+    scale = getattr(env, "_xt_stack_scale", None)
+    if scale is None or scale.shape != (env.num_envs,):
+        scale = env._xt_stack_scale = torch.zeros(env.num_envs, device=dev)
+    st = getattr(env, "_xt_stack", None)
+    if st is None:
+        st = env._xt_stack = {"level": float(start), "n": 0.0, "k": 0.0, "pass": float("nan"),
+                              "lo": float("nan"), "hi": float("nan")}
+    ids = env_ids.to(dev, dtype=torch.long)
+
+    if env.common_step_counter > 0 and ids.numel() > 0:
+        was = scale[ids] > 0.0
+        if bool(was.any()):
+            term = env.command_manager.get_term(command_name)
+            robot = env.scene["robot"]
+            fell = env.termination_manager.terminated[ids] | _self_collided(env, ids, self_collision_term)
+            actual = robot.data.root_link_pos_w[ids, :2] - env.scene.env_origins[ids, :2]
+            expected = torch.stack((term.metrics["expected_net_dx"][ids], term.metrics["expected_net_dy"][ids]), dim=1)
+            exp_norm = torch.norm(expected, dim=1)
+            ratio = (actual * expected).sum(dim=1) / exp_norm.clamp(min=1e-6).square()
+            tested = exp_norm >= float(min_expected_m)
+            ok = ~fell & (~tested | (ratio >= float(min_progress)))
+            n, k = torch.stack((was.float().sum(), (ok & was).float().sum())).tolist()
+            st["n"] += n
+            st["k"] += k
+    if env.common_step_counter > 0 and st["n"] >= float(min_episodes):
+        lo, hi = wilson_bounds(st["k"], st["n"], float(conf_z))
+        st["pass"], st["lo"], st["hi"] = st["k"] / st["n"], lo, hi
+        if lo >= float(promote_pass):
+            st["level"] = min(st["level"] + float(step), float(max_level))
+        elif hi < float(demote_pass):
+            st["level"] = max(st["level"] - float(step), float(min_level))
+        st["n"] = st["k"] = 0.0
+
+    if ids.numel() > 0:
+        pick = terrain_column_mask(env, ids, tuple(terrains)) & ~speed_exam_env_mask(env, ids)
+        gen = getattr(getattr(env.cfg.scene, "terrain", None), "terrain_generator", None)
+        if gen is None or not gen.curriculum:  # play / eval: no columns, no stack episodes
+            pick = torch.zeros_like(pick)
+        pick &= torch.rand(ids.numel(), device=dev) < float(env_frac)
+        draw = (float(draw_low) + torch.rand(ids.numel(), device=dev) * (1.0 - float(draw_low))) * st["level"]
+        scale[ids] = torch.where(pick, draw, torch.zeros_like(draw))
+
+    return {
+        "level": torch.tensor(st["level"]),
+        "pass_rate": torch.tensor(st["pass"]),
+        "pass_lo": torch.tensor(st["lo"]),
+        "stack_frac": (scale > 0.0).float().mean(),
+    }

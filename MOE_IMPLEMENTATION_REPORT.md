@@ -6,7 +6,11 @@ Branch `Arpit_MoE` (from `main` 21d2684). Paper: He et al., *Front. Robot. AI*
 
 **Update 2026-11-26.** Stages 1–4 (WheelMean, Clear, Success, Robust) were trained from `model_4400` and swept on a new
 93-case suite (M.23). **Clear** (self-collision termination) is the best stage: `clear_6800` scores 85/93 with 5
-self-collision runs and a 19.36 s dash, and it is the base of the next stage.
+self-collision runs and a 19.36 s dash, and it is the base of the next stage. **M.25** builds the stages that resume it:
+- a common base with the judge's bars and potholes, a stacked-disturbance curriculum, wheel targets held at
+  40.5 rad/s (judges: no derating) and one-sided tracking
+- three parallel stages: clearance, speed and both
+- two queued: the base alone as control, and both + Robust's disturbances
 
 **Update 2026-11-25.** The newest line is the scratch Settle run (M.20): its `model_4400` passes 103/114 with a 19.90 s
 flat dash (M.20.2) and is the base of the next five stages (M.21, M.22). An earlier std-schedule bug had switched the
@@ -2281,6 +2285,228 @@ the legs 1.76–2.23 m/s. `kp_1.2` adds 0.3–0.5 m/s without retraining, which 
 - Still open: the same-side wheel clash, `stack_bars` / `stack_uneven`, the 5.5 m/s ceiling, wheel peaks above
   45 rad/s, and the yaw drift without heading hold.
 - The next stage (M.24) resumes `clear_6800` and targets the wheel clash first (Findings rank 1).
+
+### M.24 ClearGap: a barrier on the same-side wheel gap, resumes Clear `model_6800` (not trained yet)
+
+Task `…Tile40PrivLat12AbsCapsClearGapH12BlendXml-Dhav1w-Phase1`, env
+`…_abs_caps_clear_gap_h12_env_cfg.py`, Settle RL config (the same as Clear's, so `model_6800` resumes strictly).
+This is Findings rank 1, stage 1 of its queue.
+
+**Why.** The Clear termination ends an episode at the touch, but nothing warns before it. The existing
+`leg_pair_clearance_xz` (−2, axle gap in the base x–z plane under 0.19 m, scale 0.03) has three problems:
+- It starts only 1.8 cm before two coplanar wheels touch (2 × 0.086 m).
+- It costs at most 0.72 per second at the touch, and averaged −3.4e-4 per step in the Clear run.
+- It ignores the lateral offset between the wheels, although the hips abduct up to ±0.84 rad.
+
+**Change, and nothing else.** `leg_pair_clearance_xz` is replaced by `wheel_pair_clearance` (`mdp/rewards.py`) on
+FL–RL and FR–RR. It works on the wheel collision cylinders of `dhav1w.xml` (radius 0.086, half-width 0.027):
+- Each wheel's axis is its body's y axis, which wheel spin leaves unchanged and hip abduction tilts.
+- The signed gap is exact for parallel axes (`cylinder_pair_clearance`): radial and axial gaps combined, negative when
+  the cylinders overlap.
+- The barrier is `(relu(0.05 − gap) / 0.05)²`, with the gap clamped at −0.02. It is 0 beyond 5 cm, 0.25 at 2.5 cm
+  and 1 at the touch.
+- Weight −5 (**provisional**) costs 5 per second at the touch, about the speed reward's ~4 per second.
+
+In normal stance the same-side wheels are ~0.27 m apart radially, so the barrier should bind only near a clash. The
+termination, `self_collision` −20, the left–right `leg_pair_clearance` and the Ceil ceilings all stay.
+
+**Control.** `clear_cont` runs the Clear task itself from the same checkpoint for the same 2500 iterations. Without
+it, the barrier's effect can't be told apart from more Clear training (Clear's sweep varied 83–87 between 6000 and
+6899).
+
+**Run.**
+`CLEAR_RUN=<Clear run folder> DEVICE=cuda:N scripts/mjlab/queue_stages.sh clear_gap clear_cont`
+(resume, `--learning_rate 1e-5`, 2500 iterations).
+
+**Watch in training:**
+- `Episode_Reward/wheel_pair_clearance` and `Episode_Termination/self_collision` (Clear: 0.6–0.7 per iteration)
+- `Train/mean_episode_length`
+- the fleet cap
+
+**Sweep and keep criteria** (93-case suite, `deploy_vx6p0.yaml`, same as M.23), from Findings: fewer than 5
+self-collision runs, at least 85/93, and a flat dash near 19.36 s. Compare against `clear_6800` and `clear_cont`.
+
+**Gap accuracy.** The gap pads each wheel's reach for its tilt from the two wheels' mean axis, so it errs on the
+safe side. It was compared with `mujoco.mj_geomDistance` on `dhav1w.xml` over random FL–RL poses, hips over their
+full range:
+- With the padding it missed **no** touch and read 0.8 cm low on average.
+- Without it, it missed 66 of 1001 close poses, all side-by-side wheels with different hip tilts.
+
+**Tests** (`tests/test_clear_gap.py`, 10, run on CPU 2026-11-26):
+- the geometry cases
+- only the clearance term changed against Clear
+- the play config builds
+- the RL config equals Clear's
+- a live-env test: 64 envs in random leg poses, the term against the same barrier from `mj_geomDistance`
+  (correlation 0.99, no under-charged pair, 0 at the default pose)
+
+`tests/test_report_stages.py` still passes: 15 passed, 4 skipped because they need `model_4400`.
+
+**CPU smoke run** (8 envs, 2 iterations):
+- The env builds with the self-collision termination and `wheel_pair_clearance` at −5.
+- `leg_pair_clearance_xz` is gone.
+- The MoE actor builds (720 inputs, dense).
+- `model_*.pt` and `model_*_jit.pt` are saved. The JIT maps the 720-wide input to 16 finite actions, and
+  `deploy.yaml` has `history_size: 12`.
+
+`export_final.py --check` tries only input widths 360, 270 and 60, so it fails every 12-frame policy (35900
+included). That is a gap in the checker, not in the export.
+
+### M.25 ClearStackWheel: judge obstacles, stacked disturbances, wheel headroom, tracking; three parallel stages from Clear `model_6800` (not trained yet)
+
+All tasks are `…Tile40PrivLat12AbsCaps<Stage>H12BlendXml-Dhav1w-Phase1` with the Settle RL config (Clear's), and all
+resume Clear `model_6800`. The network is unchanged, so the resume is strict. M.25 supersedes M.24 as the next
+step: its `Gap` stage is M.24's barrier on the new base.
+
+**Plan**
+
+| run | stage | task suffix | when |
+|---|---|---|---|
+| `csw_gap` | clearance | `ClearStackWheelGap` | parallel |
+| `csw_speed` | speed | `ClearStackWheelSpeed` | parallel |
+| `csw_both` | both | `ClearStackWheelGapSpeed` | parallel |
+| `csw` | the base alone (control) | `ClearStackWheel` | queued |
+| `csw_both_robust` | both + Robust's denser payload and pushes | `ClearStackWheelGapSpeedRobust` | queued |
+
+Without `csw`, a gain in `csw_gap` can't be told apart from the base's own changes. Command:
+`CLEAR_RUN=<Clear run folder> DEVICE=cuda:N scripts/mjlab/queue_stages.sh <run>` (2500 iterations,
+`--learning_rate 1e-5`).
+
+#### The base (`…_clear_stack_wheel_h12_env_cfg.py`): four changes on Clear, each in its own `apply_*`
+
+**1. Judge obstacles in training.** The sweep's track builder (`scripts/_track_builder.py`, hw-clean) has:
+- `uneven`: bumps on a deck **with potholes** (0.25–0.50 × 0.40–1.00 m, 50–100 % of the bump height deep, rows of
+  2–3 every ~1.4 m). This is the default whenever `pothole_depth` is not given.
+- `bars`: 5 cm thin, full width, every 2 m.
+
+Training had neither. Changes:
+- `uneven` → `HfPerlinPotholeTerrainCfg` (`terrains/pothole_terrains.py`): mjlab's Perlin bumps on a deck with pits.
+  - The deck rises to 12 cm at the last row; each pit's floor sits 50–100 % of the deck below it.
+  - ~15 % of the area is in pits at the last row; row 0 has no holes.
+  - Grid 0.1 m (pit walls one cell wide). There is a 1.2 m ramp at the tile edges and a pit-free spawn square.
+- New `bars` column (`BoxBarRingsTerrainCfg`, `terrains/bar_terrains.py`): concentric square rings.
+  - Bars are 3 → 15 cm tall and 5–20 cm deep, 3 → 1.5 m apart, the gap jittered ±25 %.
+  - The yaw at reset is random, and a ring is crossed square-on or at up to 45° whatever the heading.
+- Proportions: flat 0.27, rough / obstacles / blocks / uneven 0.13 each, drop 0.09, bars 0.12.
+- `bars` gets a terrain cap (2.0 → 5.5 m/s, as blocks), and every reward list or gain table that names `blocks` now
+  names `bars` too (`sprint_pitch`, `leg_torque_soft_limit`, `track_ang_vel_z_barrier`).
+
+**2. Stacked-disturbance curriculum** (Findings rank 2; `curriculums.stack_levels`).
+- Evidence:
+  - `stack_bars` fails for all 20 checkpoints (stack_uneven for nearly all), while every single factor passes.
+  - Robust's 2× frequency everywhere didn't help.
+  - Training latency tops out at 15 ms (3 lags; no latency curriculum in this line) against the stack's 20 ms.
+  - In the one-factor-out re-run (stage report 12.5), dropping latency moved clear_6800's fall from 2.1 to 4.7 s.
+- Mechanism:
+  - At each reset, 30 % of the envs on bars / uneven / blocks / obstacles run a **stack episode** at intensity
+    `s ~ U(0.6, 1) × level`.
+  - At `s` = 1 the episode has the whole judge stack at once: payload always carried with the COM on the eval's
+    corner, full-force pushes every 2–4 s, friction 0.3–1.0, and 20–25 ms of latency.
+- Implementation: opt-in `stack` / `stack_range` / `stack_lag` hooks in `whole_body_payload`, `horizontal_push_impulse`,
+  `wheel_friction_by_level` and `actuator_latency`. With the defaults, every other task and its random stream are
+  unchanged.
+- Level:
+  - Starts at 0.3 and moves ±0.1 per 300 finished stack episodes.
+  - Up when the one-sided Wilson lower bound on the judge pass rate is ≥ 0.75; down when the upper bound is < 0.5.
+  - A pass needs no fall, no self-contact, and ≥ 60 % of the commanded distance.
+  - The ceiling is 1.2, so the top draws exceed the eval stack.
+- Stack episodes are left out of the terrain-row promotion and the column cap exams (`exclude_stack`).
+- The level is not checkpointed; a resume restarts it at 0.3.
+
+**3. Wheel drive headroom.**
+- The judges' rule: a wheel driven for more speed at its top speed asks for torque the motor can't give, and derates.
+  Keep the wheels at 40–41 rad/s and take the rest of the speed from the other motors.
+- Evidence:
+  - The policy asks for ~65 rad/s: raw action p50 13 against the 45 clip, clipped on 98 % of steps,
+    torque-saturated 98.7 %.
+  - Even at a 3 m/s command the rim rolls at 3.29 m/s while the legs brake (12.2, 12.4).
+- Three costs, ramped from 0 to full over the first 300 updates (`reward_weight_ramp`; resume-safe like
+  `latency_levels`):
+  - `wheel_command_excess` (−1): the target asked beyond 40.5 rad/s, read from the **raw** action. Beyond the clip
+    every action gives the same target, so a term on the executed target would be flat there. Cost 5.4 per second
+    at the current 65 rad/s.
+  - `wheel_speed_excess` (−2): `((|w| − 41) / 4)²`. It catches the back-driven peaks: 27–44 of 93 runs above
+    45 rad/s.
+  - `wheel_torque_at_speed` (−2): DcMotor torque use above 85 % while the wheel runs above 30–38 rad/s, which is the
+    derating case itself.
+- A target of 40.5 with the wheel at 38 uses 57 % of the curve.
+- Expected cost: the rim drops from 3.29 to ~3.15–3.2 m/s.
+- The deploy clip (45) is unchanged.
+
+**4. Forward tracking.**
+- `directional_progress` `cmd_cap_factor` 1.05 → 1.0: overshoot is no longer paid.
+- `track_lin_vel_x_overshoot` (−3, per m/s above the command, dead zone 0.05): full up to a 4 m/s command, gone at
+  5 m/s, starting 1 s after a resample.
+- `track_lin_vel_x_shortfall` (−1, per m/s below the command, dead zone 0.1): commands of 3.5 → 5 m/s, 3 s after a
+  resample, sprint lane exempt.
+- Evidence: 4.30 / 4.78 m/s held on 4.2 / 4.6 commands (12.4), and 5.0–5.5 on a 6.0 command. The exp kernels'
+  std of 0.4·|cmd| makes a 0.6 m/s shortfall at 6 m/s nearly free.
+
+#### The stages
+
+- **Gap** (clearance): M.24's `wheel_pair_clearance` (−5, from 5 cm, checked against `mj_geomDistance`), ×2 on every
+  column but flat (`terrain_scaled`, by spawn column). Self-contacts start at the first obstacle of a field, in the
+  basic E cases as well as the stacked ones (6.4).
+- **Speed** (Findings ranks 3 and 7). Evidence: calf speed p95 is 0.65–0.71 of the knee's zero-torque speed, while
+  the thighs run at ~0.31 of theirs and 55–70 % torque (p99, 7.4).
+  - `calf_envelope` (−6, **provisional**): the calves' use of the measured torque-speed curve above 0.75 from a
+    4.5 → 5.5 m/s command on (0.97, i.e. off, below). This moves the high-speed stride from the knees to the thighs.
+  - `action_rate` and `smoothness` relaxed a further 30 % from 5 to 6 m/s (`speed_relaxed_two_stage`).
+    Standstill and low speed keep their damping.
+  - Robust's `axis_zero_command` replaces `zero_command_speed`: vy and yaw rate are charged whenever their commands
+    are zero, also while running forward.
+  - The hardware dash runs without the sweep's heading hold (drift 0.7–47.9° in 100 m, 4.8).
+  - Robust's speed edge over Clear (stage mean 19.45 vs 19.86 s) is shared by WheelMean and Success, so it is
+    mostly Clear's caution. Only Robust's reward change is taken here.
+- **GapSpeed**: Gap + Speed, applied through the same `apply_*` functions.
+- **GapSpeedRobust** (queued): GapSpeed + Robust's payload-free share 0.10 and push cooldown 3–6 s. Robust had the
+  most self-collisions (a payload compresses the stance and brings the same-side wheels closer); this tests whether
+  the barrier and the stack curriculum absorb that.
+
+#### Watch in training
+
+- `Curriculum/stack_levels/level`, `pass_rate`, `stack_frac` (≈ 0.15 of all envs)
+- `Curriculum/wheel_headroom_ramp/frac`
+- `Episode_Reward/wheel_command_excess`, `wheel_torque_at_speed`, the fast expert's mean |wheel action|
+  (Clear: 24–32), `track_lin_vel_x_overshoot` / `_shortfall`
+- `Episode_Termination/self_collision`
+- `terrain_speed_caps/cap/bars`, `cap/uneven`, and the per-column fall fractions. Findings warns that hard
+  combinations can erode the basic terrains.
+- Contact-overflow warnings at 4096 envs: the pothole column is a 0.1 m grid.
+
+#### Keep criteria
+
+On the 93-case sweep, against `clear_6800` and `csw`. The sweep's `uneven` cases have potholes only if its track
+builder is the hw-clean version or newer.
+- **All stages:** wheel target clip fraction near 0, fewer runs with a wheel above 45 rad/s (clear_6800: 38),
+  overshoot ≤ 0.05 m/s at 1–4 m/s commands, and smaller at-cap shortfall.
+- **Gap:** fewer than 5 self-collision runs, E ≥ 16/18, `stack_bars` ≥ 2/3.
+- **Speed:** flat vx held ≥ 5.32 m/s (dash ≤ 19.36 s) with the rim under the new limit.
+- **Both:** Pareto against Gap and Speed.
+
+#### Provisional values
+
+All weights of the new terms, `STACK_ENV_FRAC` 0.3, the bars and pothole ranges, and `CALF_SOFT_AT_SPEED` 0.75.
+
+#### Tests and CPU checks (2026-11-26)
+
+`tests/test_m25_stages.py`, 15 tests:
+- bar heights, spawn square and edge margin at three difficulties
+- potholes: none on row 0; at row 1 a 10–20 % pit share, 50–100 % depth, a pit-free spawn and the edge ramp
+- each stage's reward, curriculum and event deltas against Clear and the base; Clear's registered config unchanged;
+  play configs build; RL config equals Clear's
+- a live env of 64 envs:
+  - stack episodes only on the four columns, at intensity 0.18–0.3
+  - always loaded, with 20–25 ms latency (others ≤ 15 ms)
+  - the level moves up and down on its window and holds between the bars
+  - `wheel_command_excess` = (65 − 40.5) / 4.5 at a raw action of 13 and 0 at −8; every new term finite and ≥ 0
+
+With `test_clear_gap.py` and `test_report_stages.py`: 40 passed, 4 skipped (`model_4400` not on this machine).
+
+CPU training smoke run (GapSpeed, 32 envs, 3 iterations): exit 0.
+- The `bars` cap and `stack_levels` (level 0.3, stack share 0.14–0.19) are logged, and the ramp advances.
+- All new reward terms are logged.
+- `model_2_jit.pt` maps 720 → 16 finite actions.
 
 ## N. The measured leg motor and the fastest checkpoints
 

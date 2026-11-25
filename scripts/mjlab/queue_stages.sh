@@ -17,6 +17,29 @@
 #   ceil        Ceil        (not in the default order) only the per-terrain cap ceilings +0.5: the base of clear / success /
 #                           robust / all, so ceil alone isolates what the higher ceilings give
 #
+# M.24 stages, resuming model_6800 of the Clear run (not in the default order; CLEAR_RUN must name that run's folder):
+#   clear_gap   ClearGap    Clear with leg_pair_clearance_xz replaced by a barrier on the same-side wheel-cylinder gap
+#   clear_cont  Clear       control: Clear itself resumed from the same checkpoint, to separate the barrier from more training
+#
+#   CLEAR_RUN=<TS>_clear DEVICE=cuda:1 scripts/mjlab/queue_stages.sh clear_gap clear_cont
+#
+# M.25 stages, also resuming model_6800 of the Clear run (CLEAR_RUN as above). All on the ClearStackWheel base:
+# bars and potholes, the stacked-disturbance curriculum, wheel drive headroom (target <= 40.5, speed <= 41 rad/s)
+# and one-sided forward tracking.
+#   csw              ClearStackWheel               the base alone (control for the three below)
+#   csw_gap          ClearStackWheelGap            + wheel-cylinder clearance barrier, x2 off the flat column
+#   csw_speed        ClearStackWheelSpeed          + calf torque-envelope limit at speed, sprint smoothness relax,
+#                                                    axis-gated standstill
+#   csw_both         ClearStackWheelGapSpeed       + both
+#   csw_both_robust  ClearStackWheelGapSpeedRobust + Robust's denser payload and pushes (queued after the others)
+#
+#   parallel, one GPU each:
+#     CLEAR_RUN=<TS>_clear DEVICE=cuda:0 scripts/mjlab/queue_stages.sh csw_gap   &
+#     CLEAR_RUN=<TS>_clear DEVICE=cuda:1 scripts/mjlab/queue_stages.sh csw_speed &
+#     CLEAR_RUN=<TS>_clear DEVICE=cuda:2 scripts/mjlab/queue_stages.sh csw_both  &
+#   then queued:
+#     CLEAR_RUN=<TS>_clear DEVICE=cuda:0 scripts/mjlab/queue_stages.sh csw csw_both_robust
+#
 # Every stage starts from the same checkpoint, so each one is compared with the others (and with the
 # model_4400 baseline) on its own: run the 114-case sweep on the stage's checkpoints afterwards.
 # Resume (not warm start): weights, optimizer, std schedule, curricula and terrain levels carry over.
@@ -34,15 +57,28 @@ EXP="mjlab/dhav1w_moe_speed_unlock_scratch"
 BASE="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiStableFastNoRefLat15SpeedUnlockTile40PrivLat12AbsCaps"
 TAIL="H12BlendXml-Dhav1w-Phase1"
 
-declare -A TASK=( [wheel_mean]=WheelMean [ceil]=Ceil [clear]=Clear [success]=Success [robust]=Robust [all]=All )
+declare -A TASK=( [wheel_mean]=WheelMean [ceil]=Ceil [clear]=Clear [success]=Success [robust]=Robust [all]=All
+                  [clear_gap]=ClearGap [clear_cont]=Clear
+                  [csw]=ClearStackWheel [csw_gap]=ClearStackWheelGap [csw_speed]=ClearStackWheelSpeed
+                  [csw_both]=ClearStackWheelGapSpeed [csw_both_robust]=ClearStackWheelGapSpeedRobust )
+CLEAR_CKPT="${CLEAR_CKPT:-model_6800.pt}"
+declare -A SRC_RUN=() SRC_CKPT=()
+for s in clear_gap clear_cont csw csw_gap csw_speed csw_both csw_both_robust; do
+  SRC_RUN[$s]="${CLEAR_RUN:-}"; SRC_CKPT[$s]="$CLEAR_CKPT"
+done
 ORDER=(wheel_mean clear success robust all)  # 'ceil' is run only when named
 STAGES=("$@"); [ ${#STAGES[@]} -eq 0 ] && STAGES=("${ORDER[@]}")
 
 for s in "${STAGES[@]}"; do
-  [ -n "${TASK[$s]:-}" ] || { echo "unknown stage '$s' (one of: ${ORDER[*]})" >&2; exit 2; }
+  [ -n "${TASK[$s]:-}" ] || { echo "unknown stage '$s' (one of: ${!TASK[*]})" >&2; exit 2; }
+  run="$LOAD_RUN"; ckpt="$CKPT"
+  if [ -n "${SRC_CKPT[$s]:-}" ]; then
+    run="${SRC_RUN[$s]}"; ckpt="${SRC_CKPT[$s]}"
+    [ -n "$run" ] || { echo "stage '$s' resumes the Clear run: set CLEAR_RUN=<its run folder>" >&2; exit 2; }
+  fi
   cmd=("$PY" scripts/mjlab/train.py --task "${BASE}${TASK[$s]}${TAIL}"
        --experiment_name "$EXP" --run_name "$s"
-       --resume true --load_run "$LOAD_RUN" --checkpoint "$CKPT"
+       --resume true --load_run "$run" --checkpoint "$ckpt"
        --learning_rate 1e-5 --max_iterations "$ITERS" --logger tensorboard --device "$DEVICE")
   [ -n "${NUM_ENVS:-}" ] && cmd+=(--num_envs "$NUM_ENVS")
   echo "=== stage $s: ${cmd[*]}"
