@@ -24,12 +24,12 @@
 #   CLEAR_RUN=<TS>_clear DEVICE=cuda:1 scripts/mjlab/queue_stages.sh clear_gap clear_cont
 #
 # M.25 stages, also resuming model_6800 of the Clear run (CLEAR_RUN as above). All on the ClearStackWheel base:
-# bars and potholes, the stacked-disturbance curriculum, wheel drive headroom (target <= 40.5, speed <= 41 rad/s)
+# bars and potholes, the stacked-disturbance curriculum, wheel drive headroom (target <= 39, speed band 37-40 rad/s, no idle stance spin)
 # and one-sided forward tracking.
 #   csw              ClearStackWheel               the base alone (control for the three below)
-#   csw_gap          ClearStackWheelGap            + wheel-cylinder clearance barrier, x2 off the flat column
-#   csw_speed        ClearStackWheelSpeed          + calf torque-envelope limit at speed, sprint smoothness relax,
-#                                                    axis-gated standstill
+#   csw_gap          ClearStackWheelGap            + wheel-pair and wheel-calf clearance barriers, x2 off the flat column
+#   csw_speed        ClearStackWheelSpeed          + thigh-driven stride (front reach, swing braking work, rim match,
+#                                                    stance wheel headroom) with the barriers as a guard
 #   csw_both         ClearStackWheelGapSpeed       + both
 #   csw_both_robust  ClearStackWheelGapSpeedRobust + Robust's denser payload and pushes (queued after the others)
 #

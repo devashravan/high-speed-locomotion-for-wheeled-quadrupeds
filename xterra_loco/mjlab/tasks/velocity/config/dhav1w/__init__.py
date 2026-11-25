@@ -970,7 +970,7 @@ register_mjlab_task(
     runner_cls=Dhav1wMoeStrideRunner,
 )
 
-# ...AbsCapsClearStackWheel (MOE_IMPLEMENTATION_REPORT.md, M.25): the M.25 base and control: Clear + bars and potholes, the stacked-disturbance curriculum, wheel drive headroom (target 40.5, speed 41 rad/s) and one-sided forward tracking. Resumes model_6800 of the Clear run; Settle RL config.
+# ...AbsCapsClearStackWheel (MOE_IMPLEMENTATION_REPORT.md, M.25): the M.25 base and control: Clear + bars and potholes, the stacked-disturbance curriculum, wheel drive headroom (target 39, speed band 37-40 rad/s, no idle stance spin) and one-sided forward tracking. Resumes model_6800 of the Clear run; Settle RL config.
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiStableFastNoRefLat15SpeedUnlockTile40PrivLat12AbsCapsClearStackWheelH12BlendXml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_h12_env_cfg(),
@@ -979,7 +979,7 @@ register_mjlab_task(
     runner_cls=Dhav1wMoeStrideRunner,
 )
 
-# ...AbsCapsClearStackWheelGap (MOE_IMPLEMENTATION_REPORT.md, M.25): M.25 clearance stage: the base + the wheel-cylinder clearance barrier, x2 off the flat column. Resumes model_6800 of the Clear run; Settle RL config.
+# ...AbsCapsClearStackWheelGap (MOE_IMPLEMENTATION_REPORT.md, M.25): M.25 clearance stage: the base + wheel-pair and wheel-calf clearance barriers, x2 off the flat column. Resumes model_6800 of the Clear run; Settle RL config.
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiStableFastNoRefLat15SpeedUnlockTile40PrivLat12AbsCapsClearStackWheelGapH12BlendXml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_gap_h12_env_cfg(),
@@ -988,7 +988,7 @@ register_mjlab_task(
     runner_cls=Dhav1wMoeStrideRunner,
 )
 
-# ...AbsCapsClearStackWheelSpeed (MOE_IMPLEMENTATION_REPORT.md, M.25): M.25 speed stage: the base + calf torque-envelope limit at speed, sprint-speed smoothness relax, axis-gated standstill. Resumes model_6800 of the Clear run; Settle RL config.
+# ...AbsCapsClearStackWheelSpeed (MOE_IMPLEMENTATION_REPORT.md, M.25): M.25 speed stage: the base + thigh-driven stride (front reach at touchdown, swing braking-work cost, touchdown rim match, stance wheel headroom) with the clearance barriers as a guard, sprint smoothness relax, axis-gated standstill. Resumes model_6800 of the Clear run; Settle RL config.
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiStableFastNoRefLat15SpeedUnlockTile40PrivLat12AbsCapsClearStackWheelSpeedH12BlendXml-Dhav1w-Phase1",
     env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_speed_h12_env_cfg(),

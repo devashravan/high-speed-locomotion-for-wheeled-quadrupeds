@@ -4740,3 +4740,212 @@ def track_lin_vel_x_shortfall(
         if sprint is not None:
             gate = gate * (~sprint).float()
     return short * gate
+
+
+# --------------------------------------------------------------------------- #
+# Thigh-driven stride: reach at front touchdown, no braking work in swing,
+# and the wheel-to-lower-calf clearance the longer stroke needs
+# --------------------------------------------------------------------------- #
+def touchdown_reach(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    asset_cfg: SceneEntityCfg,
+    site_cfg: SceneEntityCfg,
+    wheel_ids: tuple[int, ...] = (0, 1),
+    x_lo: float = 0.0,
+    x_hi: float = 0.12,
+    v0: float = 4.0,
+    v1: float = 5.0,
+) -> torch.Tensor:
+    """Per touchdown of the wheels ``wheel_ids`` (contact columns FL FR RL RR = 0 1 2 3): how far the axle lands
+    AHEAD of its hip (thigh link) along the heading, as ``clamp((x_td - x_lo) / (x_hi - x_lo), 0, 1)``; summed over
+    the legs touching down this step, times :func:`speed_gate` (``v0 -> v1``). In [0, len(wheel_ids)]; positive weight.
+
+    The first contact is seen up to one policy step after the real touchdown, while the stance has already swept
+    the axle back at ``v_base - v_axle``; the reading is moved back to the touchdown instant with
+    ``x + (v_base - v_axle) * contact_time`` (as rith-run's ``touchdown_ahead_of_hip``).
+
+    Why: the 7.8 m/s policy of the comparison lands its front wheels 23 cm ahead of the hip with a 28 % longer
+    stride at a lower cadence, driven by the thigh; A6 (phase2_split_vpies_progress.md 4.4) moved its front landing
+    from -3 to +6 cm and held 5.72 m/s instead of 5.34. The reverse was also seen: rith-run's S3 landed 7.5 cm ahead
+    and the front wheel's load pitched it nose-up, so ``x_hi`` caps the pay: a landing beyond it earns nothing more.
+    ``asset_cfg.body_ids`` (thigh links) and ``site_cfg.site_ids`` (axle sites) are the legs of ``wheel_ids``, in
+    the same order."""
+    asset: Entity = env.scene[asset_cfg.name]
+    contact: ContactSensor = env.scene[sensor_name]
+    ids = list(wheel_ids)
+    yaw = asset.data.heading_w
+    f = torch.stack((torch.cos(yaw), torch.sin(yaw)), dim=-1)  # [B, 2]
+    hip = asset.data.body_link_pos_w[:, asset_cfg.body_ids, :2]
+    axle = asset.data.site_pos_w[:, site_cfg.site_ids, :2]
+    x = torch.sum((axle - hip) * f.unsqueeze(1), dim=-1)  # [B, n]
+    v_base = torch.sum(asset.data.root_link_lin_vel_w[:, :2] * f, dim=-1)
+    v_axle = torch.sum(asset.data.site_lin_vel_w[:, site_cfg.site_ids, :2] * f.unsqueeze(1), dim=-1)
+    t_c = contact.data.current_contact_time
+    assert t_c is not None
+    x_td = x + (v_base.unsqueeze(1) - v_axle) * t_c[:, ids]
+    reach = torch.clamp((x_td - float(x_lo)) / max(float(x_hi) - float(x_lo), 1e-6), 0.0, 1.0)
+    first = contact.compute_first_contact(env.step_dt)[:, ids].float()
+    return torch.sum(reach * first, dim=1) * speed_gate(env, command_name, v0, v1)
+
+
+def swing_negative_work(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    asset_cfg: SceneEntityCfg,
+    contact_force: float = 1.0,
+) -> torch.Tensor:
+    """Braking power [W] of the thigh and calf joints of every leg whose wheel is off the ground:
+    ``sum of relu(-tau * qdot)``. Stance is free. Use a negative weight (A6: -0.002 per W).
+
+    A4 / A6 (phase2_split_vpies_progress.md 4.4): in swing the knee pushed +49-58 W while the thigh braked
+    -46-52 W on the front legs; the comparison's 7.8 m/s policy does 2.4x our positive thigh work while ours
+    mostly brakes (+7 / -18 J/m). Work the thigh spends braking its own swing is work it does not put into the
+    stance stroke. ``asset_cfg.joint_ids``: thigh and calf of FL, FR, RL, RR, in that order (two per leg)."""
+    asset: Entity = env.scene[asset_cfg.name]
+    contact: ContactSensor = env.scene[sensor_name]
+    fh = contact.data.force_history
+    assert fh is not None
+    air = torch.max(torch.norm(fh, dim=-1), dim=-1)[0] <= float(contact_force)  # [B, 4]
+    tau = asset.data.qfrc_actuator[:, asset_cfg.joint_ids]
+    w = asset.data.joint_vel[:, asset_cfg.joint_ids]
+    brake = torch.relu(-tau * w)  # [B, 8]
+    return (brake * air.repeat_interleave(2, dim=1).float()).sum(dim=1)
+
+
+def _point_cylinder_gap(p, c, n, radius, half_len):
+    """Signed distance [..] from points ``p`` to cylinders (centre ``c``, unit axis ``n``)."""
+    d = p - c
+    along = (d * n).sum(-1)
+    radial = (d - along.unsqueeze(-1) * n).norm(dim=-1)
+    ax = along.abs() - half_len
+    rad = radial - radius
+    outside = torch.sqrt(torch.relu(ax) ** 2 + torch.relu(rad) ** 2)
+    return torch.where((ax > 0) | (rad > 0), outside, torch.maximum(ax, rad))
+
+
+def wheel_calf_clearance(
+    env: "ManagerBasedRlEnv",
+    pairs: tuple[tuple[str, str], ...],
+    wheel_radius: float,
+    wheel_half_len: float,
+    safe_gap: float,
+    min_gap: float = -0.02,
+    samples: int = 7,
+    asset_name: str = "robot",
+) -> torch.Tensor:
+    """Barrier on the gap between a wheel collision cylinder and another leg's lower calf collision cylinder:
+    ``sum over pairs of (relu(safe_gap - gap) / safe_gap)^2``, gap clamped at ``min_gap``. Use a negative weight.
+
+    ``pairs``: (wheel body, calf geom) names, e.g. ``("FL_wheel", "RL_calf_collision3")``. The calf cylinder's
+    pose, radius and half-length are read from the compiled model once; its axis is sampled at ``samples`` points
+    and the gap is the smallest point-to-wheel-cylinder distance minus the calf radius. The wheel's axis is its
+    body's y axis (as :func:`wheel_pair_clearance`). FL-RL_calf3 / FR-RR_calf3 is the next most frequent
+    self-contact after the wheel pairs (REPORT_stage_analysis.md 6.6: 4 of clear's 45 colliding runs), and a
+    longer stroke sweeps the front wheel further back past the rear calf."""
+    from mjlab.utils.lab_api.math import quat_apply  # noqa: PLC0415
+
+    asset: Entity = env.scene[asset_name]
+    key = (pairs, samples)
+    cache = env.__dict__.setdefault("_xt_wcc", {})
+    if key not in cache:
+        m = env.sim.mj_model
+        names = asset.body_names
+        geo = []
+        for wheel, calf in pairs:
+            g = m.geom(f"{asset_name}/{calf}")
+            body = m.body(int(g.bodyid[0])).name.split("/")[-1]
+            geo.append((names.index(wheel), names.index(body), torch.tensor(g.pos, dtype=torch.float32),
+                        torch.tensor(g.quat, dtype=torch.float32), float(g.size[0]), float(g.size[1])))
+        w_ids = torch.tensor([x[0] for x in geo], device=env.device)
+        c_ids = torch.tensor([x[1] for x in geo], device=env.device)
+        g_pos = torch.stack([x[2] for x in geo]).to(env.device)
+        g_quat = torch.stack([x[3] for x in geo]).to(env.device)
+        rad = torch.tensor([x[4] for x in geo], device=env.device)
+        half = torch.tensor([x[5] for x in geo], device=env.device)
+        cache[key] = (w_ids, c_ids, g_pos, g_quat, rad, half)
+    w_ids, c_ids, g_pos, g_quat, rad, half = cache[key]
+    B, P = asset.data.body_link_pos_w.shape[0], w_ids.numel()
+
+    def apply(q, v):
+        return quat_apply(q.reshape(-1, 4), v.reshape(-1, 3)).view(B, P, 3)
+
+    bq = asset.data.body_link_quat_w[:, c_ids]  # calf body
+    bp = asset.data.body_link_pos_w[:, c_ids]
+    gp = bp + apply(bq, g_pos.expand(B, P, 3))
+    # geom axis (local z of the geom frame) in the world: body quat * geom quat * z
+    z = torch.zeros(B, P, 3, device=env.device)
+    z[..., 2] = 1.0
+    gz = apply(bq, apply(g_quat.expand(B, P, 4), z))
+    t = torch.linspace(-1.0, 1.0, int(samples), device=env.device)  # [S]
+    pts = gp.unsqueeze(2) + (t.view(1, 1, -1, 1) * half.view(1, P, 1, 1)) * gz.unsqueeze(2)  # [B, P, S, 3]
+    wp = asset.data.body_link_pos_w[:, w_ids]
+    y = torch.zeros(B, P, 3, device=env.device)
+    y[..., 1] = 1.0
+    wn = apply(asset.data.body_link_quat_w[:, w_ids], y)
+    gap = _point_cylinder_gap(pts, wp.unsqueeze(2), wn.unsqueeze(2), wheel_radius, wheel_half_len).min(dim=2)[0]
+    gap = (gap - rad.view(1, P)).clamp_min(float(min_gap))
+    return torch.square(torch.relu(float(safe_gap) - gap) / float(safe_gap)).sum(dim=1)
+
+
+def wheel_speed_band(
+    env: "ManagerBasedRlEnv",
+    speed_soft: float,
+    speed_limit: float,
+    max_excess: float = 2.0,
+    asset_cfg: SceneEntityCfg = _WHEEL_JOINTS_CFG,
+) -> torch.Tensor:
+    """Wheel speed in the top band, ground or air: ``mean over wheels of
+    min(relu(|w| - speed_soft) / (speed_limit - speed_soft), max_excess)^2``: 0 below ``speed_soft``, 1 at
+    ``speed_limit``. Use a negative weight.
+
+    The judges count a wheel above 40 rad/s as derating. The policies run there most of the time (mean 38.3,
+    p99 41.4 rad/s on the flat dash; above 40 rad/s 57 % of the time in 12.2), and :func:`wheel_speed_excess`
+    (from 41 rad/s) and ``wheel_over_no_load`` (from 45) do not reach that band. Starting below the limit leaves
+    the policy room to stay under it with noise, pushes and touchdowns."""
+    asset: Entity = env.scene[asset_cfg.name]
+    w = asset.data.joint_vel[:, asset_cfg.joint_ids].abs()
+    x = torch.relu(w - float(speed_soft)) / max(float(speed_limit) - float(speed_soft), 1e-6)
+    return torch.square(torch.clamp(x, max=float(max_excess))).mean(dim=1)
+
+
+def wheel_idle_spin(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    speed_lo: float = 32.0,
+    speed_hi: float = 38.0,
+    drive_ref: float = 2.0,
+    contact_force: float = 10.0,
+    asset_cfg: SceneEntityCfg = _WHEEL_JOINTS_CFG,
+) -> torch.Tensor:
+    """A stance wheel spinning fast without pushing: ``mean over wheels of contact * gate(|w|) *
+    relu(1 - drive / drive_ref)``, with ``drive = sign(w) tau - b |w| - f`` [N.m] the motor torque left after the
+    wheel joint's damping ``b`` and frictionloss ``f`` (from the compiled model), i.e. the torque that reaches the
+    ground (force = drive / 0.086 m), and ``gate`` 0 below ``speed_lo``, 1 above ``speed_hi`` rad/s. Use a negative
+    weight.
+
+    At 38 rad/s the DcMotor gives at most 14 (1 - 38/45) = 2.2 N.m, of which damping and friction take 1.5: ~8 N of
+    thrust per wheel; at 30 rad/s ~40 N, at 20 rad/s ~80 N. A6 (phase2_split_vpies_progress.md 4.5): wheels at
+    33-34 rad/s, ~2 N.m of torque, ~1.85 of it losses, net ground torque ~0. A stance wheel near its top speed only
+    burns power; the push comes when the leg sweeps the axle back and the wheel turns slower with torque left."""
+    asset: Entity = env.scene[asset_cfg.name]
+    jids = asset_cfg.joint_ids
+    key = tuple(jids) if not isinstance(jids, slice) else "all"
+    cache = env.__dict__.setdefault("_xt_wheel_loss", {})
+    if key not in cache:
+        m = env.sim.mj_model
+        names = [asset.joint_names[j] for j in (range(len(asset.joint_names)) if key == "all" else jids)]
+        dof = [int(m.joint(f"{asset_cfg.name}/{n}").dofadr[0]) for n in names]
+        cache[key] = (torch.tensor(m.dof_damping[dof], dtype=torch.float32, device=env.device),
+                      torch.tensor(m.dof_frictionloss[dof], dtype=torch.float32, device=env.device))
+    b, f = cache[key]
+    contact: ContactSensor = env.scene[sensor_name]
+    fh = contact.data.force_history
+    assert fh is not None
+    on = (torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > float(contact_force)).float()
+    w = asset.data.joint_vel[:, jids]
+    tau = asset.data.qfrc_actuator[:, jids]
+    drive = torch.sign(w) * tau - b * w.abs() - f
+    gate = torch.clamp((w.abs() - float(speed_lo)) / max(float(speed_hi) - float(speed_lo), 1e-6), 0.0, 1.0)
+    return (on * gate * torch.relu(1.0 - drive / float(drive_ref))).mean(dim=1)

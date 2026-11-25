@@ -24,7 +24,7 @@ CLEAR = B + "Clear" + S
 BASE, GAP, SPEED, BOTH, ROBUST = (B + n + S for n in (
     "ClearStackWheel", "ClearStackWheelGap", "ClearStackWheelSpeed", "ClearStackWheelGapSpeed",
     "ClearStackWheelGapSpeedRobust"))
-BASE_ADDED = {"wheel_command_excess", "wheel_speed_excess", "wheel_torque_at_speed",
+BASE_ADDED = {"wheel_command_excess", "wheel_speed_band", "wheel_idle_spin", "wheel_torque_at_speed",
               "track_lin_vel_x_overshoot", "track_lin_vel_x_shortfall"}
 BARS_ADDED = {"leg_torque_soft_limit", "sprint_pitch", "track_ang_vel_z_barrier"}  # 'bars' joins 'blocks'
 
@@ -115,13 +115,22 @@ def test_base_adds_only_its_terms_and_leaves_clear_alone():
 
 def test_stage_deltas_against_the_base():
     base = load_env_cfg(BASE)
+    clear_terms = {"wheel_pair_clearance", "wheel_calf_clearance"}
+    stride = {"front_touchdown_reach", "swing_negative_work", "axis_zero_command"}
+    tuned = {"action_rate", "smoothness", "touchdown_rim_match", "stance_wheel_headroom"}
     a, r, c = _rdiff(base, load_env_cfg(GAP))
-    assert a == {"wheel_pair_clearance"} and r == {"leg_pair_clearance_xz"} and not c
-    a, r, c = _rdiff(base, load_env_cfg(SPEED))
-    assert a == {"calf_envelope", "axis_zero_command"} and r == {"zero_command_speed"} and c == {"action_rate", "smoothness"}
-    a, r, c = _rdiff(base, load_env_cfg(BOTH))
-    assert a == {"calf_envelope", "axis_zero_command", "wheel_pair_clearance"}
-    assert r == {"zero_command_speed", "leg_pair_clearance_xz"} and c == {"action_rate", "smoothness"}
+    assert a == clear_terms and r == {"leg_pair_clearance_xz"} and not c
+    speed = load_env_cfg(SPEED)
+    a, r, c = _rdiff(base, speed)
+    assert a == stride | clear_terms and r == {"zero_command_speed", "leg_pair_clearance_xz"} and c == tuned
+    assert "calf_envelope" not in speed.rewards  # the knee is not capped
+    assert speed.rewards["touchdown_rim_match"].weight == -0.5 and speed.rewards["stance_wheel_headroom"].weight == 3.0
+    assert speed.rewards["wheel_pair_clearance"].func.__name__ == "wheel_pair_clearance"  # guard at gain 1
+    both = load_env_cfg(BOTH)
+    a, r, c = _rdiff(base, both)
+    assert a == stride | clear_terms and r == {"zero_command_speed", "leg_pair_clearance_xz"} and c == tuned
+    for t in clear_terms:  # GapSpeed keeps Gap's terrain-scaled barriers
+        assert both.rewards[t].func.__name__ == "terrain_scaled" and both.rewards[t].params["_gains"]["bars"] == 2.0
     both, rob = load_env_cfg(BOTH), load_env_cfg(ROBUST)
     assert _rdiff(both, rob) == (set(), set(), set())
     assert rob.events["payload"].params["zero_frac"] == 0.10 and tuple(rob.events["push_force"].params["cooldown_s"]) == (3.0, 6.0)
@@ -201,12 +210,70 @@ def test_wheel_and_tracking_terms_on_the_live_env(env):
     env.step(act)
     p = rm.get_term_cfg("wheel_command_excess").params
     v = xr.wheel_command_excess(env, **p)
-    assert torch.allclose(v, torch.full_like(v, (65.0 - 40.5) / 4.5), atol=1e-4)
-    act[:, [3, 7, 11, 15]] = -8.0  # 40 rad/s backwards: under the limit
+    assert torch.allclose(v, torch.full_like(v, (65.0 - 39.0) / 4.5), atol=1e-4)
+    act[:, [3, 7, 11, 15]] = -7.6  # 38 rad/s backwards: under the limit
     env.step(act)
     assert torch.all(xr.wheel_command_excess(env, **p) == 0.0)
-    for name in ("wheel_speed_excess", "wheel_torque_at_speed", "track_lin_vel_x_overshoot", "track_lin_vel_x_shortfall",
-                 "calf_envelope", "axis_zero_command", "wheel_pair_clearance"):
+    for name in ("wheel_speed_band", "wheel_idle_spin", "wheel_torque_at_speed"):
+        ids = rm.get_term_cfg(name).params["asset_cfg"].joint_ids
+        assert [env.scene["robot"].joint_names[i] for i in ids] == [f"{l}_wheel_joint" for l in ("FL", "FR", "RL", "RR")]
+    for name in ("wheel_speed_band", "wheel_idle_spin", "wheel_torque_at_speed", "track_lin_vel_x_overshoot",
+                 "track_lin_vel_x_shortfall", "front_touchdown_reach", "swing_negative_work", "axis_zero_command",
+                 "wheel_pair_clearance", "wheel_calf_clearance"):
         t = rm.get_term_cfg(name)
         out = t.func(env, **t.params)
         assert out.shape == (env.num_envs,) and torch.isfinite(out).all() and (out >= 0).all(), name
+
+
+def test_wheel_band_and_idle_spin_values(env):
+    from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
+
+    rob = env.scene["robot"]
+    wj = [rob.joint_names.index(f"{l}_wheel_joint") for l in ("FL", "FR", "RL", "RR")]
+    p = env.reward_manager.get_term_cfg("wheel_speed_band").params
+    q, v = rob.data.joint_pos.clone(), rob.data.joint_vel.clone()
+    for w, want in ((30.0, 0.0), (38.5, 0.25), (40.0, 1.0), (-43.0, 4.0), (50.0, 4.0)):
+        v[:, wj] = w
+        rob.write_joint_state_to_sim(q, v)
+        assert torch.allclose(xr.wheel_speed_band(env, **p), torch.full((env.num_envs,), want), atol=1e-4), w
+    # idle spin: the compiled model's wheel damping / frictionloss are what the constants file says
+    from xterra_loco.mjlab.assets.dhav1w.dhav1w_constants import WHEEL_JOINT_DAMPING, WHEEL_JOINT_FRICTIONLOSS
+
+    xr.wheel_idle_spin(env, **env.reward_manager.get_term_cfg("wheel_idle_spin").params)
+    b, f = list(env._xt_wheel_loss.values())[0]
+    assert torch.allclose(b, torch.full_like(b, WHEEL_JOINT_DAMPING), atol=1e-6)
+    assert torch.allclose(f, torch.full_like(f, WHEEL_JOINT_FRICTIONLOSS), atol=1e-6)
+
+
+def test_wheel_calf_gap_matches_mujoco(env):
+    """Random leg poses: the sampled wheel-to-calf3 gap against ``mj_geomDistance`` on the same geoms."""
+    import mujoco
+
+    from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
+
+    rob = env.scene["robot"]
+    p = dict(env.reward_manager.get_term_cfg("wheel_calf_clearance").params)
+    p = {k: v for k, v in p.items() if not k.startswith("_")}
+    g = torch.Generator().manual_seed(1)
+    q = rob.data.default_joint_pos.clone()
+    lim = rob.data.soft_joint_pos_limits
+    for j in [i for i in range(16) if i % 4 != 3]:
+        q[:, j] = torch.rand(env.num_envs, generator=g) * (lim[:, j, 1] - lim[:, j, 0]) + lim[:, j, 0]
+    rob.write_joint_state_to_sim(q, torch.zeros_like(q))
+    env.sim.forward()
+    # the gaps themselves: invert the barrier is lossy, so recompute with safe_gap large and read 1 - sqrt
+    big = 1.0
+    ours = xr.wheel_calf_clearance(env, **{**p, "safe_gap": big, "min_gap": -1.0})  # sum over 2 pairs
+    mm = env.sim.mj_model
+    md = mujoco.MjData(mm)
+    qpos = np.asarray(env.sim.data.qpos)
+    ref = np.zeros(env.num_envs)
+    for i in range(env.num_envs):
+        md.qpos[:] = qpos[i]
+        mujoco.mj_kinematics(mm, md)
+        for w, c in (("FL_wheel_collision", "RL_calf_collision3"), ("FR_wheel_collision", "RR_calf_collision3")):
+            d = mujoco.mj_geomDistance(mm, md, mm.geom(f"robot/{w}").id, mm.geom(f"robot/{c}").id, big, None)
+            ref[i] += max(big - max(d, -1.0), 0.0) ** 2 / big**2
+    ours = ours.numpy()
+    assert np.corrcoef(ref, ours)[0, 1] > 0.99
+    assert np.all(ours >= ref - 0.02)  # never reads the calf further away than it is (beyond sampling error)

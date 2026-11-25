@@ -21,10 +21,13 @@ Four changes, each in its own ``apply_*`` so the stages built on this env reuse 
 * **Wheel drive headroom** (:func:`apply_wheel_headroom`). The judges: a wheel asked for more speed at its top
   speed demands torque the motor cannot give and derates; keep the wheels at 40-41 rad/s and take the rest
   of the speed from the legs. The policy now asks ~65 rad/s (raw action p50 13 against the 45 clip, clipped
-  98 % of steps, torque-saturated 98.7 %; 12.2). Three costs, ramped in over ``RAMP_ITERS`` updates:
-  the asked target past ``WHEEL_TARGET_LIMIT`` 40.5 rad/s (raw action), the wheel speed past
-  ``WHEEL_SPEED_LIMIT`` 41 rad/s, and torque past 85 % of the motor curve while the wheel runs above
-  30-38 rad/s. The deploy clip (45) is not changed.
+  98 % of steps, torque-saturated 98.7 %; 12.2) and the wheels run above 40 rad/s more than half the time. At
+  38 rad/s a wheel has ~0.7 N.m left after its own damping and friction (~8 N of thrust): near the top speed it
+  pushes nothing. Four costs, ramped in over ``RAMP_ITERS`` updates: the asked target past
+  ``WHEEL_TARGET_LIMIT`` 39 rad/s (raw action); the wheel speed in the band ``WHEEL_SPEED_SOFT`` 37 ->
+  ``WHEEL_SPEED_LIMIT`` 40 rad/s, ground or air, with the largest weight (:func:`.rewards.wheel_speed_band`);
+  a stance wheel above 32-38 rad/s that gives no net drive torque (:func:`.rewards.wheel_idle_spin`); and
+  torque past 85 % of the motor curve above 30-38 rad/s. The deploy clip (45) is not changed.
 * **Forward tracking** (:func:`apply_tracking`). ``directional_progress`` stops paying 5 % beyond the
   command (``cmd_cap_factor`` 1.05 -> 1.0); new one-sided costs on overshoot up to 4-5 m/s commands and on
   shortfall above 3.5-5 m/s commands (12.4: 4.30 / 4.78 m/s held on 4.2 / 4.6; 5.0-5.5 on 6.0).
@@ -38,6 +41,7 @@ import copy
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.managers.curriculum_manager import CurriculumTermCfg
 from mjlab.managers.reward_manager import RewardTermCfg
+from mjlab.managers.scene_entity_config import SceneEntityCfg
 
 from xterra_loco.mjlab.assets.dhav1w.dhav1w_constants import DHAV1W_WHEEL_ACTION_SCALE
 from xterra_loco.mjlab.tasks.velocity.mdp import curriculums as xc
@@ -65,11 +69,13 @@ STACK_FRICTION = (0.3, 1.0)
 STACK_LAG = (4, 5)  # [physics steps of 5 ms]
 
 # ---------------------------------------------------------------- wheel headroom
-WHEEL_TARGET_LIMIT = 40.5  # [rad/s] asked wheel target
-WHEEL_SPEED_LIMIT = 41.0  # [rad/s] wheel speed
-WHEEL_COMMAND_WEIGHT = -1.0  # x (excess / 4.5 rad/s); the policy's 65 rad/s costs 5.4 per second
-WHEEL_SPEED_WEIGHT = -2.0  # x (excess / 4 rad/s)^2
+WHEEL_TARGET_LIMIT = 39.0  # [rad/s] asked wheel target (steady wheel speed ~36 with no load)
+WHEEL_SPEED_SOFT, WHEEL_SPEED_LIMIT = 37.0, 40.0  # [rad/s] the speed band: 0 at 37, 1 at 40
+WHEEL_COMMAND_WEIGHT = -1.0  # x (excess / 4.5 rad/s); the policy's 65 rad/s costs 5.8 per second
+WHEEL_BAND_WEIGHT = -4.0  # x ((|w| - 37) / 3)^2, the largest of the wheel costs
+WHEEL_IDLE_WEIGHT = -2.0  # stance wheel above 32-38 rad/s with < 2 N.m of net drive
 WHEEL_TORQUE_WEIGHT = -2.0  # x ((use - 0.85) / 0.15)^2 above 30-38 rad/s
+WHEEL_TERMS = ("wheel_command_excess", "wheel_speed_band", "wheel_idle_spin", "wheel_torque_at_speed")
 RAMP_ITERS, STEPS_PER_ITER = 300, 24
 
 # ---------------------------------------------------------------- tracking
@@ -137,6 +143,11 @@ def apply_stack(cfg: ManagerBasedRlEnvCfg, play: bool = False) -> ManagerBasedRl
     return cfg
 
 
+def _wheels() -> SceneEntityCfg:
+    """The four wheel joints in contact-sensor order (FL, FR, RL, RR), resolved by the reward manager."""
+    return SceneEntityCfg("robot", joint_names=tuple(f"{l}_wheel_joint" for l in ("FL", "FR", "RL", "RR")), preserve_order=True)
+
+
 def apply_wheel_headroom(cfg: ManagerBasedRlEnvCfg, play: bool = False) -> ManagerBasedRlEnvCfg:
     """Costs on asked wheel target, wheel speed and wheel torque at top speed, ramped in."""
     R = cfg.rewards
@@ -145,16 +156,22 @@ def apply_wheel_headroom(cfg: ManagerBasedRlEnvCfg, play: bool = False) -> Manag
         func=xr.wheel_command_excess, weight=WHEEL_COMMAND_WEIGHT,
         params={"target_limit": WHEEL_TARGET_LIMIT, "action_scale": scale},
     )
-    R["wheel_speed_excess"] = RewardTermCfg(
-        func=xr.wheel_speed_excess, weight=WHEEL_SPEED_WEIGHT, params={"speed_limit": WHEEL_SPEED_LIMIT},
+    R["wheel_speed_band"] = RewardTermCfg(
+        func=xr.wheel_speed_band, weight=WHEEL_BAND_WEIGHT,
+        params={"speed_soft": WHEEL_SPEED_SOFT, "speed_limit": WHEEL_SPEED_LIMIT, "asset_cfg": _wheels()},
     )
-    R["wheel_torque_at_speed"] = RewardTermCfg(func=xr.wheel_torque_at_speed, weight=WHEEL_TORQUE_WEIGHT, params={})
+    R["wheel_idle_spin"] = RewardTermCfg(
+        func=xr.wheel_idle_spin, weight=WHEEL_IDLE_WEIGHT,
+        params={"sensor_name": "wheels_ground_contact", "asset_cfg": _wheels()},
+    )
+    R["wheel_torque_at_speed"] = RewardTermCfg(
+        func=xr.wheel_torque_at_speed, weight=WHEEL_TORQUE_WEIGHT, params={"asset_cfg": _wheels()},
+    )
     if play:
         return cfg
     cfg.curriculum["wheel_headroom_ramp"] = CurriculumTermCfg(
         func=xc.reward_weight_ramp,
-        params={"terms": ("wheel_command_excess", "wheel_speed_excess", "wheel_torque_at_speed"),
-                "ramp_steps": RAMP_ITERS * STEPS_PER_ITER},
+        params={"terms": WHEEL_TERMS, "ramp_steps": RAMP_ITERS * STEPS_PER_ITER},
     )
     return cfg
 

@@ -7,8 +7,8 @@ Branch `Arpit_MoE` (from `main` 21d2684). Paper: He et al., *Front. Robot. AI*
 **Update 2026-11-26.** Stages 1–4 (WheelMean, Clear, Success, Robust) were trained from `model_4400` and swept on a new
 93-case suite (M.23). **Clear** (self-collision termination) is the best stage: `clear_6800` scores 85/93 with 5
 self-collision runs and a 19.36 s dash, and it is the base of the next stage. **M.25** builds the stages that resume it:
-- a common base with the judge's bars and potholes, a stacked-disturbance curriculum, wheel targets held at
-  40.5 rad/s (judges: no derating) and one-sided tracking
+- a common base with the judge's bars and potholes, a stacked-disturbance curriculum, wheels kept out of their
+  37–40 rad/s top band (judges: no derating) and one-sided tracking
 - three parallel stages: clearance, speed and both
 - two queued: the base alone as control, and both + Robust's disturbances
 
@@ -2413,24 +2413,37 @@ Training had neither. Changes:
 - Stack episodes are left out of the terrain-row promotion and the column cap exams (`exclude_stack`).
 - The level is not checkpointed; a resume restarts it at 0.3.
 
-**3. Wheel drive headroom.**
+**3. Wheel drive headroom** (revised 2026-11-26: band from 37 rad/s, idle-spin cost, target 39).
 - The judges' rule: a wheel driven for more speed at its top speed asks for torque the motor can't give, and derates.
-  Keep the wheels at 40–41 rad/s and take the rest of the speed from the other motors.
+  Keep the wheels under 40–41 rad/s and take the rest of the speed from the other motors.
 - Evidence:
   - The policy asks for ~65 rad/s: raw action p50 13 against the 45 clip, clipped on 98 % of steps,
-    torque-saturated 98.7 %.
+    torque-saturated 98.7 %. The wheels run above 40 rad/s 57 % of the time (12.2).
   - Even at a 3 m/s command the rim rolls at 3.29 m/s while the legs brake (12.2, 12.4).
-- Three costs, ramped from 0 to full over the first 300 updates (`reward_weight_ramp`; resume-safe like
-  `latency_levels`):
-  - `wheel_command_excess` (−1): the target asked beyond 40.5 rad/s, read from the **raw** action. Beyond the clip
-    every action gives the same target, so a term on the executed target would be flat there. Cost 5.4 per second
-    at the current 65 rad/s.
-  - `wheel_speed_excess` (−2): `((|w| − 41) / 4)²`. It catches the back-driven peaks: 27–44 of 93 runs above
-    45 rad/s.
-  - `wheel_torque_at_speed` (−2): DcMotor torque use above 85 % while the wheel runs above 30–38 rad/s, which is the
+- **Near its top speed a wheel pushes nothing.** Ground force = (motor torque − the wheel joint's damping and
+  friction) / 0.086 m. The DcMotor gives 14·(1 − ω/45) N·m; damping is 0.034·ω, frictionloss 0.2.
+
+  | wheel speed | net force per wheel |
+  |---|---|
+  | 38 rad/s | ~8 N |
+  | 30 rad/s | ~40 N |
+  | 20 rad/s | ~80 N |
+
+  A6 measured the same: 33–34 rad/s, ~2 N·m of which ~1.85 is losses (phase2_split_vpies_progress.md 4.5).
+- Four costs, ramped from 0 to full over the first 300 updates (`reward_weight_ramp`; resume-safe like
+  `latency_levels`). The asked-target and speed terms read four explicitly selected wheel joints; an unresolved
+  default selector read all 16 joints and was caught by the tests.
+  - `wheel_command_excess` (−1): the target asked beyond 39 rad/s, read from the **raw** action. Beyond the clip
+    every action gives the same target, so a term on the executed target would be flat there. Cost 5.8 per second
+    at the current 65 rad/s. A 39 rad/s target holds an unloaded wheel at ~36.
+  - `wheel_speed_band` (−4, the largest): `((|ω| − 37) / 3)²`, capped at 4, ground or air. 0 below 37, 0.25 at 38.5,
+    1 at 40. Replaces the first version's `wheel_speed_excess` (from 41 rad/s), which never reached the band where
+    the wheels actually run.
+  - `wheel_idle_spin` (−2): a stance wheel above 32–38 rad/s whose net drive torque (motor minus damping and
+    friction, from the compiled model) is under 2 N·m. This is "at the limit and not pushing".
+  - `wheel_torque_at_speed` (−2): DcMotor torque use above 85 % while the wheel runs above 30–38 rad/s, the
     derating case itself.
-- A target of 40.5 with the wheel at 38 uses 57 % of the curve.
-- Expected cost: the rim drops from 3.29 to ~3.15–3.2 m/s.
+- Expected cost: the rim drops from 3.29 to ~3.1 m/s, and the legs have to carry more.
 - The deploy clip (45) is unchanged.
 
 **4. Forward tracking.**
@@ -2444,30 +2457,51 @@ Training had neither. Changes:
 
 #### The stages
 
-- **Gap** (clearance): M.24's `wheel_pair_clearance` (−5, from 5 cm, checked against `mj_geomDistance`), ×2 on every
-  column but flat (`terrain_scaled`, by spawn column). Self-contacts start at the first obstacle of a field, in the
-  basic E cases as well as the stacked ones (6.4).
-- **Speed** (Findings ranks 3 and 7). Evidence: calf speed p95 is 0.65–0.71 of the knee's zero-torque speed, while
-  the thighs run at ~0.31 of theirs and 55–70 % torque (p99, 7.4).
-  - `calf_envelope` (−6, **provisional**): the calves' use of the measured torque-speed curve above 0.75 from a
-    4.5 → 5.5 m/s command on (0.97, i.e. off, below). This moves the high-speed stride from the knees to the thighs.
-  - `action_rate` and `smoothness` relaxed a further 30 % from 5 to 6 m/s (`speed_relaxed_two_stage`).
-    Standstill and low speed keep their damping.
-  - Robust's `axis_zero_command` replaces `zero_command_speed`: vy and yaw rate are charged whenever their commands
-    are zero, also while running forward.
-  - The hardware dash runs without the sweep's heading hold (drift 0.7–47.9° in 100 m, 4.8).
-  - Robust's speed edge over Clear (stage mean 19.45 vs 19.86 s) is shared by WheelMean and Success, so it is
-    mostly Clear's caution. Only Robust's reward change is taken here.
-- **GapSpeed**: Gap + Speed, applied through the same `apply_*` functions.
+- **Gap** (clearance): two barriers, ×2 on every column but flat (`terrain_scaled`, by spawn column). Self-contacts
+  start at the first obstacle of a field, in the basic E cases as well as the stacked ones (6.4).
+  - M.24's `wheel_pair_clearance` (−5, from 5 cm), checked against `mj_geomDistance`.
+  - New `wheel_calf_clearance` (−5, from 4 cm): the front wheel cylinder against the same side's rear lower calf
+    cylinder, the next pair after the wheels (FL–RL_calf3, FR–RR_calf3). The calf axis is sampled at 7 points;
+    against `mj_geomDistance` on random poses the correlation is above 0.99, and it never reads the calf further
+    away than it is.
+- **Speed** (revised 2026-11-26): a thigh-driven, longer stride, with the clearance barriers as a guard.
+  - Evidence:
+    - phase2_split_vpies_progress.md: every stage that capped the swing or the knee lost speed (A: calf-speed CaT
+      and a duty floor; A5: flight caps and a −2 knee stop). A6 (5.34 → 5.72 m/s) came from a thigh-driven stance
+      stroke, the front axle landing ahead of the hip (−3 → +6 cm) and a cost on swing braking work.
+    - The 7.8 m/s comparison: front thigh through 60° at 13 rad/s, 2.4× our positive thigh work (ours mostly
+      brakes: +7 / −18 J/m), landing 23 cm ahead of the hip, 28 % longer stride at a lower cadence.
+    - Kinematics (`dhav1w.xml`, clear_6800 stance poses): the thigh sweeps the axle back 0.33–0.37 m per rad, the
+      knee 0.15–0.21 m per rad while also holding the body up. A more bent knee shortens the thigh's lever
+      (0.330 m/rad at −1.59 rad vs 0.366 at −1.36).
+  - The first version's `calf_envelope` (knee torque-curve use capped at 0.75 at speed) is **dropped**: it charged
+    the stance knee extension, part of the push.
+  - `front_touchdown_reach` (+3): front axle ahead of its hip at touchdown, 0 at the hip to 1 at 12 cm, nothing
+    more beyond. 12 cm is half the 7.8 m/s policy's 23 cm and twice A6's 6 cm. The cap is there because rith-run's
+    S3 landed 7.5 cm ahead and the front wheel's load pitched it nose-up. Commanded 4 → 5 m/s on.
+  - `swing_negative_work` (−0.002 per W, A6's): braking power of thighs and calves of legs in the air.
+  - `touchdown_rim_match` −0.05 → −0.5: a wheel landing with its rim moving forward over the ground brakes the
+    robot and is back-driven past 45 rad/s. Touchdown-only: charging the whole stance cost a teammate's run
+    ~0.5 m/s.
+  - `stance_wheel_headroom` 2 → 3: a slower stance wheel that keeps torque to push.
+  - Clearance guard: Gap's two barriers at gain 1. The longer stroke sweeps the front wheel further back past the
+    rear leg.
+  - Kept from the first version:
+    - `action_rate` / `smoothness` a further 30 % lighter from 5 to 6 m/s
+    - Robust's `axis_zero_command` for straight running without heading hold. Robust's speed edge over Clear
+      (19.45 vs 19.86 s) is shared by WheelMean and Success, so it is mostly Clear's caution; the term is here for
+      the drift.
+- **GapSpeed**: Gap + Speed. Gap's terrain-scaled barriers are applied first, and Speed's guard keeps them.
 - **GapSpeedRobust** (queued): GapSpeed + Robust's payload-free share 0.10 and push cooldown 3–6 s. Robust had the
   most self-collisions (a payload compresses the stance and brings the same-side wheels closer); this tests whether
-  the barrier and the stack curriculum absorb that.
+  the barriers and the stack curriculum absorb that.
 
 #### Watch in training
 
 - `Curriculum/stack_levels/level`, `pass_rate`, `stack_frac` (≈ 0.15 of all envs)
 - `Curriculum/wheel_headroom_ramp/frac`
-- `Episode_Reward/wheel_command_excess`, `wheel_torque_at_speed`, the fast expert's mean |wheel action|
+- `Episode_Reward/wheel_command_excess`, `wheel_speed_band`, `wheel_idle_spin`, `wheel_torque_at_speed`,
+  `front_touchdown_reach`, `swing_negative_work`, `wheel_calf_clearance`, the fast expert's mean |wheel action|
   (Clear: 24–32), `track_lin_vel_x_overshoot` / `_shortfall`
 - `Episode_Termination/self_collision`
 - `terrain_speed_caps/cap/bars`, `cap/uneven`, and the per-column fall fractions. Findings warns that hard
@@ -2478,19 +2512,22 @@ Training had neither. Changes:
 
 On the 93-case sweep, against `clear_6800` and `csw`. The sweep's `uneven` cases have potholes only if its track
 builder is the hw-clean version or newer.
-- **All stages:** wheel target clip fraction near 0, fewer runs with a wheel above 45 rad/s (clear_6800: 38),
+- **All stages:** wheel target clip fraction near 0, share of time with a wheel above 40 rad/s far under 57 %,
+  fewer runs with a wheel above 45 rad/s (clear_6800: 38),
   overshoot ≤ 0.05 m/s at 1–4 m/s commands, and smaller at-cap shortfall.
 - **Gap:** fewer than 5 self-collision runs, E ≥ 16/18, `stack_bars` ≥ 2/3.
-- **Speed:** flat vx held ≥ 5.32 m/s (dash ≤ 19.36 s) with the rim under the new limit.
+- **Speed:** flat vx held ≥ 5.32 m/s (dash ≤ 19.36 s) with the rim under the new limit, front touchdown ahead of
+  the hip, less thigh negative work, and no more self-collision runs than `csw`.
 - **Both:** Pareto against Gap and Speed.
 
 #### Provisional values
 
-All weights of the new terms, `STACK_ENV_FRAC` 0.3, the bars and pothole ranges, and `CALF_SOFT_AT_SPEED` 0.75.
+All weights of the new terms, `STACK_ENV_FRAC` 0.3, the bars and pothole ranges, the 37–40 rad/s wheel band, and
+the 12 cm reach cap.
 
 #### Tests and CPU checks (2026-11-26)
 
-`tests/test_m25_stages.py`, 15 tests:
+`tests/test_m25_stages.py`, 17 tests:
 - bar heights, spawn square and edge margin at three difficulties
 - potholes: none on row 0; at row 1 a 10–20 % pit share, 50–100 % depth, a pit-free spawn and the edge ramp
 - each stage's reward, curriculum and event deltas against Clear and the base; Clear's registered config unchanged;
@@ -2499,9 +2536,14 @@ All weights of the new terms, `STACK_ENV_FRAC` 0.3, the bars and pothole ranges,
   - stack episodes only on the four columns, at intensity 0.18–0.3
   - always loaded, with 20–25 ms latency (others ≤ 15 ms)
   - the level moves up and down on its window and holds between the bars
-  - `wheel_command_excess` = (65 − 40.5) / 4.5 at a raw action of 13 and 0 at −8; every new term finite and ≥ 0
+  - `wheel_command_excess` = (65 − 39) / 4.5 at a raw action of 13 and 0 at −7.6
+  - `wheel_speed_band` 0 / 0.25 / 1 / 4 at 30 / 38.5 / 40 / 43 rad/s
+  - `wheel_idle_spin` reads the XML's wheel damping and frictionloss
+  - the wheel terms select exactly the four wheel joints
+  - the wheel–calf gap against `mj_geomDistance`
+  - every new term finite and ≥ 0
 
-With `test_clear_gap.py` and `test_report_stages.py`: 40 passed, 4 skipped (`model_4400` not on this machine).
+With `test_clear_gap.py` and `test_report_stages.py`: 42 passed, 4 skipped (`model_4400` not on this machine).
 
 CPU training smoke run (GapSpeed, 32 envs, 3 iterations): exit 0.
 - The `bars` cap and `stack_levels` (level 0.3, stack share 0.14–0.19) are logged, and the ramp advances.
