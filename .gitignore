@@ -4,6 +4,9 @@ __pycache__/
 build/
 dist/
 
+# editor settings
+.vscode/
+
 # training runs: checkpoints, tensorboard events, params/
 logs/
 

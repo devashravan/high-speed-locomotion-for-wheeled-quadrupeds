@@ -5,7 +5,33 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Phase 3: top-speed fine-tune from Phase 2b model_1000; unlocked phase becomes Phase 4
+## Eval: per-joint stats and transient / steady windows; ignore .vscode
+
+**What:**
+- `scripts/eval_policy_dhav1w.py`:
+  - new `joint_stats/`: per leg and forward command, a figure per joint
+    (hip / thigh / calf / wheel: speed and torque over time against the
+    torque-speed limit, and the torque-speed plane with the motor envelope
+    from the eval's actuator law), plus `joint_stats/summary.csv`
+    (`JOINT_STATS_KEYS`: speed max / mean, torque max / rms, share of time
+    on the effort limit overall and while driving, within
+    `JOINT_ON_LIMIT_TOL` 2 % of the limit);
+  - wheel and joint stats now come as two windows of `--wheel-stats-window`
+    (4 s): the first (`*_transient.png`) and the last (`*_steady.png`);
+    `summary.csv` and the steady figures use the last.
+- `scripts/eval_hs_dhav1w.sh`: header documents the new outputs; the final
+  listing names the `{wheel,joint}_stats/summary.csv` tables.
+- `.gitignore`: `.vscode/`.
+
+**Why:** to see which joint limits top speed (Phase 3's analysis came from
+these: rear knees at 92-96 % of their zero-torque speed at 3-3.5 m/s), and
+to separate the start-up transient from steady running.
+
+**Checked:** the user's eval of Phase 2b model_1000 produced
+`analysis/hs_dhav1w/2026-11-25_14-37-27/model_1000_jit/flat/joint_stats/`.
+No training code changed.
+
+## `23809b3` Phase 3: top-speed fine-tune from Phase 2b model_1000; unlocked phase becomes Phase 4
 
 **What:**
 - Renamed the unlocked (stage 2) phase: `phase3_env_cfg_split_vpies.py` →

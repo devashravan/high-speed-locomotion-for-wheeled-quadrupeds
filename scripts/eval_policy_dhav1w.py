@@ -290,6 +290,9 @@ class ModelIndex:
     mass: float
     # Calf-anchored *_axle sites (wheel centres), FL FR RL RR; -1 if absent.
     axle_site_ids: list = field(default_factory=list)
+    # Wheel bodies (FL FR RL RR): their WORLD angular velocity includes the
+    # leg's rotation, so a locked wheel rocking on its rim is not slip.
+    wheel_body_ids: list = field(default_factory=list)
 
 
 WHEEL_LEGS = ["FL", "FR", "RL", "RR"]  # order of WHEEL_COLS and FOOT_GEOM_NAMES
@@ -317,6 +320,8 @@ def index_model(model) -> ModelIndex:
         mass=float(mujoco.mj_getTotalmass(model)),
         axle_site_ids=[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, f"{leg}_axle")
                        for leg in WHEEL_LEGS],
+        wheel_body_ids=[int(model.jnt_bodyid[mujoco.mj_name2id(
+            model, mujoco.mjtObj.mjOBJ_JOINT, drv.POLICY_JOINT_NAMES[c])]) for c in WHEEL_COLS],
     )
 
 
@@ -443,7 +448,10 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, cmd_vel, duration: 
         "power", "wheel_speed", "wheel_slip", "leg_tau_abs", "wheel_tau_abs",
         "grf_total", "grf_foot_max",
         # Per wheel (FL FR RL RR), one row per policy tick.
-        "wheel_omega", "wheel_omega_target", "axle_vx", "wheel_tau_lo", "wheel_tau_hi",
+        "wheel_omega", "wheel_omega_target", "axle_vx", "rim_vx", "wheel_tau_lo", "wheel_tau_hi",
+        # All 16 joints (policy order), one row per policy tick: speed and the
+        # torque-speed limits the clip applied at that speed.
+        "joint_dq", "joint_tau_lo", "joint_tau_hi",
     )}
     site_vel = np.zeros(6)
     # Wheel torque balance after every physics step, averaged per policy tick
@@ -562,11 +570,25 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, cmd_vel, duration: 
                     mujoco.mj_objectVelocity(model, data, mujoco.mjtObj.mjOBJ_SITE,
                                              sid, site_vel, 0)
                     axle_vx[k] = float((rot.T @ site_vel[3:])[0])
+            # Rim speed from the wheel BODY's world angular velocity (wheel
+            # joint + calf + thigh + base pitch), along base x: v_contact =
+            # v_axle + omega x (-R z_world) = v_axle - rim_vx, the slip the
+            # training's wheel_contact_slip reads. For a rolling wheel on a
+            # still leg this is omega_joint R; for a locked wheel it is the
+            # leg's rotation times R, which a locked wheel rolls on its rim.
+            rim_vx = np.full(len(WHEEL_COLS), np.nan)
+            for k, bid in enumerate(idx.wheel_body_ids):
+                mujoco.mj_objectVelocity(model, data, mujoco.mjtObj.mjOBJ_BODY, bid, site_vel, 0)
+                rim_vx[k] = -float((rot.T @ np.cross(site_vel[:3], [0.0, 0.0, -idx.wheel_radius]))[0])
             log["wheel_omega"].append(jvel[WHEEL_COLS].astype(np.float64))
             log["wheel_omega_target"].append(targets[WHEEL_COLS].astype(np.float64))
             log["axle_vx"].append(axle_vx)
+            log["rim_vx"].append(rim_vx)
             log["wheel_tau_lo"].append(tau_lo[WHEEL_COLS])
             log["wheel_tau_hi"].append(tau_hi[WHEEL_COLS])
+            log["joint_dq"].append(jvel.astype(np.float64))
+            log["joint_tau_lo"].append(np.asarray(tau_lo, dtype=np.float64))
+            log["joint_tau_hi"].append(np.asarray(tau_hi, dtype=np.float64))
 
             wheel_speed = np.abs(jvel[WHEEL_COLS])
             wheel_surf = jvel[WHEEL_COLS] * idx.wheel_radius
@@ -1109,10 +1131,13 @@ WHEEL_STATS_KEYS = [
     "terrain", "cmd_vx_mps", "wheel", "fell", "window_s", "body_vx_mean_mps",
     "grounded_frac",
     "axle_vx_mean_mps", "axle_vx_std_mps", "axle_vx_peak_mps",
-    "omega_mean_radps", "omega_peak_radps", "rim_speed_mean_mps",
+    "omega_mean_radps", "omega_peak_radps", "rim_speed_mean_mps", "rim_vx_world_mean_mps",
     "omega_target_mean_radps", "omega_target_peak_radps", "omega_target_at_clip_frac",
     "omega_err_mean_radps", "omega_err_rms_radps",
     "stance_slip_mean_mps", "stance_slip_abs_mean_mps", "stance_slip_peak_mps",
+    # Stance retraction: body vx - axle vx on the wheel's grounded samples (how
+    # fast the leg sweeps the contact back under the body); p95 = its peak.
+    "stance_retraction_mean_mps", "stance_retraction_p95_mps",
     "tau_mean_Nm", "tau_abs_mean_Nm", "tau_rms_Nm", "tau_peak_Nm", "tau_at_limit_frac",
     "power_mean_W", "braking_power_mean_W",
     # Wheel torque balance (tick means of every physics step; signed, + along +ω).
@@ -1133,8 +1158,11 @@ def _peak(x):
     return float(x[np.argmax(np.abs(x))]) if len(x) else float("nan")
 
 
-def _wheel_window(t, window_s):
-    """Stats window: the last ``window_s`` seconds of the rollout."""
+def _wheel_window(t, window_s, part="steady"):
+    """Stats window: the first ``window_s`` seconds of the rollout for
+    ``part="transient"``, the last ``window_s`` seconds for ``"steady"``."""
+    if part == "transient":
+        return t <= t[0] + window_s
     return t >= t[-1] - window_s
 
 
@@ -1150,13 +1178,17 @@ def wheel_torque_balance(log) -> dict:
     return b
 
 
-def wheel_stats_rows(log, wheel_radius, window_s, omega_clip):
-    """Per-wheel statistics of one rollout over its last ``window_s`` s, one
-    dict per wheel (FL FR RL RR) keyed by :data:`WHEEL_STATS_KEYS` (minus the
+def wheel_stats_rows(log, wheel_radius, window_s, omega_clip, part="steady"):
+    """Per-wheel statistics of one rollout over its first (``part="transient"``)
+    or last (``"steady"``) ``window_s`` s, one dict per wheel (FL FR RL RR) keyed by :data:`WHEEL_STATS_KEYS` (minus the
     run-identifying columns the caller adds).
 
-    Signs: slip is ``v_axle - ω·R`` (positive = the patch slides forward,
-    the wheel skids / brakes; negative = it spins); ``omega_err`` is
+    Signs: slip is ``v_axle - rim_vx`` with ``rim_vx`` from the wheel body's
+    WORLD angular velocity (``ω_world·R``: wheel joint + leg rotation + base
+    pitch), i.e. the true contact-point slip along base x, as the training's
+    ``wheel_contact_slip`` (positive = the patch slides forward, the wheel
+    skids / brakes; negative = it spins); ``rim_speed_mean`` stays the joint's
+    ``ω·R``; ``omega_err`` is
     ``ω_target - ω`` (what the wheel's velocity PD acts on); power is ``τ·ω``
     (positive = the motor drives, ``braking_power`` = mean of ``max(0, -τ·ω)``).
     The ``tau_*`` balance columns are generalized torques on the wheel joint,
@@ -1168,10 +1200,11 @@ def wheel_stats_rows(log, wheel_radius, window_s, omega_clip):
     t = log["t"]
     if len(t) < 3:
         return []
-    w = _wheel_window(t, window_s)
+    w = _wheel_window(t, window_s, part)
     R = wheel_radius
     omega, tgt = log["wheel_omega"], log["wheel_omega_target"]
     axle, tau = log["axle_vx"], log["tau"][:, WHEEL_COLS]
+    rim = log["rim_vx"]
     lo, hi = log["wheel_tau_lo"], log["wheel_tau_hi"]
     grf = log["grf_per_foot"]
     bal = wheel_torque_balance(log)
@@ -1181,7 +1214,8 @@ def wheel_stats_rows(log, wheel_radius, window_s, omega_clip):
         g = (grf[:, k] > WHEEL_CONTACT_N) if grf.size else np.zeros(len(t), bool)
         gw = g & w
         om, tg, ax, ta = omega[w, k], tgt[w, k], axle[w, k], tau[w, k]
-        slip = axle[gw, k] - omega[gw, k] * R
+        slip = axle[gw, k] - rim[gw, k]  # true contact-point slip along base x
+        retraction = log["vx"][gw] - axle[gw, k]
         sat = (np.abs(ta - hi[w, k]) < 1e-6) | (np.abs(ta - lo[w, k]) < 1e-6)
         p = ta * om
         rows.append({
@@ -1191,12 +1225,15 @@ def wheel_stats_rows(log, wheel_radius, window_s, omega_clip):
             "axle_vx_peak_mps": _peak(ax),
             "omega_mean_radps": _mean(om), "omega_peak_radps": _peak(om),
             "rim_speed_mean_mps": _mean(om) * R,
+            "rim_vx_world_mean_mps": _mean(rim[w, k]),
             "omega_target_mean_radps": _mean(tg), "omega_target_peak_radps": _peak(tg),
             "omega_target_at_clip_frac": _mean(np.abs(tg) >= omega_clip - 1e-3),
             "omega_err_mean_radps": _mean(tg - om), "omega_err_rms_radps": _rms(tg - om),
             "stance_slip_mean_mps": _mean(slip),
             "stance_slip_abs_mean_mps": _mean(np.abs(slip)),
             "stance_slip_peak_mps": _peak(slip),
+            "stance_retraction_mean_mps": _mean(retraction),
+            "stance_retraction_p95_mps": float(np.percentile(retraction, 95)) if len(retraction) else float("nan"),
             "tau_mean_Nm": _mean(ta), "tau_abs_mean_Nm": _mean(np.abs(ta)),
             "tau_rms_Nm": _rms(ta), "tau_peak_Nm": _peak(ta),
             "tau_at_limit_frac": _mean(sat),
@@ -1226,40 +1263,47 @@ def write_wheel_stats_csv(rows, path):
                          for k, v in r.items()})
 
 
-def wheel_stats_figure(log, cmd_vx, title, outpath, wheel_radius, window_s, stats):
-    """One forward-command rollout, one image: per wheel (FL FR RL RR, stacked
-    top to bottom) a speed panel -- axle velocity along base x, wheel rim speed
-    ω·R and target ω_target·R, all in m/s so slip is the gap between v_axle
-    and ω·R -- over a torque panel -- the wheel joint's torque balance
-    (:func:`wheel_torque_balance`: motor after losses inside the motor's
-    torque-speed limits shifted by the same losses, and the ground reaction).
-    Grounded intervals (wheel normal force > 10 N) are shaded green; the grey
-    region before the stats window is left out of the per-wheel numbers in the
-    titles (``stats``, from :func:`wheel_stats_rows`).
+def wheel_stats_figure(log, cmd_vx, title, outpath, wheel_radius, window_s, stats,
+                       part="steady"):
+    """One forward-command rollout, one window (``part``: the first
+    ``window_s`` s for ``"transient"``, the last for ``"steady"``), one image.
+    The wheels sit in a 2x2 grid laid out like the robot seen from above
+    (FL FR / RL RR); each gets a speed panel -- body and axle velocity along base x,
+    joint rim speed ω·R, world rim speed (slip = v_axle - this) and target
+    ω_target·R, all in m/s -- over a torque panel -- the wheel joint's torque
+    balance (:func:`wheel_torque_balance`: motor after losses inside the
+    motor's torque-speed limits shifted by the same losses, and the ground
+    reaction). Grounded intervals (wheel normal force > 10 N) are shaded
+    green. The numbers above each wheel are ``stats`` (from
+    :func:`wheel_stats_rows` over the same window).
     """
     import matplotlib.pyplot as plt
     from matplotlib.patches import Patch
 
-    t = log["t"]
-    if len(t) < 3 or not stats:
+    t_all = log["t"]
+    if len(t_all) < 3 or not stats:
         return
+    w = _wheel_window(t_all, window_s, part)
+    t = t_all[w]
     R = wheel_radius
-    omega, omega_tgt = log["wheel_omega"], log["wheel_omega_target"]
-    axle_vx = log["axle_vx"]
-    tau_lo, tau_hi = log["wheel_tau_lo"], log["wheel_tau_hi"]
-    bal = wheel_torque_balance(log)
+    omega, omega_tgt = log["wheel_omega"][w], log["wheel_omega_target"][w]
+    axle_vx, rim_vx = log["axle_vx"][w], log["rim_vx"][w]
+    body_vx = log["vx"][w]
+    tau_lo, tau_hi = log["wheel_tau_lo"][w], log["wheel_tau_hi"][w]
+    bal = {k: v[w] for k, v in wheel_torque_balance(log).items()}
     grf = log["grf_per_foot"]
-    t_win = t[_wheel_window(t, window_s)][0]
+    grf = grf[w] if grf.size else grf
 
-    fig = plt.figure(figsize=(17, 18))
-    outer = fig.add_gridspec(4, 1, left=0.05, right=0.99, top=0.915, bottom=0.035,
-                             hspace=0.3)
+    fig = plt.figure(figsize=(20, 12))
+    outer = fig.add_gridspec(2, 2, left=0.05, right=0.99, top=0.87, bottom=0.05,
+                             hspace=0.28, wspace=0.10)
     first_v = first_t = None
     for k, leg in enumerate(WHEEL_LEGS):
-        inner = outer[k].subgridspec(2, 1, height_ratios=[2, 1.5], hspace=0.06)
+        row, col = divmod(k, 2)  # FL FR / RL RR
+        inner = outer[row, col].subgridspec(2, 1, height_ratios=[1.4, 1], hspace=0.06)
         av = fig.add_subplot(inner[0], sharex=first_v, sharey=first_v)
-        at = fig.add_subplot(inner[1], sharex=first_v, sharey=first_t)
         first_v = first_v or av
+        at = fig.add_subplot(inner[1], sharex=first_v, sharey=first_t)
         first_t = first_t or at
 
         grounded = (grf[:, k] > WHEEL_CONTACT_N) if grf.size else np.zeros(len(t), bool)
@@ -1267,14 +1311,14 @@ def wheel_stats_figure(log, cmd_vx, title, outpath, wheel_radius, window_s, stat
             # grf row i is the mean over the physics steps ending at tick i.
             ax.fill_between(t, 0, 1, where=grounded, step="pre", color="#2ca02c",
                             alpha=0.12, lw=0, transform=ax.get_xaxis_transform())
-            ax.axvspan(t[0], t_win, color="0.5", alpha=0.10, lw=0)
             ax.grid(alpha=0.25)
+            ax.tick_params(labelsize=9)
 
-        av.axhline(cmd_vx, color="0.35", ls=":", lw=1.0)
+        av.plot(t, body_vx, color="0.35", ls=":", lw=1.2)
         av.plot(t, axle_vx[:, k], color="k", lw=1.3)
         av.plot(t, omega[:, k] * R, color="#1f77b4", lw=1.3)
+        av.plot(t, rim_vx[:, k], color="#17becf", lw=1.1)
         av.plot(t, omega_tgt[:, k] * R, color="#ff7f0e", ls="--", lw=1.1)
-        av.set_ylabel("speed [m/s]", fontsize=9)
         av.tick_params(labelbottom=False)
 
         at.axhline(0, color="0.6", lw=0.6)
@@ -1284,40 +1328,193 @@ def wheel_stats_figure(log, cmd_vx, title, outpath, wheel_radius, window_s, stat
         at.plot(t, tau_lo[:, k] + bal["loss"][:, k], color="0.4", ls="--", lw=0.9)
         at.plot(t, bal["ground"][:, k], color="#9467bd", lw=1.2)
         at.plot(t, bal["motor_after_loss"][:, k], color="#d62728", lw=1.2)
-        at.set_ylabel("τ on wheel [N·m]\n(+ spins it forward)", fontsize=9)
-        if k == len(WHEEL_LEGS) - 1:
-            at.set_xlabel("time [s]", fontsize=9)
+
+        if col == 0:
+            av.set_ylabel("speed [m/s]", fontsize=10)
+            at.set_ylabel("τ on wheel [N·m]\n(+ spins it forward)", fontsize=10)
+        if row == 1:
+            at.set_xlabel("time [s]", fontsize=10)
 
         s = stats[k]
-        slip = (f"{s['stance_slip_abs_mean_mps']:.2f} m/s"
+        slip = (f"{s['stance_slip_abs_mean_mps']:.2f}"
                 if np.isfinite(s["stance_slip_abs_mean_mps"]) else "— (never grounded)")
+        av.set_title(leg, loc="left", fontsize=14, fontweight="bold")
         av.set_title(
-            f"{leg}   —   last {window_s:g} s: grounded {100 * s['grounded_frac']:.0f}%  ·  "
-            f"v_axle {s['axle_vx_mean_mps']:.2f} m/s  ·  ω·R {s['rim_speed_mean_mps']:.2f} m/s  ·  "
-            f"stance slip |v_axle − ωR| {slip}  ·  "
-            f"τ: motor {s['tau_motor_mean_Nm']:.2f}, loss {s['tau_loss_mean_Nm']:.2f}, "
-            f"ground {s['tau_ground_mean_Nm']:.2f} N·m  ·  "
-            f"motor at limit {100 * s['tau_at_limit_frac']:.0f}%",
-            loc="left", fontsize=10)
+            f"grounded {100 * s['grounded_frac']:.0f}%   v_axle {s['axle_vx_mean_mps']:.2f}   "
+            f"ω·R {s['rim_speed_mean_mps']:.2f}   |slip| {slip} m/s\n"
+            f"τ motor {s['tau_motor_mean_Nm']:.2f}   loss {s['tau_loss_mean_Nm']:.2f}   "
+            f"ground {s['tau_ground_mean_Nm']:.2f} N·m   at limit {100 * s['tau_at_limit_frac']:.0f}%",
+            loc="right", fontsize=10, family="monospace")
+    first_v.set_xlim(t[0], t[-1])
 
     handles = [
         plt.Line2D([], [], color="k", lw=1.3, label="v_axle (base x)"),
-        plt.Line2D([], [], color="#1f77b4", lw=1.3, label="ω_wheel · R"),
+        plt.Line2D([], [], color="#1f77b4", lw=1.3, label="ω_joint · R"),
+        plt.Line2D([], [], color="#17becf", lw=1.1, label="ω_world · R (slip = v_axle − this)"),
         plt.Line2D([], [], color="#ff7f0e", ls="--", lw=1.1, label="ω_target · R"),
-        plt.Line2D([], [], color="0.35", ls=":", lw=1.0, label=f"cmd vx = {cmd_vx:g}"),
+        plt.Line2D([], [], color="0.35", ls=":", lw=1.2, label="v_body (base x)"),
         Patch(color="#2ca02c", alpha=0.25, label=f"grounded (F_n > {WHEEL_CONTACT_N:g} N)"),
-        Patch(color="0.5", alpha=0.25, label="excluded from stats"),
         plt.Line2D([], [], color="#d62728", lw=1.2,
-                   label="τ_motor + τ_loss (loss: joint damping + frictionloss + rolling friction)"),
-        plt.Line2D([], [], color="0.4", ls="--", lw=0.9, label="τ_limit + τ_loss (motor τ–ω limit)"),
+                   label="τ_motor + τ_loss (damping + frictionloss + rolling)"),
+        plt.Line2D([], [], color="0.4", ls="--", lw=0.9, label="τ_limit + τ_loss"),
         plt.Line2D([], [], color="#9467bd", lw=1.2, label="τ_ground (contact force × R)"),
     ]
-    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 0.968),
-               ncol=5, fontsize=9, frameon=False)
-    fig.suptitle(f"{title} — wheels at forward cmd vx = {cmd_vx:g} m/s "
-                 f"(body vx over last {window_s:g} s: {stats[0]['body_vx_mean_mps']:.2f} m/s, "
-                 f"R = {R:.3f} m)", y=0.985)
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 0.945),
+               ncol=5, fontsize=10, frameon=False)
+    which = "first" if part == "transient" else "last"
+    fig.suptitle(f"{title} — wheels, cmd vx = {cmd_vx:g} m/s — {part.upper()} "
+                 f"({which} {window_s:g} s, t = {t[0]:.1f}–{t[-1]:.1f} s; "
+                 f"body vx {stats[0]['body_vx_mean_mps']:.2f} m/s, R = {R:.3f} m)",
+                 y=0.985, fontsize=13)
     fig.savefig(outpath, dpi=130); plt.close(fig)
+
+
+# --------------------------------------------------------------------------- #
+# Per-joint speed and torque (joint_stats/), per forward command.
+# --------------------------------------------------------------------------- #
+JOINT_GROUPS = ("hip", "thigh", "calf", "wheel")
+JOINT_ON_LIMIT_TOL = 0.02  # "on the limit" = within this share of the effort limit
+WHEEL_HW_MAX = 40.0  # rad/s, hardware wheel speed (the model's 45 is the no-load intercept)
+JOINT_STATS_KEYS = [
+    "terrain", "cmd_vx_mps", "leg", "joint", "fell", "window_s", "body_vx_mean_mps",
+    "dq_abs_max_radps", "dq_abs_mean_radps", "tau_abs_max_Nm", "tau_rms_Nm",
+    "on_limit_frac", "on_drive_limit_frac", "effort_limit_Nm",
+]
+
+
+def _joint_col(leg: str, group: str) -> int:
+    return drv.POLICY_JOINT_NAMES.index(f"{leg}_{group}_joint")
+
+
+def joint_stats_rows(log, window_s, effort, part="steady"):
+    """Per joint (leg x hip/thigh/calf/wheel) over the first (``part="transient"``)
+    or last (``"steady"``) ``window_s`` s: speed and torque size, and the share
+    of ticks on the torque-speed limit the clip applied (within
+    ``JOINT_ON_LIMIT_TOL`` of the effort limit), overall and while driving
+    (torque and speed the same sign). Keyed by :data:`JOINT_STATS_KEYS` minus
+    the run-identifying columns the caller adds."""
+    t = log["t"]
+    if len(t) < 3:
+        return []
+    w = _wheel_window(t, window_s, part)
+    dq, tau = log["joint_dq"][w], log["tau"][w]
+    lo, hi = log["joint_tau_lo"][w], log["joint_tau_hi"][w]
+    body_vx = _mean(log["vx"][w])
+    rows = []
+    for leg in WHEEL_LEGS:
+        for g in JOINT_GROUPS:
+            j = _joint_col(leg, g)
+            tol = JOINT_ON_LIMIT_TOL * float(effort[j])
+            on_hi, on_lo = tau[:, j] >= hi[:, j] - tol, tau[:, j] <= lo[:, j] + tol
+            drive = np.where(tau[:, j] >= 0, on_hi, on_lo) & (tau[:, j] * dq[:, j] > 0)
+            rows.append({
+                "leg": leg, "joint": g, "window_s": float(window_s), "body_vx_mean_mps": body_vx,
+                "dq_abs_max_radps": float(np.abs(dq[:, j]).max()),
+                "dq_abs_mean_radps": _mean(np.abs(dq[:, j])),
+                "tau_abs_max_Nm": float(np.abs(tau[:, j]).max()),
+                "tau_rms_Nm": _rms(tau[:, j]),
+                "on_limit_frac": _mean(on_hi | on_lo),
+                "on_drive_limit_frac": _mean(drive),
+                "effort_limit_Nm": float(effort[j]),
+            })
+    return rows
+
+
+def write_joint_stats_csv(rows, path):
+    with open(path, "w", newline="") as f:
+        wr = csv.DictWriter(f, fieldnames=JOINT_STATS_KEYS, extrasaction="ignore")
+        wr.writeheader()
+        for r in rows:
+            wr.writerow({k: (f"{v:.4f}" if isinstance(v, float) else v)
+                         for k, v in r.items()})
+
+
+def joint_stats_figure(log, cmd_vx, leg, title, outpath, window_s, stats, actuator,
+                       part="steady"):
+    """One forward-command rollout, one leg, one window (``part``: the first
+    ``window_s`` s for ``"transient"``, the last for ``"steady"``). Per joint
+    (hip, thigh, calf, wheel) a row: left, joint speed and torque over time
+    with the torque-speed limits the clip applied at that speed (dashed) and
+    grounded intervals (wheel normal force > 10 N) shaded green; right, the
+    torque-speed plane over the window (stance / swing ticks) with the
+    actuator's envelope (``actuator.envelope``, the same law that clips the
+    rollout). Wheels also show the 40 rad/s hardware speed. The numbers above
+    each row are ``stats`` (from :func:`joint_stats_rows` over the same window).
+    """
+    import matplotlib.pyplot as plt
+
+    t_all = log["t"]
+    if len(t_all) < 3 or not stats:
+        return
+    w = _wheel_window(t_all, window_s, part)
+    t = t_all[w]
+    k = WHEEL_LEGS.index(leg)
+    grf = log["grf_per_foot"]
+    grounded = (grf[w, k] > WHEEL_CONTACT_N) if grf.size else np.zeros(len(t), bool)
+    by_joint = {r["joint"]: r for r in stats if r["leg"] == leg}
+
+    fig, axs = plt.subplots(4, 2, figsize=(18, 13), gridspec_kw={"width_ratios": [2.4, 1]})
+    for r, g in enumerate(JOINT_GROUPS):
+        j = _joint_col(leg, g)
+        dq, tau = log["joint_dq"][w, j], log["tau"][w, j]
+        lo, hi = log["joint_tau_lo"][w, j], log["joint_tau_hi"][w, j]
+        s = by_joint[g]
+        # ---- time trace ----
+        ax = axs[r, 0]
+        ax.fill_between(t, 0, 1, where=grounded, step="pre", color="#2ca02c",
+                        alpha=0.12, lw=0, transform=ax.get_xaxis_transform())
+        ax.plot(t, dq, lw=1, color="#1f77b4", label="ω")
+        ax.set_ylabel(f"{g} ω [rad/s]", color="#1f77b4", fontsize=10)
+        ax.tick_params(axis="y", colors="#1f77b4", labelsize=9)
+        if g == "wheel":
+            for sgn in (1, -1):
+                ax.axhline(sgn * WHEEL_HW_MAX, color="#1f77b4", ls=":", lw=0.8)
+        tx = ax.twinx()
+        tx.plot(t, tau, lw=1, color="#d62728", label="τ")
+        tx.plot(t, hi, lw=0.8, ls="--", color="0.3", label="τ limit at ω")
+        tx.plot(t, lo, lw=0.8, ls="--", color="0.3")
+        tx.set_ylabel("τ [N·m]", color="#d62728", fontsize=10)
+        tx.tick_params(axis="y", colors="#d62728", labelsize=9)
+        ax.set_xlim(t[0], t[-1])
+        ax.grid(alpha=0.25)
+        ax.set_title(f"{g}: |ω| max {s['dq_abs_max_radps']:.1f}, mean {s['dq_abs_mean_radps']:.1f} rad/s;"
+                     f"  |τ| max {s['tau_abs_max_Nm']:.1f}, rms {s['tau_rms_Nm']:.1f} N·m;"
+                     f"  on limit {100 * s['on_limit_frac']:.0f}% (driving {100 * s['on_drive_limit_frac']:.0f}%)",
+                     fontsize=10, family="monospace")
+        if r == 0:
+            h1, l1 = ax.get_legend_handles_labels()
+            h2, l2 = tx.get_legend_handles_labels()
+            ax.legend(h1 + h2, l1 + l2, loc="upper right", fontsize=8, ncol=3)
+        if r == len(JOINT_GROUPS) - 1:
+            ax.set_xlabel("time [s]", fontsize=10)
+        # ---- torque-speed plane ----
+        ax = axs[r, 1]
+        ax.scatter(dq[~grounded], tau[~grounded], s=3, alpha=0.4, color="#ff7f0e", label="swing")
+        ax.scatter(dq[grounded], tau[grounded], s=3, alpha=0.4, color="#2ca02c", label="stance")
+        v_nl = float(actuator.v_nl[j]) if actuator.active[j] else 0.0
+        vmax = max(v_nl, float(np.abs(dq).max())) * 1.05
+        vv = np.linspace(-vmax, vmax, 400)
+        elo, ehi = actuator.envelope(j, vv)
+        ax.plot(vv, ehi, color="k", lw=1, label="motor limit")
+        ax.plot(vv, elo, color="k", lw=1)
+        ax.axhline(0, color="0.5", lw=0.6)
+        ax.axvline(0, color="0.5", lw=0.6)
+        if g == "wheel":
+            for sgn in (1, -1):
+                ax.axvline(sgn * WHEEL_HW_MAX, color="#1f77b4", ls=":", lw=0.8,
+                           label=f"hw max {WHEEL_HW_MAX:g}" if sgn > 0 else None)
+        ax.set_xlabel("ω [rad/s]", fontsize=9)
+        ax.set_ylabel("τ [N·m]", fontsize=9)
+        ax.tick_params(labelsize=9)
+        ax.grid(alpha=0.25)
+        if r == 0:
+            ax.legend(loc="upper right", fontsize=8, markerscale=3)
+    which = "first" if part == "transient" else "last"
+    fig.suptitle(f"{title} — {leg} joints, cmd vx = {cmd_vx:g} m/s — {part.upper()} "
+                 f"({which} {window_s:g} s, t = {t[0]:.1f}–{t[-1]:.1f} s; "
+                 f"body vx {stats[0]['body_vx_mean_mps']:.2f} m/s)", fontsize=13)
+    fig.tight_layout()
+    fig.savefig(outpath, dpi=110); plt.close(fig)
 
 
 # --------------------------------------------------------------------------- #
@@ -1491,8 +1688,9 @@ def main():
                          "descriptor's height_range[0] for the pose sweep and the "
                          "--cmd-pose clamp.")
     ap.add_argument("--wheel-stats-window", type=float, default=4.0,
-                    help="Seconds at the end of each rollout that the wheel_stats/ "
-                         "numbers (summary.csv, figure titles) are taken over.")
+                    help="Window length [s] for wheel_stats/ and joint_stats/: "
+                         "summary.csv and the *_steady.png figures use the last "
+                         "this-many seconds of each rollout, *_transient.png the first.")
     ap.add_argument("--viewer", action="store_true",
                     help="Open the live MuJoCo viewer and play each rollout in real time, "
                          "one at a time (needs a display). Metrics + figures are still written. "
@@ -1672,6 +1870,17 @@ def main():
         write_wheel_stats_csv([r for st in wheel_stats for r in st],
                               out / "wheel_stats" / "summary.csv")
         print(f"[eval] wrote {out / 'wheel_stats' / 'summary.csv'}")
+    joint_stats = []
+    for name, cvx, log, radius, fell in wheel_logs:
+        stats = joint_stats_rows(log, args.wheel_stats_window, rt.actuator.effort)
+        for r in stats:
+            r.update(terrain=name, cmd_vx_mps=float(cvx), fell=fell)
+        joint_stats.append(stats)
+    if wheel_logs:
+        (out / "joint_stats").mkdir(parents=True, exist_ok=True)
+        write_joint_stats_csv([r for st in joint_stats for r in st],
+                              out / "joint_stats" / "summary.csv")
+        print(f"[eval] wrote {out / 'joint_stats' / 'summary.csv'}")
 
     title = f"{label}  [{'+'.join(terrains)}]" + ("" if auto_yaw else f"  yaw={args.spawn_yaw:g}°")
     effort_limits = (float(np.max(rt.effort[LEG_COLS])), float(np.max(rt.effort[WHEEL_COLS])))
@@ -1680,14 +1889,40 @@ def main():
                      pose_axes=pose_axes)
         print(f"[eval] figures written under {out}")
         for (name, cvx, log, radius, _), stats in zip(wheel_logs, wheel_stats):
-            # One image per forward command; a per-terrain subfolder only when
-            # several terrains share the output dir.
+            # Two images per forward command (first and last window); a
+            # per-terrain subfolder only when several terrains share the
+            # output dir. The steady stats are the CSV's; the transient ones
+            # are only for the figure titles.
             wdir = out / "wheel_stats" / (name if len(terrains) > 1 else "")
             wdir.mkdir(parents=True, exist_ok=True)
-            wheel_stats_figure(log, cvx, f"{label}  [{name}]", wdir / f"vx_{cvx:+.2f}.png",
-                               radius, args.wheel_stats_window, stats)
+            part_stats = {
+                "transient": wheel_stats_rows(log, radius, args.wheel_stats_window,
+                                              omega_clip, part="transient"),
+                "steady": stats,
+            }
+            for part, st in part_stats.items():
+                wheel_stats_figure(log, cvx, f"{label}  [{name}]",
+                                   wdir / f"vx_{cvx:+.2f}_{part}.png",
+                                   radius, args.wheel_stats_window, st, part=part)
         if wheel_logs:
-            print(f"[eval] {len(wheel_logs)} wheel-stats figures under {out / 'wheel_stats'}")
+            print(f"[eval] {2 * len(wheel_logs)} wheel-stats figures under {out / 'wheel_stats'}")
+        for (name, cvx, log, _, _), stats in zip(wheel_logs, joint_stats):
+            # Per leg a subfolder; per forward command two images (first and
+            # last window), as wheel_stats/.
+            part_stats = {
+                "transient": joint_stats_rows(log, args.wheel_stats_window, rt.actuator.effort,
+                                              part="transient"),
+                "steady": stats,
+            }
+            for leg in WHEEL_LEGS:
+                jdir = out / "joint_stats" / (name if len(terrains) > 1 else "") / leg
+                jdir.mkdir(parents=True, exist_ok=True)
+                for part, st in part_stats.items():
+                    joint_stats_figure(log, cvx, leg, f"{label}  [{name}]",
+                                       jdir / f"vx_{cvx:+.2f}_{part}.png",
+                                       args.wheel_stats_window, st, rt.actuator, part=part)
+        if wheel_logs:
+            print(f"[eval] {8 * len(wheel_logs)} joint-stats figures under {out / 'joint_stats'}")
     except Exception as e:
         import traceback
         print(f"[WARN] figure generation failed: {e}\n{traceback.format_exc()}")

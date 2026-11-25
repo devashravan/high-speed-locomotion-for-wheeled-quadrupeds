@@ -17,6 +17,14 @@
 #      +-7.7 m (crossed in ~2.5 s at 3 m/s, after which the robot is on flat
 #      ground beyond it) and the stairs have a 1.0 m run-up (first riser ~0.3 s
 #      in, inside the discarded transient).
+#
+# Each pass also writes, per forward command (vx), a first-window (transient)
+# and a last-window (steady) figure set, window --wheel-stats-window (4 s):
+#   wheel_stats/vx_<cmd>_{transient,steady}.png        per-wheel speed, slip, torque balance
+#   joint_stats/<leg>/vx_<cmd>_{transient,steady}.png  hip/thigh/calf/wheel speed and torque
+#                                                      vs the torque-speed limit, and the
+#                                                      torque-speed plane with the motor envelope
+# with a summary.csv in each folder.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -76,4 +84,4 @@ fi
 echo
 echo "[eval] figures:"
 find "$OUT" -name "*.png" | sort | sed 's/^/  /'
-echo "[eval] tables : $OUT/*/runs.csv, $OUT/*/summary.csv"
+echo "[eval] tables : $OUT/*/runs.csv, $OUT/*/summary.csv, $OUT/*/{wheel,joint}_stats/summary.csv"
