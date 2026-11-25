@@ -66,7 +66,8 @@ Observations
   - Actor: phase1's terms, history = the model's ``history_long`` (20), read
     from ``dhav1w_split_vpies_softlock_ppo_runner_cfg`` so the two cannot drift (the
     runner also checks it at startup).
-  - Critic: phase1's.
+  - Critic: phase1's, plus ``heading_error`` (heading_hold's signed error,
+    clipped to 1 rad) as the last term.
   - Training-only labels: ``vel_target`` (body linear velocity, the wheel
     path's estimator) and ``leg_vel_target`` (vx - mean wheel speed x R, vy,
     vz: the leg path's estimator).
@@ -199,6 +200,7 @@ _FALL_ANGLE_DEG = 70.0
 _MAX_LIN_VEL = 12.0  # m/s, bad_root_state; must stay above the top command
 _SELF_CONTACT_FORCE = 10.0  # N, as the self_collision penalty
 _OBS_CLIP = (-100.0, 100.0)  # repo-wide obs bound, see env_cfgs.py
+_HEADING_ERR_CLIP = 1.0  # rad, critic's heading_error term
 _LEGS = ("FL", "FR", "RL", "RR")
 
 # Per-command tracking std = clip(k * |cmd|, std_min, std_max). std_max must be
@@ -509,6 +511,13 @@ def dhav1w_base_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     # The encoders read W_l frames; the split reads every frame's raw command.
     # Only the length changes, not the layout.
     cfg.observations["actor"].history_length = _ACTOR_HISTORY
+
+    # Critic only: heading_hold's signed error, last term. The clip is fixed
+    # at 1 rad (the largest max_err of the ladder) so the input means the same
+    # in every phase. Not mirrored: the critic never is.
+    cfg.observations["critic"].terms["heading_error"] = ObservationTermCfg(
+        func=xo.heading_error, params={"max_err": _HEADING_ERR_CLIP}
+    )
 
     # Training-only labels of the two velocity estimators. They feed neither
     # the actor nor deploy.yaml.

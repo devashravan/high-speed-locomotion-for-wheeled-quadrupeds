@@ -5,7 +5,58 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Split VPIES: actor history 50 -> 20 frames, wheel feed-forward window 25 -> 20
+## Split VPIES: heading error in the critic
+
+**What:**
+- `heading_error` (`mdp/observations.py`): signed `wrap(ref - yaw)` in rad,
+  clipped to +-`max_err`, shape (N, 1). `ref` is `env._xt_heading_ref`,
+  the reference `heading_hold` writes; the reward is unchanged.
+- `base_env_cfg_split_vpies.py`: appended as the last critic term in every
+  split task, clip fixed at 1 rad (`_HEADING_ERR_CLIP`, the ladder's
+  largest `max_err`, so the input means the same in every phase). No noise,
+  no scale. Critic width +1; actor, `deploy.yaml` and the mirror maps
+  unchanged.
+
+**Why:** the heading reference is hidden state: from Phase 2 it is kept
+across slow resamples, so the error can grow over a whole episode (up to
+1 rad x -4 = -4/s). Neither network saw it, so the critic could not predict
+that penalty and its advantages were noisy exactly where they should charge
+drift. Sign included, so the critic can tell whether the current yaw rate
+closes the error or grows it; no gate value, since the critic already sees
+the command's wz. Not mirrored: the critic never is (mirroring is
+actor-only, in the estimator step).
+
+Timing (mjlab's step: physics, rewards, resets, command resample,
+observations): the term reads the reference the reward just used, against
+the same yaw, so it is not a step behind. It is 0 before the first reward
+call, in envs reset this step (the reward restarts the reference at the
+new yaw), and if `heading_hold` has weight 0 (mjlab skips those terms; no
+phase does). A resample into a fast turn resets the reference one step
+late (the command resamples after the reward).
+
+Reading the reward's state was chosen over moving the reference into
+`XTerraVelocityCommand`: that command is shared by every task, and
+`keep_ref_on_resample` / `ref_tau` / `max_yaw_cmd` would have to move from
+each phase's reward params into its command cfg.
+
+**Architecture change:** the critic input changes, so no warm start from
+any earlier checkpoint. Train from scratch together with `d9a32a1`.
+
+**Checked (CPU):** Phase 1, 2, 2b, 3, 4 build, train and play: critic 14
+terms, `heading_error` last, clip 1 rad, no noise; actor 7 terms, history
+20. Fake env stepping in mjlab's order, with Phase 1's, Phase 2's and
+Phase 2b's `heading_hold` params: the observation equals the reward's
+signed error on every live env (max diff 0), and its magnitude equals the
+reward wherever the reward's gate is on. Left drift (+2 deg/s) reads
+negative, a lagging slow left turn positive; a reset reads 0 the same
+step; a 20 deg/s drift saturates at 1 rad (Phase 1's reward clips at
+0.5); a fast turn carries its raw error while the reward is gated off
+and goes to 0 at the next straight resample; first observation 0.
+
+**Watch:** `Episode_Reward/heading_hold` and the value loss over the first
+few hundred iterations against the 50-frame runs; lateral yaw drift in eval.
+
+## `d9a32a1` Split VPIES: actor history 50 -> 20 frames, wheel feed-forward window 25 -> 20
 
 **What:** `split_vpies_rl_cfg.py`: `history_long` 20 (`_HISTORY_LONG`) and
 `wheel_ff_window` 20 (`_WHEEL_FF_WINDOW`) for every split task, stage 1 and 2.

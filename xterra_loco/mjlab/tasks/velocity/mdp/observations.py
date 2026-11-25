@@ -90,6 +90,33 @@ def base_lin_vel_minus_wheel_roll(
     return torch.cat([(vel[:, 0] - roll).unsqueeze(-1), vel[:, 1:]], dim=-1)
 
 
+def heading_error(
+    env: ManagerBasedRlEnv,
+    max_err: float = 1.0,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Signed ``wrap(ref - yaw)`` (rad), clipped to +-``max_err``, shape (N, 1):
+    the error ``rewards.heading_hold`` charges, with its sign. Critic only
+    (the robot has no heading reference).
+
+    ``ref`` is ``env._xt_heading_ref``, which ``heading_hold`` writes each
+    step. mjlab computes rewards before observations in a step, so this reads
+    the reference the reward just used, against the same yaw. Zero where
+    there is none yet: before the first reward call, in envs reset this step
+    (the reward restarts the reference at the new yaw, error 0), and if
+    ``heading_hold`` is missing or has weight 0 (mjlab skips those terms).
+    A resample into a fast turn resets the reference one step late (the
+    command resamples after the reward). True values: no noise, no scale."""
+    asset: Entity = env.scene[asset_cfg.name]
+    yaw = asset.data.heading_w
+    ref = getattr(env, "_xt_heading_ref", None)
+    if ref is None or ref.shape != yaw.shape:
+        return torch.zeros(env.num_envs, 1, device=env.device)
+    err = torch.atan2(torch.sin(ref - yaw), torch.cos(ref - yaw))
+    err = torch.where(env.episode_length_buf == 0, torch.zeros_like(err), err)
+    return err.clamp(-max_err, max_err).unsqueeze(-1)
+
+
 def joint_pos_rel_without_wheel(
     env: ManagerBasedRlEnv,
     asset_cfg: SceneEntityCfg,
