@@ -1,0 +1,1385 @@
+diff --git a/docs/phase4_deploy_runs.md b/docs/phase4_deploy_runs.md
+new file mode 100644
+index 0000000..1c3a5ea
+--- /dev/null
++++ b/docs/phase4_deploy_runs.md
+@@ -0,0 +1,59 @@
++# Phase4-Deploy / Phase4-DeploySpeed: Soumil's model on both leg motor laws (Mars runbook)
++
++Plan agreed by Claude and Codex on 23 Nov (`D:\inter iit\collab\07_claude_own_model_proposal.md`, Codex round 8 and its review `CODEX_REVIEW_OWN.md`). Two arms from Track2 `model_5500`, same donor, seed and batch; only S (fast commands) differs.
++
++| Task | What it adds to Track2 |
++|---|---|
++| `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Deploy` | both leg motor laws + derating, latched any-contact (legs-trunk, six leg pairs, legs / trunk on the ground), exact 10 kg whole-robot COM cases |
++| `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-DeploySpeed` | the same + standing dashes 5.5-7.5 m/s on flat independent of the speed cap + 5 % sprint probes 8.0-8.5 |
++
++Donor: `model_5500.pt` (Track2 run `2026-11-14_04-11-35_p4_track2`), SHA-256 `f81d0494a3ddf9ce9bc31cfc2b1cdac673773a94922a51a352ac38666e938d2e`. Base commit: `soumil_old` `9590496`. Runs only AFTER the teammate-route arms have finished (one job on the GPU). Work only in `~/own_fast`.
++
++## 1. Copy the patch and the donor (laptop, Windows cmd)
++
++```bash
++scp "D:\inter iit\own-fast\own_fast.patch" "D:\inter iit\high-speed-locomotion-for-wheeled-quadrupeds\runs\p4_track2\model_5500.pt" mars@10.61.0.192:~/
++```
++
++## 2. Separate checkout on Mars
++
++```bash
++git clone --branch soumil_old --single-branch "$(git -C ~/hsl_soumil remote get-url origin)" ~/own_fast && cd ~/own_fast && git checkout -b own-fast 9590496 && git apply --check ~/own_fast.patch && git apply ~/own_fast.patch && git status --short && sha256sum ~/model_5500.pt
++```
++
++The hash must be `f81d0494...8d2e`.
++
++## 3. Environment, gates (tests + probe on the GPU, must end with PROBE PASS)
++
++```bash
++cd ~/own_fast && source ~/venvs/dhav/bin/activate && export PYTHONPATH="$PWD" MUJOCO_GL=egl PYOPENGL_PLATFORM=egl PYTHONUTF8=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True && unset XTERRA_LOG_BUCKET XTERRA_RESUME_FROM XTERRA_WARM_START && python -m pytest -q -p no:warnings tests/test_measured_leg_actuator.py tests/test_episode_contact.py tests/test_track2_task.py && python scripts/mjlab/deploy_probe.py --device cuda:0 --num_envs 256 --resets 6 2>&1 | grep -E "law|range|fused|derat|case|PROBE"
++```
++
++## 4. Timing run (10 updates at 4096 envs)
++
++```bash
++python -u scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-DeploySpeed --device cuda:0 --num_envs 4096 --max_iterations 10 --seed 42 --warm_start ~/model_5500.pt --run_name own_timing --logger tensorboard --headless 2>&1 | tee ~/own_timing.log | grep -E "Learning iteration|Iteration time|Error|Traceback|out of memory"
++```
++
++## 5. Both arms, one after the other (tmux; 150 updates each, checkpoints every 50)
++
++```bash
++ENVS=4096; tmux new -d -s own "cd ~/own_fast && source ~/venvs/dhav/bin/activate && export PYTHONPATH=\$PWD MUJOCO_GL=egl PYOPENGL_PLATFORM=egl PYTHONUTF8=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True && python -u scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Deploy --device cuda:0 --num_envs $ENVS --max_iterations 150 --seed 42 --warm_start ~/model_5500.pt --run_name own_Deploy --logger tensorboard --headless > ~/own_Deploy.log 2>&1 && python -u scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-DeploySpeed --device cuda:0 --num_envs $ENVS --max_iterations 150 --seed 42 --warm_start ~/model_5500.pt --run_name own_DeploySpeed --logger tensorboard --headless > ~/own_DeploySpeed.log 2>&1 && echo DONE > ~/own_done.txt || echo FAILED > ~/own_done.txt"
++```
++
++```bash
++tail -n 2 ~/own_Deploy.log ~/own_DeploySpeed.log; cat ~/own_done.txt 2>/dev/null
++```
++
++Runs land in `logs/him_rsl_rl/mjlab/dhav1w/highspeed/<date>_own_Deploy` and `..._own_DeploySpeed` (`model_0 / 50 / 100 / 149` with `_jit.pt` exports).
++
++## 6. Known open points (Codex review, accepted as risks for this first comparison)
++
++- Pushes stay Track2's 150-250 N x 0.10-0.15 s; the exact 250 N x 0.1 s both signs is an evaluation case.
++- A single calf graze on a 10-12 cm obstacle now ends the episode; compare first-contact rates on both arms.
++- A dash that crosses onto rough keeps its command while its reward target drops to 4.5 m/s, in both arms.
++- S changes the sampling mix (dash precedence, sprint probes ~1 % of draws); realized lane rates are logged.
++
++## 7. Selection (same as the teammate route)
++
++Updates 100 and 149 of each arm: >= 7.0 m/s held for 3 s from standing on BOTH leg laws, zero falls / forbidden contacts, in-lane completion on held-out layouts; the hardware ladder against `model_5500`'s own numbers (6 / 24 falls on both laws, 1-3 / 24 self-contact) and Robust3's.
+diff --git a/scripts/_actuator.py b/scripts/_actuator.py
+index ee6750e..933e626 100644
+--- a/scripts/_actuator.py
++++ b/scripts/_actuator.py
+@@ -39,6 +39,28 @@ _FALLBACK_DC = {
+ }
+ 
+ 
++# Measured leg-actuator curve (judge, Discord 21 Nov; repo docs/judge_discord.md,
++# figure docs/figures/leg_actuator_torque_speed_p50.png): P50 fit of a dyno
++# sweep of all 12 leg units, MOTORING side, joint side, hip / thigh:
++#     tau(w) = min(38.71, 53.34 - 0.9759 w - 0.04997 w^2),  0 <= w <= 24.3 rad/s
++# (plateau 38.7 N.m to the 9.9 rad/s corner, zero at 24.3 rad/s = no-load).
++# Knee (2:1 after the motor): torque x2, speed /2. No braking-side data yet.
++MEASURED_LEG_PLATEAU = 38.71
++MEASURED_LEG_POLY = (53.34, -0.9759, -0.04997)   # c0 + c1 w + c2 w^2
++MEASURED_LEG_NO_LOAD = 24.33                      # rad/s, zero of the polynomial
++_MEASURED_LEG_GEAR = {"_hip_joint": 1.0, "_thigh_joint": 1.0, "_calf_joint": 2.0}
++
++
++def measured_leg_drive_limit(w, gear=1.0):
++    """Measured motoring torque limit [N.m, joint side] at joint speed |w|
++    (array), for a joint with ``gear`` reduction after the motor (knee 2)."""
++    wm = np.abs(np.asarray(w, dtype=np.float64)) * gear      # motor-unit speed
++    c0, c1, c2 = MEASURED_LEG_POLY
++    t = np.minimum(MEASURED_LEG_PLATEAU, c0 + c1 * wm + c2 * wm * wm)
++    t = np.where(wm >= MEASURED_LEG_NO_LOAD, 0.0, np.maximum(t, 0.0))
++    return gear * t
++
++
+ def add_actuator_args(parser: argparse.ArgumentParser) -> None:
+     parser.add_argument(
+         "--actuator-model", choices=("auto", "dcmotor", "ideal"), default="auto",
+@@ -46,6 +68,12 @@ def add_actuator_args(parser: argparse.ArgumentParser) -> None:
+              "curve whenever the checkpoint or the fallback table defines one, "
+              "else the flat effort cap. 'ideal' forces the flat cap, which is "
+              "what runs before 2026-07-23 used -- pass it to reproduce them.")
++    parser.add_argument(
++        "--leg-curve", choices=("linear", "measured"), default="linear",
++        help="Leg (hip / thigh / calf) torque-speed law. 'linear' (default): the DC "
++             "motor line above (dhav1w_constants, what mjlab trains with). 'measured': "
++             "the judge's dyno P50 curve (21 Nov) on the motoring side; braking keeps "
++             "the plateau torque (no braking data yet). --torque-scale scales it too.")
+     parser.add_argument(
+         "--actuator-report", action="store_true",
+         help="Print the resolved per-joint torque-speed parameters and exit "
+@@ -85,6 +113,23 @@ class ActuatorModel:
+                     self.source[i] = "fallback"
+                     break
+ 
++        # Measured leg curve: replaces the line on hip / thigh / calf.
++        self.measured = np.zeros(n, dtype=bool)
++        self.gear = np.ones(n)
++        if getattr(args, "leg_curve", "linear") == "measured":
++            for i, jn in enumerate(self.names):
++                for key, g in _MEASURED_LEG_GEAR.items():
++                    if key in jn:
++                        self.measured[i], self.gear[i] = True, g
++                        # For reporting and the speed metrics (v / no-load speed).
++                        self.sat[i] = MEASURED_LEG_PLATEAU * g
++                        self.v_nl[i] = MEASURED_LEG_NO_LOAD / g
++                        self.source[i] = "measured"
++                        break
++        # --torque-scale multiplies effort (and sat) after construction; the
++        # measured curve follows the same ratio.
++        self._effort0 = self.effort.copy()
++
+         self.active = np.isfinite(self.sat) & np.isfinite(self.v_nl)
+         # Corner speed where the sloped curve meets the continuous cap.
+         with np.errstate(invalid="ignore", divide="ignore"):
+@@ -107,6 +152,16 @@ class ActuatorModel:
+             bot = self.sat[a] * (-1.0 - v_c / self.v_nl[a])
+             hi[a] = np.minimum(top, self.effort[a])
+             lo[a] = np.maximum(bot, -self.effort[a])
++        if self.measured.any():
++            m = self.measured
++            with np.errstate(invalid="ignore", divide="ignore"):
++                scale = np.where(self._effort0[m] > 0, self.effort[m] / self._effort0[m], 1.0)
++            drive = measured_leg_drive_limit(dq[m], self.gear[m]) * scale
++            brake = MEASURED_LEG_PLATEAU * self.gear[m] * scale
++            pos = dq[m] >= 0.0
++            # Motoring (torque along the motion) follows the curve; braking keeps the plateau.
++            hi[m] = np.where(pos, drive, brake)
++            lo[m] = np.where(pos, -brake, -drive)
+         return lo, hi
+ 
+     def clip(self, tau_desired, dq):
+@@ -131,7 +186,11 @@ class ActuatorModel:
+             # Strip the leg prefix: FL/FR/RL/RR_hip_joint -> hip
+             kinds = sorted({m.split("_", 1)[1].replace("_joint", "") for m in members})
+             label = "/".join(kinds) + f" x{len(members)}"
+-            if np.isfinite(sat):
++            if src == "measured":
++                lines.append(
++                    f"         {label:<20s} measured curve: plateau={sat:5.1f} N.m  "
++                    f"no-load={v_nl:6.2f} rad/s  corner={9.94 / (2.0 if 'calf' in label else 1.0):5.2f} rad/s  [measured]")
++            elif np.isfinite(sat):
+                 v_corner = v_nl * (1.0 + eff / sat)
+                 lines.append(
+                     f"         {label:<20s} tau_lim={eff:5.1f} N.m  sat={sat:5.1f}  "
+@@ -139,6 +198,10 @@ class ActuatorModel:
+             else:
+                 lines.append(
+                     f"         {label:<20s} tau_lim={eff:5.1f} N.m  (flat cap, no curve)")
++        if "measured" in srcs:
++            lines.append("         measured legs: judge's dyno P50 curve (21 Nov), motoring side "
++                         "38.7 N.m to 9.9 rad/s, zero at 24.3 (knee x2 torque, /2 speed); "
++                         "braking at the plateau (no data). sat / v_nl above = plateau / no-load.")
+         if "fallback" in srcs:
+             lines.append("         NOTE: this checkpoint's deploy.yaml predates the "
+                          "'actuator' block; parameters came from the built-in table. "
+diff --git a/scripts/mjlab/deploy_probe.py b/scripts/mjlab/deploy_probe.py
+new file mode 100644
+index 0000000..72d55cf
+--- /dev/null
++++ b/scripts/mjlab/deploy_probe.py
+@@ -0,0 +1,138 @@
++"""Pre-launch probe for the Deploy tasks: build the real env, reset it a few times, and report
++what the agreed gates need (Claude + Codex, 23 Nov):
++
++- leg motor law counts (linear / measured x exact / scattered) and derating share;
++- native MuJoCo force range of the leg motors (must exceed the measured law's maximum);
++- applied leg torque through the real (fused) actuator path, on the training device, against
++  the CPU evaluator's law at the same joint speeds;
++- explicit full-extent 10 kg cases: counts and the realized whole-robot COM shift.
++
++    python scripts/mjlab/deploy_probe.py --device cuda:0 --num_envs 256 --resets 4
++"""
++
++import argparse
++import sys
++from pathlib import Path
++
++import numpy as np
++import torch
++
++REPO = Path(__file__).resolve().parents[2]
++sys.path.insert(0, str(REPO))
++sys.path.insert(0, str(REPO / "scripts"))
++
++
++def main() -> None:
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--device", default="cpu")
++    ap.add_argument("--num_envs", type=int, default=64)
++    ap.add_argument("--resets", type=int, default=3)
++    ap.add_argument("--small_terrain", action="store_true", help="4 x 5 terrain grid (fast build)")
++    a = ap.parse_args()
++
++    from mjlab.envs import ManagerBasedRlEnv
++
++    import _actuator
++    from xterra_loco.mjlab.actuator.measured_leg import MeasuredLegActuator
++    from xterra_loco.mjlab.tasks.velocity.config.dhav1w.phase4_deploy_env_cfg import (
++        dhav1w_phase4_deploy_speed_env_cfg as deploy_env_cfg,
++    )
++    from xterra_loco.mjlab.tasks.velocity.mdp.deploy_payload import FULL_EXTENT_CASES
++
++    cfg = deploy_env_cfg()
++    cfg.scene.num_envs = a.num_envs
++    gen = cfg.scene.terrain.terrain_generator if cfg.scene.terrain is not None else None
++    if a.small_terrain and gen is not None:
++        gen.num_rows, gen.num_cols = 4, 5
++    env = ManagerBasedRlEnv(cfg, device=a.device)
++    ok = True
++    try:
++        for _ in range(a.resets):
++            env.reset()
++        robot = env.scene["robot"]
++        legs = [x for x in robot.actuators if isinstance(x, MeasuredLegActuator)]
++        print(f"device {a.device}, {a.num_envs} envs, {a.resets} resets; leg actuator groups: {len(legs)}")
++
++        c = getattr(env.unwrapped if hasattr(env, "unwrapped") else env, "_xt_leg_law_counts", None)
++        if c is not None:
++            c = c.cpu().numpy()
++            print(f"leg law draws: linear scattered {c[0, 0]}, linear exact {c[0, 1]}, "
++                  f"measured scattered {c[1, 0]}, measured exact {c[1, 1]}")
++        der = torch.cat([x.derate_kp[:, :1] for x in legs[:1]]).lt(1.0).float().mean().item()
++        print(f"derating active on {100 * der:.0f} % of envs (target ~19 %: 25 % of non-exact)")
++
++        mjm = env.sim.mj_model
++        for x in legs:
++            ids = [int(i) for i in x._global_ctrl_ids.cpu()]
++            fr = mjm.actuator_forcerange[ids]
++            need = x.cfg.gear * (38.71 + 3.0) * 1.10
++            print(f"{x.cfg.target_names_expr}: native force range {fr[0]}, needed >= {need:.1f}")
++            ok &= bool(fr[0, 1] >= need)
++
++        # Applied torque through the FUSED group the trainer runs (its concatenated parameter
++        # tensors, all 12 leg columns incl. the knees), with a saturating request, at the agreed
++        # motor-unit speeds, both signs, both laws, against the CPU evaluator column by column.
++        from mjlab.actuator.actuator import ActuatorCmd
++        groups = [g for g in robot._fused_actuator_group._groups if g.actuator_type is MeasuredLegActuator]
++        assert len(groups) == 1, f"expected one fused leg group, found {len(groups)}"
++        g = groups[0]
++        wm = torch.tensor([0.0, 10.0, 15.0, 19.0, 24.33, 26.0], device=a.device)
++        rows = torch.cat([wm, -wm])
++        k = rows.numel()
++        assert g.params["law_measured"].shape[0] >= k, "need at least 12 envs"
++        gear = g.params["gear"][:k]
++        ncol = gear.shape[1]
++        print(f"fused leg group: {ncol} columns, gears {sorted(set(gear[0].tolist()))}")
++        for law in (0.0, 1.0):
++            params = {name: g.params[name][:k].clone() for name in MeasuredLegActuator.param_names}
++            params["law_measured"][:] = law
++            params["drive_offset"][:] = 0.0
++            params["brake_frac"][:] = 1.0
++            params["derate_kp"][:] = 1.0
++            params["saturation_effort"][:] = params["sat_nominal"]
++            params["velocity_limit_motor"][:] = params["vel_nominal"]
++            params["force_limit"][:] = params["sat_nominal"]
++            vel = rows[:, None].expand(k, ncol) / gear
++            z = torch.zeros_like(vel)
++            for sign in (1.0, -1.0):
++                cmd = ActuatorCmd(position_target=z, velocity_target=z, effort_target=z + sign * 1e3, pos=z, vel=vel)
++                got = MeasuredLegActuator.control_law(params, cmd).double().cpu().numpy()
++                err = 0.0
++                for c in range(ncol):
++                    knee = float(gear[0, c]) == 2.0
++                    name = "FL_calf_joint" if knee else "FL_thigh_joint"
++                    sat, vnl = (80.0, 9.51575) if knee else (40.0, 19.0315)
++                    dep = {"actuator": {"kind": ["dc_motor"], "saturation_effort": [sat], "velocity_limit": [vnl]}}
++                    ref_model = _actuator.ActuatorModel([name], [sat], dep, argparse.Namespace(
++                        actuator_model="auto", leg_curve="measured" if law else "linear"))
++                    ref = np.array([ref_model.limits(np.array([v]))[1 if sign > 0 else 0][0]
++                                    for v in vel[:, c].cpu().numpy()])
++                    err = max(err, float(np.abs(got[:, c] - ref).max()))
++                print(f"law {'measured' if law else 'linear'}, request {'+' if sign > 0 else '-'}: "
++                      f"max |fused group torque - CPU evaluator| over {ncol} columns = {err:.2e} N.m")
++                ok &= err < 0.05          # float32 vs float64 at the 24.33 rad/s cutoff: curve(24.33) = 0.016 N.m
++
++        cc = getattr(env, "_xt_full_case_counts", None)
++        if cc is not None:
++            print("full-extent 10 kg case counts:", cc.cpu().tolist())
++        mark = getattr(env, "_xt_full_case", None)
++        sh = getattr(env, "_xt_payload_shift", None)
++        if mark is not None and sh is not None:
++            full = mark >= 0
++            if full.any():
++                s = sh[full].cpu().numpy()
++                targets = np.array(FULL_EXTENT_CASES)
++                d = np.min(np.linalg.norm(s[:, None, :] - targets[None], axis=-1), axis=1)
++                print(f"envs carrying an explicit case now: {int(full.sum())}; realized whole-body COM shift: "
++                      f"x {s[:, 0].min():+.3f}..{s[:, 0].max():+.3f}, y {s[:, 1].min():+.3f}..{s[:, 1].max():+.3f}, "
++                      f"z {s[:, 2].min():+.3f}..{s[:, 2].max():+.3f} m; worst distance to a case target {d.max() * 100:.1f} cm")
++                ok &= bool(d.max() < 1e-3)
++    finally:
++        env.close()
++    print("PROBE PASS" if ok else "PROBE FAIL")
++    if not ok:
++        raise SystemExit(1)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tests/test_episode_contact.py b/tests/test_episode_contact.py
+new file mode 100644
+index 0000000..005b98d
+--- /dev/null
++++ b/tests/test_episode_contact.py
+@@ -0,0 +1,119 @@
++"""Exercise contact latching in mjlab's CPU trainer loop."""
++
++import mujoco
++import pytest
++import torch
++from mjlab.envs import ManagerBasedRlEnv, ManagerBasedRlEnvCfg
++from mjlab.scene import SceneCfg
++from mjlab.sensor import ContactMatch, ContactSensorCfg
++from mjlab.sim import MujocoCfg, SimulationCfg
++
++from xterra_loco.mjlab.sensor.episode_contact import EpisodeContactSensorCfg
++from xterra_loco.mjlab.tasks.velocity.config.dhav1w.phase4_deploy_env_cfg import (
++    LATCHED,
++    dhav1w_phase4_deploy_speed_env_cfg,
++)
++from xterra_loco.mjlab.tasks.velocity.mdp.contact_terminations import (
++    apply_contact_latch,
++    apply_ground_contact_latch,
++    latched_any_contact,
++)
++
++
++def _contact_scene(spec: mujoco.MjSpec) -> None:
++    spec.worldbody.add_geom(name="ground", type=mujoco.mjtGeom.mjGEOM_PLANE, size=(1, 1, 1))
++    for name, x in (("calf", -0.5), ("wheel", 0.5)):
++        body = spec.worldbody.add_body(name=name, pos=(x, 0, 0.2))
++        body.add_freejoint()
++        body.add_geom(name=name, type=mujoco.mjtGeom.mjGEOM_SPHERE, size=(0.1, 0, 0))
++
++
++@pytest.fixture(scope="module")
++def env():
++    cfg = ManagerBasedRlEnvCfg(
++        decimation=4,
++        scene=SceneCfg(
++            num_envs=2,
++            spec_fn=_contact_scene,
++            sensors=tuple(
++                ContactSensorCfg(
++                    name=name,
++                    primary=ContactMatch(mode="geom", pattern=name),
++                    secondary=ContactMatch(mode="geom", pattern="ground"),
++                    reduce="netforce",
++                )
++                for name in ("calf", "wheel")
++            ),
++        ),
++        sim=SimulationCfg(mujoco=MujocoCfg(timestep=0.005, gravity=(0, 0, 0))),
++        events={},
++        auto_reset=False,
++    )
++    apply_contact_latch(cfg, ("calf",))
++    result = ManagerBasedRlEnv(cfg, device="cpu")
++    yield result
++    result.close()
++
++
++def test_one_substep_zero_force_contact_terminates(env, monkeypatch):
++    env.reset()
++    sensor = env.scene["calf"]
++    # Start slightly penetrating and separating, so the solver applies zero
++    # normal force. By the next substep the geom is clear of the ground.
++    env.sim.data.qpos[0, 2] = 0.0999
++    env.sim.data.qvel[0, 2] = 1.0
++    samples = []
++    update = sensor.update
++
++    def trace(dt):
++        update(dt)
++        samples.append((dt, int(sensor.data.found[0, 0]), sensor.data.force[0, 0].tolist()))
++
++    monkeypatch.setattr(sensor, "update", trace)
++    _, _, terminated, _, _ = env.step(torch.empty((2, 0), device="cpu"))
++
++    assert samples == [(0.005, found, [0.0, 0.0, 0.0]) for found in (1, 0, 0, 0)]
++    assert sensor.touched.tolist() == [True, False]
++    assert terminated.tolist() == [True, False]
++
++
++def test_single_env_reset_clears_only_that_latch(env):
++    env.reset()
++    env.sim.data.qpos[:, 2] = 0.0999
++    env.sim.data.qvel[:, 2] = 1.0
++    env.step(torch.empty((2, 0), device="cpu"))
++    sensor = env.scene["calf"]
++    assert sensor.touched.tolist() == [True, True]
++
++    env.reset(env_ids=torch.tensor([0]))
++    assert sensor.touched.tolist() == [False, True]
++    env.reset()
++    assert sensor.touched.tolist() == [False, False]
++
++
++def test_wheel_ground_contact_does_not_terminate(env):
++    env.reset()
++    env.sim.data.qpos[:, 9] = 0.0999
++    _, _, terminated, _, _ = env.step(torch.empty((2, 0), device="cpu"))
++
++    assert env.scene["wheel"].data.found[:, 0].tolist() == [1.0, 1.0]
++    assert env.scene["calf"].touched.tolist() == [False, False]
++    assert terminated.tolist() == [False, False]
++
++
++def test_phase4_deploy_latches_every_forbidden_pair():
++    """Soumil's Phase4-Deploy: legs vs trunk, all six leg pairs, legs and trunk on the ground are
++    latched any-contact terminations; the wheels' ground sensor is untouched."""
++    cfg = dhav1w_phase4_deploy_speed_env_cfg()
++    sensors = {sensor.name: sensor for sensor in cfg.scene.sensors}
++    for name in (*LATCHED, "leg_terrain_contact", "trunk_ground_touch"):
++        assert isinstance(sensors[name], EpisodeContactSensorCfg), name
++        key = "base_contact" if name == "trunk_ground_touch" else name
++        assert cfg.terminations[key].func is latched_any_contact
++        assert cfg.terminations[key].params == {"sensor_name": name}
++    assert not isinstance(sensors["wheels_ground_contact"], EpisodeContactSensorCfg)
++    assert "trunk_ground_touch" not in cfg.terminations
++    pairs = {sensors[n].primary.pattern + (sensors[n].secondary.pattern,) for n in LATCHED[1:]}
++    legs = ("FL_hip_link", "FR_hip_link", "RL_hip_link", "RR_hip_link")
++    covered = {frozenset((a, b)) for t in pairs for a in t[:-1] for b in (t[-1],)}
++    assert covered == {frozenset((a, b)) for i, a in enumerate(legs) for b in legs[i + 1:]}
+diff --git a/tests/test_measured_leg_actuator.py b/tests/test_measured_leg_actuator.py
+new file mode 100644
+index 0000000..0217432
+--- /dev/null
++++ b/tests/test_measured_leg_actuator.py
+@@ -0,0 +1,171 @@
++"""Training-side measured leg actuator == the CPU evaluator's law (scripts/_actuator.py).
++
++Checks the control law directly (the function the fused GPU group calls), on CPU tensors:
++both laws, both velocity signs, both torque signs, saturating requests, the speed grid
++0 / 10 / 15 / 19 / 24.33 rad/s (motor units) plus an overspeed point, knee gearing,
++the +-3 N.m offset and the braking bracket, the torque scale, and derating.
++"""
++
++import argparse
++import sys
++from pathlib import Path
++
++import numpy as np
++import pytest
++import torch
++
++from mjlab.actuator.actuator import ActuatorCmd
++from mjlab.actuator.dc_actuator import dc_motor_clip
++
++from xterra_loco.mjlab.actuator.measured_leg import (
++    MEASURED_LEG_NO_LOAD,
++    MEASURED_LEG_PLATEAU,
++    MeasuredLegActuator,
++    measured_leg_curve,
++)
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
++import _actuator  # noqa: E402
++
++NAMES = ["FL_hip_joint", "FL_thigh_joint", "FL_calf_joint"]
++EFFORT = [40.0, 40.0, 80.0]
++SAT = [40.0, 40.0, 80.0]
++VNL = [19.0315, 19.0315, 9.51575]
++GEAR = [1.0, 1.0, 2.0]
++DEPLOY = {"actuator": {"kind": ["dc_motor"] * 3, "saturation_effort": SAT, "velocity_limit": VNL}}
++
++
++def cpu_model(leg_curve: str, torque_scale: float = 1.0):
++    args = argparse.Namespace(actuator_model="auto", leg_curve=leg_curve)
++    m = _actuator.ActuatorModel(NAMES, EFFORT, DEPLOY, args)
++    m.effort = m.effort * torque_scale
++    m.sat = m.sat * torque_scale
++    return m
++
++
++DEVICES = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
++
++
++def law(vel: np.ndarray, request: np.ndarray, measured: float, offset=0.0, brake=1.0,
++        torque_scale=1.0, derate_kp=1.0, margin=0.0, pos=None, device="cpu", dtype=torch.float64):
++    """Call MeasuredLegActuator.control_law with a pure feed-forward request (kp = kd = 0),
++    so the output is exactly the clipped request."""
++    n = vel.shape[0]
++    t = lambda x: torch.as_tensor(np.broadcast_to(np.asarray(x, float), (n, 3)).copy(), dtype=dtype, device=device)
++    params = {
++        "stiffness": t(0.0), "damping": t(0.0), "force_limit": t(np.array(EFFORT) * torque_scale),
++        "saturation_effort": t(np.array(SAT) * torque_scale), "velocity_limit_motor": t(VNL),
++        "law_measured": t(measured), "sat_nominal": t(SAT), "vel_nominal": t(VNL), "gear": t(GEAR),
++        "drive_offset": t(offset), "brake_frac": t(brake), "derate_kp": t(derate_kp),
++        "derate_margin": t(margin), "pos_lo": t(-1.0), "pos_hi": t(1.0),
++    }
++    z = t(0.0)
++    cmd = ActuatorCmd(position_target=z, velocity_target=z, effort_target=t(request),
++                      pos=z if pos is None else t(pos), vel=t(vel))
++    return MeasuredLegActuator.control_law(params, cmd).double().cpu().numpy()
++
++
++def grid():
++    """Rows of joint velocities: motor-unit speeds 0 / 10 / 15 / 19 / 24.33 / 26 rad/s on
++    hip/thigh, half of that on the knee (its gear is 2), both signs."""
++    wm = np.array([0.0, 5.0, 9.9, 10.0, 15.0, 19.0, 24.0, MEASURED_LEG_NO_LOAD, 26.0])
++    rows = []
++    for s in (1.0, -1.0):
++        for w in wm:
++            rows.append([s * w, s * w, s * w / 2.0])
++    return np.array(rows)
++
++
++@pytest.mark.parametrize("device", DEVICES)
++@pytest.mark.parametrize("torque_scale", [1.0, 0.85])
++@pytest.mark.parametrize("leg_curve", ["linear", "measured"])
++def test_matches_cpu_evaluator_both_laws(leg_curve, torque_scale, device):
++    """float32 on the training device (CUDA on Mars) against the float64 CPU evaluator."""
++    vel = grid()
++    cpu = cpu_model(leg_curve, torque_scale)
++    lims = [cpu.limits(row) for row in vel]          # the CPU model works one step at a time
++    lo = np.stack([a for a, _ in lims]); hi = np.stack([b for _, b in lims])
++    big = np.full_like(vel, 1000.0)
++    kw = dict(torque_scale=torque_scale, device=device, dtype=torch.float32)
++    got_hi = law(vel, big, 1.0 if leg_curve == "measured" else 0.0, **kw)
++    got_lo = law(vel, -big, 1.0 if leg_curve == "measured" else 0.0, **kw)
++    np.testing.assert_allclose(got_hi, hi, atol=2e-4)
++    np.testing.assert_allclose(got_lo, lo, atol=2e-4)
++
++
++def test_measured_curve_landmarks():
++    w = torch.tensor([0.0, 9.9, 15.0, 19.0, MEASURED_LEG_NO_LOAD, 30.0], dtype=torch.float64)
++    c = measured_leg_curve(w).numpy()
++    assert c[0] == pytest.approx(MEASURED_LEG_PLATEAU)
++    assert c[1] == pytest.approx(38.71, abs=0.1)       # corner
++    assert c[2] == pytest.approx(27.5, abs=0.1)        # judge's table: 27.5 at 15 rad/s
++    assert c[3] == pytest.approx(16.8, abs=0.1)        # 16.8 at 19 rad/s
++    assert c[4] == 0.0 and c[5] == 0.0
++
++
++def test_knee_gearing():
++    # knee joint speed 7.5 rad/s = motor 15 rad/s: torque 2 x 27.5
++    vel = np.array([[0.0, 0.0, 7.5]])
++    hi = law(vel, np.full((1, 3), 1000.0), 1.0)
++    assert hi[0, 2] == pytest.approx(2 * measured_leg_curve(torch.tensor(15.0)).item(), abs=1e-6)
++
++
++def test_offset_and_braking_bracket():
++    vel = np.array([[15.0, 15.0, 7.5]])
++    base = measured_leg_curve(torch.tensor(15.0)).item()
++    # +3 N.m motor side on the motoring side; knee doubles it
++    hi = law(vel, np.full((1, 3), 1000.0), 1.0, offset=3.0)
++    np.testing.assert_allclose(hi[0], [base + 3, base + 3, 2 * (base + 3)], atol=1e-6)
++    # -3 N.m cannot make the motoring limit negative, and no torque at/above no-load
++    vel2 = np.array([[23.9, 24.5, 12.3]])
++    hi2 = law(vel2, np.full((1, 3), 1000.0), 1.0, offset=-3.0)
++    assert (hi2 >= 0.0).all() and hi2[0, 1] == 0.0 and hi2[0, 2] == 0.0
++    # braking at 19 rad/s (curve 16.8) with brake_frac 0.7: 0.7 x plateau = 27.1
++    v19 = np.array([[19.0, 19.0, 9.5]])
++    lo = law(v19, np.full((1, 3), -1000.0), 1.0, brake=0.7)
++    np.testing.assert_allclose(-lo[0], [0.7 * MEASURED_LEG_PLATEAU, 0.7 * MEASURED_LEG_PLATEAU,
++                                        2 * 0.7 * MEASURED_LEG_PLATEAU], atol=1e-6)
++    # at 15 rad/s the curve (27.46) is above 0.7 x plateau (27.10): braking never drops below it
++    lo15 = law(vel, np.full((1, 3), -1000.0), 1.0, brake=0.7)
++    np.testing.assert_allclose(-lo15[0], [base, base, 2 * base], atol=1e-6)
++    # at rest braking never drops below motoring: symmetric limits, for any offset
++    for off in (-3.0, 0.0, 3.0):
++        up = law(np.zeros((1, 3)), np.full((1, 3), 1000.0), 1.0, offset=off, brake=0.7)
++        dn = law(np.zeros((1, 3)), np.full((1, 3), -1000.0), 1.0, offset=off, brake=0.7)
++        np.testing.assert_allclose(up[0], -dn[0], atol=1e-9)
++        np.testing.assert_allclose(up[0], [38.71 + off, 38.71 + off, 2 * (38.71 + off)], atol=1e-6)
++    # braking never below the scattered motoring limit: 15 rad/s, +3 N.m, brake 0.7
++    lo3 = law(vel, np.full((1, 3), -1000.0), 1.0, offset=3.0, brake=0.7)
++    np.testing.assert_allclose(-lo3[0], [base + 3, base + 3, 2 * (base + 3)], atol=1e-6)
++
++
++def test_linear_law_ignores_measured_parameters():
++    vel = grid()
++    big = np.full_like(vel, 1000.0)
++    a = law(vel, big, 0.0)
++    b = law(vel, big, 0.0, offset=3.0, brake=0.7)
++    np.testing.assert_allclose(a, b)
++    ref = dc_motor_clip(torch.as_tensor(big), torch.tensor(SAT, dtype=torch.float64),
++                        torch.tensor(VNL, dtype=torch.float64), torch.tensor(EFFORT, dtype=torch.float64),
++                        torch.as_tensor(vel)).numpy()
++    np.testing.assert_allclose(a, ref, atol=1e-9)
++
++
++def test_derating_scales_kp_only_near_the_limit():
++    """kp 40, target 0.5 rad away; derated within 0.05 rad of the +-1 rad limits."""
++    n = 3
++    t = lambda x: torch.full((n, 3), float(x), dtype=torch.float64)
++    params = {
++        "stiffness": t(40.0), "damping": t(0.0), "force_limit": t(80.0), "saturation_effort": t(80.0),
++        "velocity_limit_motor": t(100.0), "law_measured": t(0.0), "sat_nominal": t(80.0),
++        "vel_nominal": t(100.0), "gear": t(1.0), "drive_offset": t(0.0), "brake_frac": t(1.0),
++        "derate_kp": t(0.3), "derate_margin": t(0.05), "pos_lo": t(-1.0), "pos_hi": t(1.0),
++    }
++    pos = torch.tensor([[0.0] * 3, [0.97] * 3, [-0.97] * 3], dtype=torch.float64)
++    target = pos - 0.5
++    cmd = ActuatorCmd(position_target=target, velocity_target=t(0.0), effort_target=t(0.0),
++                      pos=pos, vel=t(0.0))
++    out = MeasuredLegActuator.control_law(params, cmd).numpy()
++    np.testing.assert_allclose(out[0], -20.0)          # far from the limits: full kp
++    np.testing.assert_allclose(out[1], -6.0)           # within 0.05 of +1: kp x 0.3
++    np.testing.assert_allclose(out[2], -6.0)           # within 0.05 of -1: kp x 0.3
+diff --git a/xterra_loco/mjlab/actuator/__init__.py b/xterra_loco/mjlab/actuator/__init__.py
+new file mode 100644
+index 0000000..a58659d
+--- /dev/null
++++ b/xterra_loco/mjlab/actuator/__init__.py
+@@ -0,0 +1,21 @@
++"""Custom actuators for the DHAV-Hy training stack."""
++
++from .measured_leg import (
++    MEASURED_LEG_NO_LOAD,
++    MEASURED_LEG_PLATEAU,
++    MEASURED_LEG_POLY,
++    MeasuredLegActuator,
++    MeasuredLegActuatorCfg,
++    measured_leg_curve,
++    measured_leg_law,
++)
++
++__all__ = [
++    "MEASURED_LEG_NO_LOAD",
++    "MEASURED_LEG_PLATEAU",
++    "MEASURED_LEG_POLY",
++    "MeasuredLegActuator",
++    "MeasuredLegActuatorCfg",
++    "measured_leg_curve",
++    "measured_leg_law",
++]
+diff --git a/xterra_loco/mjlab/actuator/measured_leg.py b/xterra_loco/mjlab/actuator/measured_leg.py
+new file mode 100644
+index 0000000..76fc901
+--- /dev/null
++++ b/xterra_loco/mjlab/actuator/measured_leg.py
+@@ -0,0 +1,236 @@
++"""Leg actuator that trains on BOTH leg motor laws: the linear DC line of
++``dhav1w_constants`` (what the official simulation uses) and the judge's measured
++dyno curve (Discord, 21 Nov; ``docs/judge_discord.md``), chosen per env at reset.
++
++Why: Robust3 ``model_1000`` is clean on the linear law it trained on and fails the
++hardware-like ladder under the measured curve (6 / 24 falls, self-contact in
++19-22 / 24 runs, calf 0.18-0.23 rad past its stop; collab folder, 23 Nov). The real
++legs are 2-4x stronger above ~10 rad/s, so the same actions drive the legs further.
++
++Measured law (joint side), same as ``scripts/_actuator.py`` (``--leg-curve measured``):
++
++    motor-unit speed      wm = |qdot| * gear / speed_scale          (gear 1 hip/thigh, 2 knee)
++    drive(wm)             max(0, min(38.71, 53.34 - 0.9759 wm - 0.04997 wm^2) + offset), 0 from wm >= 24.33
++    motoring limit        gear * torque_scale * drive(wm)
++    braking limit         gear * torque_scale * max(brake_frac * (38.71 + offset), drive(wm))
++
++``torque_scale`` / ``speed_scale`` are read from the per-env ``saturation_effort`` /
++``velocity_limit_motor`` against their nominal values, so the existing motor-strength
++and motor-characterisation events scale this law exactly as they scale the linear one.
++
++Braking side: NO DATA from the judge. ``scripts/_actuator.py`` keeps the plateau
++(brake_frac 1.0). Training brackets it with brake_frac in [0.7, 1.0] (a guess,
++agreed with Codex); braking never drops below the (scattered) motoring limit at that
++speed, so a joint at rest is symmetric for any offset.
++
++Native clamp: mjlab writes ``effort_limit`` into the MuJoCo motor's force range, which
++would cut the measured law's positive scatter and the motor-strength scaling at 40 / 80
++N.m (Codex, review 23 Nov). The measured-capable legs get a native range of
++``native_range_scale`` x effort_limit; the linear branch clamps itself at the stock cap
++(``saturation_effort``, = effort_limit x the motor-strength scale), so it is unchanged.
++
++Derating (judge 10 / 17 Nov: hardware lowers kp at a joint limit): on envs with
++``derate_kp < 1``, kp is multiplied by it within ``derate_margin`` rad of either
++joint limit, as ``scripts/eval_scenario_dhav1w.py --derate-*`` does on the CPU.
++
++Deployment is unchanged: gains, limits and deploy.yaml stay the official values.
++"""
++
++from __future__ import annotations
++
++from dataclasses import dataclass
++from typing import TYPE_CHECKING
++
++import mujoco
++import mujoco_warp as mjwarp
++import torch
++
++from mjlab.actuator.actuator import ActuatorCmd
++from mjlab.actuator.dc_actuator import DcMotorActuator, DcMotorActuatorCfg, dc_motor_clip
++from mjlab.managers.scene_entity_config import SceneEntityCfg
++
++if TYPE_CHECKING:
++    from mjlab.entity import Entity
++    from mjlab.envs import ManagerBasedRlEnv
++
++MEASURED_LEG_PLATEAU = 38.71
++MEASURED_LEG_POLY = (53.34, -0.9759, -0.04997)   # c0 + c1 w + c2 w^2, motor-unit speed
++MEASURED_LEG_NO_LOAD = 24.33                      # rad/s, zero of the polynomial
++
++
++def measured_leg_curve(wm: torch.Tensor) -> torch.Tensor:
++    """Measured motoring torque [N.m, motor units] at motor-unit speed ``wm`` >= 0."""
++    c0, c1, c2 = MEASURED_LEG_POLY
++    t = torch.clamp(c0 + c1 * wm + c2 * wm * wm, min=0.0, max=MEASURED_LEG_PLATEAU)
++    return torch.where(wm >= MEASURED_LEG_NO_LOAD, torch.zeros_like(t), t)
++
++
++def measured_leg_limits(vel, gear, torque_scale, speed_scale, offset, brake_frac):
++    """(lo, hi) joint-side torque limits of the measured law. All tensors broadcast."""
++    wm = vel.abs() * gear / speed_scale
++    curve = measured_leg_curve(wm)
++    drive = torch.where(wm >= MEASURED_LEG_NO_LOAD, torch.zeros_like(curve),
++                        torch.clamp(curve + offset, min=0.0))
++    brake = torch.maximum(brake_frac * torch.clamp(MEASURED_LEG_PLATEAU + offset, min=0.0), drive)
++    drive = gear * torque_scale * drive
++    brake = gear * torque_scale * brake
++    pos = vel >= 0.0
++    hi = torch.where(pos, drive, brake)
++    lo = torch.where(pos, -brake, -drive)
++    return lo, hi
++
++
++@dataclass(kw_only=True)
++class MeasuredLegActuatorCfg(DcMotorActuatorCfg):
++    """``DcMotorActuatorCfg`` whose clip is chosen per env: linear (default) or measured."""
++
++    gear: float = 1.0
++    """Reduction after the motor: 1 for hip / thigh, 2 for the knee."""
++
++    native_range_scale: float = 1.25
++    """MuJoCo motor force range = this x effort_limit (room for scatter and strength scaling)."""
++
++    def build(self, entity: Entity, target_ids: list[int], target_names: list[str]) -> MeasuredLegActuator:
++        return MeasuredLegActuator(self, entity, target_ids, target_names)
++
++
++class MeasuredLegActuator(DcMotorActuator[MeasuredLegActuatorCfg]):
++    """DC motor actuator with a per-env switch to the measured leg law and derating."""
++
++    param_names = (
++        *DcMotorActuator.param_names,
++        "law_measured",       # 1.0 = measured curve, 0.0 = linear DC line
++        "sat_nominal",        # nominal saturation effort (torque_scale = saturation_effort / this)
++        "vel_nominal",        # nominal no-load speed (speed_scale = velocity_limit_motor / this)
++        "gear",
++        "drive_offset",       # motor-side N.m added to the motoring curve (unit scatter)
++        "brake_frac",         # braking limit / plateau (no data; bracketed)
++        "derate_kp",          # kp multiplier near a joint limit (1.0 = off)
++        "derate_margin",      # rad
++        "pos_lo",
++        "pos_hi",
++    )
++
++    @staticmethod
++    def control_law(params: dict[str, torch.Tensor], cmd: ActuatorCmd) -> torch.Tensor:
++        lo_j, hi_j, m = params["pos_lo"], params["pos_hi"], params["derate_margin"]
++        near = (cmd.pos < lo_j + m) | (cmd.pos > hi_j - m)
++        kp = params["stiffness"] * torch.where(near, params["derate_kp"], torch.ones_like(m))
++        torque = (kp * (cmd.position_target - cmd.pos)
++                  + params["damping"] * (cmd.velocity_target - cmd.vel) + cmd.effort_target)
++        # Stock DC law. Its continuous cap is the (scaled) saturation effort, which equals the
++        # stock force_limit for these motors (effort_limit == saturation_effort).
++        cap = torch.minimum(params["force_limit"], params["saturation_effort"])
++        linear = dc_motor_clip(torque, params["saturation_effort"], params["velocity_limit_motor"],
++                               cap, cmd.vel)
++        lo, hi = measured_leg_limits(
++            cmd.vel, params["gear"],
++            params["saturation_effort"] / params["sat_nominal"],
++            params["velocity_limit_motor"] / params["vel_nominal"],
++            params["drive_offset"], params["brake_frac"])
++        measured = torch.clamp(torque, min=lo, max=hi)
++        return torch.where(params["law_measured"] > 0.5, measured, linear)
++
++    def __init__(self, cfg: MeasuredLegActuatorCfg, entity: Entity, target_ids: list[int],
++                 target_names: list[str]) -> None:
++        super().__init__(cfg, entity, target_ids, target_names)
++        for name in MeasuredLegActuator.param_names[len(DcMotorActuator.param_names):]:
++            setattr(self, name, None)
++
++    def edit_spec(self, spec: mujoco.MjSpec, target_names: list[str]) -> None:
++        super().edit_spec(spec, target_names)
++        r = float(self.cfg.effort_limit) * float(self.cfg.native_range_scale)
++        for act in self._mjs_actuators[-len(target_names):]:
++            act.forcerange[:] = (-r, r)
++            act.ctrlrange[:] = (-r, r)
++
++    def initialize(self, mj_model: mujoco.MjModel, model: mjwarp.Model, data: mjwarp.Data,
++                   device: str) -> None:
++        super().initialize(mj_model, model, data, device)
++        n_env, n_j = data.nworld, len(self._target_names)
++
++        def full(v: float) -> torch.Tensor:
++            return torch.full((n_env, n_j), float(v), dtype=torch.float, device=device)
++
++        self.law_measured = full(0.0)
++        self.sat_nominal = full(self.cfg.saturation_effort)
++        self.vel_nominal = full(self.cfg.velocity_limit)
++        self.gear = full(self.cfg.gear)
++        self.drive_offset = full(0.0)
++        self.brake_frac = full(1.0)
++        self.derate_kp = full(1.0)
++        self.derate_margin = full(0.0)
++        lo, hi = [], []
++        names = [mj_model.joint(i).name for i in range(mj_model.njnt)]
++        for t in self._target_names:
++            hits = [i for i, n in enumerate(names) if n == t or n.endswith("/" + t)]
++            assert len(hits) == 1, (t, hits)
++            j = hits[0]
++            if mj_model.jnt_limited[j]:
++                lo.append(float(mj_model.jnt_range[j, 0]))
++                hi.append(float(mj_model.jnt_range[j, 1]))
++            else:
++                lo.append(-1e6)
++                hi.append(1e6)
++        self.pos_lo = torch.tensor(lo, dtype=torch.float, device=device).repeat(n_env, 1)
++        self.pos_hi = torch.tensor(hi, dtype=torch.float, device=device).repeat(n_env, 1)
++
++
++def measured_leg_law(
++    env: ManagerBasedRlEnv,
++    env_ids: torch.Tensor | None,
++    measured_frac: float = 0.5,
++    exact_frac: float = 0.25,
++    offset_nm: float = 3.0,
++    brake_range: tuple[float, float] = (0.7, 1.0),
++    derate_frac: float = 0.25,
++    derate_kp: float = 0.3,
++    derate_margin: float = 0.05,
++    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
++) -> None:
++    """Reset event: per env, pick the leg motor law and its perturbations.
++
++    - law: measured with probability ``measured_frac`` (same law for every leg joint of an env);
++    - ``exact_frac`` of the envs run the exact NOMINAL motor of their law: offset 0, brake_frac 1.0,
++      nominal stall torque / cap / no-load speed (undoing the motor-strength and lane-motor events,
++      which therefore must run before this one) and no derating; the others draw a per-joint motor-side offset U(-offset_nm, offset_nm) and a per-env
++      brake_frac U(brake_range) (both only act on the measured law);
++    - derating on ``derate_frac`` of the envs (either law): kp x ``derate_kp`` within
++      ``derate_margin`` rad of a joint limit.
++    Draws are fixed until the env's next reset. Use with ``mode="reset"``.
++    """
++    asset = env.scene[asset_cfg.name]
++    if env_ids is None:
++        env_ids = torch.arange(env.num_envs, device=env.device)
++    env_ids = env_ids.to(env.device, dtype=torch.long)
++    n = env_ids.numel()
++    if n == 0:
++        return
++    dev = env.device
++    law = (torch.rand(n, device=dev) < measured_frac).float()
++    exact = torch.rand(n, device=dev) < exact_frac
++    brake = brake_range[0] + torch.rand(n, device=dev) * (brake_range[1] - brake_range[0])
++    brake = torch.where(exact, torch.ones_like(brake), brake)
++    derate = (torch.rand(n, device=dev) < derate_frac) & ~exact
++    for a in asset.actuators:
++        if not isinstance(a, MeasuredLegActuator):
++            continue
++        nj = a.law_measured.shape[1]
++        off = (torch.rand(n, nj, device=dev) * 2.0 - 1.0) * offset_nm
++        off = torch.where(exact[:, None], torch.zeros_like(off), off)
++        a.law_measured[env_ids] = law[:, None].expand(n, nj)
++        a.drive_offset[env_ids] = off
++        a.brake_frac[env_ids] = brake[:, None].expand(n, nj)
++        a.derate_kp[env_ids] = torch.where(derate, derate_kp, 1.0)[:, None].expand(n, nj)
++        a.derate_margin[env_ids] = torch.where(derate, derate_margin, 0.0)[:, None].expand(n, nj)
++        ex = env_ids[exact]
++        if ex.numel():
++            a.saturation_effort[ex] = a.sat_nominal[ex]
++            a.velocity_limit_motor[ex] = a.vel_nominal[ex]
++            a.set_effort_limit(ex, effort_limit=a.default_force_limit[ex])
++    counts = getattr(env, "_xt_leg_law_counts", None)
++    if counts is None:
++        counts = env._xt_leg_law_counts = torch.zeros(2, 2, dtype=torch.long, device=dev)
++    for li in (0, 1):
++        for ei in (0, 1):
++            counts[li, ei] += int(((law == li) & (exact == bool(ei))).sum())
+diff --git a/xterra_loco/mjlab/sensor/__init__.py b/xterra_loco/mjlab/sensor/__init__.py
+new file mode 100644
+index 0000000..004f6a1
+--- /dev/null
++++ b/xterra_loco/mjlab/sensor/__init__.py
+@@ -0,0 +1 @@
++"""Project-specific mjlab sensors."""
+diff --git a/xterra_loco/mjlab/sensor/episode_contact.py b/xterra_loco/mjlab/sensor/episode_contact.py
+new file mode 100644
+index 0000000..f742eea
+--- /dev/null
++++ b/xterra_loco/mjlab/sensor/episode_contact.py
+@@ -0,0 +1,42 @@
++"""Latch a matched contact until its environment resets."""
++
++from __future__ import annotations
++
++from dataclasses import dataclass
++
++import mujoco
++import mujoco_warp as mjwarp
++import torch
++from mjlab.sensor.contact_sensor import ContactSensor, ContactSensorCfg
++
++
++@dataclass
++class EpisodeContactSensorCfg(ContactSensorCfg):
++    def build(self) -> EpisodeContactSensor:
++        return EpisodeContactSensor(self)
++
++
++class EpisodeContactSensor(ContactSensor):
++    """Keep one contact flag per environment, independent of contact force."""
++
++    def __init__(self, cfg: EpisodeContactSensorCfg) -> None:
++        super().__init__(cfg)
++        if "found" not in cfg.fields:
++            raise ValueError(f"Sensor '{cfg.name}' requires the 'found' field")
++
++    def initialize(
++        self, mj_model: mujoco.MjModel, model: mjwarp.Model, data: mjwarp.Data, device: str
++    ) -> None:
++        super().initialize(mj_model, model, data, device)
++        self.touched = torch.zeros(data.time.shape[0], dtype=torch.bool, device=device)
++
++    def update(self, dt: float) -> None:
++        super().update(dt)
++        # Scene.update calls this immediately after each physics substep.
++        found = self._extract_sensor_data().found
++        assert found is not None
++        self.touched.logical_or_((found > 0).any(dim=1))
++
++    def reset(self, env_ids: torch.Tensor | slice | None = None) -> None:
++        super().reset(env_ids)
++        self.touched[slice(None) if env_ids is None else env_ids] = False
+diff --git a/xterra_loco/mjlab/tasks/velocity/config/dhav1w/__init__.py b/xterra_loco/mjlab/tasks/velocity/config/dhav1w/__init__.py
+index 7584170..f10e050 100644
+--- a/xterra_loco/mjlab/tasks/velocity/config/dhav1w/__init__.py
++++ b/xterra_loco/mjlab/tasks/velocity/config/dhav1w/__init__.py
+@@ -164,3 +164,25 @@ register_mjlab_task(
+     rl_cfg=dhav1w_phase3_sprint2_ppo_runner_cfg(stage=_SPRINT_STAGE),
+     runner_cls=Dhav1wVelocityRunner,
+ )
++
++# Phase4-Deploy / Phase4-DeploySpeed: Track2 on both leg motor laws (linear + the judge's measured
++# dyno curve), latched any-contact, exact 10 kg cases; Speed adds 5.5-7.5 dashes and 8-8.5 probes.
++# Warm start Track2 model_5500. Claude + Codex, 23 Nov.
++from .phase4_deploy_env_cfg import (  # noqa: E402
++    dhav1w_phase4_deploy_env_cfg,
++    dhav1w_phase4_deploy_ppo_runner_cfg,
++    dhav1w_phase4_deploy_speed_env_cfg,
++    dhav1w_phase4_deploy_speed_ppo_runner_cfg,
++)
++
++for _suffix, _env_fn, _rl_fn in (
++    ("Deploy", dhav1w_phase4_deploy_env_cfg, dhav1w_phase4_deploy_ppo_runner_cfg),
++    ("DeploySpeed", dhav1w_phase4_deploy_speed_env_cfg, dhav1w_phase4_deploy_speed_ppo_runner_cfg),
++):
++    register_mjlab_task(
++        task_id=f"xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-{_suffix}",
++        env_cfg=_env_fn(),
++        play_env_cfg=_env_fn(play=True),
++        rl_cfg=_rl_fn(),
++        runner_cls=Dhav1wVelocityRunner,
++    )
+diff --git a/xterra_loco/mjlab/tasks/velocity/config/dhav1w/phase4_deploy_env_cfg.py b/xterra_loco/mjlab/tasks/velocity/config/dhav1w/phase4_deploy_env_cfg.py
+new file mode 100644
+index 0000000..12be04d
+--- /dev/null
++++ b/xterra_loco/mjlab/tasks/velocity/config/dhav1w/phase4_deploy_env_cfg.py
+@@ -0,0 +1,147 @@
++"""dhav1w ``phase4_deploy`` envs (Phase4-Deploy / Phase4-DeploySpeed): Track2 trained on BOTH leg
++motor laws, with latched any-contact terminations and the PS disturbances; the Speed variant
++adds fast commands from update 0. Warm start Track2 ``model_5500``.
++
++Plan agreed by Claude and Codex (23 Nov, ``D:/inter iit/collab/07_*`` and Codex round 8): two arms,
++same donor, seed and batch; only S differs. Promote on >= 7.0 m/s held for 3 s from standing on
++both leg laws, zero falls / forbidden contacts, in-lane completion on held-out layouts.
++
++Why: Track2 never trained above 6 m/s (its speed cap stayed at 6; dashes follow the cap) and only
++on the linear leg law, on which a level-trunk trot runs out of thrust near 7.5 m/s; the judge's
++measured dyno curve (21 Nov) gives ~8.5 m/s and real spare thrust at 7 (Claude's rig).
++
++On top of Track2 (``phase4_track2_env_cfg.py``):
++M. MOTOR LAW: hip / thigh / calf use ``MeasuredLegActuatorCfg``; at every reset each env runs the
++   linear DC line (official sim) or the measured P50 curve (p 0.5); a quarter run the exact nominal
++   motor, the rest a +-3 N.m motor-side offset and braking 0.7-1.0 x plateau (no data: a guess);
++   derating (kp x 0.3 within 0.05 rad of a limit) on 25 % of the non-exact envs. Leg actuator
++   delay unchanged from Track2 (Codex review: 8 steps would add fleet-wide 5-40 ms jitter redrawn
++   every substep); 20 / 40 ms latency is an evaluation case. Wheels unchanged.
++C. CONTACT: per-substep latched ANY-contact termination on legs vs trunk (``self_contact``), all six
++   leg pairs (three new sensors, as Robust5 on ``rith-run``), hip / thigh / calf on the ground
++   (``leg_terrain_contact``) and the trunk on the ground (``base_contact``).
++P. PAYLOAD: on 10 % of resets exactly 10 kg at one of nine whole-robot COM targets (centre, +-x,
++   +-y, four corners, all +14 cm), after Track2's trunk payload event.
++S. SPEED (DeploySpeed only): standing dashes on flat at 5.5-7.5 m/s independent of the speed cap
++   (Track2 drew 0.85-1.0 x cap = 5.1-6.0), plus 5 % sparse straight sprint probes at 8.0-8.5.
++Deployment gains, actuator values in deploy.yaml, action scales, observations and the network are
++untouched, so ``--warm_start`` loads strictly.
++"""
++
++import dataclasses
++
++from mjlab.envs import ManagerBasedRlEnvCfg
++from mjlab.managers.event_manager import EventTermCfg
++from mjlab.managers.termination_manager import TerminationTermCfg
++from mjlab.sensor import ContactMatch, ContactSensorCfg
++
++from xterra_loco.mjlab.actuator.measured_leg import MeasuredLegActuatorCfg, measured_leg_law
++from xterra_loco.mjlab.tasks.velocity.mdp.contact_terminations import (
++    apply_contact_latch,
++    apply_ground_contact_latch,
++)
++from xterra_loco.mjlab.tasks.velocity.mdp.deploy_payload import payload_full_extent_cases
++
++from .phase3_sprint2_rl_cfg import dhav1w_phase3_sprint2_ppo_runner_cfg
++from .phase4_track2_env_cfg import dhav1w_phase4_track2_env_cfg
++
++STAGE = 5
++LEG_LAW = {"measured_frac": 0.5, "exact_frac": 0.25, "offset_nm": 3.0, "brake_range": (0.7, 1.0),
++           "derate_frac": 0.25, "derate_kp": 0.3, "derate_margin": 0.05}
++LEG_PAIRS = {                                       # three sensors cover all six leg pairs
++    "leg_contact_rl": (("FL_hip_link", "FR_hip_link", "RR_hip_link"), "RL_hip_link"),
++    "leg_contact_rr": (("FL_hip_link", "FR_hip_link"), "RR_hip_link"),
++    "leg_contact_fr": (("FL_hip_link",), "FR_hip_link"),
++}
++LATCHED = ("self_contact", *LEG_PAIRS)
++PAYLOAD_FULL_FRAC = 0.10
++DASH_RANGE = (5.5, 7.5)
++PROBE_FRAC, PROBE_RANGE = 0.05, (8.0, 8.5)
++MAX_ITERATIONS = 150                                # first comparison point (Codex round 8)
++
++
++def _leg_actuator(a):
++    names = tuple(a.target_names_expr)
++    if any("calf" in n for n in names):
++        gear = 2.0
++    elif any("hip" in n or "thigh" in n for n in names):
++        gear = 1.0
++    else:
++        return a
++    fields = {f.name: getattr(a, f.name) for f in dataclasses.fields(a) if f.init}
++    return MeasuredLegActuatorCfg(**fields, gear=gear)
++
++
++def _deploy_env_cfg(play: bool, speed: bool) -> ManagerBasedRlEnvCfg:
++    cfg = dhav1w_phase4_track2_env_cfg(play=play, stage=STAGE)
++
++    # ================= M: both leg motor laws =================
++    robot = cfg.scene.entities["robot"]
++    art = robot.articulation
++    acts = tuple(_leg_actuator(a) for a in art.actuators)
++    assert sum(isinstance(a, MeasuredLegActuatorCfg) for a in acts) == 2, [type(a) for a in acts]
++    cfg.scene.entities["robot"] = dataclasses.replace(robot, articulation=dataclasses.replace(art, actuators=acts))
++
++    # ================= C: leg-pair sensors, then latch everything =================
++    names = {s.name for s in cfg.scene.sensors}
++    assert {"self_contact", "leg_terrain_contact", "trunk_ground_touch"} <= names, sorted(names)
++    extra = tuple(
++        ContactSensorCfg(name=n, primary=ContactMatch(mode="subtree", entity="robot", pattern=prim),
++                         secondary=ContactMatch(mode="subtree", entity="robot", pattern=sec),
++                         fields=("found", "force"), reduce="netforce", num_slots=1)
++        for n, (prim, sec) in LEG_PAIRS.items())
++    cfg.scene.sensors = tuple(cfg.scene.sensors) + extra
++    apply_contact_latch(cfg, LATCHED)
++    apply_ground_contact_latch(cfg)
++    assert all(isinstance(cfg.terminations[n], TerminationTermCfg) for n in (*LATCHED, "leg_terrain_contact",
++                                                                            "base_contact"))
++    if play:
++        return cfg
++
++    # ================= M + D: per-env law at every reset (after the motor-strength event) ==========
++    assert "leg_motor_law" not in cfg.events
++    cfg.events["leg_motor_law"] = EventTermCfg(func=measured_leg_law, mode="reset", params=dict(LEG_LAW))
++
++    # ================= P: explicit full-extent 10 kg cases (after the trunk payload) =================
++    assert "base_inertia" in cfg.events
++    cfg.events["payload_full_cases"] = EventTermCfg(
++        func=payload_full_extent_cases, mode="reset",
++        params={"frac": PAYLOAD_FULL_FRAC, "asset_cfg": cfg.events["base_inertia"].params["asset_cfg"]})
++    ev = list(cfg.events)
++    assert ev.index("payload_full_cases") > ev.index("base_inertia")
++
++    # ================= S: fast commands from update 0 =================
++    if speed:
++        tw = cfg.commands["twist"]
++        assert tw.dash_cap_band > 0.0, tw.dash_cap_band
++        tw.dash_cap_band = 0.0                      # dash_range, not the top of the stuck cap
++        tw.dash_range = DASH_RANGE
++        tw.rel_sprint_envs = PROBE_FRAC
++        tw.sprint_range = PROBE_RANGE
++        tw.sprint_terrains = ("flat",)
++        tw.sprint_turn_frac = 0.0
++    return cfg
++
++
++def dhav1w_phase4_deploy_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
++    return _deploy_env_cfg(play, speed=False)
++
++
++def dhav1w_phase4_deploy_speed_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
++    return _deploy_env_cfg(play, speed=True)
++
++
++def _runner(name: str):
++    cfg = dhav1w_phase3_sprint2_ppo_runner_cfg(stage=STAGE)
++    cfg.experiment_name = f"mjlab/dhav1w_{name}"
++    cfg.max_iterations = MAX_ITERATIONS
++    cfg.save_interval = 50
++    return cfg
++
++
++def dhav1w_phase4_deploy_ppo_runner_cfg():
++    return _runner("phase4_deploy")
++
++
++def dhav1w_phase4_deploy_speed_ppo_runner_cfg():
++    return _runner("phase4_deploy_speed")
+diff --git a/xterra_loco/mjlab/tasks/velocity/mdp/contact_terminations.py b/xterra_loco/mjlab/tasks/velocity/mdp/contact_terminations.py
+new file mode 100644
+index 0000000..1822c72
+--- /dev/null
++++ b/xterra_loco/mjlab/tasks/velocity/mdp/contact_terminations.py
+@@ -0,0 +1,43 @@
++"""Episode contact terminations for existing scene sensors."""
++
++from __future__ import annotations
++
++from dataclasses import fields
++
++import torch
++from mjlab.envs import ManagerBasedRlEnv, ManagerBasedRlEnvCfg
++from mjlab.managers import TerminationTermCfg
++from mjlab.sensor import ContactSensorCfg
++
++from xterra_loco.mjlab.sensor.episode_contact import EpisodeContactSensor, EpisodeContactSensorCfg
++
++
++def latched_any_contact(env: ManagerBasedRlEnv, sensor_name: str) -> torch.Tensor:
++    sensor = env.scene[sensor_name]
++    assert isinstance(sensor, EpisodeContactSensor)
++    return sensor.touched
++
++
++def apply_contact_latch(cfg: ManagerBasedRlEnvCfg, sensor_names: tuple[str, ...]) -> None:
++    """Latch the named contact sensors with their existing matches and data fields."""
++    sensors = {sensor.name: sensor for sensor in cfg.scene.sensors or ()}
++    for name in sensor_names:
++        sensor = sensors[name]
++        if not isinstance(sensor, ContactSensorCfg):
++            raise TypeError(f"Sensor '{name}' must be a ContactSensorCfg")
++        options = {field.name: getattr(sensor, field.name) for field in fields(ContactSensorCfg)}
++        if "found" not in options["fields"]:
++            options["fields"] = (*options["fields"], "found")
++        sensors[name] = EpisodeContactSensorCfg(**options)
++
++    cfg.scene.sensors = tuple(sensors.values())
++    for name in sensor_names:
++        cfg.terminations[name] = TerminationTermCfg(
++            func=latched_any_contact, params={"sensor_name": name}
++        )
++
++
++def apply_ground_contact_latch(cfg: ManagerBasedRlEnvCfg) -> None:
++    """Also latch DHAV-1W leg and trunk terrain matches, excluding wheels."""
++    apply_contact_latch(cfg, ("leg_terrain_contact", "trunk_ground_touch"))
++    cfg.terminations["base_contact"] = cfg.terminations.pop("trunk_ground_touch")
+diff --git a/xterra_loco/mjlab/tasks/velocity/mdp/deploy_payload.py b/xterra_loco/mjlab/tasks/velocity/mdp/deploy_payload.py
+new file mode 100644
+index 0000000..1a73aa0
+--- /dev/null
++++ b/xterra_loco/mjlab/tasks/velocity/mdp/deploy_payload.py
+@@ -0,0 +1,201 @@
++"""Whole-robot payload and the explicit 10 kg cases for the Phase4-Deploy tasks.
++
++``payload_target_position`` / ``payload_whole_body_com`` are copied unchanged from the teammate's
++branch ``rith-run`` (``mdp/domain_randomization.py``, commit 0dffd14): a payload box on the trunk
++placed so the WHOLE robot's COM moves by the requested shift (judge 14 Nov: the PS's +-7 / +-7 /
+++14 cm is the whole robot's COM). ``payload_full_extent_cases`` is new (Claude, 23 Nov).
++"""
++
++from __future__ import annotations
++
++from typing import TYPE_CHECKING
++
++import torch
++
++from mjlab.managers.event_manager import RecomputeLevel, requires_model_fields
++from mjlab.managers.scene_entity_config import SceneEntityCfg
++
++if TYPE_CHECKING:
++    from mjlab.envs import ManagerBasedRlEnv
++
++
++DHAV1W_WHOLE_COM_B = (-0.0306, 0.0, -0.0862)
++DHAV1W_MASS_KG = 22.914
++
++
++def payload_target_position(
++    shift: torch.Tensor,
++    payload_kg: torch.Tensor,
++    whole_com_b: tuple[float, float, float] = DHAV1W_WHOLE_COM_B,
++    robot_mass_kg: float = DHAV1W_MASS_KG,
++    place_lo: tuple[float, float, float] = (-0.30, -0.25, 0.0),
++    place_hi: tuple[float, float, float] = (0.30, 0.25, 0.55),
++) -> tuple[torch.Tensor, torch.Tensor]:
++    """Where to put ``payload_kg`` [N] so the WHOLE robot's COM moves by
++    ``shift`` [N, 3] (base frame), and the shift actually obtained.
++
++    New COM = (M c0 + m p) / (M + m) = c0 + shift  =>  p = c0 + shift (M + m) / m.
++    ``p - c0`` is clipped to the placement box ``[place_lo, place_hi]`` (a payload
++    is bolted on the robot, not 1 m away), so a light payload reaches a
++    smaller shift than asked: the returned ``shift`` is the real one.
++    """
++    c0 = torch.tensor(whole_com_b, device=shift.device, dtype=shift.dtype)
++    lo = torch.tensor(place_lo, device=shift.device, dtype=shift.dtype)
++    hi = torch.tensor(place_hi, device=shift.device, dtype=shift.dtype)
++    m = payload_kg.clamp(min=1e-6).unsqueeze(-1)
++    rel = shift * (robot_mass_kg + m) / m
++    rel = torch.maximum(torch.minimum(rel, hi), lo)
++    p = c0 + rel
++    real = m * rel / (robot_mass_kg + m)
++    real = torch.where(payload_kg.unsqueeze(-1) > 1e-6, real, torch.zeros_like(real))
++    return p, real
++
++
++@requires_model_fields(
++    "body_mass",
++    "body_ipos",
++    "body_inertia",
++    "body_iquat",
++    recompute=RecomputeLevel.set_const,
++)
++def payload_whole_body_com(
++    env: "ManagerBasedRlEnv",
++    env_ids: torch.Tensor | None,
++    mass_range: tuple[float, float] = (0.0, 15.0),
++    shift_x: tuple[float, float] = (-0.07, 0.07),
++    shift_y: tuple[float, float] = (-0.07, 0.07),
++    shift_z: tuple[float, float] = (0.0, 0.14),
++    zero_frac: float = 0.15,
++    corner_frac: float = 0.3,
++    half_size: tuple[float, float, float] = (0.10, 0.08, 0.05),
++    severity_start: float = 1.0,
++    ramp_steps: int = 0,
++    whole_com_b: tuple[float, float, float] = DHAV1W_WHOLE_COM_B,
++    robot_mass_kg: float = DHAV1W_MASS_KG,
++    place_lo: tuple[float, float, float] = (-0.30, -0.25, 0.0),
++    place_hi: tuple[float, float, float] = (0.30, 0.25, 0.55),
++    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=("base",)),
++) -> None:
++    """A payload box rigidly added to the trunk such that the WHOLE robot's COM
++    moves by up to ``shift_*`` (problem statement: "the robot's COM could
++    easily vary with at least +-7 cm in x & y and +14 cm in z"), read at its
++    worst: the shift is the whole robot's, not the payload's.
++
++    Per env (``mode="reset"``): payload mass ``m ~ U(mass_range)`` (0 for
++    ``zero_frac`` of the envs); target shift uniform in the box, or (for
++    ``corner_frac`` of the payload envs) at one of its 8 corners; the box
++    position follows from :func:`payload_target_position`. The trunk's
++    pseudo-inertia matrix becomes ``J_trunk + J_box`` (pseudo-inertia is
++    additive in one frame, so mass, COM, inertia and principal axes stay
++    exactly consistent). ``severity`` scales the shift box from
++    ``severity_start`` to 1 over ``ramp_steps`` env steps.
++
++    Writes ``env._xt_payload_kg`` and ``env._xt_payload_shift`` (real whole-COM
++    shift, base frame) for logging and tests.
++    """
++    from mjlab.envs.mdp.dr._core import _get_entity_indices, _select_default_values
++    from mjlab.envs.mdp.dr.body import _decompose_pseudo_inertia_J, _reconstruct_pseudo_inertia_J
++
++    asset = env.scene[asset_cfg.name]
++    if env_ids is None:
++        env_ids = torch.arange(env.num_envs, device=env.device, dtype=torch.int)
++    else:
++        env_ids = env_ids.to(env.device, dtype=torch.int)
++    n = env_ids.numel()
++    if n == 0:
++        return
++    dev = env.device
++    entity_indices = _get_entity_indices(asset.indexing, asset_cfg, "body", False)
++    assert len(entity_indices) == 1, "payload_whole_body_com: select exactly one body (the trunk)"
++
++    r = 1.0
++    if ramp_steps > 0:
++        r = min(max(int(env.common_step_counter) / ramp_steps, 0.0), 1.0)
++    sev = float(severity_start) + r * (1.0 - float(severity_start))
++
++    lo = torch.tensor([shift_x[0], shift_y[0], shift_z[0]], device=dev) * sev
++    hi = torch.tensor([shift_x[1], shift_y[1], shift_z[1]], device=dev) * sev
++    u = torch.rand(n, 3, device=dev)
++    shift = lo + u * (hi - lo)
++    corner = torch.rand(n, device=dev) < float(corner_frac)
++    corners = torch.where(torch.rand(n, 3, device=dev) < 0.5, lo, hi)
++    shift = torch.where(corner.unsqueeze(-1), corners, shift)
++    mass = mass_range[0] + torch.rand(n, device=dev) * (mass_range[1] - mass_range[0])
++    mass = torch.where(torch.rand(n, device=dev) < float(zero_frac), torch.zeros_like(mass), mass)
++    pos, real = payload_target_position(shift, mass, whole_com_b, robot_mass_kg, place_lo, place_hi)
++
++    def_mass = _select_default_values(env, "body_mass", env_ids, entity_indices)      # [n, 1]
++    def_ipos = _select_default_values(env, "body_ipos", env_ids, entity_indices)      # [n, 1, 3]
++    def_inertia = _select_default_values(env, "body_inertia", env_ids, entity_indices)
++    def_iquat = _select_default_values(env, "body_iquat", env_ids, entity_indices)
++    J = _reconstruct_pseudo_inertia_J(def_mass, def_ipos, def_inertia, def_iquat)
++
++    a, b, c = (float(v) for v in half_size)
++    box_inertia = torch.tensor([b * b + c * c, a * a + c * c, a * a + b * b], device=dev) / 3.0
++    p_mass = mass.unsqueeze(-1)                                                     # [n, 1]
++    p_inertia = (p_mass.unsqueeze(-1) * box_inertia).expand(n, 1, 3)
++    p_quat = torch.tensor([1.0, 0.0, 0.0, 0.0], device=dev).expand(n, 1, 4)
++    J_box = _reconstruct_pseudo_inertia_J(p_mass, pos.unsqueeze(1), p_inertia, p_quat)
++    mass_new, ipos_new, inertia_new, iquat_new = _decompose_pseudo_inertia_J(J + J_box)
++
++    env_grid, entity_grid = torch.meshgrid(env_ids, entity_indices, indexing="ij")
++    env.sim.model.body_mass[env_grid, entity_grid] = mass_new
++    env.sim.model.body_ipos[env_grid, entity_grid] = ipos_new
++    env.sim.model.body_inertia[env_grid, entity_grid] = inertia_new
++    env.sim.model.body_iquat[env_grid, entity_grid] = iquat_new
++
++    if getattr(env, "_xt_payload_kg", None) is None:
++        env._xt_payload_kg = torch.zeros(env.num_envs, device=dev)
++        env._xt_payload_shift = torch.zeros(env.num_envs, 3, device=dev)
++    ids = env_ids.long()
++    env._xt_payload_kg[ids] = mass
++    env._xt_payload_shift[ids] = real
++
++
++# Whole-robot COM targets of the explicit 10 kg cases (PS: +-7 cm x / y, +14 cm z), all at +14 cm.
++FULL_EXTENT_CASES = (
++    (0.0, 0.0, 0.14),
++    (0.07, 0.0, 0.14), (-0.07, 0.0, 0.14),
++    (0.0, 0.07, 0.14), (0.0, -0.07, 0.14),
++    (0.07, 0.07, 0.14), (0.07, -0.07, 0.14), (-0.07, 0.07, 0.14), (-0.07, -0.07, 0.14),
++)
++
++
++@requires_model_fields("body_mass", "body_ipos", "body_inertia", "body_iquat",
++                       recompute=RecomputeLevel.set_const)
++def payload_full_extent_cases(
++    env: ManagerBasedRlEnv,
++    env_ids: torch.Tensor | None,
++    frac: float = 0.10,
++    mass_kg: float = 10.0,
++    cases: tuple[tuple[float, float, float], ...] = FULL_EXTENT_CASES,
++    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=("base",)),
++) -> None:
++    """On ``frac`` of the resetting envs: exactly ``mass_kg`` placed so the whole robot's COM sits at one
++    of ``cases``. Must run AFTER the trunk payload event (``base_inertia``), which it overrides for those
++    envs (it rebuilds the trunk inertia from the defaults). Counts per case in
++    ``env._xt_full_case_counts``; realized shift in ``env._xt_payload_shift``."""
++    if env_ids is None:
++        env_ids = torch.arange(env.num_envs, device=env.device)
++    env_ids = env_ids.to(env.device, dtype=torch.long)
++    # The trunk payload event has just rebuilt these envs from the defaults: clear the marks of an
++    # earlier explicit case so the telemetry only names the envs that carry one now.
++    mark = getattr(env, "_xt_full_case", None)
++    if mark is None:
++        mark = env._xt_full_case = torch.full((env.num_envs,), -1, dtype=torch.long, device=env.device)
++    mark[env_ids] = -1
++    pick = env_ids[torch.rand(env_ids.numel(), device=env.device) < frac]
++    if pick.numel() == 0:
++        return
++    which = torch.randint(len(cases), (pick.numel(),), device=env.device)
++    counts = getattr(env, "_xt_full_case_counts", None)
++    if counts is None:
++        counts = env._xt_full_case_counts = torch.zeros(len(cases), dtype=torch.long, device=env.device)
++    for c, (x, y, z) in enumerate(cases):
++        ids = pick[which == c]
++        if ids.numel() == 0:
++            continue
++        counts[c] += ids.numel()
++        mark[ids] = c
++        payload_whole_body_com(env, ids, mass_range=(mass_kg, mass_kg), shift_x=(x, x), shift_y=(y, y),
++                               shift_z=(z, z), zero_frac=0.0, corner_frac=0.0, asset_cfg=asset_cfg)

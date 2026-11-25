@@ -148,6 +148,8 @@ def main() -> None:
     if args.no_payload:
         inertia = cfg.events["base_inertia"]
         inertia.params = {**inertia.params, "zero_frac": 1.0, **({"corner_frac": 0.0} if "corner_frac" in inertia.params else {})}
+        for k in ("payload_full_cases", "payload_ps_uniform"):   # Phase4-Deploy / Stab PS payload events
+            cfg.events.pop(k, None)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         env = ManagerBasedRlEnv(cfg, device=args.device)

@@ -1,0 +1,221 @@
+diff --git a/tests/test_deploy_rewards.py b/tests/test_deploy_rewards.py
+new file mode 100644
+index 0000000..95385b9
+--- /dev/null
++++ b/tests/test_deploy_rewards.py
+@@ -0,0 +1,38 @@
++"""step_contact_penalty: counts each latched contact group once per policy step, caps, then clears."""
++
++from types import SimpleNamespace
++
++import torch
++
++from xterra_loco.mjlab.sensor.episode_contact import EpisodeContactSensor
++from xterra_loco.mjlab.tasks.velocity.mdp.deploy_rewards import step_contact_penalty
++
++
++def _sensor(flags):
++    s = EpisodeContactSensor.__new__(EpisodeContactSensor)
++    s.touched = torch.tensor(flags, dtype=torch.bool)
++    return s
++
++
++def test_counts_groups_caps_and_clears():
++    scene = {"a": _sensor([True, False, True]), "b": _sensor([True, False, False]),
++             "c": _sensor([True, False, False])}
++    env = SimpleNamespace(num_envs=3, device="cpu", scene=scene)
++    first = step_contact_penalty(env, ("a", "b", "c"), cap=2.0)
++    assert first.tolist() == [2.0, 0.0, 1.0]          # env 0: three groups, capped at 2
++    assert not any(s.touched.any() for s in scene.values())
++    second = step_contact_penalty(env, ("a", "b", "c"), cap=2.0)
++    assert second.tolist() == [0.0, 0.0, 0.0]         # the next policy step starts clean
++
++
++def test_motor_arms_differ_only_in_contact_handling():
++    from xterra_loco.mjlab.tasks.velocity.config.dhav1w.phase4_motor_env_cfg import PEN_GROUPS, _motor_env_cfg
++
++    a, b = _motor_env_cfg(False, False, None), _motor_env_cfg(False, True, None)
++    assert "self_collision" in a.terminations and "self_collision" not in b.terminations
++    for n in PEN_GROUPS:
++        assert n not in b.terminations
++    assert set(a.terminations) - {"self_collision"} == set(b.terminations)
++    assert set(a.rewards) - {"self_collision", "leg_terrain_contact"} == set(b.rewards) - {"limb_contact"}
++    assert list(a.events) == list(b.events)
++    assert a.commands["twist"].dash_range == b.commands["twist"].dash_range
+diff --git a/xterra_loco/mjlab/tasks/velocity/config/dhav1w/__init__.py b/xterra_loco/mjlab/tasks/velocity/config/dhav1w/__init__.py
+index f10e050..6ac7288 100644
+--- a/xterra_loco/mjlab/tasks/velocity/config/dhav1w/__init__.py
++++ b/xterra_loco/mjlab/tasks/velocity/config/dhav1w/__init__.py
+@@ -186,3 +186,16 @@ for _suffix, _env_fn, _rl_fn in (
+         rl_cfg=_rl_fn(),
+         runner_cls=Dhav1wVelocityRunner,
+     )
++
++# Phase4-M / Phase4-MPen (+ speed stages V65 / V70 / V75): second attempt on Soumil's Track2 model_5500,
++# both leg motor laws; MPen turns limb contacts into a per-step penalty. Claude + Codex, round 9, 23 Nov.
++from .phase4_motor_env_cfg import phase4_motor_tasks  # noqa: E402
++
++for _suffix, _env_fn, _rl_fn in phase4_motor_tasks():
++    register_mjlab_task(
++        task_id=f"xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-{_suffix}",
++        env_cfg=_env_fn(),
++        play_env_cfg=_env_fn(play=True),
++        rl_cfg=_rl_fn(),
++        runner_cls=Dhav1wVelocityRunner,
++    )
+diff --git a/xterra_loco/mjlab/tasks/velocity/config/dhav1w/phase4_motor_env_cfg.py b/xterra_loco/mjlab/tasks/velocity/config/dhav1w/phase4_motor_env_cfg.py
+new file mode 100644
+index 0000000..84d5e2d
+--- /dev/null
++++ b/xterra_loco/mjlab/tasks/velocity/config/dhav1w/phase4_motor_env_cfg.py
+@@ -0,0 +1,117 @@
++"""dhav1w ``phase4_motor`` envs: Soumil's Track2 ``model_5500`` retrained on both leg motor laws,
++second attempt (Claude + Codex, round 9, 23 Nov; ``D:/inter iit/own-fast/CODEX_ROUND9.md``).
++
++The first attempt (``phase4_deploy_env_cfg.py``) made every limb contact end the episode from update 0;
++5500's gait still touches (a calf grazing the ground, legs brushing at speed), so the policy learned to
++stop using its legs (Deploy: rolled at ~3.2 m/s) or to stop dashing (DeploySpeed: fell, backed off).
++
++Two matched arms, same donor / seed / batch, both with M (both leg motor laws + scatter + braking +
++derating, ``measured_leg_law``) and P (exact 10 kg whole-robot COM cases on 10 % of resets):
++- ``Phase4-M``    : Track2's own contact handling (self_collision termination at 0 N, -10 reward,
++                    -1 load-bearing leg-terrain reward, trunk-ground termination at 1 N).
++- ``Phase4-MPen`` : limb contacts become a PENALTY instead of a termination: the leg-trunk termination
++                    and the two limb-contact rewards are replaced by -2 per contact group that touched
++                    at any physics substep of the policy step (groups: legs vs robot, the six leg pairs
++                    in three sensors, hip / thigh / calf on the ground), capped at -4. Falls and the
++                    trunk-ground termination stay. Evaluation keeps the full any-contact rules.
++Speed stages (registered separately, resume between them): ``""`` = Track2's dashes (top 15 % of the
++speed cap, 5.1-6.0 m/s), ``V65`` 5.5-6.5, ``V70`` 6.0-7.0, ``V75`` 6.5-7.5 (flat, independent of the cap).
++Advance a stage only after the arm has recovered the donor's speed with clean launches (Codex round 9).
++"""
++
++from mjlab.envs import ManagerBasedRlEnvCfg
++from mjlab.managers.event_manager import EventTermCfg
++from mjlab.managers.reward_manager import RewardTermCfg
++
++from xterra_loco.mjlab.actuator.measured_leg import measured_leg_law
++from xterra_loco.mjlab.tasks.velocity.mdp.contact_terminations import apply_contact_latch
++from xterra_loco.mjlab.tasks.velocity.mdp.deploy_payload import payload_full_extent_cases
++from xterra_loco.mjlab.tasks.velocity.mdp.deploy_rewards import step_contact_penalty
++
++from .phase3_sprint2_rl_cfg import dhav1w_phase3_sprint2_ppo_runner_cfg
++from .phase4_deploy_env_cfg import LEG_LAW, LEG_PAIRS, PAYLOAD_FULL_FRAC, STAGE, _leg_actuator
++from .phase4_track2_env_cfg import dhav1w_phase4_track2_env_cfg
++
++PEN_GROUPS = ("self_contact", *LEG_PAIRS, "leg_terrain_contact")
++PEN_WEIGHT, PEN_CAP = -2.0, 2.0
++DASH_STAGES = {"": None, "V65": (5.5, 6.5), "V70": (6.0, 7.0), "V75": (6.5, 7.5)}
++MAX_ITERATIONS = 100
++
++
++def _motor_env_cfg(play: bool, pen: bool, dash: tuple[float, float] | None) -> ManagerBasedRlEnvCfg:
++    import dataclasses
++
++    from mjlab.sensor import ContactMatch, ContactSensorCfg
++
++    cfg = dhav1w_phase4_track2_env_cfg(play=play, stage=STAGE)
++
++    # ================= M: both leg motor laws (scene) =================
++    robot = cfg.scene.entities["robot"]
++    art = robot.articulation
++    cfg.scene.entities["robot"] = dataclasses.replace(
++        robot, articulation=dataclasses.replace(art, actuators=tuple(_leg_actuator(a) for a in art.actuators)))
++
++    # ================= Pen: per-step contact groups (scene) =================
++    if pen:
++        cfg.scene.sensors = tuple(cfg.scene.sensors) + tuple(
++            ContactSensorCfg(name=n, primary=ContactMatch(mode="subtree", entity="robot", pattern=prim),
++                             secondary=ContactMatch(mode="subtree", entity="robot", pattern=sec),
++                             fields=("found", "force"), reduce="netforce", num_slots=1)
++            for n, (prim, sec) in LEG_PAIRS.items())
++        apply_contact_latch(cfg, PEN_GROUPS)
++        for n in PEN_GROUPS:                       # latched sensors, but NOT terminations here
++            cfg.terminations.pop(n, None)
++        cfg.terminations.pop("self_collision")     # Track2's 0 N leg-trunk termination -> penalty
++        assert "base_contact" in cfg.terminations and "fell_over" in cfg.terminations
++
++    if play:
++        return cfg
++
++    # ================= M: per-env law at every reset =================
++    cfg.events["leg_motor_law"] = EventTermCfg(func=measured_leg_law, mode="reset", params=dict(LEG_LAW))
++
++    # ================= P: exact 10 kg whole-robot COM cases =================
++    cfg.events["payload_full_cases"] = EventTermCfg(
++        func=payload_full_extent_cases, mode="reset",
++        params={"frac": PAYLOAD_FULL_FRAC, "asset_cfg": cfg.events["base_inertia"].params["asset_cfg"]})
++    ev = list(cfg.events)
++    assert ev.index("payload_full_cases") > ev.index("base_inertia")
++
++    # ================= Pen: rewards =================
++    if pen:
++        for r in ("self_collision", "leg_terrain_contact"):
++            cfg.rewards.pop(r)
++        cfg.rewards["limb_contact"] = RewardTermCfg(func=step_contact_penalty, weight=PEN_WEIGHT,
++                                                    params={"sensor_names": PEN_GROUPS, "cap": PEN_CAP})
++
++    # ================= speed stage =================
++    if dash is not None:
++        tw = cfg.commands["twist"]
++        tw.dash_cap_band = 0.0
++        tw.dash_range = dash
++    return cfg
++
++
++def _runner(name: str):
++    cfg = dhav1w_phase3_sprint2_ppo_runner_cfg(stage=STAGE)
++    cfg.experiment_name = f"mjlab/dhav1w_{name}"
++    cfg.max_iterations = MAX_ITERATIONS
++    cfg.save_interval = 50
++    return cfg
++
++
++def phase4_motor_tasks():
++    """(task suffix, env fn, runner fn) for every arm x speed stage."""
++    out = []
++    for arm, pen in (("M", False), ("MPen", True)):
++        for stage, dash in DASH_STAGES.items():
++            suffix = f"{arm}{stage}"
++
++            def env_fn(play: bool = False, _pen=pen, _dash=dash):
++                return _motor_env_cfg(play, _pen, _dash)
++
++            def rl_fn(_s=suffix):
++                return _runner(f"phase4_{_s.lower()}")
++
++            out.append((suffix, env_fn, rl_fn))
++    return out
+diff --git a/xterra_loco/mjlab/tasks/velocity/mdp/deploy_rewards.py b/xterra_loco/mjlab/tasks/velocity/mdp/deploy_rewards.py
+new file mode 100644
+index 0000000..eeb23ce
+--- /dev/null
++++ b/xterra_loco/mjlab/tasks/velocity/mdp/deploy_rewards.py
+@@ -0,0 +1,27 @@
++"""Rewards for the Phase4-M / Phase4-MPen tasks (Claude + Codex, round 9, 23 Nov)."""
++
++from __future__ import annotations
++
++from typing import TYPE_CHECKING
++
++import torch
++
++from xterra_loco.mjlab.sensor.episode_contact import EpisodeContactSensor
++
++if TYPE_CHECKING:
++    from mjlab.envs import ManagerBasedRlEnv
++
++
++def step_contact_penalty(env: ManagerBasedRlEnv, sensor_names: tuple[str, ...], cap: float = 2.0) -> torch.Tensor:
++    """Number of the named contact groups that touched at ANY physics substep of this policy step
++    (each group counts once), capped at ``cap``; then the groups' latches are cleared, so the next
++    call sees only the next policy step. Use with a negative weight. The sensors must be
++    ``EpisodeContactSensor`` (``apply_contact_latch`` swaps them in) and nothing else may read their
++    latch as an episode flag in the same task."""
++    hits = torch.zeros(env.num_envs, device=env.device)
++    for name in sensor_names:
++        s = env.scene[name]
++        assert isinstance(s, EpisodeContactSensor), name
++        hits += s.touched.float()
++        s.touched.zero_()
++    return torch.clamp(hits, max=cap)

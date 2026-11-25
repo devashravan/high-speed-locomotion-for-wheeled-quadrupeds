@@ -1,0 +1,14 @@
+﻿# Round 14 · FastV65 collapse
+
+## 1. Findings
+
+**The freeze blocks PPO actor updates, but the policy can still drift.** In `rl/estimator.py`, supervised Adam updates the estimator before PPO re-scores the rollout. The detached velocity estimate still changes the actor mean. In installed `algorithms/ppo.py`, the surrogate and entropy terms have no actor gradient while frozen, and the separate critic still backpropagates. KL compares the stored rollout Gaussian to the recomputed Gaussian, so estimator drift can yield nonzero KL with frozen actor weights. Exact zero does not raise LR, but small positive KL can. The post-update reset leaves the critic exposed to those minibatch LR changes. After thaw, `desired_kl` controls adaptive LR against each rollout policy and provides no cumulative bound on drift from Entry59.
+
+**Transfer wiring looks consistent for this pair.** The saved Entry59 and warm FastV65 YAMLs match across actor, critic and estimator-target observation definitions, including ordering, history and scales. Both normalizers are disabled, mirroring is on, and wheel feed-forward is off. Strict loading would catch a width mismatch, while equal-width semantic changes require comparing the definitions. `rl/runner.py` loads both networks, including estimator weights, with fresh PPO and estimator Adam state. It zeros the iteration and environment step counters and skips donor terrain and speed curriculum restoration. Both runs use a 0.4 std cap. The load hook moves entries above the cap to 0.36 before rollout. Neither Entry59 log reports a move. Stochastic rollout noise still distinguishes training from deterministic replay.
+
+**The stale critic is plausible.** Installed PPO uses donor values for GAE and timeout bootstrapping against the changed rewards. The first value loss alone cannot establish causality. The warm run still showed about 3.9 m/s dash speed at frozen update 34, evidence the gait survived that interval. The test also changed LR and KL. To isolate warm-up, compare to zero freeze at the same LR, KL and seed with matched stochastic rollouts. For a fixed-policy warm-up, skip estimator steps and disable adaptive scheduling during the frozen window. Persist the warm-up counter if resuming, since a resume currently restarts it.
+
+## 2. Literature
+
+- **Ramrakhya et al., PIRLNav (CVPR 2023), §3.4 and Table 2.** DD-PPO fits a near-zero-initialized critic on stochastic rollouts from a frozen behavior-cloned actor, then ramps actor LR and decays critic LR. Its ablation includes critic learning alone. [Paper](https://openaccess.thecvf.com/content/CVPR2023/papers/Ramrakhya_PIRLNav_Pretraining_With_Imitation_and_RL_Finetuning_for_ObjectNav_CVPR_2023_paper.pdf)
+- **ReinFlow, Appendix D.2.** The authors train the critic for several iterations before updating the pretrained flow policy and vary warm-up by task. [Paper](https://openreview.net/pdf/4d7ad6e8c328c3fdafbf89784a8b7973c960b75f.pdf)
