@@ -273,10 +273,13 @@ class horizontal_push_impulse(_apply_body_impulse):
         cooldown_s: tuple[float, float],
         asset_cfg: SceneEntityCfg,
         lateral_frac: float = 0.0,
+        exclude_attr: str | None = None,
     ) -> None:
         """``lateral_frac`` (Run 3): share of pushes aimed straight at the robot's side (+-90 deg
         from its heading, either side), as the course's push section does; the rest keep a
-        uniformly random heading."""
+        uniformly random heading. ``exclude_attr`` (Stab5 sprint rehearsal): envs flagged True in
+        ``env.<exclude_attr>`` are never pushed."""
+        excl = getattr(env, exclude_attr, None) if exclude_attr else None
         del env, env_ids, asset_cfg, cooldown_s  # cooldown is captured at init
         dt = self._step_dt
         self._time_remaining[self._active] -= dt
@@ -291,6 +294,8 @@ class horizontal_push_impulse(_apply_body_impulse):
 
         self._interval_time_left -= dt
         eligible = (~self._active) & (self._interval_time_left <= 0)
+        if excl is not None:
+            eligible = eligible & ~excl.to(eligible.device)
         if not eligible.any():
             return
         ids = eligible.nonzero(as_tuple=False).squeeze(-1)
@@ -348,7 +353,9 @@ class constant_yaw_moment:
         torque_range: tuple[float, float],
         zero_frac: float,
         asset_cfg: SceneEntityCfg,
+        exclude_attr: str | None = None,
     ) -> None:
+        """``exclude_attr`` (Stab6 sprint rehearsal, round 32): envs flagged in ``env.<exclude_attr>`` get 0 N.m."""
         del env_ids, asset_cfg
         fresh = env.episode_length_buf <= 1
         if fresh.any():
@@ -358,6 +365,10 @@ class constant_yaw_moment:
             tz *= (torch.rand(n, device=self._tz.device) >= zero_frac).float()
             self._tz[fresh] = tz
         torques = torch.zeros((env.num_envs, self._num_bodies, 3), device=self._tz.device)
-        torques[:, :, 2] = self._tz.unsqueeze(1)
+        tz_all = self._tz
+        excl = getattr(env, exclude_attr, None) if exclude_attr else None
+        if excl is not None:
+            tz_all = torch.where(excl.to(tz_all.device), torch.zeros_like(tz_all), tz_all)
+        torques[:, :, 2] = tz_all.unsqueeze(1)
         # forces=None: leave the push force alone, rewrite the torque only.
         self._asset.write_external_wrench_to_sim(None, torques, body_ids=self._body_ids)  # type: ignore[arg-type]

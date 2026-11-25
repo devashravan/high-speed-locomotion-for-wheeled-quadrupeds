@@ -164,3 +164,308 @@ register_mjlab_task(
     rl_cfg=dhav1w_phase3_sprint2_ppo_runner_cfg(stage=_SPRINT_STAGE),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+# Phase4-Deploy / Phase4-DeploySpeed: Track2 on both leg motor laws (linear + the judge's measured
+# dyno curve), latched any-contact, exact 10 kg cases; Speed adds 5.5-7.5 dashes and 8-8.5 probes.
+# Warm start Track2 model_5500. Claude + Codex, 23 Nov.
+from .phase4_deploy_env_cfg import (  # noqa: E402
+    dhav1w_phase4_deploy_env_cfg,
+    dhav1w_phase4_deploy_ppo_runner_cfg,
+    dhav1w_phase4_deploy_speed_env_cfg,
+    dhav1w_phase4_deploy_speed_ppo_runner_cfg,
+)
+
+for _suffix, _env_fn, _rl_fn in (
+    ("Deploy", dhav1w_phase4_deploy_env_cfg, dhav1w_phase4_deploy_ppo_runner_cfg),
+    ("DeploySpeed", dhav1w_phase4_deploy_speed_env_cfg, dhav1w_phase4_deploy_speed_ppo_runner_cfg),
+):
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-{_suffix}",
+        env_cfg=_env_fn(),
+        play_env_cfg=_env_fn(play=True),
+        rl_cfg=_rl_fn(),
+        runner_cls=Dhav1wVelocityRunner,
+    )
+
+# Phase4-M / Phase4-MPen (+ speed stages V65 / V70 / V75): second attempt on Soumil's Track2 model_5500,
+# both leg motor laws; MPen turns limb contacts into a per-step penalty. Claude + Codex, round 9, 23 Nov.
+from .phase4_motor_env_cfg import phase4_motor_tasks  # noqa: E402
+
+for _suffix, _env_fn, _rl_fn in phase4_motor_tasks():
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-{_suffix}",
+        env_cfg=_env_fn(),
+        play_env_cfg=_env_fn(play=True),
+        rl_cfg=_rl_fn(),
+        runner_cls=Dhav1wVelocityRunner,
+    )
+
+# Phase4-Fast (+ V65 / V70 / V75): the overnight speed recipe on Soumil's lineage (MPen + Codex's audit
+# fixes + motor operating region + touchdown rim match). Claude + Codex, 23 Nov.
+from .phase4_fast_env_cfg import phase4_fast_tasks  # noqa: E402
+
+for _suffix, _env_fn, _rl_fn in phase4_fast_tasks():
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-{_suffix}",
+        env_cfg=_env_fn(),
+        play_env_cfg=_env_fn(play=True),
+        rl_cfg=_rl_fn(),
+        runner_cls=Dhav1wVelocityRunner,
+    )
+
+# Phase4-Stab: the FastV65 speed recipe on the PS envelope (terrain rows spread from update 0, flat
+# bordered by obstacles and rough, dashes aimed into them, PS payload on half the resets).
+# Claude + Codex round 20, 23 Nov. Warm start own2 FastV65 checkpoint 200.
+from .phase4_stab_env_cfg import phase4_stab_tasks  # noqa: E402
+
+for _suffix, _env_fn, _rl_fn in phase4_stab_tasks():
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-{_suffix}",
+        env_cfg=_env_fn(),
+        play_env_cfg=_env_fn(play=True),
+        rl_cfg=_rl_fn(),
+        runner_cls=Dhav1wVelocityRunner,
+    )
+
+# Phase4-Stab6: Stab5 + sprint rehearsal (+ optional reference anchor). Claude + Codex round 32, 23 Nov.
+from .phase4_stab_env_cfg import phase4_stab6_tasks  # noqa: E402
+
+for _suffix, _env_fn, _rl_fn in phase4_stab6_tasks():
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-{_suffix}",
+        env_cfg=_env_fn(),
+        play_env_cfg=_env_fn(play=True),
+        rl_cfg=_rl_fn(),
+        runner_cls=Dhav1wVelocityRunner,
+    )
+
+# Phase4-MeasFast / MeasStab2: the FastV65 and Stab2 envs on the measured leg law only (controls of the gait
+# runs). Claude + Codex rounds 40-42, 23 Nov.
+from .phase4_gait_env_cfg import (  # noqa: E402
+    phase4_cruise_tasks,
+    phase4_diag_tasks,
+    phase4_gait_sweep_tasks,
+    phase4_gait_tasks,
+    phase4_meas_tasks,
+)
+
+for _suffix, _env_fn, _rl_fn in (phase4_meas_tasks() + phase4_gait_tasks() + phase4_gait_sweep_tasks() + phase4_diag_tasks()
+                                  + phase4_cruise_tasks()):
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-{_suffix}",
+        env_cfg=_env_fn(),
+        play_env_cfg=_env_fn(play=True),
+        rl_cfg=_rl_fn(),
+        runner_cls=Dhav1wVelocityRunner,
+    )
+
+# Phase4-Stab7: Stab2 + sprint rehearsal + loaded pitch-rate penalty, measured law on 80 %. Codex round 35, 23 Nov.
+from .phase4_stab_env_cfg import phase4_stab7_tasks  # noqa: E402
+
+for _suffix, _env_fn, _rl_fn in phase4_stab7_tasks():
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-{_suffix}",
+        env_cfg=_env_fn(),
+        play_env_cfg=_env_fn(play=True),
+        rl_cfg=_rl_fn(),
+        runner_cls=Dhav1wVelocityRunner,
+    )
+
+from .phase4_arm8_env_cfg import arm8_env_cfg, arm8_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm8",
+    env_cfg=arm8_env_cfg(),
+    play_env_cfg=arm8_env_cfg(play=True),
+    rl_cfg=arm8_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+from .phase4_arm9_env_cfg import arm9_env_cfg, arm9_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm9",
+    env_cfg=arm9_env_cfg(),
+    play_env_cfg=arm9_env_cfg(play=True),
+    rl_cfg=arm9_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm9A3",
+    env_cfg=arm9_env_cfg(),
+    play_env_cfg=arm9_env_cfg(play=True),
+    rl_cfg=arm9_runner_cfg(anchor_epochs=3),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+from .phase4_arm10_env_cfg import arm10_env_cfg, arm10_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm10",
+    env_cfg=arm10_env_cfg(),
+    play_env_cfg=arm10_env_cfg(play=True),
+    rl_cfg=arm10_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+from .phase4_arm11_env_cfg import arm11_env_cfg, arm11_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm11",
+    env_cfg=arm11_env_cfg(),
+    play_env_cfg=arm11_env_cfg(play=True),
+    rl_cfg=arm11_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+from .phase4_arm12_env_cfg import Arm12Runner, arm12_env_cfg, arm12_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm12",
+    env_cfg=arm12_env_cfg(),
+    play_env_cfg=arm12_env_cfg(play=True),
+    rl_cfg=arm12_runner_cfg(),
+    runner_cls=Arm12Runner,
+)
+
+from .phase4_arm15_env_cfg import arm15_env_cfg, arm15_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm15",
+    env_cfg=arm15_env_cfg(),
+    play_env_cfg=arm15_env_cfg(play=True),
+    rl_cfg=arm15_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+from .phase4_arm15_env_cfg import arm15b_env_cfg, arm15b_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm15b",
+    env_cfg=arm15b_env_cfg(),
+    play_env_cfg=arm15b_env_cfg(play=True),
+    rl_cfg=arm15b_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+from .phase4_arm15_env_cfg import arm15c_env_cfg, arm15c_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm15c",
+    env_cfg=arm15c_env_cfg(),
+    play_env_cfg=arm15c_env_cfg(play=True),
+    rl_cfg=arm15c_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+from .phase4_arm15_env_cfg import arm15c2_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm15c2",
+    env_cfg=arm15c_env_cfg(),
+    play_env_cfg=arm15c_env_cfg(play=True),
+    rl_cfg=arm15c2_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+from .phase4_arm16b_env_cfg import arm16b_env_cfg, arm16b_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm16b",
+    env_cfg=arm16b_env_cfg(),
+    play_env_cfg=arm16b_env_cfg(play=True),
+    rl_cfg=arm16b_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+from .phase4_arm20a_env_cfg import arm20a_env_cfg, arm20a_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm20a",
+    env_cfg=arm20a_env_cfg(),
+    play_env_cfg=arm20a_env_cfg(play=True),
+    rl_cfg=arm20a_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+from .phase4_arm20a_env_cfg import arm20a2_env_cfg, arm20a2_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm20a2",
+    env_cfg=arm20a2_env_cfg(),
+    play_env_cfg=arm20a2_env_cfg(play=True),
+    rl_cfg=arm20a2_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+from .phase4_arm20a_env_cfg import arm20a3_env_cfg, arm20a3_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm20a3",
+    env_cfg=arm20a3_env_cfg(),
+    play_env_cfg=arm20a3_env_cfg(play=True),
+    rl_cfg=arm20a3_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+from .phase4_arm20a_env_cfg import arm20b_env_cfg, arm20b_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm20b",
+    env_cfg=arm20b_env_cfg(),
+    play_env_cfg=arm20b_env_cfg(play=True),
+    rl_cfg=arm20b_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+from .phase4_arm20a_env_cfg import arm20c_env_cfg, arm20c_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm20c",
+    env_cfg=arm20c_env_cfg(),
+    play_env_cfg=arm20c_env_cfg(play=True),
+    rl_cfg=arm20c_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+from .phase4_arm20a_env_cfg import arm20d_env_cfg, arm20d_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm20d",
+    env_cfg=arm20d_env_cfg(),
+    play_env_cfg=arm20d_env_cfg(play=True),
+    rl_cfg=arm20d_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+from .phase4_arm20e_env_cfg import arm20e_env_cfg, arm20e_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm20e",
+    env_cfg=arm20e_env_cfg(),
+    play_env_cfg=arm20e_env_cfg(play=True),
+    rl_cfg=arm20e_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+from .phase4_arm20g_env_cfg import arm20g_env_cfg, arm20g_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm20g",
+    env_cfg=arm20g_env_cfg(),
+    play_env_cfg=arm20g_env_cfg(play=True),
+    rl_cfg=arm20g_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+# Phase4-Arm21W2A (25 Nov): velocity tracking by command-relabelled distillation of Arm20g @395.
+from .phase4_arm21_env_cfg import arm21w2a_env_cfg, arm21w2a_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm21W2A",
+    env_cfg=arm21w2a_env_cfg(),
+    play_env_cfg=arm21w2a_env_cfg(play=True),
+    rl_cfg=arm21w2a_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)

@@ -200,6 +200,58 @@ class EstimatorPpoAlgorithmCfg(RslRlPpoAlgorithmCfg):
     """PPO cfg for :class:`xterra_loco.mjlab.rl.estimator.EstimatorPPO`."""
 
     estimator_learning_rate: float = 1.0e-3
+    actor_freeze_updates: int = 0
+    """Critic warm-up: the actor does not learn for this many PPO updates after the start."""
+    estimator_before_ppo: bool = False
+    """True = the old order (estimator trained before PPO; its drift inflates PPO's KL)."""
+    max_learning_rate: float | None = None
+    """Ceiling for the adaptive PPO learning rate on every minibatch (Codex round 25). None = off."""
+    anchor_lambda: float = 0.0
+    """Reference anchor weight at the thaw (round 32 option B); 0 = off."""
+    anchor_lambda_end: float = 0.0
+    anchor_decay_updates: int = 1000
+    live_learning_epochs: int | None = None
+    """PPO passes per update after the critic warm-up (None = ``num_learning_epochs``). The estimator keeps
+    ``num_learning_epochs``."""
+    anchor_mask_key: str | None = None
+    """Masked anchor (arm 9): pull only the transitions the env flags in ``extras[key]`` toward the start policy,
+    with its own Adam at ``anchor_learning_rate``. None = the old shared-optimiser anchor on every state."""
+    anchor_learning_rate: float = 3e-5
+    anchor_epochs: int = 1
+    anchor_action_weights: tuple[float, ...] | None = None
+    """Arm 20a: per-action weights on the masked anchor loss (no renormalisation); None = all 1."""
+    anchor_weights_from_update: int = 0
+    """First update of this run at which ``anchor_action_weights`` apply."""
+    stand_bc_mask_key: str | None = None
+    """Arm 20d: standing transitions flagged in extras[key] are cloned toward zero action (the default pose)."""
+    stand_bc_learning_rate: float = 1e-5
+    """Arm 20d: learning rate of the standing imitation's own Adam."""
+    stand_bc_lambda: float | None = None
+    """CleanScratch-1: weight of a standalone standing imitation (no reference anchor). None = only with the anchor."""
+    stand_bc_min_samples: int = 0
+    """CleanScratch-1: skip the standing imitation when fewer standing samples than this are in the rollout."""
+    stand_bc_epochs: int = 1
+    """CleanScratch-1: passes of ``num_mini_batches`` steps over the standing samples (standalone mode)."""
+    launch_bc_weight_key: str | None = None
+    """Arm 20f: the env's launch fade weight m(t) in extras[key]; None = no launch imitation."""
+    launch_bc_teacher: str | None = None
+    """Arm 20f: TorchScript teacher (raw actions in our action space)."""
+    launch_bc_learning_rate: float = 1e-5
+    launch_bc_term_dims: tuple[int, ...] = (3, 3, 3, 16, 16, 16, 3)
+    """Arm 20f: widths of the actor observation terms (one frame), for building the teacher's history."""
+    launch_bc_teacher_history: int = 12
+    launch_bc_obs_group: str = "actor"
+    anchor2_mask_key: str | None = None
+    """Arm 20g: a second masked anchor (own Adam) toward the start policy on transitions flagged in extras[key]."""
+    anchor2_learning_rate: float = 1e-5
+    anchor2_cat_key: str | None = None
+    """Arm 20h: per-transition category ids in extras[key] for per-category anchor2 deviation logging."""
+    anchor_ref_path: str | None = None
+    """Arm 20h-R: checkpoint whose actor is the anchor donor (None = the policy at the first update)."""
+    risk_mask_key: str | None = None
+    """Arm 20h-R: dangerous obstacle states flagged in extras[key] get an extra (mu - mu_ref)^2 term in the anchor2 pass."""
+    risk_dilate_steps: int = 10
+    risk_min_samples: int = 64
     class_name: str = "xterra_loco.mjlab.rl.estimator:EstimatorPPO"
 
 

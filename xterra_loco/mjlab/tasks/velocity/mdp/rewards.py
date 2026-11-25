@@ -312,6 +312,26 @@ def track_lin_vel_xy_percmd_exp(
     return torch.exp(-err2)
 
 
+def _credit_loaded_forward_speed(env, command, target_vx, measured_vx, slack):
+    """Credit forward undertracking within the loaded straight-run band."""
+    loaded = getattr(env, "_xt_loaded", None)
+    if loaded is None:
+        return measured_vx
+    straight_fast = (command[:, 0] >= 5.5) & (command[:, 1:].abs().amax(dim=1) < 1e-6)
+    allowance = (target_vx - 4.5).clamp(0.0, slack)
+    credit = torch.minimum((target_vx - measured_vx).clamp_min(0.0), allowance)
+    out = measured_vx + torch.where(loaded & straight_fast, credit, 0.0)
+    # Arm 18 (ChatGPT round 13): an optional per-env floor (NaN = none). Those envs get full credit down to the floor,
+    # whatever the turn command (the loaded uneven cohort drives with the eval line hold, wz != 0).
+    floor = getattr(env, "_xt_vx_floor", None)
+    if floor is None:
+        return out
+    has = ~torch.isnan(floor)
+    floored = measured_vx + torch.minimum((target_vx - measured_vx).clamp_min(0.0),
+                                          (target_vx - torch.nan_to_num(floor)).clamp_min(0.0))
+    return torch.where(has & loaded, floored, out)
+
+
 def track_avg_lin_vel_xy_percmd_exp(
     env: "ManagerBasedRlEnv",
     command_name: str,
@@ -322,6 +342,7 @@ def track_avg_lin_vel_xy_percmd_exp(
     anisotropic: bool = False,
     std_min_y: float | None = None,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+    loaded_vx_slack: float = 0.0,
 ) -> torch.Tensor:
     """Per-command-std variant of the averaged-velocity tracking term.
 
@@ -330,22 +351,45 @@ def track_avg_lin_vel_xy_percmd_exp(
     per env to ``||cmd_xy||`` exactly as :func:`track_lin_vel_xy_percmd_exp`.
     """
     asset: Entity = env.scene[asset_cfg.name]
-    cmd = env.command_manager.get_command(command_name)[:, :2]
+    command = env.command_manager.get_command(command_name)
+    cmd = command[:, :2]
     v = asset.data.root_link_lin_vel_b[:, :2]
     alpha = min(float(env.step_dt) / max(float(window_s), 1e-3), 1.0)
     ema = getattr(env, "_xt_avgvel_ema", None)
     prev_cmd = getattr(env, "_xt_avgvel_cmd", None)
+    # Shaped dashes (Phase4-Polish, Codex round 38): a ramped command changes every control step, which would
+    # restart the average on every tick. There the ticks of one dash are ONE segment, and the target is
+    # averaged with the same filter as the measured velocity. Other envs: unchanged.
+    shaped = getattr(env.command_manager.get_term(command_name), "launch_shaped", None)
+    if shaped is not None and not bool(shaped.any()):
+        shaped = None
     if ema is None or ema.shape != v.shape or prev_cmd is None:
         ema = v.clone()
+        new_leg = torch.ones(v.shape[0], dtype=torch.bool, device=v.device)
     else:
         just_reset = env.episode_length_buf <= 1
-        new_leg = torch.any(cmd != prev_cmd, dim=1) | just_reset
+        changed = torch.any(cmd != prev_cmd, dim=1)
+        if shaped is not None:
+            changed = changed & ~shaped
+        new_leg = changed | just_reset
         smoothed = (1.0 - alpha) * ema + alpha * v
         ema = torch.where(new_leg.unsqueeze(1), v, smoothed)
     env._xt_avgvel_ema = ema.detach()
     env._xt_avgvel_cmd = cmd.clone()
+    target = cmd
+    if shaped is not None:
+        cema = getattr(env, "_xt_avgvel_cmd_ema", None)
+        if cema is None or cema.shape != cmd.shape:
+            cema = cmd.clone()
+        restart = (new_leg | ~shaped).unsqueeze(1)
+        cema = torch.where(restart, cmd, (1.0 - alpha) * cema + alpha * cmd)
+        env._xt_avgvel_cmd_ema = cema.detach()
+        target = cema
+    if loaded_vx_slack > 0.0:
+        vx = _credit_loaded_forward_speed(env, command, target[:, 0], ema[:, 0], loaded_vx_slack)
+        ema = torch.stack((vx, ema[:, 1]), dim=1)
     return torch.exp(
-        -_percmd_err2(env, cmd, ema, k, std_min, std_max, anisotropic, std_min_y)
+        -_percmd_err2(env, target, ema, k, std_min, std_max, anisotropic, std_min_y)
     )
 
 
@@ -407,6 +451,7 @@ def track_lin_vel_x_percmd_exp(
     std_min: float = 0.25,
     std_max: float = 1.5,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+    loaded_vx_slack: float = 0.0,
 ) -> torch.Tensor:
     """Per-command-std variant of :func:`track_lin_vel_x_exp` (forward axis).
 
@@ -419,12 +464,12 @@ def track_lin_vel_x_percmd_exp(
     curriculum publishes one.
     """
     asset: Entity = env.scene[asset_cfg.name]
-    cmd_x = env.command_manager.get_command(command_name)[:, 0]
+    command = env.command_manager.get_command(command_name)
+    cmd_x, vx = command[:, 0], asset.data.root_link_lin_vel_b[:, 0]
+    if loaded_vx_slack > 0.0:
+        vx = _credit_loaded_forward_speed(env, command, cmd_x, vx, loaded_vx_slack)
     return torch.exp(
-        -_percmd_axis_err2(
-            env, "x", cmd_x, asset.data.root_link_lin_vel_b[:, 0],
-            k, std_min, std_max,
-        )
+        -_percmd_axis_err2(env, "x", cmd_x, vx, k, std_min, std_max)
     )
 
 
@@ -1128,6 +1173,7 @@ def track_lin_vel_x_lin(
     scale: float,
     command_name: str,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+    loaded_vx_slack: float = 0.0,
 ) -> torch.Tensor:
     """``clamp(1 − |cmd_x − v_x_b| / scale, 0, 1)``. Forward (base-x) axis only.
 
@@ -1146,7 +1192,10 @@ def track_lin_vel_x_lin(
     """
     asset: Entity = env.scene[asset_cfg.name]
     command = env.command_manager.get_command(command_name)
-    err = torch.abs(command[:, 0] - asset.data.root_link_lin_vel_b[:, 0])
+    cmd_x, vx = command[:, 0], asset.data.root_link_lin_vel_b[:, 0]
+    if loaded_vx_slack > 0.0:
+        vx = _credit_loaded_forward_speed(env, command, cmd_x, vx, loaded_vx_slack)
+    err = (cmd_x - vx).abs()
     return torch.clamp(1.0 - err / scale, min=0.0, max=1.0)
 
 

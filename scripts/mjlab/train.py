@@ -96,6 +96,10 @@ def _build_parity_parser() -> argparse.ArgumentParser:
                         help="Override PPO GAE lambda (benchmarking/sweep knob).")
     parser.add_argument("--desired_kl", type=float, default=None,
                         help="Override PPO desired_kl (benchmarking/sweep knob).")
+    parser.add_argument("--estimator_before_ppo", type=_str2bool, default=None,
+                        help="EstimatorPPO only: True = old update order (estimator before PPO).")
+    parser.add_argument("--actor_freeze_updates", type=int, default=None,
+                        help="EstimatorPPO only: critic warm-up, actor frozen for this many updates.")
     parser.add_argument("--max_grad_norm", type=float, default=None,
                         help="Override PPO max_grad_norm (benchmarking/sweep knob).")
     parser.add_argument("--value_loss_coef", type=float, default=None,
@@ -457,6 +461,10 @@ def _parity_main(argv: list[str]) -> None:
         agent_cfg.algorithm.lam = args.lam
     if args.desired_kl is not None:
         agent_cfg.algorithm.desired_kl = args.desired_kl
+    if args.estimator_before_ppo is not None:
+        agent_cfg.algorithm.estimator_before_ppo = args.estimator_before_ppo
+    if args.actor_freeze_updates is not None:
+        agent_cfg.algorithm.actor_freeze_updates = args.actor_freeze_updates
     if args.max_grad_norm is not None:
         agent_cfg.algorithm.max_grad_norm = args.max_grad_norm
     if args.value_loss_coef is not None:

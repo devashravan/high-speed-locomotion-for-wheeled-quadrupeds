@@ -152,6 +152,36 @@ def cap_xy_norm(cmd: torch.Tensor, cap: torch.Tensor) -> torch.Tensor:
     return out
 
 
+def dash_profile_value(t: torch.Tensor, goal: torch.Tensor, prof: torch.Tensor, ramp_s: float = 1.0,
+                       roll_v: float = 3.0, roll_ramp_s: float = 0.5, roll_hold_s: float = 1.0) -> torch.Tensor:
+    """Emitted forward command [N] of a dash ``t`` seconds after its standing start (Phase4-Polish, Codex
+    round 37). ``prof`` 0 = step (the goal at once), 1 = standing ramp (0 -> goal over ``ramp_s``), 2 = rolling
+    launch (0 -> ``roll_v`` over ``roll_ramp_s``, held ``roll_hold_s``, then -> goal over ``ramp_s``)."""
+    ramp = goal * (t / ramp_s).clamp(0.0, 1.0)
+    rv = torch.minimum(torch.full_like(goal, float(roll_v)), goal)
+    t2 = roll_ramp_s + roll_hold_s
+    roll = torch.where(t < roll_ramp_s, rv * (t / roll_ramp_s).clamp(0.0, 1.0),
+                       rv + (goal - rv) * ((t - t2) / ramp_s).clamp(0.0, 1.0))
+    return torch.where(prof == 1, ramp, torch.where(prof == 2, roll, goal))
+
+
+LAUNCH_PROFILE_NAMES = ("step", "ramp", "roll")
+LAUNCH_METRICS = tuple(
+    [f"launch_cnt_{n}" for n in LAUNCH_PROFILE_NAMES] + [f"launch_term_{n}" for n in LAUNCH_PROFILE_NAMES]
+    + ["launch_loaded_c_cnt", "launch_loaded_f_cnt", "launch_term_loaded_c", "launch_term_loaded_f",
+       "roll_entry_v_sum", "roll_entry_cnt", "dash_v_step_sum", "dash_v_step_cnt"])
+"""Per-episode launch telemetry of the dash lane (Codex rounds 37-38): episodes launched and episodes ended by a
+termination (not a time-out), by profile and for the loaded ramped launches (c = centred, f = 7 cm forward);
+measured forward speed when the rolling launch starts its final ramp; dash speed of the step dashes alone."""
+
+
+def dash_profile_end(prof: torch.Tensor, ramp_s: float = 1.0, roll_ramp_s: float = 0.5,
+                     roll_hold_s: float = 1.0) -> torch.Tensor:
+    """Seconds after the start at which the emitted command of :func:`dash_profile_value` reaches the goal."""
+    z = torch.zeros(prof.shape, device=prof.device)
+    return torch.where(prof == 1, z + ramp_s, torch.where(prof == 2, z + roll_ramp_s + roll_hold_s + ramp_s, z))
+
+
 class TileExam:
     """Per-tile running sums for the Phase3-Course speed exam, kept on the device (no host sync
     per step). Slot ``row * num_cols + col`` per tile, plus one discard slot at the end for a
@@ -201,6 +231,18 @@ class TileExam:
         if len(cols):
             t = self.sums[:-1].view(self.num_rows, self.num_cols, 5)
             t[:, list(cols)] = 0.0
+
+
+CRUISE_SETTLE_S = 3.5
+"""Seconds into a cruise dash from which its speed telemetry counts (the launch is over)."""
+
+
+def cruise_override(speed: torch.Tensor, pick: torch.Tensor, u: torch.Tensor,
+                    cruise_range: tuple[float, float]) -> torch.Tensor:
+    """Dash speeds [n] with the ``pick`` ones replaced by ``lo + u (hi - lo)`` of ``cruise_range`` (the cruise
+    lane of the dash sampler, Phase4-Cruise)."""
+    lo, hi = (float(v) for v in cruise_range)
+    return torch.where(pick, lo + u * (hi - lo), speed)
 
 
 class TwistTargetCommand(CommandTerm):
@@ -319,6 +361,37 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self._resetting = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
         self.metrics["dash_v_sum"] = z()
         self.metrics["dash_cnt"] = z()
+        # Phase4-Cruise: dash envs that hold an intermediate speed. Latched at the reset draw, kept through the
+        # periodic resamples, and kept OUT of the sprint and dash speed sums (Codex round 49). Their own sums
+        # start ``CRUISE_SETTLE_S`` into the episode: commanded speed, speed and |speed - command|.
+        self.is_cruise_env = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        for name in ("cruise_cmd_sum", "cruise_v_sum", "cruise_abs_err_sum", "cruise_cnt"):
+            self.metrics[name] = z()
+        # Launch profiles (Phase4-Polish, Codex round 37; ``cfg.dash_profile_probs``): the dash GOAL stays
+        # latched in ``_dash_cmd``; the command the policy observes and the rewards score is the profile's
+        # value at ``dash_time`` (0 step, 1 standing ramp, 2 rolling launch). ``_pre_dash`` / ``_pre_valid``:
+        # the lane draw made by a reset event (``preselect_dash``) before this term's own reset.
+        # ``launch_time``: seconds of EXECUTED control steps since the dash started (0 at the first action;
+        # Codex round 38: ``dash_time`` also ticks in the step of the reset itself). ``_launch_case``: the
+        # exact payload case of the running episode (the reset events of the NEXT episode overwrite
+        # ``env._xt_full_case`` before this term is reset).
+        self.dash_profile = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+        self._pre_dash = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        self._pre_prof = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+        self._pre_valid = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        self.launch_time = torch.zeros(self.num_envs, device=self.device)
+        self._launch_start = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+        self._launch_fresh = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        # Pooled launch statistics since the start of the run (Codex round 39; the per-episode metrics only
+        # describe episodes that ENDED): [profile step / ramp / roll] x [load other / centred / x +7 cm] x
+        # [launched, ended by a termination, reached the rolling entry, sum of the entry speed], and the
+        # step dashes' [speed sum, tick count] over the dash window.
+        self.launch_pool = torch.zeros(3, 3, 4, dtype=torch.float64, device=self.device)
+        self.dash_step_pool = torch.zeros(2, dtype=torch.float64, device=self.device)
+        self._launch_case = torch.full((self.num_envs,), -1, dtype=torch.long, device=self.device)
+        if self._launch_profiles():
+            for k in LAUNCH_METRICS:
+                self.metrics[k] = z()
         # Course speed exam (terrain_target_caps): per-tile sums, built on the first step.
         self.tile_exam: TileExam | None = None
         self.probe_axis = torch.zeros(
@@ -350,6 +423,10 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         if isinstance(env_ids, torch.Tensor):
             self._resetting[env_ids] = True
             self.dash_time[env_ids] = 0.0
+            self._log_launch_ends(env_ids)          # before the stock reset logs and zeroes the metrics
+            self.launch_time[env_ids] = 0.0
+            self._launch_start[env_ids] = int(getattr(self._env, "common_step_counter", 0))
+            self._launch_fresh[env_ids] = True
         try:
             return super().reset(env_ids)
         finally:
@@ -489,6 +566,8 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             turn = torch.where(wz > 1e-6, budget / wz.clamp_min(1e-6),
                                torch.full_like(wz, float("inf")))
             cap = turn if cap is None else torch.minimum(cap, turn)
+        if cap is not None and getattr(self.cfg, "dash_full_target", False):
+            cap = torch.where(self.is_dash_env, torch.full_like(cap, float("inf")), cap)
         return cap
 
     @property
@@ -524,8 +603,28 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         settle = float(getattr(self.cfg, "band_settle_s", 0.0))
         t_xy = tgt[:, :2]
         v_par = (v_xy * t_xy).sum(dim=1) / torch.linalg.norm(t_xy, dim=1).clamp_min(1e-6)
-        self.tile_exam.add_steps(tiles[0], tiles[1], capped & (self.time_since_resample >= settle),
+        lag = float(self._env.step_dt)        # the clock has ticked: judge the executed step by its own tick
+        rows = self.exam_rows(tiles[0])
+        self.tile_exam.add_steps(rows, tiles[1],
+                                 capped & (self.time_since_resample >= settle) & ~self.launch_mask(settle, lag),
                                  v_par, cap)
+
+    def exam_rows(self, rows: torch.Tensor, env_ids: torch.Tensor | None = None) -> torch.Tensor:
+        """Tile rows for the tile exam; -1 (discard) for dash envs when ``dash_full_target`` is set
+        (Codex round 23: full-target dashes must not shift the ordinary caps' exposure or falls)."""
+        if self._launch_profiles():
+            # Codex round 38: the ticks (and falls) of a ramped / rolling launch stay out of the tile exam,
+            # whose flat column is the reference hazard of ``terrain_target_caps_from_falls``.
+            # ``env_ids`` None = the per-step exposure (called after the clock ticked: lag one step);
+            # with ``env_ids`` = falls, read before the clock ticks. Both use the action's tick (round 39).
+            lag = float(self._env.step_dt) if env_ids is None else 0.0
+            lm = self.launch_mask(float(getattr(self.cfg, "dash_launch_exam_after_s", 1.0)), lag)
+            lm = lm if env_ids is None else lm[env_ids]
+            rows = torch.where(lm, torch.full_like(rows, -1), rows)
+        if not getattr(self.cfg, "dash_full_target", False):
+            return rows
+        dash = self.is_dash_env if env_ids is None else self.is_dash_env[env_ids]
+        return torch.where(dash, torch.full_like(rows, -1), rows)
 
     def _apply_terrain_speed_caps(self, env_ids: torch.Tensor) -> None:
         """Scale ``cmd_xy`` down to the env's terrain-column cap (yaw untouched).
@@ -551,8 +650,125 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         # step; a rotation keeps the norm, so the same factor applies.
         self.vel_command_w[env_ids, :2] *= scale.unsqueeze(1)
 
+    def _launch_profiles(self) -> tuple[float, ...]:
+        """``cfg.dash_profile_probs`` as a tuple; empty = every dash is a step (the lineage's dash lane)."""
+        return tuple(float(p) for p in (getattr(self.cfg, "dash_profile_probs", ()) or ()))
+
+    def _profile_args(self) -> dict[str, float]:
+        c = self.cfg
+        return {"ramp_s": float(c.dash_ramp_s), "roll_ramp_s": float(c.dash_roll_ramp_s),
+                "roll_hold_s": float(c.dash_roll_hold_s)}
+
+    @property
+    def launch_goal_vx(self) -> torch.Tensor:
+        """[N] the forward GOAL: a dash env's latched goal, otherwise the current forward command."""
+        return torch.where(self.is_dash_env, self._dash_cmd[:, 0], self.vel_command_b[:, 0])
+
+    @property
+    def launch_ramp_end_s(self) -> torch.Tensor:
+        """[N] seconds after the episode start at which a dash env's emitted command reaches its goal
+        (0 for step dashes and for every other env)."""
+        end = dash_profile_end(self.dash_profile, **self._profile_args())
+        return torch.where(self.is_dash_env, end, torch.zeros_like(end))
+
+    @property
+    def launch_shaped(self) -> torch.Tensor:
+        """[N] bool: a dash whose command is shaped (standing ramp or rolling launch)."""
+        return self.is_dash_env & (self.dash_profile > 0)
+
+    def launch_mask(self, after_s: float = 0.0, lag_s: float = 0.0) -> torch.Tensor:
+        """[N] bool: a shaped dash still inside its launch (the ramp plus ``after_s`` seconds). ``lag_s`` =
+        one control step when asked AFTER the clock ticked, to judge the step that was just executed by the
+        tick its action was taken at (Codex round 39: exposure and falls use the same tick)."""
+        return self.launch_shaped & (self.launch_time - float(lag_s) < self.launch_ramp_end_s + float(after_s))
+
+    @staticmethod
+    def _load_class(case: torch.Tensor) -> torch.Tensor:
+        """Exact payload case -> load class of the launch statistics: 1 centred, 2 x +7 cm, 0 anything else."""
+        return torch.where(case == 0, torch.ones_like(case), torch.where(case == 1, 2 * torch.ones_like(case),
+                                                                         torch.zeros_like(case)))
+
+    def _pool_add(self, col: int, mask: torch.Tensor, values: torch.Tensor | None = None) -> None:
+        ids = mask.nonzero(as_tuple=False).flatten()
+        if ids.numel() == 0:
+            return
+        v = torch.ones(ids.numel(), dtype=torch.float64, device=self.device) if values is None \
+            else values[ids].to(torch.float64)
+        self.launch_pool[:, :, col].index_put_((self.dash_profile[ids], self._load_class(self._launch_case[ids])),
+                                               v, accumulate=True)
+
+    def _log_launch_ends(self, env_ids: torch.Tensor) -> None:
+        """Episodes of ``env_ids`` are ending: count the ones a termination ended, by profile and load."""
+        if not self._launch_profiles():
+            return
+        tm = getattr(self._env, "termination_manager", None)
+        term = getattr(tm, "terminated", None)
+        if term is None or term.shape[0] != self.num_envs:
+            return
+        bad = term[env_ids] & self.is_dash_env[env_ids]
+        prof, case = self.dash_profile[env_ids], self._launch_case[env_ids]
+        for k, name in enumerate(LAUNCH_PROFILE_NAMES):
+            self.metrics[f"launch_term_{name}"][env_ids] = (bad & (prof == k)).float()
+        self.metrics["launch_term_loaded_c"][env_ids] = (bad & (prof > 0) & (case == 0)).float()
+        self.metrics["launch_term_loaded_f"][env_ids] = (bad & (prof > 0) & (case == 1)).float()
+        ended = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        ended[env_ids] = bad
+        self._pool_add(1, ended)
+
+    def _draw_dash(self, env_ids: torch.Tensor) -> torch.Tensor:
+        """[len(env_ids)] bool: the dash lane's draw for envs that are resetting (fraction per spawn
+        column, ``env._xt_force_dash``, ``dash_terrains``)."""
+        frac = float(getattr(self.cfg, "rel_dash_envs", 0.0) or 0.0)
+        names = tuple(getattr(self.cfg, "dash_terrains", ("flat",)) or ())
+        by_terrain = dict(getattr(self.cfg, "dash_frac_by_terrain", None) or {})
+        p = torch.full((env_ids.numel(),), frac, device=self.device)
+        gen = getattr(getattr(self._env.cfg.scene, "terrain", None), "terrain_generator", None)
+        if by_terrain and gen is not None and gen.curriculum:
+            cols = self._env.scene.terrain.terrain_types[env_ids].long()
+            for i, name in enumerate(gen.sub_terrains.keys()):
+                if name in by_terrain:
+                    p = torch.where(cols == i, torch.full_like(p, float(by_terrain[name])), p)
+        u = torch.rand(env_ids.numel(), device=self.device)
+        force = getattr(self._env, "_xt_force_dash", None)
+        forced = force[env_ids] if force is not None else torch.zeros_like(u, dtype=torch.bool)
+        return ((u <= p) | forced) & self._sprint_terrain_mask(env_ids, names)
+
+    def preselect_dash(self, env_ids: torch.Tensor) -> torch.Tensor:
+        """Draw the dash lane and the launch profile of ``env_ids`` NOW (a reset event calls this before
+        the payload is settled; reset events run before this term's own reset, which then uses the draw).
+        Returns [len(env_ids)] long: -1 = not a dash, else the profile (0 step, 1 standing ramp, 2 rolling)."""
+        env_ids = env_ids.to(self.device, dtype=torch.long)
+        probs = self._launch_profiles()
+        draw = self._draw_dash(env_ids)
+        if probs and env_ids.numel():
+            w = torch.tensor(probs, device=self.device)
+            prof = torch.multinomial(w, env_ids.numel(), replacement=True)
+        else:
+            prof = torch.zeros(env_ids.numel(), dtype=torch.long, device=self.device)
+        self._pre_dash[env_ids] = draw
+        self._pre_prof[env_ids] = torch.where(draw, prof, torch.zeros_like(prof))
+        self._pre_valid[env_ids] = True
+        return torch.where(draw, prof, torch.full_like(prof, -1))
+
+    def _emit_dash(self, ids: torch.Tensor) -> None:
+        """Write the emitted command of dash envs ``ids``: the goal shaped by the env's launch profile."""
+        if ids.numel() == 0:
+            return
+        v = dash_profile_value(self.launch_time[ids], self._dash_cmd[ids, 0], self.dash_profile[ids],
+                               roll_v=float(self.cfg.dash_roll_v), **self._profile_args())
+        self.vel_command_b[ids] = self._dash_cmd[ids]
+        self.vel_command_b[ids, 0] = v
+        self.vel_command_w[ids] = self.vel_command_b[ids]
+
     def _update_command(self) -> None:
         super()._update_command()
+        if self._launch_profiles():
+            # Ramped / rolling dashes: the emitted command follows the profile every step, then the spawn
+            # column's speed cap as at a resample (step dashes keep the command set at the resample).
+            ids = (self.is_dash_env & (self.dash_profile > 0)).nonzero(as_tuple=False).flatten()
+            if ids.numel():
+                self._emit_dash(ids)
+                self._apply_terrain_speed_caps(ids)
         # Heading envs rewrite the yaw command every step (clipped to the cfg
         # range only), so the per-column yaw cap must be re-applied here.
         table = self._terrain_cap_table()
@@ -597,6 +813,10 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         sign = torch.where(torch.rand(m, device=dev) < 0.5, -1.0, 1.0)
         self.vel_command_b[ids, 2] = torch.where(turn, sign * mag, self.vel_command_b[ids, 2])
 
+    def _fixed_dash_speed(self, ids: torch.Tensor, u: torch.Tensor) -> torch.Tensor:
+        lo, hi = (float(v) for v in self.cfg.dash_range)
+        return lo + u * (hi - lo)
+
     def _dash_lane(self, env_ids: torch.Tensor) -> None:
         """Run 4: at an episode reset, ``rel_dash_envs`` of the envs spawned on
         ``dash_terrains`` draw ``(U(dash_range), 0, 0)`` and hold it until the episode ends;
@@ -608,9 +828,20 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             return
         resetting = self._resetting[env_ids]
         hold = self.is_dash_env[env_ids] & ~resetting
-        names = tuple(getattr(self.cfg, "dash_terrains", ("flat",)) or ())
-        draw = (resetting & (torch.rand(env_ids.numel(), device=self.device) <= frac)
-                & self._sprint_terrain_mask(env_ids, names))
+        self.is_cruise_env[env_ids[resetting]] = False            # redrawn below with the dash
+        profiles = bool(self._launch_profiles())
+        if profiles:
+            # Phase4-Polish: the draw (and the launch profile) was made by a reset event so that the payload
+            # could follow the cohort; envs no event drew for are drawn here. A draw is used once.
+            need = env_ids[resetting & ~self._pre_valid[env_ids]]
+            if need.numel():
+                self.preselect_dash(need)
+            draw = resetting & self._pre_dash[env_ids]
+            rs = env_ids[resetting]
+            self.dash_profile[rs] = self._pre_prof[rs]      # the running profile changes only here
+            self._pre_valid[rs] = False
+        else:
+            draw = resetting & self._draw_dash(env_ids)
         self.is_dash_env[env_ids] = hold | draw
         new = env_ids[draw]
         if new.numel() > 0:
@@ -622,15 +853,29 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 # the speed curriculum instead of a fixed range.
                 cap = self._axis_caps()[0][new]
                 self._dash_cmd[new, 0] = cap * (1.0 - band * u)
+                pure = getattr(self._env, "_xt_pure", None)
+                if pure is not None:                         # Stab5 sprint rehearsal: the full dash range
+                    pr = pure[new]
+                    self._dash_cmd[new, 0] = torch.where(pr, self._fixed_dash_speed(new, u), self._dash_cmd[new, 0])
             else:
-                lo, hi = (float(v) for v in self.cfg.dash_range)
-                self._dash_cmd[new, 0] = lo + u * (hi - lo)
+                self._dash_cmd[new, 0] = self._fixed_dash_speed(new, u)
+            cruise = float(getattr(self.cfg, "dash_cruise_frac", 0.0) or 0.0)
+            if cruise > 0.0:
+                # Phase4-Cruise: this share of the dashes holds an intermediate speed for the whole episode
+                pick = torch.rand(new.numel(), device=self.device) < cruise
+                self.is_cruise_env[new] = pick
+                self._dash_cmd[new, 0] = cruise_override(
+                    self._dash_cmd[new, 0], pick, torch.rand(new.numel(), device=self.device),
+                    self.cfg.dash_cruise_range)
             self.dash_time[new] = 0.0
         ids = env_ids[hold | draw]
         if ids.numel() == 0:
             return
         self.vel_command_b[ids] = self._dash_cmd[ids]
         self.vel_command_w[ids] = self._dash_cmd[ids]
+        if profiles:
+            # a periodic resample of a dash leaves its launch phase and timer alone (Codex round 37)
+            self._emit_dash(ids)
         self.is_sprint_env[ids] = True
         self.is_standing_env[ids] = False
         self.is_heading_env[ids] = False
@@ -638,7 +883,11 @@ class XTerraVelocityCommand(UniformVelocityCommand):
 
     def _resample_lanes(self, env_ids: torch.Tensor) -> None:
         super()._resample_command(env_ids)
-        self.time_since_resample[env_ids] = 0.0
+        # A held ramped / rolling dash keeps its resample clock, so ``heading_hold`` keeps the heading reference
+        # of the launch through the 4.5 s resamples (Codex round 39). Step dashes and every other env: the
+        # lineage's timing.
+        held = self.launch_shaped[env_ids] & ~self._resetting[env_ids]
+        self.time_since_resample[env_ids[~held]] = 0.0
         if env_ids.numel() == 0:
             return
         caps = self._axis_caps()
@@ -810,16 +1059,55 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         # the speed exam: there the robot is asked to go slower than its observed command.
         capped = (torch.zeros_like(moving) if cap is None
                   else torch.linalg.norm(cmd_xy, dim=1) > cap)
-        sprint_now = self.is_sprint_env & ~capped
+        sprint_now = self.is_sprint_env & ~capped & ~self.is_cruise_env
         self.metrics["sprint_v_sum"] += torch.where(sprint_now, v_xy[:, 0], zero)
         self.metrics["sprint_cnt"] += sprint_now.float()
         # DASH lane: mean forward speed over the first ``dash_window_s`` of the episode, from
         # the standing start (the evaluator's 100 m dash; 18 s at 5.1 m/s is ~92 m).
         self.dash_time += dt
         win = float(getattr(self.cfg, "dash_window_s", 18.0))
-        in_win = self.is_dash_env & (self.dash_time <= win)
+        in_win = self.is_dash_env & ~self.is_cruise_env & (self.dash_time <= win)
         self.metrics["dash_v_sum"] += torch.where(in_win, v_xy[:, 0], zero)
         self.metrics["dash_cnt"] += in_win.float()
+        cruising = self.is_dash_env & self.is_cruise_env & ~capped & (self.dash_time >= CRUISE_SETTLE_S)
+        self.metrics["cruise_cmd_sum"] += torch.where(cruising, cmd_xy[:, 0], zero)
+        self.metrics["cruise_v_sum"] += torch.where(cruising, v_xy[:, 0], zero)
+        self.metrics["cruise_abs_err_sum"] += torch.where(cruising, (v_xy[:, 0] - cmd_xy[:, 0]).abs(), zero)
+        self.metrics["cruise_cnt"] += cruising.float()
+        if self._launch_profiles():
+            # Launch clock: executed control steps since the dash started (0 in the step of the reset).
+            # Elapsed integer ticks since the reset (Codex round 39), not a float accumulator.
+            ticks = (int(getattr(self._env, "common_step_counter", 0)) - self._launch_start).clamp_min(0)
+            self.launch_time = ticks.to(self.launch_time.dtype) * dt
+            first = self.is_dash_env & self._launch_fresh
+            self._launch_fresh[:] = False
+            # Launch telemetry (Codex rounds 37-38): one count per episode by profile, loaded ramped launches
+            # by exact case (0 centred, 1 x +7 cm), the measured forward speed when the rolling launch starts
+            # its final ramp (tick 75 with the default profile), and the dash speed of the step dashes alone
+            # (the number comparable with earlier runs of this lineage).
+            prof = self.dash_profile
+            case = getattr(self._env, "_xt_full_case", None)
+            if case is not None and case.shape[0] == self.num_envs:
+                self._launch_case = torch.where(first, case, self._launch_case)
+            else:
+                self._launch_case = torch.where(first, torch.full_like(self._launch_case, -1), self._launch_case)
+            for k, name in enumerate(LAUNCH_PROFILE_NAMES):
+                self.metrics[f"launch_cnt_{name}"] += (first & (prof == k)).float()
+            self.metrics["launch_loaded_c_cnt"] += (first & (prof > 0) & (self._launch_case == 0)).float()
+            self.metrics["launch_loaded_f_cnt"] += (first & (prof > 0) & (self._launch_case == 1)).float()
+            t2 = float(self.cfg.dash_roll_ramp_s) + float(self.cfg.dash_roll_hold_s)
+            entry = (self.is_dash_env & (prof == 2) & (self.launch_time >= t2 - 0.5 * dt)
+                     & (self.launch_time < t2 + 0.5 * dt))
+            self.metrics["roll_entry_v_sum"] += torch.where(entry, v_xy[:, 0], zero)
+            self.metrics["roll_entry_cnt"] += entry.float()
+            step_win = in_win & (prof == 0)
+            self.metrics["dash_v_step_sum"] += torch.where(step_win, v_xy[:, 0], zero)
+            self.metrics["dash_v_step_cnt"] += step_win.float()
+            self._pool_add(0, first)
+            self._pool_add(2, entry)
+            self._pool_add(3, entry, v_xy[:, 0])
+            self.dash_step_pool[0] += v_xy[step_win, 0].to(torch.float64).sum()
+            self.dash_step_pool[1] += float(step_win.sum())
         # Per-axis band accumulation. The 0.5 floor keeps the band away from
         # near-zero commands, where a relative error is meaningless. Probe envs
         # are excluded everywhere: they are commanded beyond their cap, so
@@ -827,8 +1115,10 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         cap_x, cap_y, cap_yaw = self._axis_caps()
         self.time_since_resample += dt
         settle = float(getattr(self.cfg, "band_settle_s", 0.0))
+        # Shaped dashes: the exams also wait for the end of the ramp plus the settle time. The resample
+        # clock itself is left alone: ``heading_hold`` re-takes its reference when it reads ~0 (Codex r38).
         certifies = (~self.is_probe_env & ~self.is_sprint_env & ~capped
-                     & (self.time_since_resample >= settle))
+                     & (self.time_since_resample >= settle) & ~self.launch_mask(settle))
         if cap is not None:
             self._update_tile_exam(cap, tgt, v_xy, capped)
         for name, cmd_a, v_a, cap_a, ok in (
@@ -952,6 +1242,10 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     """Fraction of the envs spawned on ``dash_terrains`` that, at each episode reset, hold ONE
     straight command ``(U(dash_range), 0, 0)`` for the whole episode (Run 4). 0 = off."""
     dash_range: tuple[float, float] = (5.0, 6.0)
+    dash_cruise_frac: float = 0.0
+    """Phase4-Cruise: share of the dash envs that hold ``U(dash_cruise_range)`` instead (0 = off). Stab2-250
+    overshoots forward commands between 4 and 5.5 m/s (4.5 -> 5.43) because training never held one."""
+    dash_cruise_range: tuple[float, float] = (3.5, 5.5)
     """Forward command range [m/s] of the dash lane."""
     dash_terrains: tuple[str, ...] = ("flat",)
     """Sub-terrain names whose envs may be dash envs (curriculum mode)."""
@@ -963,6 +1257,27 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     straight_above_vx: float = 0.0
     """[m/s] A forward command at or above this carries no lateral command (Phase4-Track).
     0 (default) = off."""
+    dash_full_target: bool = False
+    """Phase4-Stab3 (Codex round 22): dash envs are exempt from ``terrain_target_caps`` (their reward
+    target is the full dash command on every tile). False (default) = caps apply to dashes too."""
+    dash_frac_by_terrain: dict[str, float] = field(default_factory=dict)
+    """``{sub_terrain name: fraction}`` overriding ``rel_dash_envs`` per spawn column (names must also
+    be in ``dash_terrains``). Envs flagged ``env._xt_force_dash`` by a reset event always dash.
+    Empty (default) = ``rel_dash_envs`` everywhere."""
+    dash_profile_probs: tuple[float, ...] = ()
+    """Phase4-Polish (Codex round 37): probabilities of the dash LAUNCH PROFILES (step, standing ramp,
+    rolling launch). The dash goal stays ``U(dash_range)``; the command the policy observes follows
+    :func:`dash_profile_value`. Empty (default) = every dash is a step."""
+    dash_ramp_s: float = 1.0
+    """[s] Ramp to the dash goal (standing ramp, and the last leg of the rolling launch)."""
+    dash_roll_v: float = 3.0
+    """[m/s] Rolling speed held before the final ramp of the rolling launch."""
+    dash_roll_ramp_s: float = 0.5
+    """[s] Ramp from standing to ``dash_roll_v``."""
+    dash_roll_hold_s: float = 1.0
+    """[s] Hold at ``dash_roll_v`` before the final ramp."""
+    dash_launch_exam_after_s: float = 1.0
+    """[s] After the ramp of a shaped dash ends, its steps and falls stay out of the tile exam this long."""
 
     def build(self, env: ManagerBasedRlEnv) -> XTerraVelocityCommand:
         return XTerraVelocityCommand(self, env)

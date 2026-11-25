@@ -1347,3 +1347,102 @@ terrain levels of the Track run; `--max_iterations` is the number of further ite
 Watch: `Episode_Termination/out_of_bounds` (the former drive-offs), `fell_over` and
 `self_collision` (should fall), `Curriculum/terrain_levels/mean` (should climb past 6),
 `Curriculum/speed_levels/atcap_fall_frac` and `atcap_abs_err`, `Episode_Reward/wheel_clearance_fore_aft`.
+
+---
+
+## 25 Nov: velocity tracking by command-relabelled distillation (Phase4-Arm21W2A, "W2A")
+
+Base: Arm20g @395 (task `Phase4-Arm20g`, `phase4_arm20g_env_cfg.py`; run `2026-11-24_22-08-46_arm20g/model_395`), the
+deployment candidate of 25 Nov (best of the 93-case tournament with Stab2-250). Only the change below is kept from 25 Nov.
+
+### The problem
+Arm20g ran about 20 % faster than commanded between 2 and 5 m/s, from standing and when the command was ramped alike
+(one smooth speed family, judge-style evaluator, measured leg law, 3 noise seeds, mean of the last 4 s of 8 s segments):
+
+| command (m/s) | 2.5 | 3.0 | 3.5 | 4.0 | 4.5 | 5.0 |
+|---|---|---|---|---|---|---|
+| Arm20g @395 held | 2.87 | 3.48 | 4.32 | 4.93 | 5.52 | 5.92 |
+
+The training simulator shows the same offset (cmd 4.0 -> p50 4.63), so the policy learned it; it is not a sim gap. Its
+speed estimate is accurate; the actor uses it only weakly (closed-loop gain ~0.2). Reward penalties on the speed error
+did not fix this (they taught a second, short-step gait instead of slowing the trot), so the fix is supervised.
+
+### The method
+A teacher that already tracks exists: Arm20g itself, fed a corrected forward command. The correction `f_inv` is the
+piecewise-linear inverse of Arm20g's measured command -> speed curve (desired -> internal: 2.5 -> 2.16, 3.0 -> 2.61,
+3.5 -> 3.01, 4.0 -> 3.35, 4.5 -> 3.65, 5.0 -> 4.06, 5.5 -> 4.48, 6.0 -> 5.24; below 0.5 m/s and backward unchanged;
+saturates above 6.0). The student is a copy of Arm20g @395 that sees the raw command and learns the teacher's actions:
+
+- teacher input: every one of the 6 history frames' forward command remapped by its own value; lateral, yaw and every
+  other term (including the previous-action history, i.e. the actions actually executed) unchanged;
+- DAgger (Ross et al. 2011): whole episodes are driven by the teacher with probability beta (drawn at each reset), else by
+  the student; every sample is labelled by the teacher at the state actually visited. beta = 1.0 for 15 updates, then
+  0.5 x15, 0.25 x15, 0 x30 (75 updates, 4096 envs x 48 steps);
+- loss: mean squared error between the student's and the teacher's 16 action means (mirror-symmetric means, wheel
+  feed-forward included), 3 epochs per update, minibatch 8192, fresh Adam (LR 3e-5) on the actor MLP only;
+- no PPO step: critic, estimator, action std and normalisation stay frozen. Rewards are computed but unused.
+
+At deployment the teacher is gone: one network, the same 360 -> 16 contract, no wrapper, no extra state.
+
+Code:
+- `xterra_loco/mjlab/rl/relabel_bc.py`: `RelabelBCPPO` (subclass of `EstimatorPPO`), `f_inv`, `relabel`. Env vars:
+  `XT_W2A_TEACHER` (donor checkpoint), `XT_W2A_BETA` (`beta:updates,...`), `XT_W2A_LR`, `XT_W2A_EPOCHS`, `XT_W2A_MB`.
+- `phase4_arm21_env_cfg.py`: `arm21w2a_env_cfg` = Arm20g env + a held-command lane U(2.5, 5.5) m/s held 6-10 s on
+  flat unloaded straight robots; `arm21w2a_runner_cfg` sets `algorithm.class_name` to `RelabelBCPPO`, save every 15.
+- Task `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm21W2A` (`dhav1w/__init__.py`).
+
+Checks before training: the remap changes only the forward-command columns, frame by frame; the teacher on relabelled
+input equals the exported calibration wrapper exactly (max |diff| 0.0); 2-update smoke test.
+
+Run (Mars):
+```
+XT_W2A_TEACHER=<...>/2026-11-24_22-08-46_arm20g/model_395.pt XT_W2A_BETA="1.0:15,0.5:15,0.25:15,0:30" \
+XT_W2A_LR=3e-5 XT_W2A_EPOCHS=3 XT_W2A_MB=8192 XT_STAGE=5 \
+python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm21W2A --num_envs 4096 \
+  --num_steps_per_env 48 --max_iterations 75 --seed 42 --resume_from <...>/model_395.pt --run_name w2a
+```
+75 updates take ~5 min. Final BC error 0.0003; on mid-speed samples the student is 0.0002 from the calibrated teacher and
+0.064 from raw Arm20g. Checkpoints 420 / 450 / 469 behave alike (converged within ~25 updates). Result: `model_469`.
+
+### Results (W2A @469 vs Arm20g @395; judge-style evaluator, measured law, declared cap 5.5, sensor noise on)
+
+Speed held (m/s, 3 noise seeds). IND = from standing, ASC / DESC = command stepped up / down 0.25 m/s at a time:
+
+| command | 2.5 | 3.0 | 3.5 | 4.0 | 4.5 | 5.0 | 6.0 |
+|---|---|---|---|---|---|---|---|
+| W2A IND | 2.49 | 2.98 | 3.49 | 4.18 | 4.64 | 5.07 | 5.92 |
+| W2A ASC | 2.49 | 2.99 | 3.50 | 4.19 | 4.64 | 5.08 | 5.96 |
+| W2A DESC | 2.48 | 2.99 | 3.50 | 4.20 | 4.64 | 5.09 | 5.92 |
+| Arm20g IND | 2.87 | 3.48 | 4.32 | 4.93 | 5.52 | 5.92 | 5.77 |
+
+- Tracking within 1 % up to 3.75 m/s, worst +4.5 % at 4.0; IND / ASC / DESC agree within 0.04 m/s (no hysteresis).
+- Same gait family as Arm20g (diagonal trot, 4-5 strides/s, flight only near the top speed).
+- Same-side wheel gap (flat dash, 10 noisy seeds, minimum): 267 mm vs 242; obstacle wheel-centre minimum 189 vs 176 mm.
+- 100 m dash at cap 5.5: 19.0 s (holds 5.57, peak 5.66) vs 17.7 s (holds 6.12): honest tracking costs sprint time at
+  this cap. Highest instantaneous speed in the battery: 6.39 m/s (30 ms latency case) vs 6.62.
+- Team battery (/93, 3 noise seeds): 80 / 81 / 76 = 79.0 vs 79 / 85 / 82 = 82.0; self-contact cases 0/54 vs 4/54.
+- Obstacles (group E, noise seeds 0-9, 180 paired runs): falls 18 vs 15 (paired McNemar p 0.72: no difference);
+  self-collisions 2 vs 10 (p 0.04: W2A better). Weak spot: consecutive 10 cm steps (2 fall trajectories where the
+  teacher has none; each step case repeats its 3 sub-seeds identically, so the evaluator counts each fall 3 times).
+
+### The evaluator's push-recovery rule favours overshooting policies
+`eval_scenario_dhav1w.py`: a push counts as recovered when the planar speed error to the command stays below
+`max(0.2, 1.5 x mean error in the 1 s before the push)` for 0.5 s within 4 s. A policy that already runs 0.6 m/s
+too fast gets a 0.9 m/s tolerance. Re-scored with a common 0.2 m/s threshold (`collab/tools/push_audit.py`):
+
+| noise seed | 0 | 1 | 2 |
+|---|---|---|---|
+| Arm20g: recovered officially / within 0.2 of the command | 37 / 12 of 40 | 39 / 13 of 40 | 39 / 12 of 40 |
+| W2A: recovered officially / within 0.2 of the command | 40 / 25 of 44 | 38 / 24 of 42 | 39 / 25 of 43 |
+
+Mean error over 4 s after each push: W2A 1.20-1.27 vs Arm20g 1.54-1.66. W2A's lost "push: not recovered" cases
+(D: max_three, max_right) are this rule, not weaker recovery; its recovery at 5.5 m/s is still slow (~3 s).
+
+### Open
+- Declared cap 6.0 (W2A tracks it as 5.92 m/s, which should give back most of the dash time): battery running.
+- Posture is unchanged from Arm20g: nose dip at launch and legs tucked in while running (next work).
+
+### Literature
+- Ross, Gordon & Bagnell, "A Reduction of Imitation Learning and Structured Prediction to No-Regret Online Learning"
+  (DAgger), AISTATS 2011: label the learner's own states with the expert.
+- Rusu et al., "Policy Distillation", ICLR 2016: supervised transfer of a policy into another network.
