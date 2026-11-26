@@ -3789,7 +3789,7 @@ def stance_sweep(
     hip_cfg: SceneEntityCfg,
     wheel_body_cfg: SceneEntityCfg,
     window_center: tuple[float, ...],
-    window_half: float = 0.08,
+    window_half: float | tuple[float, ...] = 0.08,
     min_stroke: float = 0.03,
     contact_force: float = 10.0,
     max_slip: float | None = None,
@@ -3844,7 +3844,8 @@ def stance_sweep(
     ground force is the wheel torque / R), but it costs thigh holding torque,
     invites a late, still-swinging touchdown and closes the same-side wheel
     gap. Past ``center + window_half`` (or behind ``center - window_half``)
-    the motion is not paid.
+    the motion is not paid. ``window_half`` may be one value per wheel (FL FR
+    RL RR); each wheel's pay is then capped at its own ``2 half - min_stroke``.
 
     Why: the duty floor of runs 2026-11-21_13-51-47_stroke and
     2026-11-22_17-09-08_stroke2 forced ground time and was met by chatter;
@@ -3864,7 +3865,8 @@ def stance_sweep(
     p_hip = asset.data.body_link_pos_w[:, hip_cfg.body_ids, :2]
     x = torch.sum((p_axle - p_hip) * f.unsqueeze(1), dim=-1)  # [B, W]
     center = torch.tensor(window_center, device=x.device, dtype=x.dtype)
-    x = torch.clamp(x, min=center - window_half, max=center + window_half)
+    half = torch.as_tensor(window_half, device=x.device, dtype=x.dtype).expand_as(center)
+    x = torch.clamp(x, min=center - half, max=center + half)
 
     down_sub = torch.norm(fh, dim=-1) > contact_force  # [B, W, H]
     c = down_sub.float().mean(dim=-1)  # [B, W]
@@ -3898,7 +3900,7 @@ def stance_sweep(
     s = s + (x_prev - x) * c * g * touching.float()
     j = j + impulse
     ended = on & ~touching
-    paid = torch.clamp(s - min_stroke, min=0.0, max=2.0 * window_half - min_stroke)
+    paid = torch.clamp(s - min_stroke, min=torch.zeros_like(s), max=2.0 * half - min_stroke)
     paid = paid * (j >= 0.0).float() * ended.float()
 
     # A wheel that is not in stance carries nothing over to its next stance.
@@ -4502,3 +4504,74 @@ def sprint_relaxed(
     value = relax_func(env, **term_params)
     b = _speed_blend(env, relax_command, relax_v_lo, relax_v_hi)
     return value * (1.0 - (1.0 - relax_scale) * b)
+
+
+def wheel_retouch(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    wheel_ids: tuple[int, ...] = (0, 1, 2, 3),
+    max_air: float = 0.04,
+    v0: float = 3.0,
+    v1: float = 4.0,
+) -> torch.Tensor:
+    """Number of the wheels ``wheel_ids`` (contact-sensor order FL FR RL RR)
+    landing this step after less than ``max_air`` s in the air [-], x
+    :func:`_forward_speed_gate`. Use with a negative weight.
+
+    A lift that short is not a swing (a stride's swing is ~0.2 s at 4 Hz) but
+    a bounce off the landing or a chatter inside one stance. In every A6-A10
+    MuJoCo eval at 6 m/s each rear wheel touches down twice per stride (a
+    ~5 ms re-contact ~10 ms after the main one: 68 rear vs 34 front stances
+    in A10 model_200); s77 touches once. The second touch splits the stance,
+    so the rear's ground time stops matching its diagonal front's. Only the
+    re-landing is charged: a normal landing after a real swing is free, so
+    the term cannot be met by shortening the stride."""
+    sensor: ContactSensor = env.scene[sensor_name]
+    ids = list(wheel_ids)
+    last_air = sensor.data.last_air_time
+    assert last_air is not None
+    landed = sensor.compute_first_contact(env.step_dt)[:, ids]
+    air = last_air[:, ids]
+    bounce = landed & (air > 0.0) & (air < max_air)
+    return bounce.float().sum(dim=1) * _forward_speed_gate(env, command_name, v0, v1)
+
+
+def diagonal_stance_match(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    pairs: tuple[tuple[int, int], ...] = ((2, 1), (3, 0)),
+    tol: float = 0.005,
+    max_err: float = 0.05,
+    min_stance: float = 0.015,
+    v0: float = 3.0,
+    v1: float = 4.0,
+) -> torch.Tensor:
+    """Ground-time mismatch of each diagonal pair [s], paid when the first
+    wheel of a pair (the rear: RL with FR, RR with FL) lifts off:
+    ``clamp(|T_rear - T_front| - tol, 0, max_err)``, ``T`` the stance time
+    just ended (the front's running one if it is still down), x
+    :func:`_forward_speed_gate`. Use with a negative weight.
+
+    In a trot the diagonal pair carries the trunk together; a rear wheel left
+    down after its front has lifted (or lifted early) leaves one wheel under
+    an end of the trunk, which pitches and rolls it. A10 model_200 at 6 m/s:
+    rear ground time 1.14x the front's, trunk pitch sd 0.64 deg vs 0.28 in
+    A8b model_500. A longer rear stroke must then come from a faster sweep,
+    not a longer stance. :func:`trot_gait`'s pair sync (std 0.1 s^2) cannot
+    see a 5-10 ms difference. Lift-offs that end a stance shorter than
+    ``min_stance`` (a bounce, priced by :func:`wheel_retouch`) are skipped."""
+    sensor: ContactSensor = env.scene[sensor_name]
+    last_con = sensor.data.last_contact_time
+    cur_con = sensor.data.current_contact_time
+    assert last_con is not None and cur_con is not None
+    lifted = sensor.compute_first_air(env.step_dt)
+    out = torch.zeros(env.num_envs, device=env.device)
+    for r, f in pairs:
+        t_r = last_con[:, r]
+        t_f = torch.where(cur_con[:, f] > 0.0, cur_con[:, f], last_con[:, f])
+        err = torch.clamp(torch.abs(t_r - t_f) - tol, min=0.0, max=max_err)
+        ok = lifted[:, r] & (t_r >= min_stance) & (t_f > 0.0)
+        out = out + err * ok.float()
+    return out * _forward_speed_gate(env, command_name, v0, v1)

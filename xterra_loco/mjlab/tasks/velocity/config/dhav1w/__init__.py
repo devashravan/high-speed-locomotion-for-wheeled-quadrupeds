@@ -69,6 +69,8 @@ from .phase2_env_cfg_split_vpies_stride import dhav1w_phase2_split_vpies_stride_
 from .split_vpies_stride_rl_cfg import dhav1w_split_vpies_stride_ppo_runner_cfg
 from .phase2_env_cfg_split_vpies_sprint import dhav1w_phase2_split_vpies_sprint_env_cfg
 from .split_vpies_sprint_rl_cfg import dhav1w_split_vpies_sprint_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_rear_stroke import dhav1w_phase2_split_vpies_rear_stroke_env_cfg
+from .split_vpies_rear_stroke_rl_cfg import dhav1w_split_vpies_rear_stroke_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -357,5 +359,17 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_sprint_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_sprint_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_sprint_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "rear stroke" (Exp A11): A10 with the rear stroke window 3 cm further
+# back, wheel_retouch (one touch per stride), diagonal_stance_match (rear ground
+# time = its diagonal front's), front thigh back stop at A8b's range and the
+# landing penalties back to full strength. Warm-start from A10 model_200.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesRearStroke-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_rear_stroke_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_rear_stroke_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_rear_stroke_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )
