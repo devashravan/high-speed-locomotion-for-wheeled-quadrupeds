@@ -4,8 +4,10 @@ warm-started from Phase 1 to fix posture, heading and touchdown braking.
 Builds on :func:`.phase1_env_cfg_split_vpies.dhav1w_phase1_split_vpies_env_cfg`
 (terrain, commands, events and rewards as Phase 1 unless listed). Train with
 :func:`.split_vpies_rl_cfg.dhav1w_split_vpies_softlock_warm_ppo_runner_cfg`,
-warm-started from Phase 1 run 2026-11-23_22-34-19, ``model_3000.pt``
-(measured leg torque-speed curve; tracks 2.92 m/s at a 3 m/s command on flat).
+warm-started from the 20-frame Phase 1 run 2026-11-26_04-59-15,
+``model_5999.pt`` (lateral +-1 m/s drifts +2.9 / -2.6 deg per 10 s on flat).
+The rewards below were tuned on the 50-frame Phase 1 run 2026-11-23_22-34-19,
+``model_3000.pt``, which the numbers quote.
 
 The warm start resets the step counter, so Phase 1's schedules would run
 again from their start values. Here:
@@ -19,8 +21,9 @@ Rewards
     (``heading_hold`` and ``wheel_landing_impulse``'s braking-only
     option: below).
 Events
-  - Payload and push ramps from iteration 0 over 500 iterations (Phase 1 holds
-    both off until 600 while its trot forms; the donor already trots).
+  - Payload and pushes at full strength from iteration 0: the donor trained
+    at full (Phase 1's payload envelope and push scale reach 1.0 by
+    iteration ~3000). Phase 1 holds both off until 600 while its trot forms.
 Rewards added
   - ``hip_abduction_splay`` -10 per rad: per pair (front, rear) the in/out
     part of the two hips, ``(q_L - q_R) / 2`` (all hip axes +x, so < 0 is
@@ -53,8 +56,16 @@ Rewards changed
     ``wheel_landing_approach_slip`` (-3) charges the cause, the foot's
     speed over the ground at touchdown.
 Curriculum
-  - Terrain rows and speed caps restart from row 0 and 0.5 m/s (curriculum
-    state is not in checkpoints).
+  - Speed caps start at model_5999's (training, iterations 5940-5999, rounded
+    down): flat 3.1, uneven 2.9, hurdles 2.0, blocks 1.6 m/s. From 0.5 m/s
+    the cap took ~800 iterations to climb back (the 50-frame Phase 2), and
+    meanwhile trained only low speeds; forward commands are drawn uniformly
+    on [-min(1, cap), cap] per column, so a high start cap still samples low
+    speeds. Terrain rows restart from row 0 (curriculum state is not in
+    checkpoints).
+  - The 50-frame Phase 2b (leaky heading reference, start caps, full payload
+    and pushes) is merged here without the leak: the critic now observes the
+    heading error, and the 20-frame donor already holds lateral heading.
 """
 
 from mjlab.envs import ManagerBasedRlEnvCfg
@@ -77,10 +88,8 @@ from .phase1_env_cfg_split_vpies import (
 # ---- wheels ----
 _WHEEL_LOCK = _WHEEL_LOCK_END  # N m, Phase 1's end value
 
-# ---- events ----
-_STEPS_PER_ITER = 24  # rollout length of the split runner cfg
-_PAYLOAD_HOLD_ITERS = 0
-_PUSH_RAMP_ITERS = (0, 500)
+# ---- curriculum ----
+_START_CAPS = {"flat": 3.1, "uneven": 2.9, "hurdles": 2.0, "blocks": 1.6}  # m/s, model_5999's
 
 # ---- rewards: Phase 1's ramp end values, fixed ----
 _FIXED_WEIGHTS = {
@@ -134,10 +143,16 @@ def dhav1w_phase2_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     if play:
         return cfg
 
-    # ================= events: payload and pushes from iteration 0 =================
-    cfg.curriculum["payload"].params["hold_steps"] = _PAYLOAD_HOLD_ITERS * _STEPS_PER_ITER
+    # ================= curriculum: speed caps from the donor =================
+    speed = cfg.curriculum["speed_terrain_levels"]
+    speed.params = {**speed.params, "start_cap_by_column": dict(_START_CAPS)}
+
+    # ================= events: payload and pushes at full from iteration 0 =================
+    payload = cfg.curriculum["payload"].params
+    payload["hold_steps"] = 0
+    payload["start"] = 1.0
     push = cfg.curriculum["push_ramp"].params
-    push["start_step"] = _PUSH_RAMP_ITERS[0] * _STEPS_PER_ITER
-    push["end_step"] = _PUSH_RAMP_ITERS[1] * _STEPS_PER_ITER
+    push["start_step"] = 0
+    push["end_step"] = 0
 
     return cfg

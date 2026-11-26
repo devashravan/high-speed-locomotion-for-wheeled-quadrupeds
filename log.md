@@ -5,7 +5,50 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Split VPIES: heading error in the critic
+## Split VPIES: Phase 2b merged into Phase 2 (no leak); Phase 3 builds on Phase 2
+
+**What:**
+- `phase2_env_cfg_split_vpies.py`: speed caps start at the 20-frame Phase 1
+  `model_5999`'s (`start_cap_by_column`: flat 3.1, uneven 2.9, hurdles 2.0,
+  blocks 1.6 m/s, training iterations 5940-5999 rounded down); payload
+  (`start` 1.0, no hold) and pushes (`start_step` = `end_step` = 0) at full
+  from iteration 0, replacing the 500-iteration ramp from half. Donor in the
+  docstring: run 2026-11-26_04-59-15 `model_5999.pt`.
+- `phase2b_env_cfg_split_vpies.py` deleted, with its task
+  `...-Phase2b` (`__init__.py`). The leaky heading reference (`ref_tau`)
+  is not carried over; `heading_hold`'s `ref_tau` option stays in
+  `rewards.py`, unused.
+- `phase3_env_cfg_split_vpies.py` builds on Phase 2. Its `_START_CAPS`
+  (flat 3.3, uneven 3.1, hurdles 2.0, blocks 1.4) are the 50-frame
+  `model_1000`'s, flagged as a placeholder: set them from the 20-frame
+  Phase 2 run before training Phase 3.
+
+**Why:** the 20-frame Phase 1 `model_5999` drifts +2.9 / -2.6 deg per 10 s
+on +-1 m/s lateral commands (flat), against +4.5 / -6.5 for the 50-frame
+Phase 2b, so the critic's heading error (`20b4fdc`) does the job 2b's leak
+was for; dropping 2b also settles the open `ref_tau` question. Phase 2
+stays for its landing impulse and `heading_hold` -4 (the -8.1 deg per 10 s
+drift at 3.5 m/s and the blocks / hurdles cases are unchecked). 2b's other
+two changes suit Phase 2 too: the donor trained at full payload and pushes
+(Phase 1's envelope and push scale reach 1.0 by iteration ~3000), and from
+0.5 m/s the cap took ~800 iterations to climb back (50-frame Phase 2), all
+of it on low speeds only. A high start cap still samples low speeds:
+forward commands are uniform on [-min(1, cap), cap] per column
+(`_resample_column_x`), plus the standing envs.
+
+**Checked (CPU):** split tasks registered: Phase 1, 2, 3, 4 (no 2b); all
+build, train and play. Phase 1 -> Phase 2 (train): Phase 2's existing
+changes plus the start caps, payload start 1.0 / hold 0, push ramp 0 / 0;
+`heading_hold` -4, `keep_ref_on_resample`, `max_err` 1.0, no `ref_tau`.
+Phase 2 -> Phase 3: only Phase 3's own changes (tracking k 0.2, swing cap,
+target 4.0 and its obstacle fractions, start caps); play also the 4 m/s
+command range.
+
+**Watch:** Phase 2's first iterations with the cap starting at 3.1 on flat
+(falls, `Curriculum/speed_terrain_levels/cap/*` should hold, not drop);
+lateral drift in eval against model_5999.
+
+## `20b4fdc` Split VPIES: heading error in the critic
 
 **What:**
 - `heading_error` (`mdp/observations.py`): signed `wrap(ref - yaw)` in rad,

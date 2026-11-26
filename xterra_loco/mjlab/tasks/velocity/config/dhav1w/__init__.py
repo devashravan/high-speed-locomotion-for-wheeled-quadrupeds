@@ -43,7 +43,6 @@ from .phase4_env_cfg_wff_vpies import dhav1w_phase4_wff_vpies_env_cfg
 from .wheel_ff_vpies_rl_cfg import dhav1w_wheel_ff_vpies_ppo_runner_cfg
 from .phase1_env_cfg_split_vpies import dhav1w_phase1_split_vpies_env_cfg
 from .phase2_env_cfg_split_vpies import dhav1w_phase2_split_vpies_env_cfg
-from .phase2b_env_cfg_split_vpies import dhav1w_phase2b_split_vpies_env_cfg
 from .phase3_env_cfg_split_vpies import dhav1w_phase3_split_vpies_env_cfg
 from .phase4_env_cfg_split_vpies import dhav1w_phase4_split_vpies_env_cfg
 from .split_vpies_rl_cfg import (
@@ -204,17 +203,7 @@ register_mjlab_task(
     runner_cls=Dhav1wSplitVpiesRunner,
 )
 
-# Phase 2b: stage 1, a short fine-tune of Phase 2 (leaky heading reference,
-# speed caps starting at the donor's). Warm-start from Phase 2.
-register_mjlab_task(
-    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpies-Dhav1w-Phase2b",
-    env_cfg=dhav1w_phase2b_split_vpies_env_cfg(),
-    play_env_cfg=dhav1w_phase2b_split_vpies_env_cfg(play=True),
-    rl_cfg=dhav1w_split_vpies_softlock_warm_ppo_runner_cfg(),
-    runner_cls=Dhav1wSplitVpiesRunner,
-)
-
-# Phase 3: still soft-locked, fine-tune of Phase 2b for top speed (sharper
+# Phase 3: still soft-locked, fine-tune of Phase 2 for top speed (sharper
 # forward tracking, lower swing at speed, flat ceiling 4 m/s).
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpies-Dhav1w-Phase3",
