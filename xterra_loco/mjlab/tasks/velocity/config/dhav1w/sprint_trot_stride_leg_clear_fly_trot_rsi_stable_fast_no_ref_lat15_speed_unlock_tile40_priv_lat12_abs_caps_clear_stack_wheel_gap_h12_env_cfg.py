@@ -39,6 +39,11 @@ CALF_SAFE_GAP = 0.04  # [m]
 CALF_GAP_WEIGHT = WHEEL_GAP_WEIGHT  # -5
 OBSTACLE_GAIN = 2.0  # barrier multiplier on every column but flat
 _GAINS = {name: OBSTACLE_GAIN for name in TERRAIN_PROPORTIONS if name != "flat"}
+
+
+def obstacle_gains(cfg: ManagerBasedRlEnvCfg) -> dict[str, float]:
+    """``OBSTACLE_GAIN`` on every column of ``cfg``'s terrain but flat (Clear alone has no ``bars``)."""
+    return {n: g for n, g in _GAINS.items() if n in cfg.scene.terrain.terrain_generator.sub_terrains}
 CLEARANCE_TERMS = ("wheel_pair_clearance", "wheel_calf_clearance")
 
 
@@ -66,7 +71,7 @@ def apply_clearance(cfg: ManagerBasedRlEnvCfg, gains: dict[str, float] | None = 
 
 def apply_gap(cfg: ManagerBasedRlEnvCfg) -> ManagerBasedRlEnvCfg:
     """Both barriers, x``OBSTACLE_GAIN`` off the flat column (also used by the GapSpeed stage)."""
-    return apply_clearance(cfg, _GAINS)
+    return apply_clearance(cfg, obstacle_gains(cfg))
 
 
 def dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_gap_h12_env_cfg(

@@ -40,6 +40,19 @@
 #   then queued:
 #     CLEAR_RUN=<TS>_clear DEVICE=cuda:0 scripts/mjlab/queue_stages.sh csw csw_both_robust
 #
+# M.26 single-change stages: Clear + ONE M.25 change each, also from Clear model_6800 (CLEAR_RUN as above). Compare
+# each with clear_cont (Clear itself from the same checkpoint); csw_both is the all-in stage.
+#   only_wheel     ClearWheel         wheel drive headroom costs (target 39, band 37-40 rad/s, idle spin, torque)
+#   only_stride    ClearStride        stride terms (front reach, swing braking work, rim match, stance headroom,
+#                                     sprint smoothness), no clearance guard
+#   only_barrier   ClearBarrier       wheel-pair + wheel-calf clearance barriers, x2 off the flat column
+#   only_stack     ClearStack         stacked-disturbance curriculum on Clear's own columns (no bars)
+#   only_terrain   ClearJudgeTerrain  potholes in uneven + the bars column
+#   only_track     ClearTrack         one-sided forward tracking
+#
+#     CLEAR_RUN=<TS>_clear DEVICE=cuda:3 scripts/mjlab/queue_stages.sh clear_cont only_wheel only_stride only_barrier
+#     CLEAR_RUN=<TS>_clear DEVICE=cuda:4 scripts/mjlab/queue_stages.sh only_stack only_terrain only_track
+#
 # Every stage starts from the same checkpoint, so each one is compared with the others (and with the
 # model_4400 baseline) on its own: run the 114-case sweep on the stage's checkpoints afterwards.
 # Resume (not warm start): weights, optimizer, std schedule, curricula and terrain levels carry over.
@@ -60,10 +73,13 @@ TAIL="H12BlendXml-Dhav1w-Phase1"
 declare -A TASK=( [wheel_mean]=WheelMean [ceil]=Ceil [clear]=Clear [success]=Success [robust]=Robust [all]=All
                   [clear_gap]=ClearGap [clear_cont]=Clear
                   [csw]=ClearStackWheel [csw_gap]=ClearStackWheelGap [csw_speed]=ClearStackWheelSpeed
-                  [csw_both]=ClearStackWheelGapSpeed [csw_both_robust]=ClearStackWheelGapSpeedRobust )
+                  [csw_both]=ClearStackWheelGapSpeed [csw_both_robust]=ClearStackWheelGapSpeedRobust
+                  [only_wheel]=ClearWheel [only_stride]=ClearStride [only_barrier]=ClearBarrier
+                  [only_stack]=ClearStack [only_terrain]=ClearJudgeTerrain [only_track]=ClearTrack )
 CLEAR_CKPT="${CLEAR_CKPT:-model_6800.pt}"
 declare -A SRC_RUN=() SRC_CKPT=()
-for s in clear_gap clear_cont csw csw_gap csw_speed csw_both csw_both_robust; do
+for s in clear_gap clear_cont csw csw_gap csw_speed csw_both csw_both_robust \
+         only_wheel only_stride only_barrier only_stack only_terrain only_track; do
   SRC_RUN[$s]="${CLEAR_RUN:-}"; SRC_CKPT[$s]="$CLEAR_CKPT"
 done
 ORDER=(wheel_mean clear success robust all)  # 'ceil' is run only when named

@@ -272,7 +272,12 @@ def test_wheel_calf_gap_matches_mujoco(env):
         md.qpos[:] = qpos[i]
         mujoco.mj_kinematics(mm, md)
         for w, c in (("FL_wheel_collision", "RL_calf_collision3"), ("FR_wheel_collision", "RR_calf_collision3")):
-            d = mujoco.mj_geomDistance(mm, md, mm.geom(f"robot/{w}").id, mm.geom(f"robot/{c}").id, big, None)
+            ga, gb = mm.geom(f"robot/{w}").id, mm.geom(f"robot/{c}").id
+            d = mujoco.mj_geomDistance(mm, md, ga, gb, big, None)
+            # guard against mj_geomDistance's rare spurious ~0 (see test_clear_gap.py): bounding-sphere lower bound
+            lb = (np.linalg.norm(md.geom_xpos[ga] - md.geom_xpos[gb]) - np.hypot(*mm.geom_size[ga][:2])
+                  - np.hypot(*mm.geom_size[gb][:2]))
+            d = max(d, lb)
             ref[i] += max(big - max(d, -1.0), 0.0) ** 2 / big**2
     ours = ours.numpy()
     assert np.corrcoef(ref, ours)[0, 1] > 0.99

@@ -2550,6 +2550,68 @@ CPU training smoke run (GapSpeed, 32 envs, 3 iterations): exit 0.
 - All new reward terms are logged.
 - `model_2_jit.pt` maps 720 → 16 finite actions.
 
+### M.26 Single-change stages: which M.25 change helps or hurts (not trained yet)
+
+M.25's stages each bundle several changes: the base alone has four. A sweep difference of `csw_both` can't be
+traced to any one of them, and two changes can cancel. M.26 adds **one stage per change**:
+- Clear + that change only, resumed from Clear `model_6800` like everything in M.25.
+- Each change is applied by the same `apply_*` function the combined stages use, so a single stage trains exactly
+  what that part of `csw_both` does.
+- `tests/test_m26_single_stages.py` checks that the six singles plus the straight-running term add up to
+  `csw_both`'s reward set, term for term.
+
+| queue name | task suffix | the one change | question it answers |
+|---|---|---|---|
+| `only_wheel` | `ClearWheel` | wheel costs: target 39, band 37–40 rad/s, idle stance spin, torque at speed | How much speed does keeping the wheels under 40 cost on its own, and do the legs make it up? |
+| `only_stride` | `ClearStride` | front reach, swing braking work, rim match ×10, stance headroom 3, sprint smoothness | Does the thigh-driven stride add speed, and does it bring the wheels closer (no guard here)? |
+| `only_barrier` | `ClearBarrier` | wheel-pair + wheel-calf barriers, ×2 off flat | Do the barriers cut self-contacts, and at what cost in dash time? |
+| `only_stack` | `ClearStack` | stack curriculum on Clear's own columns (uneven, blocks, obstacles; no bars) | Does training the full stack fix `stack_uneven` without the new terrain? |
+| `only_terrain` | `ClearJudgeTerrain` | potholes in `uneven` + the `bars` column | Do bars and potholes in training fix `bars_10cm`, `stack_bars` and the uneven cases? |
+| `only_track` | `ClearTrack` | one-sided tracking, no progress pay past the command | Does overshoot at 1–4.6 m/s go away without hurting top speed? |
+
+**Reading the results.**
+- **Single change:** its effect is `only_X` − `clear_cont` on the same 93-case sweep. `clear_cont` is Clear itself,
+  resumed from the same checkpoint for the same 2500 iterations; it separates the change from more training.
+  Clear's own checkpoints vary 83–87/93, so treat a ±2-pass difference as noise.
+- **Interactions:**
+  - `csw` against the four base singles (`only_terrain`, `only_stack`, `only_wheel`, `only_track`): do they add up
+    or clash?
+  - `csw_gap` / `csw_speed` against `csw`: the clearance and the stride on top of the base.
+  - `csw_both` against `csw_gap` and `csw_speed`: clearance and stride together.
+- **Not separated:**
+  - Speed's `axis_zero_command` (Robust's term; Robust ran it together with denser disturbances).
+  - The barrier's gain of 1 (Speed's guard) against 2 (Gap).
+
+**Order** (2500 iterations each, on top of M.25's three parallel runs):
+1. `clear_cont`, `only_wheel`, `only_stride`, `only_barrier`: the changes with the largest expected effect on speed
+   and collisions. `only_wheel` is a judges' requirement, so its cost is what the rest has to beat.
+2. `only_stack`, `only_terrain`, `only_track`.
+
+`CLEAR_RUN=<Clear run folder> DEVICE=cuda:N scripts/mjlab/queue_stages.sh clear_cont only_wheel only_stride only_barrier`
+
+**Tests** (`tests/test_m26_single_stages.py`, 11, CPU 2026-11-26), with `tests/test_m25_stages.py` (28 passed
+together):
+- each single stage against Clear: exactly its own rewards, curricula, events and terrain; same terminations,
+  observations and RL config; the play config builds
+- the stack stage's columns are Clear's three; the barrier gains cover Clear's columns only
+- the singles add up to GapSpeed
+- live envs of `ClearStack` (stack episodes only on its columns) and `ClearBarrier` build and step
+
+All suites together (`test_clear_gap`, `test_report_stages`, `test_m25_stages`, `test_m26_single_stages`): 53 passed,
+4 skipped.
+
+**MuJoCo caveat found here.** `mj_geomDistance` (MuJoCo 3.10) sometimes reports ~0 between two wheel cylinders that
+cannot touch: 7 of 2718 random FL–RL poses with centres more than 38 cm apart. Each wheel fits in a 9 cm sphere, so
+those zeros are impossible. This made the M.24 live test fail about once in six runs.
+- The clearance tests now raise MuJoCo's reading to the bounding-sphere lower bound (centre distance minus the two
+  spheres' radii).
+- A 40 × 64-pose stress run found one real overestimate of our wheel-pair gap: 1 cm, at an 83° angle between the
+  wheel axes, with the wheels 25 cm apart, far outside the 5 cm barrier.
+
+To run alone on Clear's terrain, `apply_stack` takes the stack columns that exist and `apply_gap` the gains for them.
+Speed's stride terms moved to `apply_stride`, which `apply_speed` calls; the combined stages' configs are unchanged
+(`test_m25_stages.py`).
+
 ## N. The measured leg motor and the fastest checkpoints
 
 ### N.1 Motor model

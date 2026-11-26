@@ -134,10 +134,17 @@ def test_the_term_on_the_live_env_matches_mujoco_geom_distance():
             md.qpos[:] = qpos[i]
             mujoco.mj_kinematics(mm, md)
             for a, b in (("FL", "RL"), ("FR", "RR")):
-                c = max(mujoco.mj_geomDistance(mm, md, gid[a], gid[b], 0.3, None), p["min_gap"])
+                d = mujoco.mj_geomDistance(mm, md, gid[a], gid[b], 0.3, None)
+                # mj_geomDistance sometimes reports ~0 for cylinders far apart (7 of 2718 random poses with centres
+                # > 38 cm apart, MuJoCo 3.10). Each wheel fits in a sphere of radius |(R, H)|, so the gap is at least
+                # the centre distance minus two of those: a reading below that bound is MuJoCo's error, not a touch.
+                lb = np.linalg.norm(md.geom_xpos[gid[a]] - md.geom_xpos[gid[b]]) - 2 * np.hypot(p["radius"], p["half_len"])
+                d = max(d, lb)
+                c = max(d, p["min_gap"])
                 ref[i] += max(p["safe_gap"] - c, 0.0) ** 2 / p["safe_gap"] ** 2
         assert (ref > 0).sum() >= 3, "the random poses should bring some wheel pairs within the margin"
-        assert np.all(ours >= ref - 0.05), "the conservative gap must not under-charge a near pair"
+        bad = np.nonzero(ours < ref - 0.05)[0]
+        assert bad.size == 0, ("the conservative gap must not under-charge a near pair", bad, ours[bad], ref[bad])
         assert np.corrcoef(ref, ours)[0, 1] > 0.95
     finally:
         env.close()

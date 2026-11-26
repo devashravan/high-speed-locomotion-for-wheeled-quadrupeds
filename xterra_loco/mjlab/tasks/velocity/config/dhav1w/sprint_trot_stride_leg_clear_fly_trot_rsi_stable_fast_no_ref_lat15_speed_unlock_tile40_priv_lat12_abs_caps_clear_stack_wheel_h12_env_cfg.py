@@ -121,8 +121,14 @@ def apply_judge_terrain(cfg: ManagerBasedRlEnvCfg, play: bool = False) -> Manage
     return cfg
 
 
+def _present(cfg: ManagerBasedRlEnvCfg, names: tuple[str, ...]) -> tuple[str, ...]:
+    """``names`` that are columns of ``cfg``'s terrain (Clear alone has no ``bars``)."""
+    return tuple(n for n in names if n in cfg.scene.terrain.terrain_generator.sub_terrains)
+
+
 def apply_stack(cfg: ManagerBasedRlEnvCfg, play: bool = False) -> ManagerBasedRlEnvCfg:
-    """The stacked-disturbance curriculum and the reset events' stack hooks."""
+    """The stacked-disturbance curriculum and the reset events' stack hooks. On an env without the ``bars``
+    column (the ``only_stack`` stage) it runs on the stack columns that exist."""
     ev = cfg.events
     if "payload" in ev:  # play configs drop the disturbance events
         ev["payload"].params["stack"] = True
@@ -138,7 +144,7 @@ def apply_stack(cfg: ManagerBasedRlEnvCfg, play: bool = False) -> ManagerBasedRl
     assert "stack_levels" not in C
     C["stack_levels"] = CurriculumTermCfg(  # last: the terms above read the ending episode's flag
         func=xc.stack_levels,
-        params={"terrains": STACK_TERRAINS, "env_frac": STACK_ENV_FRAC, "start": STACK_START},
+        params={"terrains": _present(cfg, STACK_TERRAINS), "env_frac": STACK_ENV_FRAC, "start": STACK_START},
     )
     return cfg
 

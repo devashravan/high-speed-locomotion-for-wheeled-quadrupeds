@@ -64,8 +64,21 @@ SPRINT_V0, SPRINT_V1 = 5.0, 6.0
 
 
 def apply_speed(cfg: ManagerBasedRlEnvCfg) -> ManagerBasedRlEnvCfg:
-    """Thigh-driven stride terms, sprint smoothness, axis-gated standstill and the clearance guard (also used by
+    """The stride (:func:`apply_stride`), the axis-gated standstill and the clearance guard (also used by
     GapSpeed)."""
+    cfg = apply_stride(cfg)
+    R = cfg.rewards
+    assert "zero_command_speed" in R and "axis_zero_command" not in R
+    R.pop("zero_command_speed")
+    R["axis_zero_command"] = RewardTermCfg(
+        func=xr.axis_gated_zero_command, weight=AXIS_ZERO_COMMAND_WEIGHT, params={"command_name": "twist"},
+    )
+    return apply_clearance(cfg)
+
+
+def apply_stride(cfg: ManagerBasedRlEnvCfg) -> ManagerBasedRlEnvCfg:
+    """The stride terms alone: front reach, swing braking work, touchdown rim match, stance wheel headroom and the
+    sprint-speed smoothness relax (also the ``only_stride`` stage)."""
     R = cfg.rewards
     assert "front_touchdown_reach" not in R and "swing_negative_work" not in R
     R["front_touchdown_reach"] = RewardTermCfg(
@@ -97,12 +110,7 @@ def apply_speed(cfg: ManagerBasedRlEnvCfg) -> ManagerBasedRlEnvCfg:
             func=xr.speed_relaxed_two_stage, weight=t.weight,
             params={**t.params, "_v2": SPRINT_V0, "_v3": SPRINT_V1, "_relax2": SPRINT_RELAX},
         )
-    assert "zero_command_speed" in R and "axis_zero_command" not in R
-    R.pop("zero_command_speed")
-    R["axis_zero_command"] = RewardTermCfg(
-        func=xr.axis_gated_zero_command, weight=AXIS_ZERO_COMMAND_WEIGHT, params={"command_name": "twist"},
-    )
-    return apply_clearance(cfg)
+    return cfg
 
 
 def dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_speed_h12_env_cfg(
