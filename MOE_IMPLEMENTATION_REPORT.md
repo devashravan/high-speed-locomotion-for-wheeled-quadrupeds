@@ -4,6 +4,15 @@ Branch `Arpit_MoE` (from `main` 21d2684). Paper: He et al., *Front. Robot. AI*
 13:1788395 (2026). Design rationale and the audit behind it:
 [MOE_PHASE0_AUDIT.md](MOE_PHASE0_AUDIT.md).
 
+**Update 2026-11-27.** csw_gap and csw_speed are trained and swept (M.29):
+- **csw_speed_8800 is the best checkpoint so far.**
+  - 87/93 passes, 5 self-collision runs, 4 falls.
+  - 19.34 s dash, about clear_6800's speed, with no wheel time above 40 rad/s on the flat dash.
+  - Only its knee runs (22 against a limit of 16) keep it out of the constrained rule, which still picks clear_6800.
+- **The clearance barrier alone (csw_gap) hurts:** more self-collisions and a shorter stride.
+- **Later checkpoints are worse** in both runs. stack_bars still fails 3/3 everywhere.
+- **Training now:** only_drive → csw_drive. These test the knee-limit fix.
+
 **Update 2026-11-26 (evening).** Everything since the stage sweep resumes Clear `model_6800` (M.23: 85/93, 5
 self-collision runs, 19.36 s dash):
 - **Built** (commits 9786e99 → 302c11c):
@@ -1341,10 +1350,11 @@ change the history length.
 | M.22 | 9871dc0, bf976e7 | `…AbsCapsClear`, `Success`, `Robust`, `All` | M.20 `model_4400` | 2026-11-25_04-24-57_clear → `model_6800` (best, 85/93) | Report stages 2–5: self-collision termination; collision-aware exams; stacked disturbances + axis-gated standstill; all together (results M.23) |
 | M.23 | 994638a | – | – | – | Results of stages 1–4 on the new 93-case sweep: Clear best (clear_6800 85/93, 19.36 s) |
 | M.24 | 9786e99 | `…AbsCapsClearGap` | Clear `model_6800` | not trained (superseded by M.25 Gap) | Barrier on the same-side wheel-cylinder gap, checked against `mj_geomDistance` |
-| M.25 | 9786e99, 100bb4d | `…AbsCapsClearStackWheel`, `…Gap`, `…Speed`, `…GapSpeed`, `…GapSpeedRobust` | Clear `model_6800` | 2026-11-26_05-51-41_csw_both → `model_9200` (87/93); csw_gap, csw_speed training | Bars + potholes, stack curriculum, wheel headroom (target 39, band 37–40 rad/s, idle spin), one-sided tracking; clearance barriers; thigh-driven stride |
+| M.25 | 9786e99, 100bb4d | `…AbsCapsClearStackWheel`, `…Gap`, `…Speed`, `…GapSpeed`, `…GapSpeedRobust` | Clear `model_6800` | 2026-11-26_05-51-41_csw_both → `model_9200` (87/93); csw_speed → `model_8800` (87/93), csw_gap → `model_8400` (85/93) (M.29) | Bars + potholes, stack curriculum, wheel headroom (target 39, band 37–40 rad/s, idle spin), one-sided tracking; clearance barriers; thigh-driven stride |
 | M.26 | 5bcf095 | `…ClearWheel`, `…Stride`, `…Barrier`, `…Stack`, `…JudgeTerrain`, `…Track` | Clear `model_6800` | only_wheel, only_barrier, clear_cont swept (M.28); others queued | One stage per M.25 change, against the `clear_cont` control |
 | M.27 | 29f1c69, 302c11c | `…ClearDrive`, `…ClearStackWheelGapSpeedDrive` | Clear `model_6800` | queued (only_drive → csw_drive) | Thigh sweep, stance knee band [−1.45, −1.15], stance wheel push, leg load balance; knee overspeed ×3; front landing band 0–5 cm; terrain levels kept by column name on resume |
 | M.28 | 302c11c | – | – | – | Sweep of 11 checkpoints (93-case set); constrained selection rule in `rank_sweeps.py` |
+| M.29 | – | – | – | csw_gap → `model_8400` (85/93, constrained), csw_speed → `model_8800` (87/93, 19.34 s, knee runs 22) | Sweep of csw_gap and csw_speed: stride terms carry M.25; the barrier alone hurts |
 
 Training-side fixes in the same period:
 - **239c9eb.** `--resume` and `--warm_start` restart at the checkpoint's own
@@ -2371,7 +2381,7 @@ full range:
 `export_final.py --check` tries only input widths 360, 270 and 60, so it fails every 12-frame policy (35900
 included). That is a gap in the checker, not in the export.
 
-### M.25 ClearStackWheel: judge obstacles, stacked disturbances, wheel headroom, tracking; three parallel stages from Clear `model_6800` (csw_both trained and swept: M.28)
+### M.25 ClearStackWheel: judge obstacles, stacked disturbances, wheel headroom, tracking; three parallel stages from Clear `model_6800` (csw_both swept: M.28; csw_gap, csw_speed: M.29)
 
 All tasks are `…Tile40PrivLat12AbsCaps<Stage>H12BlendXml-Dhav1w-Phase1` with the Settle RL config (Clear's), and all
 resume Clear `model_6800`. The network is unchanged, so the resume is strict. M.25 supersedes M.24 as the next
@@ -2754,6 +2764,98 @@ with a small allowance: some robustness may go for speed, not much (Findings: "m
 meeting minimum safety/pass criteria").
 - On this sweep the pick is clear_6800 (19.36 s), then clear_cont_7400.
 - csw_both is excluded only by its knee runs, which the M.27 revision (knee speed limit ×3) targets.
+
+### M.29 Sweep of csw_gap and csw_speed (2026-11-26 → 27)
+
+**Runs:**
+- `2026-11-26_14-24-10_csw_gap` (M.25 Gap)
+- `2026-11-26_14-47-15_csw_speed` (M.25 Speed)
+
+Both resume Clear `model_6800` and run to 9299. They started before the terrain-persistence fix (M.27), so, like
+csw_both, they restarted at terrain row 0 and climbed back to level 10.7 and 10.9.
+
+**Sweep setup:** the same 2-pass sweep as M.28 (`run_sweeps_m28.sh` on the server, into
+`analysis/scenario_sweep_dhav1w/stages_m25_hold/`). The checkpoints were picked from TensorBoard: among those at
+terrain level ≥ 8, the lowest self-collision and fall terminations (below level 8 the low rates only reflect easy
+rows). `csw_speed_8500` was picked but has no sweep folder, so it still needs to be checked and swept.
+
+**Training curves** (terminations per iteration, mean over ckpt−60 … ckpt+40):
+
+| run | ckpt | self-coll. | fell | terrain level | stroke reward | `calf_over_no_load` |
+|---|---|---|---|---|---|---|
+| csw_both (reference) | 9200 | 0.56 | 0.07 | 10.8 | 0.31 | −0.36 |
+| csw_gap | 8400 / 9000 / 9299 | 0.64 / 0.76 / 0.63 | 0.17 / 0.11 / 0.11 | 8.7 / 10.3 / 10.7 | 0.21 / 0.21 / 0.19 | −0.30 / −0.32 / −0.32 |
+| csw_speed | 8500 / 8800 / 9299 | 0.53 / 0.67 / 0.77 | 0.12 / 0.14 / 0.14 | 9.0 / 10.0 / 10.9 | 0.29 / 0.28 / 0.24 | −0.34 / −0.36 / −0.35 |
+
+**Patterns in all three M.25 runs:**
+- The bars column's speed cap falls to its 1.0 m/s floor from about iteration 8700, once its rows reach 10–15 cm
+  bars.
+- The stack curriculum stalls: at 0.6 for csw_gap, 0.7 for csw_speed and csw_both.
+
+**Sweep** (93-case set, `rank_sweeps.py --max-payload 10`; M.28 rows for reference):
+
+| checkpoint | pass /93 | self-coll. | falls | knee runs | E | H | flat dash s | vx held | wheel >40 rad/s (dash) | runs wheel >45 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| clear_6800 | 85 | 5 | 6 | **8** | 16 | 3 | 19.36 | 5.32 | 60 % | 38 |
+| csw_both_9200 | 87 | 6 | **1** | 24 | 17 | 4 | 19.89 | 5.14–5.28 | 0 % | **2** |
+| **csw_speed_8800** | **87** | **5** | 4 | 22 | **17** | **4** | **19.34** | **5.36** | **0 %** | 18 |
+| csw_speed_9299 | 81 | 9 | 3 | 20 | 12 | 4 | 19.78 | 5.24 | 0 % | 11 |
+| csw_gap_8400 | 85 | 8 | 3 | 14 | 15 | 4 | 19.61 | 5.30 | 0 % | 3 |
+| csw_gap_9000 | 81 | 11 | 5 | 7 | 12 | 4 | 19.27 | 5.38 | 0 % | 1 |
+| csw_gap_9299 | 82 | 11 | 4 | 7 | 13 | 3 | 20.25 | 5.09 | 0 % | 3 |
+
+Every checkpoint passes all of groups B, C, D, F and G. The differences are in A, E and H:
+
+| checkpoint | A | E | H | failed cases |
+|---|---|---|---|---|
+| clear_6800 | 4/4 | 16/18 | 3/9 | blocks_10cm ×2, stack_bars ×3, stack_uneven ×3 |
+| csw_speed_8800 | 4/4 | 17/18 | 4/9 | mixed_s0, stack_bars ×3, stack_uneven ×2 |
+| csw_speed_9299 | 3/4 | 12/18 | 4/9 | dash_uneven, blocks ×1, mixed ×3, uneven_8cm ×2, stack_bars ×3, stack_uneven ×2 |
+| csw_gap_8400 | 4/4 | 15/18 | 4/9 | blocks ×2, mixed ×1, stack_bars ×3, stack_uneven ×2 |
+| csw_gap_9000 / 9299 | 3–4/4 | 12–13/18 | 3–4/9 | blocks and mixed in most seeds, almost all by self-collision |
+
+**Findings:**
+1. **The stride terms carry M.25. csw_speed_8800 is the best checkpoint so far.**
+   - It matches clear_6800's dash (19.34 against 19.36 s, 5.36 against 5.32 m/s held) with no wheel time above
+     40 rad/s (was 60 %). The speed now comes from the legs instead of wheels at their limit.
+   - It ties csw_both_9200 on passes (87), has the fewest self-collision runs (5) and fewer falls than clear_6800
+     (4 against 6).
+2. **Its flaw is knee speed: 22 runs past 12.15 rad/s against 8.** That alone keeps it out of the constrained rule
+   (limit 16). TensorBoard agrees: csw_speed has the most negative `calf_over_no_load` of all stages. M.27 (knee
+   limit ×3) targets exactly this.
+3. **Its wheels pass 45 rad/s in 18 runs** (csw_both: 2). These are all on uneven ground and obstacles (dash_uneven,
+   E/uneven, mixed, stack, max_left/three), not the flat dash: an unloaded wheel spins up in flight. Gap and
+   csw_both, which carry the clearance barrier, keep this to 1–3 runs.
+4. **The clearance barrier alone hurts.**
+   - csw_gap has 8–11 self-collision runs against 5 for clear_6800, and E falls to 12–13/18 by 9000–9299.
+   - In training its stride shortened (stroke reward 0.30 → 0.19) without keeping the legs apart.
+   - Self-collisions fell only when the stride terms were present too (csw_speed, csw_both). Don't use Gap as a
+     stage on its own.
+5. **Later is worse in both runs.** E fell 17 → 12 for csw_speed and 15 → 12–13 for csw_gap, while the training
+   terrain kept rising after the row-0 reset. For these stages the best checkpoint sits near 8400–8800, not the
+   last one.
+6. **stack_bars still fails 3/3 in every checkpoint.** No stage has fixed it, and the training stack level stalls at
+   0.6–0.7.
+
+**Selection** (`--constrained`, unchanged; csw_gap_8400 is the only new checkpoint that qualifies):
+
+| order | checkpoint | dash s | passes | self-coll. | falls | knee runs |
+|---|---|---|---|---|---|---|
+| 1 | clear_6800 | 19.36 | 85 | 5 | 6 | 8 |
+| 2 | clear_cont_7400 | 19.56 | 84 | 8 | 6 | 11 |
+| 3 | csw_gap_8400 | 19.61 | 85 | 8 | 3 | 14 |
+| 4 | only_barrier_9299 | 20.95 | 84 | 8 | 3 | 13 |
+| 5 | only_wheel_7800 | 20.99 | 85 | 8 | 0 | 8 |
+
+csw_speed_8800 beats clear_6800 on every count but knee runs. It becomes the pick if the knee limit is relaxed or
+if a drive stage fixes the knee.
+
+**Next:**
+- Sweep csw_speed 8500 (check that it exists first), 8600, 8700 and 8900, to see how wide the peak around 8800 is.
+- Sweep the drive stages: only_drive, then csw_drive (stride + knee limit ×3). If csw_drive keeps 8800's passes
+  and dash with fewer than 16 knee runs, it is the submission candidate.
+- Possible follow-up: cap the bars column at about 12 cm (the judge's bars are 10 cm), so its top rows stop
+  pinning the bars speed cap at 1.0 m/s.
 
 ## N. The measured leg motor and the fastest checkpoints
 
