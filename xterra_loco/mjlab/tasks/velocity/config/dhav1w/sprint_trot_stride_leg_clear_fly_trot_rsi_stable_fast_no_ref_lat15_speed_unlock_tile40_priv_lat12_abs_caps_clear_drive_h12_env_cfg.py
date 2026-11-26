@@ -40,8 +40,13 @@ gait moves; all three ramp in from 0 over ``RAMP_ITERS`` updates on the resume):
   24 W front on the dash (7.3), two hips pinned at 40 N.m under a corner payload while the others averaged ~9 (12.1).
   Averaged over strides so the trot's alternation is free; the dead zone leaves the COM's front / rear share.
 
-The knee's speed limit (``calf_over_no_load``, past 12.15 rad/s) and the torque soft limit are unchanged: the thigh
-gets the work, the knee is not pushed past its motor. The network is unchanged, so model_6800 resumes strictly.
+Knee speed limit (sweep of 2026-11-26, M.27): ``calf_over_no_load`` (knee past its 12.15 rad/s no-load speed, the
+judge's knee limit) goes -15 -> ``CALF_OVERSPEED_WEIGHT`` -45. In the sweep csw_both had 22-26 runs with a knee past
+12.15 rad/s against clear_6800's 8, all on obstacles and stacked cases (bars, blocks, uneven dashes: landing and
+stepping impacts that back-drive the knee), while the term itself only doubled in training (-0.15 -> -0.37): the
+weight was too weak against the stride terms. The threshold stays at the motor's real limit (Shin et al. 2023: keep
+each motor inside its operating region); a soft limit below it (85 %, LegClearRobustCalf) slowed the stride before.
+The torque soft limit is unchanged. The network is unchanged, so model_6800 resumes strictly.
 """
 
 from mjlab.envs import ManagerBasedRlEnvCfg
@@ -65,6 +70,7 @@ THIGH_WEIGHT = 2.0
 WHEEL_DRIVE_REF = 3.0  # [N.m]
 WHEEL_DRIVE_WEIGHT = 2.0
 BALANCE_WEIGHT = -2.0
+CALF_OVERSPEED_WEIGHT = -45.0  # was -15
 BALANCE_DEAD_ZONE = 0.2
 DRIVE_TERMS = ("stance_knee_band", "stance_thigh_sweep", "stance_wheel_drive", "leg_load_balance")
 RAMP_ITERS, STEPS_PER_ITER = 300, 24
@@ -102,6 +108,8 @@ def apply_drive(cfg: ManagerBasedRlEnvCfg, play: bool = False) -> ManagerBasedRl
                 "asset_cfg": _sel("joint_names", tuple(f"{l}_{j}_joint" for j in ("hip", "thigh", "calf", "wheel")
                                                        for l in LEGS))},
     )
+    assert R["calf_over_no_load"].weight == -15.0, R["calf_over_no_load"].weight
+    R["calf_over_no_load"].weight = CALF_OVERSPEED_WEIGHT
     if play:
         return cfg
     C = cfg.curriculum

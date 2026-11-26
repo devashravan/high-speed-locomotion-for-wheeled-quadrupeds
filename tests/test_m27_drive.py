@@ -34,9 +34,12 @@ def _key(t):
 @pytest.mark.parametrize("base,task", [(CLEAR, DRIVE), (BOTH, CSW_DRIVE)])
 def test_drive_adds_only_its_three_terms(base, task):
     a, b = load_env_cfg(base), load_env_cfg(task)
-    assert set(b.rewards) - set(a.rewards) == DRIVE_TERMS and not set(a.rewards) - set(b.rewards)
-    for k in set(a.rewards):
+    extra = {"front_touchdown_overreach"} if task == CSW_DRIVE else set()
+    assert set(b.rewards) - set(a.rewards) == DRIVE_TERMS | extra and not set(a.rewards) - set(b.rewards)
+    reach_band = {"front_touchdown_reach"} if task == CSW_DRIVE else set()
+    for k in set(a.rewards) - {"calf_over_no_load"} - reach_band:
         assert _key(a.rewards[k]) == _key(b.rewards[k]), k
+    assert (a.rewards["calf_over_no_load"].weight, b.rewards["calf_over_no_load"].weight) == (-15.0, -45.0)
     R = b.rewards
     assert (R["stance_knee_band"].weight, R["stance_thigh_sweep"].weight, R["stance_wheel_drive"].weight,
             R["leg_load_balance"].weight) == (-6.0, 2.0, 2.0, -2.0)
@@ -183,3 +186,39 @@ def test_knee_band_charges_both_ends(env):
             assert torch.allclose(xr.stance_knee_band(env, **p), torch.full((env.num_envs,), want), atol=1e-4), q
     finally:
         xr.speed_gate, xr._terrain_mask, xr._stance_mask = orig_gate, orig_mask, orig_stance
+
+
+def test_csw_drive_front_landing_band_and_csw_both_untouched():
+    both, drive = load_env_cfg(BOTH).rewards, load_env_cfg(CSW_DRIVE).rewards
+    assert both["front_touchdown_reach"].params["x_hi"] == 0.12 and "front_touchdown_overreach" not in both
+    r, o = drive["front_touchdown_reach"], drive["front_touchdown_overreach"]
+    assert (r.params["x_lo"], r.params["x_hi"], r.weight) == (0.0, 0.05, 3.0)
+    assert (o.func, o.params["x_lo"], o.params["x_hi"], o.weight) == (r.func, 0.07, 0.12, -3.0)
+    assert {k: v for k, v in o.params.items() if k not in ("x_lo", "x_hi")} == {k: v for k, v in r.params.items() if k not in ("x_lo", "x_hi")}
+    assert "front_touchdown_overreach" in load_env_cfg(CSW_DRIVE).curriculum["wheel_headroom_ramp"].params["terms"]
+    assert "front_touchdown_reach" not in load_env_cfg(DRIVE).rewards  # only_drive has no reach term
+
+
+def test_rank_sweeps_payload_filter_and_constrained_pick(tmp_path):
+    import json
+    import subprocess
+    import sys
+
+    def run(folder, cases):
+        for (g, c), m in cases.items():
+            d = tmp_path / folder / g / c
+            d.mkdir(parents=True)
+            base = {"fell": False, "end_reason": "distance", "self_collision": False, "leg_speed_peak_frac": 1.0,
+                    "wheel_speed_peak": 40.0, "dash_time_s": None}
+            (d / "metrics.json").write_text(json.dumps({"metrics": {**base, **m}}))
+    run("fast_unsafe", {("A", "dash_flat_s0"): {"dash_time_s": 18.0}, ("C", "m10_none_s0"): {}, ("C", "m25_none_s0"): {},
+                        ("E", "bars_s0"): {"self_collision": True}})
+    run("slow_safe", {("A", "dash_flat_s0"): {"dash_time_s": 20.0}, ("C", "m10_none_s0"): {},
+                      ("C", "m25_none_s0"): {"fell": True}, ("E", "bars_s0"): {}})
+    out = subprocess.run([sys.executable, "scripts/rank_sweeps.py", str(tmp_path / "fast_unsafe"), str(tmp_path / "slow_safe"),
+                          "--max-payload", "10", "--constrained", "--min-pass", "3", "--max-selfcol", "0"],
+                         capture_output=True, text=True, check=True).stdout
+    lines = out.splitlines()
+    assert any(l.startswith("slow_safe") and " 3 " in l for l in lines)  # 3 runs: the 25 kg case is dropped
+    pick = out.split("constrained")[1]
+    assert "slow_safe" in pick and "fast_unsafe" not in pick

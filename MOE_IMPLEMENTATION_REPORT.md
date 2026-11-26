@@ -2653,8 +2653,22 @@ Why `leg_load_balance`:
 - The 0.5 s average leaves the trot's two-legs-at-a-time alternation free. The dead zone leaves room for the front /
   rear share the COM and a payload impose.
 
-**Unchanged:** the knee's speed limit (`calf_over_no_load`, past 12.15 rad/s) and the torque soft limit. The thigh is
-given the work; the knee is not pushed past its motor.
+**Unchanged:** the torque soft limit. The thigh is given the work; the knee is not pushed past its motor.
+
+**Revised after the sweep of 2026-11-26 (M.28) before either drive stage trained:**
+- **Knee speed limit ×3 (both stages).** `calf_over_no_load` (knee past its 12.15 rad/s no-load speed, the judge's
+  knee limit) goes −15 → −45.
+  - `csw_both` had 22–26 sweep runs past 12.15 rad/s against clear_6800's 8, all on obstacles and stacked cases:
+    landing and stepping impacts that back-drive the knee.
+  - The term only doubled in training (−0.15 → −0.37), so the weight was too weak against the stride terms.
+  - The threshold stays at the motor's real limit; a soft limit at 85 % had slowed the stride before.
+- **Front landing band (`csw_drive` only; `only_drive` has no reach term).** `front_touchdown_reach` now pays 0 at the
+  hip up to 1 at +5 cm (was +12 cm). The new `front_touchdown_overreach` (−3, the same function) charges landings from
+  +7 cm, fully at +12 cm.
+  - rith-run (same robot): a landing 7.5 cm ahead stalled the thigh's sweep and pitched the body nose-up; 7.5 → 5.8 cm
+    gained 0.34 m/s.
+  - A6 gained speed at +6 cm.
+  - A landing at 5–7 cm now earns the full +3; one at 12 cm nets 0. Ramped in with the other new terms.
 
 **Terrain levels on a resume across a terrain change (runner fix).** `TerrainCurriculumMixin._restore_terrain` put
 every env back on row 0 whenever the column list changed. Adding `bars` did that to every M.25 stage with the new
@@ -2677,6 +2691,50 @@ start fresh. `csw_gap`, `csw_speed` and `csw_both` from 2026-11-26 trained befor
 
 End-to-end on CPU: a 2-iteration Clear checkpoint (6 columns) resumed into `csw_drive` (7 columns) printed "levels
 carried over by column name … new columns start fresh: ['bars']" and trained.
+
+### M.28 Sweep of the first M.25 / M.26 runs (2026-11-26) and the selection rule
+
+**Sweep setup:** 11 checkpoints of clear_cont, only_wheel, only_barrier and csw_both, plus clear_6800 re-swept the same
+way (`analysis/scenario_sweep_dhav1w/stages_m25_hold/`).
+- Heading hold (`line`) only on uneven ground and obstacles: A/dash_uneven, group E, H/stack_uneven, H/stack_bars.
+- Hold off on the flat dashes and everything else.
+- The server's evaluator ignores `SWEEP_PAYLOADS` and ran 10–25 kg. Counts below are on the judge's 93-case set
+  (`rank_sweeps.py --max-payload 10`).
+
+| checkpoint | pass /93 | self-coll. | falls | knee runs | E | H | flat dash s | vx held | wheel >40 rad/s (dash) | runs wheel >45 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| clear_6800 | 85 | 5 | 6 | 8 | 16 | 3 | **19.36** | 5.32 | 60 % | 38 |
+| clear_cont_7400 / 7600 / 9299 | 84 / 76 / 74 | 8 / 15 / 18 | 6 / 5 / 6 | 11 / 16 / 12 | 15 / 7 / 5 | 3 | 19.56 / 19.37 / 19.07 | 5.29–5.41 | 60–64 % | 36–38 |
+| only_wheel_7800 / 8400 / 9299 | 85 / 84 / 83 | 8 / 9 / 10 | 0 / 3 / 4 | 8 / 20 / 14 | 16 / 15 / 14 | 3 | 20.99 / 20.40 / 19.75 | 4.91–5.18 | 0 % | 20 / 14 / 9 |
+| only_barrier_9299 | 84 | 8 | 3 | 13 | 15 | 3 | 20.95 | 5.08 | 66 % | 50 |
+| csw_both_8800 / **9200** / 9299 | 86 / **87** / 86 | 7 / 6 / 7 | 1 / **1** / 2 | 26 / 24 / 22 | 16 / **17** / 16 | **4** | 19.62 / 19.89 / 20.02 | 5.14–5.28 | **0 %** | 8 / **2** / 2 |
+
+**Findings:**
+1. **More Clear training alone degrades.** clear_cont went 85 → 74 passes and 5 → 18 self-collision runs, mostly
+   FL–RL / FR–RR wheel pairs on bars, blocks, steps and mixed. Every change stopped that slide (at 9299:
+   only_wheel 83, only_barrier 84, csw_both 86 against 74). Select checkpoints by sweep, not the last one.
+2. **The wheel rule is solved.** Wheel time above 40 rad/s fell 60 % → 0 % and target clipping 99 % → 0 %. Runs with
+   a wheel above 45 rad/s fell 38 → 2 (csw_both).
+3. **csw_both_9200 is the most robust checkpoint so far:** 87/93, 1 fall, E 17/18, and the first stacked gain
+   (H 4/9).
+4. **The cost is speed and knee speed.**
+   - Dash 19.36 → 19.6–20.0 s: the wheels stay out of their top band and the legs have not made it up.
+   - Knee-overspeed runs went 8 → 22–26. These are obstacle landings, not the flat dash, where the knee peaks at
+     1.03–1.05 of its DC no-load speed.
+5. **The barrier alone is slow** (20.95 s) and does not lower self-collisions; it pays off only together with the
+   other changes.
+6. **stack_bars still fails 3/3 everywhere,** now mostly by wheel-on-wheel contact rather than falls.
+7. **Top speeds** (93-case set):
+   - The fastest flat dash is clear_cont_9299 (19.07 s, 5.40 held, 5.59 peak), at 74/93.
+   - The highest instant is 5.85 m/s in G/kp_1.2 (PD ×1.2, not deployable).
+   - In this line, success_4800 (M.23) still has the fastest dash, 18.86 s, at 72/93.
+
+**Selection rule** (`scripts/rank_sweeps.py --max-payload 10 --constrained`): the fastest flat dash among sweeps with
+passes ≥ 83, self-collision runs ≤ 8, falls ≤ 6 and knee runs ≤ 16. These are clear_6800's numbers (85 / 5 / 6 / 8)
+with a small allowance: some robustness may go for speed, not much (Findings: "maximise speed only among checkpoints
+meeting minimum safety/pass criteria").
+- On this sweep the pick is clear_6800 (19.36 s), then clear_cont_7400.
+- csw_both is excluded only by its knee runs, which the M.27 revision (knee speed limit ×3) targets.
 
 ## N. The measured leg motor and the fastest checkpoints
 
