@@ -3308,6 +3308,24 @@ def joint_limit_overrun(
     return over.sum(dim=1)
 
 
+
+def joint_past_default(
+    env: "ManagerBasedRlEnv",
+    offset: float,
+    asset_cfg: SceneEntityCfg,
+) -> torch.Tensor:
+    """``sum relu(q - (q_default + offset))`` [rad]: how far the joints of ``asset_cfg`` are past their default
+    position plus ``offset`` (one-sided, positive direction). Use a negative weight.
+
+    The split-VPIES ladder's ``front_thigh_back_stop`` (phase2_split_vpies_progress.md, A8-A10): a front thigh more
+    than 25 deg back of its default (0.65 rad + 25 deg = 62.2 deg) carries the front wheel under the belly toward the
+    rear wheel on the same side. A10's sprint pay raised the front thigh peak 57.5 -> 60.9 deg and shrank the
+    same-side wheel gap 11.8 -> 10.6 cm, so the stop guards that gap while the stroke grows; below it the term is 0."""
+    asset: Entity = env.scene[asset_cfg.name]
+    q = asset.data.joint_pos[:, asset_cfg.joint_ids]
+    q0 = asset.data.default_joint_pos[:, asset_cfg.joint_ids]
+    return torch.clamp(q - (q0 + float(offset)), min=0.0).sum(dim=1)
+
 _HIP_JOINTS_CFG = SceneEntityCfg(
     "robot", joint_names=("FL_hip_joint", "FR_hip_joint", "RL_hip_joint", "RR_hip_joint"), preserve_order=True,
 )

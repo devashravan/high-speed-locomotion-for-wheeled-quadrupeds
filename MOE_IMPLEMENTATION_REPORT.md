@@ -4,6 +4,14 @@ Branch `Arpit_MoE` (from `main` 21d2684). Paper: He et al., *Front. Robot. AI*
 13:1788395 (2026). Design rationale and the audit behind it:
 [MOE_PHASE0_AUDIT.md](MOE_PHASE0_AUDIT.md).
 
+**Update 2026-11-27 (later).** only_drive swept, plus a speed analysis (M.30):
+- **only_drive_7800:** 86/93, 5 self-collisions, E 17/18, 17 knee runs. As robust as the best, but its dash is 1 s slower (20.35 s). The drive terms made the legs push less (legs at torque limit 6 % of the dash).
+- **Every sweep so far used the deploy file's motor model** (thigh zero torque at 19 rad/s), not the measured curve training and the judge use (24.3 rad/s). On the measured curve dashes are 0.15–0.25 s faster, and the legs are rarely at their torque limit (12–21 %). Future sweeps: `--actuator-model measured`.
+- **What holds top speed at ~5.5 m/s is the gait, not the motors or the speed exam:**
+  - The exam already scores only settled tracking (2 s after each command), the acceleration is 4.0 m/s² and the robot settles within 1.2 s. The shortfall at the cap is steady (~0.7 m/s).
+  - The thighs use 40 % of their speed and are net brakes (−19 to −26 J/m), mostly on the return swing. The wheels still do 54–61 % of the positive work.
+  - HOUND and BlackPanther2 point at limiting the legs by the actuator clip rather than penalties, and making tracking outweigh leg penalties at speed.
+
 **Update 2026-11-27.** csw_gap and csw_speed are trained and swept (M.29):
 - **csw_speed_8800 is the best checkpoint so far.**
   - 87/93 passes, 5 self-collision runs, 4 falls.
@@ -1352,9 +1360,11 @@ change the history length.
 | M.24 | 9786e99 | `…AbsCapsClearGap` | Clear `model_6800` | not trained (superseded by M.25 Gap) | Barrier on the same-side wheel-cylinder gap, checked against `mj_geomDistance` |
 | M.25 | 9786e99, 100bb4d | `…AbsCapsClearStackWheel`, `…Gap`, `…Speed`, `…GapSpeed`, `…GapSpeedRobust` | Clear `model_6800` | 2026-11-26_05-51-41_csw_both → `model_9200` (87/93); csw_speed → `model_8800` (87/93), csw_gap → `model_8400` (85/93) (M.29) | Bars + potholes, stack curriculum, wheel headroom (target 39, band 37–40 rad/s, idle spin), one-sided tracking; clearance barriers; thigh-driven stride |
 | M.26 | 5bcf095 | `…ClearWheel`, `…Stride`, `…Barrier`, `…Stack`, `…JudgeTerrain`, `…Track` | Clear `model_6800` | only_wheel, only_barrier, clear_cont swept (M.28); others queued | One stage per M.25 change, against the `clear_cont` control |
-| M.27 | 29f1c69, 302c11c | `…ClearDrive`, `…ClearStackWheelGapSpeedDrive` | Clear `model_6800` | queued (only_drive → csw_drive) | Thigh sweep, stance knee band [−1.45, −1.15], stance wheel push, leg load balance; knee overspeed ×3; front landing band 0–5 cm; terrain levels kept by column name on resume |
+| M.27 | 29f1c69, 302c11c | `…ClearDrive`, `…ClearStackWheelGapSpeedDrive` | Clear `model_6800` | only_drive → `model_7800` (86/93, M.30); csw_drive queued | Thigh sweep, stance knee band [−1.45, −1.15], stance wheel push, leg load balance; knee overspeed ×3; front landing band 0–5 cm; terrain levels kept by column name on resume |
 | M.28 | 302c11c | – | – | – | Sweep of 11 checkpoints (93-case set); constrained selection rule in `rank_sweeps.py` |
 | M.29 | – | – | – | csw_gap → `model_8400` (85/93, constrained), csw_speed → `model_8800` (87/93, 19.34 s, knee runs 22) | Sweep of csw_gap and csw_speed: stride terms carry M.25; the barrier alone hurts |
+| M.30 | – | – | – | only_drive → `model_7800` (86/93, 20.35 s) | only_drive sweep; sweeps used the deploy-file motor model, not the measured curve; speed held by the gait, not the exam (literature: HOUND, BP2) |
+| M.31 | – | `…ClearStackWheelSpeedSprint` | csw_speed `model_8800` | not trained yet (`csw_sprint`) | A10 sprint pay above 5 m/s, five effort penalties halved on sprint commands, front thigh stop at 62.2° |
 
 Training-side fixes in the same period:
 - **239c9eb.** `--resume` and `--warm_start` restart at the checkpoint's own
@@ -2856,6 +2866,191 @@ if a drive stage fixes the knee.
   and dash with fewer than 16 knee runs, it is the submission candidate.
 - Possible follow-up: cap the bars column at about 12 cm (the judge's bars are 10 cm), so its top rows stop
   pinning the bars speed cap at 1.0 m/s.
+
+### M.30 only_drive sweep, the evaluator's motor model, and what holds the speed at ~5.5 m/s (2026-11-27)
+
+#### only_drive (M.27 ClearDrive, run `2026-11-26_18-58-41_only_drive`)
+
+**Training (TensorBoard, against the `clear_cont` control on the same terrain, level ~13.3):**
+- All four drive terms were at full weight from iteration ~7300:
+  - `stance_knee_band` −0.23 → −0.14 (learned)
+  - `stance_thigh_sweep` 0.25 → 0.28
+  - `stance_wheel_drive` flat at 0.21
+  - `leg_load_balance` flat at −0.29 (never reduced)
+- Raw knee overspeed (penalty ÷ weight) was 0.0065 against clear_cont's 0.0107.
+- Self-collision terminations 0.59 against 0.72; falls 0.11 against 0.14; lower on every terrain.
+- But the stride stroke reward was 0.17 against 0.25, and sprint-lane mean speed 3.60 against 3.75 m/s.
+- The uneven, drop and obstacle speed caps fell by 0.25–0.5 m/s.
+
+**Sweep** (93-case set, deploy-file motor model, see below):
+
+| checkpoint | pass /93 | self-coll. | falls | knee runs | E | H | flat dash s | vx held | legs at torque limit (dash) | wheel >40 rad/s (dash) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| clear_6800 | 85 | 5 | 6 | 8 | 16 | 3 | 19.36 | 5.32 | 59 % | 60 % |
+| csw_speed_8800 | **87** | 5 | 4 | 22 | 17 | 4 | **19.34** | 5.37 | 45 % | **0 %** |
+| **only_drive_7800** | 86 | **5** | 4 | 17 | **17** | 3 | 20.35 | 5.07 | **6 %** | 53 % |
+| only_drive_8200 | 83 | 10 | 4 | 13 | 13 | 4 | 19.90 | 5.18 | 13 % | 53 % |
+| only_drive_9299 | partial (42 of 114 cases copied) | | | | | | 19.79 | 5.22 | 28 % | 53 % |
+
+**Knee runs by group:**
+- clear_6800: E 7, H 1 (peak 13.5 rad/s)
+- csw_speed_8800: E 17, H 5 (peak 15.6)
+- only_drive_7800: E 11, H 5, A 1 (peak 13.7)
+
+Almost all are obstacle landings, which a stance-only knee term cannot reach.
+
+**Findings:**
+1. **only_drive_7800 is as robust as the best checkpoints** (86/93, 5 self-collisions, E 17/18). It misses the constrained rule by one knee run.
+2. **It is 1 s slower because the legs do less.** On the dash the legs are at their torque limit 6 % of the time (clear_6800: 59 %). The wheels still propel at their limit, since only_drive has none of the wheel rules.
+3. **Three of the four drive terms restrict the legs and only one pays them.**
+   - Restricting: the knee band (blocks the late-stance extension), the knee penalty ×3, and the load-balance cost (−0.29, flat for the whole run).
+   - Paying: `stance_thigh_sweep`, which pays the sweep rate capped at 3 rad/s, not force.
+   - The policy took the cheap way out and pushed less.
+4. **Later checkpoints are worse again** (E 17 → 13).
+
+#### The evaluator's motor model was weaker than training's and the judge's
+
+- **Training** puts hip, thigh and calf on xTerra's measured dyno curve: `MeasuredDcMotorActuatorCfg`, zero torque at 24.3 rad/s (knee 12.15), 38.7 N·m plateau.
+- **Every sweep so far** (M.23–M.30, all `actuator_model: auto`) used the deploy file's DC line instead: hip/thigh zero torque at 19.03 rad/s (knee 9.52).
+- **At a thigh speed of 9.5 rad/s** that is 20 N·m in the sweeps against 38.7 N·m in training.
+
+Local re-run of the flat dash with `--actuator-model measured`:
+
+| checkpoint | dash s (deploy model → measured) | vx held | legs at torque limit | wheel >40 rad/s |
+|---|---|---|---|---|
+| clear_cont_9299 | 19.16 → **19.02** | 5.39 → 5.46 | 64 % → **21 %** | 65 % → 59 % |
+| csw_speed_8800 | 19.51 → **19.27** | 5.36 → 5.38 | 45 % → **12 %** | 0 % → 0 % |
+
+**Consequences:**
+- Dashes are 0.15–0.25 s faster on the measured curve.
+- The legs are far from their torque limit, so the "legs saturate" readings of M.28–M.30 are artefacts of the eval model.
+- The G/kp_1.2 speed gain (5.87 m/s) was explained wrongly in conversation as extra leg torque. On the real curve the legs have the torque already.
+- `rank_sweeps.py` counts a knee run as `leg_speed_peak_frac > 12.15/9.5157`. On measured-curve sweeps that fraction is relative to 12.15, so the threshold must become 1.0 there.
+
+Future sweeps should pass `--actuator-model measured`. The ranking so far is on the wrong model; passes and falls on obstacles may move.
+
+#### What holds the top speed at ~5.5 m/s
+
+**1. The curriculum is not the limiter.** The speed exam already does what a longer settle would do:
+- `band_settle_s` = 2.0 s: since SprintTrotSteady (1 → 2 s), the exam scores only steps at least 2 s after each command change, at every speed.
+- `track_lin_vel_x_transient` (−0.5): charges |cmd − v| for the first 2 s after every command change, so reaching the command sooner is strictly better.
+- `min_accel_frac` 0.75: blocks a cap raise if the acceleration after command steps falls below 75 % of its reference.
+- The speed error stays in every tracking reward.
+
+csw_speed, iterations 8800–9300:
+
+| exam signal | value | bar |
+|---|---|---|
+| fleet cap | 6.27 m/s | – |
+| settled at-cap abs error | **0.73 m/s** | raise needs < max(0.35, 0.1 × cap) = 0.63 |
+| relative error | 0.126 | raise needs < 0.20 (passes) |
+| acceleration after command steps | **4.0 m/s²** | floor 0.75 × 2.70 = 2.0 (passes) |
+| mean time to reach a high-band command | 1.2 s (`rise_time` / `rise_cnt`) | inside the 2 s settle |
+| share of timed rises that never reach the command | 32 % | – |
+
+- The robot accelerates fast and settles within the 2 s window, then holds ~0.7 m/s short of the cap.
+- That is a steady-state shortfall, the same as the sweep's dash (commanded 6.0, held 5.37–5.46).
+- A longer settle or a stronger acceleration reward would not raise the cap: the policy cannot hold more than ~5.5 m/s.
+
+**2. The thighs work against the motion.** Flat dash, steady above 5 m/s, measured curve:
+
+| | clear_cont_9299 | csw_speed_8800 |
+|---|---|---|
+| thigh +work / −work / net (J/m) | 7.0 / −33.3 / **−26.3** | 17.2 / −36.3 / **−19.1** |
+| wheel net (J/m) | 56.7 | 47.2 |
+| thigh share of positive work | 8 % | 20 % |
+| thigh peak speed | 9.4 rad/s (39 % of 24.3) | 9.8 rad/s (40 %) |
+| cadence / stride length | 3.50 Hz / 1.58 m | 3.26 Hz / 1.67 m |
+
+- **Where the work goes.** Split by the direction the thigh turns:
+  - Positive work is done while the leg sweeps back (the stance push).
+  - Most negative work is done while the leg swings forward: front −468, rear −737 J over the run (csw_speed).
+  - So the thighs mostly brake the leg's own return swing.
+- **The motors are not the ceiling.** The thigh motors use 40 % of their speed and are at their torque limit 12–21 % of the time on the measured curve. The policy's gait is.
+- **What 6.2 m/s would need.** At 3.26 Hz, a 1.9 m stride; at 1.67 m, 3.7 Hz.
+
+**3. The wheels carry most of the drive at their limit.**
+- They do 54–61 % of the positive work.
+- Rim speed is capped at 45 × 0.086 = 3.87 m/s, and 3.4 m/s under the wheel rules (40 rad/s).
+- Every m/s above that has to come from the leg sweeping the axle back in stance. With the thighs net braking, that sweep is the bottleneck.
+
+**4. What the literature says**
+
+**Shin et al. 2023** (KAIST HOUND, 45 kg, 6.5 m/s; arXiv 2312.17507):
+- The motor operating region is enforced by clipping torque to the voltage-limited torque-speed region. It is not a reward penalty.
+- Torque, joint-speed and acceleration penalties are tiny (‖τ‖² −2e-4, ‖q̇‖² −3e-4) against a velocity-tracking weight of 6.0. The tracking weights are raised further with speed, because the growing penalties made the policy give up tracking at high speed.
+- Without the operating-region model: 4.5 m/s on hardware instead of 6.5. Without the gait reward: 6.0.
+- Gait at 6.5 m/s: diagonal pairs, ~4 Hz.
+- No acceleration reward. Commands ramp over the first 1 s from rest, and command jumps are capped at 2 m/s.
+
+**Tao et al. 2026** (BlackPanther2, 36.5 kg, 13.2 m/s treadmill / 11.65 m/s outdoors; arXiv 2609.13289):
+- **Refined motor model.** A PMSM model with the d-axis voltage gave +0.7 m/s in sim against a simplified DC model (12.4 against 11.7). Linear models overestimate torque at speed.
+- **Adaptive command scheduling.** The next command is drawn within ±1 m/s of the current speed: 12.4 m/s against 11.0 with uniform sampling. Fixed-acceleration scheduling collapsed.
+- **Rewards.** No acceleration reward. Joint power is charged at only −1e-6.
+- **Stated limits.** Hip actuator output, hip–knee load coupling, and the actuator boundary.
+
+**How our line maps onto these:**
+
+| Lesson | Status in our line |
+|---|---|
+| Refined actuator model in training | ✓ xTerra's measured curve (the evaluator didn't use it, above) |
+| ACS | tried in M.15: more robust, faster on rough ground, flat dash 0.16 s slower than 36899 |
+| Tracking weight rising with speed | ✓ `tracking_weight_from_speed_cap` (gain 1 from cap 3.4 to 6.5) |
+| Actuator limit by clipping, not penalty | ✗ we clip **and** penalise: `leg_torque_soft_limit` −4 (90 %, relaxed to 97 % above 5.5 m/s), `calf_over_no_load` −15 (−45 in the drive stages), `energy_eff` +0.5 |
+| Small leg penalties against a dominant tracking reward | ✗ our tracking terms are weight ~1 among ~60 terms, several of weight 10–200 |
+
+**Conclusion:** the remaining speed is in the gait (thigh braking on the return swing, cadence and stride), not in the motors or the curriculum. The papers point at two levers:
+- Let the clipped actuator model set the leg limit instead of penalties (HOUND).
+- Make tracking at the cap outweigh the leg penalties at high speed (HOUND §II-E3).
+
+A third lever, charging the thigh's return-swing braking harder, is ruled out by the split-VPIES ladder (A8b): that
+braking is the leg reversing in the air, and pricing it harder buys a shorter stroke.
+
+The ladder's A9/A10 (phase2_split_vpies_progress.md §7) measured the same imbalance on this robot:
+- At 6 m/s, +0.1 m/s earned ~0.07/s of tracking against ~1.23/s of effort penalties.
+- A10 broke 6 m/s (A8b 5.91 → 6.09–6.18 held) by paying speed above 5 m/s, capped at the command, and halving six
+  effort penalties on sprint commands only.
+
+M.31 applies that.
+
+The judge's knee rule (12.15 rad/s, back-driven on landings) has to stay a penalty: the motor cannot drive past it, it is pushed past it by impacts.
+
+### M.31 ClearStackWheelSpeedSprint (csw_sprint): sprint pay and effort relax, resumes csw_speed `model_8800` (not trained yet)
+
+`…_clear_stack_wheel_speed_sprint_h12_env_cfg.py`, queue name `csw_sprint`. Resumes `2026-11-26_14-47-15_csw_speed`
+`model_8800` (87/93, 19.34 s); override with `SPEED_RUN` / `SPEED_CKPT`. Reward-only changes; the network, curriculum,
+events, terminations and observations are csw_speed's.
+
+| Change | Value | Source |
+|---|---|---|
+| `sprint_top_speed` (new, `sprint_speed`) | +2.0 × (min(vx, cmd) − 5), clamped to [0, 2], on commands ≥ 5 m/s | A10's term. Each 0.1 m/s above 5 earns +0.2/s on top of `sprint_speed` (+1 from 3 m/s); overshoot earns nothing |
+| Effort penalties ×0.5 from 4.5 to 5.5 m/s commanded (`speed_relaxed`) | `swing_negative_work`, `joint_torque_rate`, `soft_landing`, `ground_reaction_force_moving`, `leg_torque_soft_limit` | A10's six (`joint_torques` has no match here; `joint_velocity_reserve` ≈ our torque reserve). HOUND: the measured-curve clip already sets the leg limit |
+| `front_thigh_back_stop` (new, `joint_past_default`) | −10 per rad past default + 25° (62.2°), front thighs | The ladder's A8–A10 stop. A10's sprint pay moved the front wheel back under the belly (thigh peak 57.5 → 60.9°, same-side wheel gap 11.8 → 10.6 cm), and that wheel pair is where our self-collisions are. csw_speed_8800 peaks at 49°. Weight: 3° past the stop costs what +0.25 m/s earns |
+
+**Kept whole:**
+- the judge's knee rule (`calf_over_no_load` −15; not ×3, since the drive stages' restrictions cut the leg push, M.30)
+- the joint-range guards, `self_collision`, the clearance barriers, every wheel rule, the attitude terms
+
+**No curriculum change** (M.30): the exam already scores settled tracking 2 s after each command, and
+`track_lin_vel_x_transient` charges the time to reach a command.
+
+**Watch:**
+- `Episode_Reward/sprint_top_speed` rising
+- the fleet cap above 6.3 with the at-cap error falling below 0.63 m/s
+- `front_thigh_back_stop` staying ≈ 0
+- self-collision terminations against csw_speed's 0.53–0.67
+
+A10's price was trunk steadiness and wheel gap, so sweep per checkpoint with `--actuator-model measured`.
+
+**Tests** (`tests/test_m31_sprint.py`, 10 passed):
+- the reward diff against csw_speed is exactly these terms
+- A10's formula values, the 4.5 → 5.5 m/s gate and the thigh-stop maths
+- the queue resumes csw_speed `model_8800`
+- a live env steps on CPU
+- `rank_sweeps.py`'s knee threshold follows each run's actuator model: 1.0 on `measured`, 12.15/9.5157 otherwise, with
+  a warning when sweeps on different models are compared
+
+A 2-iteration CPU training run built and logged every new term.
 
 ## N. The measured leg motor and the fastest checkpoints
 

@@ -58,6 +58,12 @@
 #   only_drive     ClearDrive                    Clear + the four drive terms (compare with clear_cont)
 #   csw_drive      ClearStackWheelGapSpeedDrive  csw_both + the four drive terms (compare with csw_both)
 #
+# M.31 sprint pay (split-VPIES A10 + HOUND), resuming csw_speed model_8800 (SPEED_RUN / SPEED_CKPT override the source):
+#   csw_sprint     ClearStackWheelSpeedSprint    csw_speed + speed paid above 5 m/s (capped at the command), five effort
+#                                                penalties halved from 4.5 to 5.5 m/s commanded, front thigh stop
+#
+#     DEVICE=cuda:1 scripts/mjlab/queue_stages.sh csw_sprint
+#
 # Every stage starts from the same checkpoint, so each one is compared with the others (and with the
 # model_4400 baseline) on its own: run the 114-case sweep on the stage's checkpoints afterwards.
 # Resume (not warm start): weights, optimizer, std schedule, curricula and terrain levels carry over.
@@ -81,13 +87,15 @@ declare -A TASK=( [wheel_mean]=WheelMean [ceil]=Ceil [clear]=Clear [success]=Suc
                   [csw_both]=ClearStackWheelGapSpeed [csw_both_robust]=ClearStackWheelGapSpeedRobust
                   [only_wheel]=ClearWheel [only_stride]=ClearStride [only_barrier]=ClearBarrier
                   [only_stack]=ClearStack [only_terrain]=ClearJudgeTerrain [only_track]=ClearTrack
-                  [only_drive]=ClearDrive [csw_drive]=ClearStackWheelGapSpeedDrive )
+                  [only_drive]=ClearDrive [csw_drive]=ClearStackWheelGapSpeedDrive
+                  [csw_sprint]=ClearStackWheelSpeedSprint )
 CLEAR_CKPT="${CLEAR_CKPT:-model_6800.pt}"
 declare -A SRC_RUN=() SRC_CKPT=()
 for s in clear_gap clear_cont csw csw_gap csw_speed csw_both csw_both_robust \
          only_wheel only_stride only_barrier only_stack only_terrain only_track only_drive csw_drive; do
   SRC_RUN[$s]="${CLEAR_RUN:-}"; SRC_CKPT[$s]="$CLEAR_CKPT"
 done
+SRC_RUN[csw_sprint]="${SPEED_RUN:-2026-11-26_14-47-15_csw_speed}"; SRC_CKPT[csw_sprint]="${SPEED_CKPT:-model_8800.pt}"
 ORDER=(wheel_mean clear success robust all)  # 'ceil' is run only when named
 STAGES=("$@"); [ ${#STAGES[@]} -eq 0 ] && STAGES=("${ORDER[@]}")
 
