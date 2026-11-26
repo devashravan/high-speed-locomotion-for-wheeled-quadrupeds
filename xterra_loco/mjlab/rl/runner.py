@@ -385,9 +385,12 @@ class TerrainCurriculumMixin:
             return
         num_rows, num_cols = terrain.terrain_origins.shape[:2]
         saved_names, names = state.get("names"), self._terrain_names()
-        if (saved_names is None and self.require_terrain_names) or (
-            saved_names is not None and names is not None and list(saved_names) != names
-        ):
+        if saved_names is not None and names is not None and list(saved_names) != names:
+            # Columns added, removed or renamed (e.g. a new 'bars' column): keep each env's freshly sampled column
+            # and give it a level earned on the SAME-NAMED column of the checkpoint, so a resume does not put the
+            # whole fleet back on row 0 (M.25's first runs restarted at mean level 0.4 instead of ~13).
+            levels, types = self._remap_levels_by_name(terrain, levels, types, list(saved_names), names, num_rows)
+        elif saved_names is None and self.require_terrain_names:
             # Same column count does not mean the same columns: levels earned on
             # one terrain would be put on another.
             print(
@@ -395,8 +398,9 @@ class TerrainCurriculumMixin:
                 "terrain levels restart at 0, speed cap kept."
             )
             return
-        # Old checkpoints carry no column count: infer it from the column ids.
-        saved_cols = int(state.get("num_cols", int(types.max()) + 1))
+        # Old checkpoints carry no column count: infer it from the column ids (after a remap the ids are this grid's).
+        saved_cols = num_cols if (saved_names is not None and names is not None and list(saved_names) != names) \
+            else int(state.get("num_cols", int(types.max()) + 1))
         if saved_cols != num_cols:
             # Restoring the old column ids would leave any new column empty, so
             # keep the freshly sampled columns and restart levels at 0. The
@@ -429,6 +433,36 @@ class TerrainCurriculumMixin:
             f"{float(levels.float().mean()):.2f}"
             + (f", speed cap {cap:.2f} m/s" if cap is not None else "")
         )
+
+    @staticmethod
+    def _remap_levels_by_name(terrain, levels, types, saved_names, names, num_rows):
+        """Levels for this grid from a checkpoint whose columns differ: every env keeps the column it was just
+        sampled on; if that column's name existed in the checkpoint, its level is drawn from the levels the
+        checkpoint's envs held on that column (so the spread is kept), clamped to this grid's rows. Envs on a column
+        the checkpoint did not have (new terrain) keep their fresh level (row 0 .. max_init). Returns (levels,
+        types) as CPU tensors in this grid's column ids."""
+        new_types = terrain.terrain_types.detach().cpu().long()
+        new_levels = terrain.terrain_levels.detach().cpu().long().clone()
+        old_levels, old_types = levels.cpu().long(), types.cpu().long()
+        g = torch.Generator().manual_seed(0)
+        kept, fresh = [], []
+        for j, name in enumerate(names):
+            envs = (new_types == j).nonzero(as_tuple=True)[0]
+            if envs.numel() == 0:
+                continue
+            if name not in saved_names:
+                fresh.append(name)
+                continue
+            pool = old_levels[old_types == saved_names.index(name)]
+            if pool.numel() == 0:
+                fresh.append(name)
+                continue
+            pick = torch.randint(0, pool.numel(), (envs.numel(),), generator=g)
+            new_levels[envs] = pool[pick].clamp(max=num_rows - 1)
+            kept.append(f"{name} {float(pool.float().mean()):.1f}")
+        print(f"[INFO] terrain columns changed ({saved_names} -> {names}): levels carried over by column name "
+              f"({', '.join(kept)}); new columns start fresh: {fresh or 'none'}")
+        return new_levels, new_types
 
     def _save_terrain(self, path: str) -> None:
         terrain = self._terrain_state()

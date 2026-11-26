@@ -4949,3 +4949,200 @@ def wheel_idle_spin(
     drive = torch.sign(w) * tau - b * w.abs() - f
     gate = torch.clamp((w.abs() - float(speed_lo)) / max(float(speed_hi) - float(speed_lo), 1e-6), 0.0, 1.0)
     return (on * gate * torch.relu(1.0 - drive / float(drive_ref))).mean(dim=1)
+
+
+# --------------------------------------------------------------------------- #
+# Drive posture: thigh sweeps, knee stays extended in stance, stance wheel pushes
+# --------------------------------------------------------------------------- #
+def _stance_mask(env: "ManagerBasedRlEnv", sensor_name: str, contact_force: float) -> torch.Tensor:
+    """``[B, 4]`` float: wheel on the ground this policy step (any force-history sample above ``contact_force``)."""
+    fh = env.scene[sensor_name].data.force_history
+    assert fh is not None
+    return (torch.max(torch.norm(fh, dim=-1), dim=-1)[0] > float(contact_force)).float()
+
+
+def stance_knee_band(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    asset_cfg: SceneEntityCfg,
+    q_lower: float = -1.45,
+    q_upper: float = -1.15,
+    scale: float = 0.15,
+    max_excess: float = 2.0,
+    v0: float = 4.0,
+    v1: float = 5.0,
+    terrains: tuple[str, ...] = (),
+    contact_force: float = 10.0,
+) -> torch.Tensor:
+    """Stance knee outside the band ``[q_lower, q_upper]`` [rad]: ``mean over stance legs of
+    min((relu(q_lower - q) + relu(q - q_upper)) / scale, max_excess)^2``, times :func:`speed_gate` (``v0 -> v1``) and,
+    if ``terrains`` is given, only on those columns. The calf angle is negative and more negative = more bent (range
+    -2.80 .. -0.86). ``asset_cfg.joint_ids``: the four calf joints in contact order (FL, FR, RL, RR). Use a negative
+    weight.
+
+    Both ends from the dhav1w.xml kinematics (front leg, thigh at its stance mean 0.77):
+
+    * too bent (below ``q_lower``): the thigh sweeps the axle back by the hip-to-axle height per radian, 0.329 m/rad at
+      -1.60 (model_4400's stance, 5.22 m/s) against 0.363 at -1.36 (clear_6800's, 5.37 m/s), and the body rides lower;
+    * too straight (above ``q_upper``): the thigh gains little more (0.385 m/rad at -1.15, 0.397 at -0.95) while the
+      knee's stroke, the leg length it changes per radian, collapses (0.123 m/rad at -1.36, 0.082 at -1.15, 0.040 at
+      -0.95): the stance leg loses its spring (the compression and re-extension of the spring-mass model of running)
+      and its late-stance push, landings pass stiffly into the body, and small knee motions no longer set the height.
+
+    Only stance is charged, and only at speed: the swing fold and the touchdown's compliance are free, and on obstacles
+    the knee may go where it needs (``terrains``)."""
+    asset: Entity = env.scene[asset_cfg.name]
+    on = _stance_mask(env, sensor_name, contact_force)
+    q = asset.data.joint_pos[:, asset_cfg.joint_ids]
+    out = torch.relu(float(q_lower) - q) + torch.relu(q - float(q_upper))
+    x = torch.clamp(out / float(scale), max=float(max_excess))
+    n = on.sum(dim=1).clamp(min=1.0)
+    gate = speed_gate(env, command_name, v0, v1)
+    if terrains:
+        gate = gate * _terrain_mask(env, terrains).float()
+    return gate * (torch.square(x) * on).sum(dim=1) / n
+
+
+def stance_thigh_sweep(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    thigh_body_cfg: SceneEntityCfg,
+    thigh_joint_cfg: SceneEntityCfg,
+    site_cfg: SceneEntityCfg,
+    max_rate: float = 3.0,
+    v0: float = 3.5,
+    v1: float = 4.5,
+    contact_force: float = 10.0,
+) -> torch.Tensor:
+    """The backward axle speed the THIGH alone produces while the wheel is on the ground: per stance leg
+    ``clamp(-((qd_thigh a) x (p_axle - p_thigh)) . heading, 0, max_rate) / max_rate``, ``a`` the thigh joint axis
+    (the thigh link's y axis) in the world; mean over stance legs, times :func:`speed_gate`. In [0, 1]; positive
+    weight. ``*_cfg``: thigh links, thigh joints and axle sites in contact order (FL, FR, RL, RR).
+
+    ``stance_retraction`` pays the axle's net backward speed whatever joint makes it; this pays the thigh's part,
+    so the sweep moves onto the joint with headroom. Why: the thigh uses ~0.31 of its speed range and 55-70 % of its
+    torque (p99) while the knee runs at ~0.70 of its zero-torque speed (REPORT_stage_analysis.md 7.4); A6's jump
+    5.34 -> 5.72 m/s came with the thigh's stance axle speed 2.02 -> 2.76 m/s front, 1.47 -> 2.17 rear, the knee's
+    part near 0 (phase2_split_vpies_progress.md 4.4); the 7.8 m/s policy drives its stride with the thigh. Shin et
+    al. 2023 (HOUND): spread the work over the motors so none sits on its torque-speed limit. A knee working against
+    the thigh lowers the net sweep, which ``stance_retraction`` and ``swing_negative_work`` still see."""
+    from mjlab.utils.lab_api.math import quat_apply  # noqa: PLC0415
+
+    asset: Entity = env.scene[thigh_body_cfg.name]
+    on = _stance_mask(env, sensor_name, contact_force)
+    B = on.shape[0]
+    quat = asset.data.body_link_quat_w[:, thigh_body_cfg.body_ids]  # [B, 4, 4]
+    W = quat.shape[1]
+    y = torch.zeros(B * W, 3, device=env.device)
+    y[:, 1] = 1.0
+    axis = quat_apply(quat.reshape(-1, 4), y).view(B, W, 3)
+    r = asset.data.site_pos_w[:, site_cfg.site_ids] - asset.data.body_link_pos_w[:, thigh_body_cfg.body_ids]
+    qd = asset.data.joint_vel[:, thigh_joint_cfg.joint_ids]
+    v = torch.cross(qd.unsqueeze(-1) * axis, r, dim=-1)
+    yaw = asset.data.heading_w
+    fwd = torch.stack((torch.cos(yaw), torch.sin(yaw)), dim=-1)
+    sweep = torch.clamp(-(v[..., :2] * fwd.unsqueeze(1)).sum(-1), 0.0, float(max_rate)) / float(max_rate)
+    n = on.sum(dim=1).clamp(min=1.0)
+    return speed_gate(env, command_name, v0, v1) * (sweep * on).sum(dim=1) / n
+
+
+def stance_wheel_drive(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    wheel_cfg: SceneEntityCfg,
+    site_cfg: SceneEntityCfg,
+    body_cfg: SceneEntityCfg,
+    drive_ref: float = 3.0,
+    slip_scale: float = 0.5,
+    wheel_radius: float = 0.086,
+    v0: float = 3.5,
+    v1: float = 4.5,
+    contact_force: float = 10.0,
+) -> torch.Tensor:
+    """Forward push of the stance wheels: per stance wheel rolling forward, ``clamp(drive / drive_ref, 0, 1) *
+    grip``, with ``drive = sign(w) tau - b |w| - f`` [N.m] the motor torque left after the wheel joint's damping and
+    frictionloss (compiled model), i.e. the torque that reaches the ground (force = drive / 0.086 m), and ``grip =
+    exp(-(|v_patch| / slip_scale)^2)`` (a skidding wheel scores ~0, as in :func:`stance_wheel_headroom`); mean over
+    stance wheels, times :func:`speed_gate`. In [0, 1]; positive weight. ``*_cfg``: wheel joints, axle sites and wheel
+    bodies in contact order.
+
+    The positive counterpart of :func:`wheel_idle_spin`. A rolling wheel's ground force is its net torque over the
+    radius: ~8 N at 38 rad/s, ~40 N at 30, ~80 N at 20 (DcMotor 14 (1 - w/45) N.m minus 0.034 w + 0.2). A wheel
+    pushes only if the leg sweeps its axle back so it turns slower in stance and the motor keeps torque: the legs
+    set the wheel's ground speed, the wheel motor makes the force (hybrid driving and stepping as one motion,
+    Bjelonic et al. RA-L 2019 / 2020; A6 measured ~0 net ground torque at 33-34 rad/s,
+    phase2_split_vpies_progress.md 4.5). ``drive_ref`` 3 N.m (~35 N) is about what the curve leaves at 30 rad/s."""
+    asset: Entity = env.scene[wheel_cfg.name]
+    jids = wheel_cfg.joint_ids
+    key = tuple(jids) if not isinstance(jids, slice) else "all"
+    cache = env.__dict__.setdefault("_xt_wheel_loss", {})
+    if key not in cache:
+        m = env.sim.mj_model
+        names = [asset.joint_names[j] for j in (range(len(asset.joint_names)) if key == "all" else jids)]
+        dof = [int(m.joint(f"{wheel_cfg.name}/{n}").dofadr[0]) for n in names]
+        cache[key] = (torch.tensor(m.dof_damping[dof], dtype=torch.float32, device=env.device),
+                      torch.tensor(m.dof_frictionloss[dof], dtype=torch.float32, device=env.device))
+    b, f = cache[key]
+    on = _stance_mask(env, sensor_name, contact_force)
+    w = asset.data.joint_vel[:, jids]
+    tau = asset.data.qfrc_actuator[:, jids]
+    drive = torch.sign(w) * tau - b * w.abs() - f
+    v_axle = asset.data.site_lin_vel_w[:, site_cfg.site_ids, :]
+    w_wheel = asset.data.body_link_ang_vel_w[:, body_cfg.body_ids, :]
+    down = torch.zeros_like(w_wheel)
+    down[..., 2] = -float(wheel_radius)
+    rim = torch.cross(w_wheel, down, dim=-1)  # contact point velocity relative to the axle
+    yaw = asset.data.heading_w
+    fwd = torch.stack((torch.cos(yaw), torch.sin(yaw)), dim=-1).unsqueeze(1)
+    rolling_fwd = ((rim[..., :2] * fwd).sum(-1) < 0.0).float()  # rolling forward: the rim moves back at the ground
+    grip = torch.exp(-torch.square(torch.norm((v_axle + rim)[..., :2], dim=-1) / float(slip_scale)))
+    push = torch.clamp(drive / float(drive_ref), 0.0, 1.0) * grip * rolling_fwd
+    n = on.sum(dim=1).clamp(min=1.0)
+    return speed_gate(env, command_name, v0, v1) * (push * on).sum(dim=1) / n
+
+
+def leg_load_balance(
+    env: "ManagerBasedRlEnv",
+    asset_cfg: SceneEntityCfg,
+    command_name: str,
+    tau_s: float = 0.5,
+    dead_zone: float = 0.2,
+    max_excess: float = 1.0,
+    min_cmd: float = 1.0,
+) -> torch.Tensor:
+    """Uneven load between the legs, per motor type, averaged over strides: for each type (hip, thigh, calf, wheel)
+    the coefficient of variation across the four legs of ``u = sqrt(EMA((tau / tau_avail)^2))``, the RMS torque use of
+    each motor over the last ~``tau_s`` (torque over what the motor can give at its current speed, the measured curve
+    for the legs, :func:`dc_torque_use`); ``sum over types of min(relu(CV - dead_zone), max_excess)``, on envs commanded
+    at least ``min_cmd`` m/s. Use a negative weight.
+
+    ``asset_cfg.joint_ids``: 16 joints TYPE-major, each type in leg order (FL, FR, RL, RR): hips, thighs, calves, wheels.
+
+    Why: a motor's heat goes with torque squared, and the fastest robots spread it so no single motor is the
+    bottleneck (Shin et al. 2023, HOUND: motor operating-region constraints and a reward that distributes torque over
+    the legs). Ours do not: on the flat dash the rear thighs do 6 W of positive work against 24 W front (clear_6800,
+    REPORT_stage_analysis.md 7.3); with a corner payload two hips sat at their 40 N.m limit 48 % of the time while the
+    others averaged ~9 N.m (12.1). The EMA spans 2-3 strides (5 strides / s), so the trot's own alternation, two legs
+    loaded at a time, is not charged, only a leg that carries more over whole strides; the dead zone leaves room for
+    the front / rear difference the COM and a payload impose. State: ``env._xt_load_ema`` [B, 16], restarted at each
+    episode start."""
+    asset: Entity = env.scene[asset_cfg.name]
+    use = dc_torque_use(env, asset, asset_cfg.joint_ids)  # [B, 16]
+    sq = use * use
+    ema = getattr(env, "_xt_load_ema", None)
+    if ema is None or ema.shape != sq.shape:
+        ema = sq.clone()
+    alpha = min(env.step_dt / max(float(tau_s), 1e-6), 1.0)
+    fresh = (env.episode_length_buf <= 1).unsqueeze(1)
+    ema = torch.where(fresh, sq, ema + alpha * (sq - ema))
+    env._xt_load_ema = ema
+    u = torch.sqrt(ema.clamp(min=0.0)).view(-1, 4, 4)  # [B, type, leg]
+    mean = u.mean(dim=2)
+    cv = u.std(dim=2, unbiased=False) / mean.clamp(min=0.05)
+    cv = torch.where(mean > 0.05, cv, torch.zeros_like(cv))  # an idle motor type carries no load to balance
+    cost = torch.clamp(cv - float(dead_zone), min=0.0, max=float(max_excess)).sum(dim=1)
+    moving = env.command_manager.get_command(command_name)[:, :2].norm(dim=1) >= float(min_cmd)
+    return cost * moving.float()

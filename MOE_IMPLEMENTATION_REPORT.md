@@ -2612,6 +2612,72 @@ To run alone on Clear's terrain, `apply_stack` takes the stack columns that exis
 Speed's stride terms moved to `apply_stride`, which `apply_speed` calls; the combined stages' configs are unchanged
 (`test_m25_stages.py`).
 
+### M.27 Drive posture: thigh sweeps, knee in a moderate band in stance, wheel pushes, load shared (not trained yet)
+
+Two stages, both resuming Clear `model_6800`:
+- `only_drive` (`ClearDrive`): Clear + the four drive terms. Compare with `clear_cont`.
+- `csw_drive` (`ClearStackWheelGapSpeedDrive`): `csw_both` + the same terms. Compare with `csw_both`.
+
+The terms ramp in from 0 over 300 updates. In `csw_drive` they join the base's wheel ramp, because
+`reward_weight_ramp` keeps one state per env.
+
+**Mechanism** (each part from a measurement on this robot or a published result):
+- **The wheel contact carries all horizontal force.** Force = (wheel motor torque − the wheel joint's damping and
+  friction) / 0.086 m, so ~8 N at 38 rad/s, ~40 N at 30, ~80 N at 20. Near its top speed a wheel pushes nothing.
+- **The legs are the gearbox.** Sweeping the axle back in stance lowers the wheel's ground speed, the wheel keeps
+  torque, and it pushes. Body speed = rim speed + stance sweep (A6, phase2_split_vpies_progress.md). Bjelonic et al.
+  (RA-L 2019, 2020) treat wheeled-legged driving and stepping as one motion.
+- **The thigh should make the sweep.** It has the longest lever (0.33–0.37 m of axle per rad) and unused headroom
+  (~0.31 of its speed range, 55–70 % of its torque at p99), while the knee runs at ~0.70 of its zero-torque speed.
+  - Shin et al. 2023 (HOUND, 6.5 m/s) keep every motor inside its operating region and spread torque over the legs.
+  - A6 (5.34 → 5.72 m/s) and the 7.8 m/s policy both drive the stride with the thigh.
+- **The knee should be moderately extended, not stiff.**
+  - A crouch shortens the thigh's lever (0.330 m/rad at −1.59 rad vs 0.366 at −1.36) and lowers the body 2.6 cm.
+  - But the knee's late-stance extension also sweeps the axle back (0.15–0.21 m/rad) and lifts the body, and its
+  flexion absorbs touchdown.
+  - Park et al. 2017 (MIT Cheetah 2): speed comes from the stance impulse and its timing, not a fixed leg shape.
+
+**Terms.** Each is worth up to about 1–2 per second against ~4 per second of speed reward, strong on purpose:
+
+| term | weight | what it pays or charges |
+|---|---|---|
+| `stance_knee_band` | −6 | stance knee outside [−1.45, −1.15] rad, `((distance outside)/0.15)²`: 1 at −1.60 (model_4400's crouch) and at −1.00; commanded 4 → 5 m/s; flat and random_rough only, so obstacles keep the knee free. Too bent shortens the thigh's lever; too straight costs the leg its spring and push: from −1.36 to −0.95 the thigh's lever grows only 0.363 → 0.397 m/rad while the knee's stroke falls 0.123 → 0.040 m/rad, so landings go stiff and the gait erratic. clear_6800's stance knees: −1.36 / −1.37 front, −1.42 / −1.49 rear. |
+| `stance_thigh_sweep` | +2 | the backward axle speed the thigh alone makes in stance, `(qd·a) × (p_axle − p_thigh)` along the heading, up to 3 m/s; commanded 3.5 → 4.5 m/s. `stance_retraction` keeps paying the net sweep, so a knee working against the thigh still costs. Checked against MuJoCo's `mj_jacSite`. |
+| `stance_wheel_drive` | +2 | net drive torque of the stance wheels rolling forward (motor minus the compiled model's damping and frictionloss), up to 3 N·m (~35 N), with a grip factor so a skidding wheel scores ~0. The positive counterpart of `wheel_idle_spin`. |
+| `leg_load_balance` | −2 | per motor type (4 hips, 4 thighs, 4 knees, 4 wheels): coefficient of variation across the legs of each motor's RMS torque use over ~0.5 s (2–3 strides), beyond a 0.2 dead zone, capped at 1 per type, while moving. |
+
+Why `leg_load_balance`:
+- A motor's heat goes with torque squared, and HOUND spreads torque so no motor is the bottleneck.
+- Ours don't share. The rear thighs do 6 W of positive work against 24 W at the front (7.3). Under a corner payload two
+  hips sat at 40 N·m 48 % of the time while the others averaged ~9 (12.1).
+- The 0.5 s average leaves the trot's two-legs-at-a-time alternation free. The dead zone leaves room for the front /
+  rear share the COM and a payload impose.
+
+**Unchanged:** the knee's speed limit (`calf_over_no_load`, past 12.15 rad/s) and the torque soft limit. The thigh is
+given the work; the knee is not pushed past its motor.
+
+**Terrain levels on a resume across a terrain change (runner fix).** `TerrainCurriculumMixin._restore_terrain` put
+every env back on row 0 whenever the column list changed. Adding `bars` did that to every M.25 stage with the new
+terrain:
+- `csw_both` restarted at mean level 0.4 instead of ~13.2 and reached only 10.9 by 9299.
+- Its early low self-collision rate (0.46 vs 0.65) was easy terrain.
+
+Now each env keeps its freshly sampled column. If that column's name existed in the checkpoint, the env gets a level
+the checkpoint's envs held on it (drawn from them, so the spread is kept, clamped to the grid). Only new columns (bars)
+start fresh. `csw_gap`, `csw_speed` and `csw_both` from 2026-11-26 trained before this fix; `csw`, `only_terrain`,
+`csw_both_robust` and `csw_drive` started after it get it.
+
+**Tests** (`tests/test_m27_drive.py`, 8, CPU 2026-11-26):
+- both stages add only the four terms (weights, gates, terrains), ramped
+- the remap keeps levels by name, starts `bars` fresh and clamps to the grid
+- the thigh-sweep velocity equals `mj_jacSite`'s thigh column for all four legs
+- the knee band is 0 inside [−1.45, −1.15] and 1 at −1.60 and at −1.00
+- the knee and wheel terms select the right joints and read the XML's wheel losses
+- the balance term is 0 for an even split and exactly its cap for one leg carrying a type's load
+
+End-to-end on CPU: a 2-iteration Clear checkpoint (6 columns) resumed into `csw_drive` (7 columns) printed "levels
+carried over by column name … new columns start fresh: ['bars']" and trained.
+
 ## N. The measured leg motor and the fastest checkpoints
 
 ### N.1 Motor model

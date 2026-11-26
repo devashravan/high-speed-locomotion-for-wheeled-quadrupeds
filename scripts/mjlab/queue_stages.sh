@@ -53,6 +53,11 @@
 #     CLEAR_RUN=<TS>_clear DEVICE=cuda:3 scripts/mjlab/queue_stages.sh clear_cont only_wheel only_stride only_barrier
 #     CLEAR_RUN=<TS>_clear DEVICE=cuda:4 scripts/mjlab/queue_stages.sh only_stack only_terrain only_track
 #
+# M.27 drive posture (thigh sweeps the stride, stance knee kept extended at speed, stance wheel pushes, load shared
+# evenly across the legs), also from Clear model_6800 (CLEAR_RUN as above):
+#   only_drive     ClearDrive                    Clear + the four drive terms (compare with clear_cont)
+#   csw_drive      ClearStackWheelGapSpeedDrive  csw_both + the four drive terms (compare with csw_both)
+#
 # Every stage starts from the same checkpoint, so each one is compared with the others (and with the
 # model_4400 baseline) on its own: run the 114-case sweep on the stage's checkpoints afterwards.
 # Resume (not warm start): weights, optimizer, std schedule, curricula and terrain levels carry over.
@@ -75,11 +80,12 @@ declare -A TASK=( [wheel_mean]=WheelMean [ceil]=Ceil [clear]=Clear [success]=Suc
                   [csw]=ClearStackWheel [csw_gap]=ClearStackWheelGap [csw_speed]=ClearStackWheelSpeed
                   [csw_both]=ClearStackWheelGapSpeed [csw_both_robust]=ClearStackWheelGapSpeedRobust
                   [only_wheel]=ClearWheel [only_stride]=ClearStride [only_barrier]=ClearBarrier
-                  [only_stack]=ClearStack [only_terrain]=ClearJudgeTerrain [only_track]=ClearTrack )
+                  [only_stack]=ClearStack [only_terrain]=ClearJudgeTerrain [only_track]=ClearTrack
+                  [only_drive]=ClearDrive [csw_drive]=ClearStackWheelGapSpeedDrive )
 CLEAR_CKPT="${CLEAR_CKPT:-model_6800.pt}"
 declare -A SRC_RUN=() SRC_CKPT=()
 for s in clear_gap clear_cont csw csw_gap csw_speed csw_both csw_both_robust \
-         only_wheel only_stride only_barrier only_stack only_terrain only_track; do
+         only_wheel only_stride only_barrier only_stack only_terrain only_track only_drive csw_drive; do
   SRC_RUN[$s]="${CLEAR_RUN:-}"; SRC_CKPT[$s]="$CLEAR_CKPT"
 done
 ORDER=(wheel_mean clear success robust all)  # 'ceil' is run only when named
