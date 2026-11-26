@@ -4467,3 +4467,38 @@ def front_swing_floor(
     fwd = asset.data.joint_vel[:, asset_cfg.joint_ids] < 0.0
     m = swinging & fwd & ~miss
     return torch.sum(low * m.float(), dim=1) * _forward_speed_gate(env, command_name, v0, v1)
+
+
+# --------------------------------------------------------------------------- #
+# Exp A10 "sprint": effort penalties relaxed on sprint commands only
+# --------------------------------------------------------------------------- #
+def sprint_relaxed(
+    env: "ManagerBasedRlEnv",
+    relax_func,
+    relax_command: str = "twist",
+    relax_v_lo: float = 4.5,
+    relax_v_hi: float = 5.5,
+    relax_scale: float = 0.5,
+    **term_params,
+) -> torch.Tensor:
+    """Another reward term, scaled down on fast forward commands:
+    ``relax_func(env, **term_params) x (1 - (1 - relax_scale) x b)``, with
+    ``b`` = :func:`_speed_blend` of the forward command (0 at |cmd_x| <=
+    ``relax_v_lo``, 1 at >= ``relax_v_hi``). Below ``relax_v_lo`` the term is
+    exactly the wrapped one.
+
+    The wrapped term's own parameters stay at the top level of the term's
+    ``params`` (so the reward manager resolves its ``SceneEntityCfg``s as
+    before); this wrapper's take the ``relax_`` prefix so they never collide
+    (e.g. a wrapped ``command_name``). Plain function terms only.
+
+    Why: A7 model_200 at a 6.0 m/s command in the A9 env (5.76 m/s actual)
+    pays ~1.2/s of effort penalties (swing braking, torque rate, torques,
+    landing force, joint speed reserve) while each extra 0.1 m/s earns only
+    ~0.07/s of forward tracking, so pushing harder near top speed loses
+    reward. Relaxing them on sprint commands only keeps the low-speed gait,
+    where the robot spends most of its time, exactly as trained."""
+    assert 0.0 <= relax_scale <= 1.0, relax_scale
+    value = relax_func(env, **term_params)
+    b = _speed_blend(env, relax_command, relax_v_lo, relax_v_hi)
+    return value * (1.0 - (1.0 - relax_scale) * b)

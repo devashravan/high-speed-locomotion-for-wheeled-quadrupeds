@@ -67,6 +67,8 @@ from .phase2_env_cfg_split_vpies_landing_hold import dhav1w_phase2_split_vpies_l
 from .split_vpies_landing_hold_rl_cfg import dhav1w_split_vpies_landing_hold_ppo_runner_cfg
 from .phase2_env_cfg_split_vpies_stride import dhav1w_phase2_split_vpies_stride_env_cfg
 from .split_vpies_stride_rl_cfg import dhav1w_split_vpies_stride_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_sprint import dhav1w_phase2_split_vpies_sprint_env_cfg
+from .split_vpies_sprint_rl_cfg import dhav1w_split_vpies_sprint_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -343,5 +345,17 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_stride_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_stride_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_stride_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "sprint" (Exp A10): A8c with sprint_speed (+2, commands >= 5 m/s),
+# effort penalties halved on sprint commands, the front landing cap at 15 cm,
+# a 7.0 m/s flat ceiling, flat start 5.8 and a cap floor (flat 5.5, uneven
+# 4.8). Warm-start from A8b model_500.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesSprint-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_sprint_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_sprint_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_sprint_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )
