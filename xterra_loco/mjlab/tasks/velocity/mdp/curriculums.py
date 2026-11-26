@@ -593,3 +593,163 @@ def event_range_ramp(
     lo, hi = (float(v) for v in full_range)
     env.event_manager.get_term_cfg(event_name).params[param_name] = (lo * frac, hi * frac)
     return {"scale": torch.tensor(frac)}
+
+
+def row_speed_and_terrain_levels(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    command_name: str,
+    row_cap_by_column: dict[str, tuple[float, float]],
+    row_promote_err: float = 0.12,
+    row_min_band_steps: int = 50,
+    row_bands: int = 4,
+    row_band_min_episodes: int = 40,
+    **column_params,
+) -> dict[str, torch.Tensor]:
+    """Speed and terrain level rising together: one forward cap per TILE.
+
+    Columns named in ``row_cap_by_column`` (``{name: (cap at row 0, cap at
+    the top row)}``) get a cap per row, linear in the row:
+
+        cap(row) = lo + (hi - lo) * row / (num_rows - 1)
+
+    so a tile's difficulty and its commanded speed rise together. Each env
+    draws its commands with its own tile's cap (the twist term's
+    ``column_cap_x`` becomes ``[num_cols, num_rows]``) and is judged on its own
+    episode, never on a pool of rows:
+
+        up:   no real fall, |E| >= min_expected_m, covered >= promote_ratio
+              (per column, ``promote_ratio_by_column``) of the commanded
+              displacement, and at least ``row_min_band_steps`` steady steps
+              commanded near its tile's cap with a relative error <=
+              ``row_promote_err`` there (so an episode of slow commands cannot
+              promote)
+        down: a real fall, or |E| >= min_expected_m and covered < demote_ratio
+
+    A row that cannot be held at its speed is simply where the env stays; the
+    top row's cap is the end of the ramp.
+
+    Every other column (flat) keeps :func:`column_speed_and_terrain_levels`'
+    error-driven cap (``column_params`` are its arguments; every column is
+    passed to it as fixed, so it moves no rows). Its pooled
+    ``rel_err/abs_err/fall_frac`` of the ramp columns are still logged, and
+    per row band (``row_bands`` equal groups of rows) this term logs
+    ``rowband<b>/rel_err/<name>`` and ``rowband<b>/fall_frac/<name>`` over
+    windows of ``row_band_min_episodes`` episodes, plus ``cap_mean/<name>``
+    (mean cap of the envs on that column): the speed actually trained per
+    difficulty, which a pooled number hides. State lives on
+    ``env._xt_speed_row_*`` (checkpointed with the column state).
+    """
+    terrain = env.scene.terrain
+    assert terrain is not None and terrain.cfg.terrain_generator is not None
+    term = env.command_manager.get_term(command_name)
+    assert term is not None
+    names = list(terrain.cfg.terrain_generator.sub_terrains.keys())
+    unknown = sorted(set(row_cap_by_column) - set(names))
+    if unknown:
+        raise ValueError(f"row_cap_by_column names {unknown} not in sub_terrains {names}")
+    fixed = tuple(column_params.pop("fixed_columns", ("flat",)))
+    clash = sorted(set(row_cap_by_column) & set(fixed))
+    if clash:
+        raise ValueError(f"row_cap_by_column names {clash} are fixed columns (rows never move)")
+
+    # ---------------- per-column caps (flat), no row moves ----------------
+    out = column_speed_and_terrain_levels(
+        env, env_ids, command_name, fixed_columns=tuple(names), **column_params
+    )
+
+    nrow = int(terrain.terrain_origins.shape[0])
+    ramp = torch.zeros(len(names), dtype=torch.bool, device=env.device)
+    for name in row_cap_by_column:
+        ramp[names.index(name)] = True
+
+    # ---------------- terrain rows of the ramp columns ----------------
+    types = terrain.terrain_types[env_ids].long()
+    fall_terms = column_params.get("fall_terms", ("fell_over", "base_contact"))
+    fell = torch.zeros(env_ids.numel(), dtype=torch.bool, device=env.device)
+    for name in fall_terms:
+        if name in env.termination_manager.active_terms:
+            fell |= env.termination_manager.get_term(name)[env_ids]
+    robot = env.scene["robot"]
+    actual = robot.data.root_link_pos_w[env_ids, :2] - env.scene.env_origins[env_ids, :2]
+    expected = torch.stack(
+        (term.metrics["expected_net_dx"][env_ids], term.metrics["expected_net_dy"][env_ids]), dim=1
+    )
+    exp_norm = torch.norm(expected, dim=1)
+    ratio = (actual * expected).sum(dim=1) / exp_norm.clamp(min=1e-6) ** 2
+    tested = exp_norm >= float(column_params.get("min_expected_m", 2.0))
+    by_col = column_params.get("promote_ratio_by_column") or {}
+    promote_at = torch.tensor(
+        [float(by_col.get(n, column_params.get("promote_ratio", 0.9))) for n in names], device=env.device
+    )
+    band_cnt = term.metrics["band_x_cnt"][env_ids]
+    band_err = term.metrics["band_x_err"][env_ids]
+    band_rel = band_err / term.metrics["band_x_mag"][env_ids].clamp(min=1e-6)
+    at_speed = (band_cnt >= float(row_min_band_steps)) & (band_rel <= float(row_promote_err))
+    started = env.common_step_counter > 0
+    on_ramp = ramp[types] & started
+    move_up = on_ramp & ~fell & tested & (ratio >= promote_at[types]) & at_speed
+    move_down = on_ramp & (fell | (tested & (ratio < float(column_params.get("demote_ratio", 0.4)))))
+    levels_before = terrain.terrain_levels[env_ids].clone()
+    terrain.update_env_origins(env_ids, move_up, move_down)
+
+    # ---------------- per-row-band windows (judged on the row played) -------
+    nb = max(1, min(int(row_bands), nrow))
+    if not hasattr(env, "_xt_speed_row_win"):
+        env._xt_speed_row_win = [[[0.0] * 5 for _ in range(nb)] for _ in names]
+        env._xt_speed_row_stats = [[[float("nan")] * 2 for _ in range(nb)] for _ in names]
+    if started and env_ids.numel() > 0:
+        band = (levels_before.long() * nb // nrow).clamp(max=nb - 1)
+        in_band = term.metrics["band_x_seen"][env_ids] > 0
+        per_env = torch.stack(
+            (band_err, term.metrics["band_x_mag"][env_ids], band_cnt,
+             in_band.float(), (fell & in_band).float()), dim=1)
+        key = types * nb + band
+        sums = torch.zeros(len(names) * nb, 5, device=env.device)
+        sums.index_add_(0, key, per_env)
+        for idx, row in enumerate(sums.tolist()):  # one host sync
+            if not ramp[idx // nb]:
+                continue
+            win = env._xt_speed_row_win[idx // nb][idx % nb]
+            for k in range(5):
+                win[k] += row[k]
+    for i, name in enumerate(names):
+        if not ramp[i]:
+            continue
+        for b in range(nb):
+            err, mag, _cnt, eps, falls = env._xt_speed_row_win[i][b]
+            if eps >= int(row_band_min_episodes):
+                env._xt_speed_row_stats[i][b] = [err / max(mag, 1e-6), falls / max(eps, 1.0)]
+                env._xt_speed_row_win[i][b] = [0.0] * 5
+
+    # ---------------- cap table [num_cols, num_rows] ----------------
+    caps = torch.tensor(env._xt_speed_col_cap, dtype=torch.float32, device=env.device)
+    table = caps.unsqueeze(1).repeat(1, nrow)
+    frac = torch.arange(nrow, device=env.device, dtype=torch.float32) / max(nrow - 1, 1)
+    for name, (lo, hi) in row_cap_by_column.items():
+        table[names.index(name)] = float(lo) + (float(hi) - float(lo)) * frac
+    term.column_cap_x = table
+    top = float(table.max())
+    term.cfg.ranges.lin_vel_x = (-min(float(column_params.get("x_reverse", 1.0)), top), top)
+
+    # ---------------- logs ----------------
+    all_types = terrain.terrain_types
+    levels = terrain.terrain_levels
+    n = max(int(env_ids.numel()), 1)
+    out["promoted_frac"] = move_up.float().sum() / n
+    out["demoted_frac"] = move_down.float().sum() / n
+    for i, name in enumerate(names):
+        if not ramp[i]:
+            continue
+        out.pop(f"cap/{name}", None)
+        out.pop(f"ceiling/{name}", None)
+        m = all_types == i
+        if bool(m.any()):
+            out[f"level_mean/{name}"] = levels[m].float().mean()
+            out[f"level_max/{name}"] = levels[m].float().max()
+            out[f"cap_mean/{name}"] = table[i, levels[m].long()].mean()
+        for b in range(nb):
+            rel, ff = env._xt_speed_row_stats[i][b]
+            out[f"rowband{b}/rel_err/{name}"] = torch.tensor(rel)
+            out[f"rowband{b}/fall_frac/{name}"] = torch.tensor(ff)
+    return out

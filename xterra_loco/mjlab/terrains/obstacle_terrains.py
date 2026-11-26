@@ -187,3 +187,114 @@ class BoxHurdleRingsTerrainCfg(SubTerrainCfg):
                 geoms.append(TerrainGeometry(
                     geom=_box(body, cx + sgn * (r + d / 2.0), cy, d / 2.0, r, h), color=_OBSTACLE))
         return TerrainOutput(origin=np.array([cx, cy, 0.0]), geometries=geoms)
+
+
+@dataclass(kw_only=True)
+class BoxPotholeDeckTerrainCfg(SubTerrainCfg):
+    """A raised deck with potholes in it: the pits a wheel drops into on a
+    worn pitch, with exactly vertical edges.
+
+    MuJoCo cannot cut a hole in a box, so the ground of the whole tile is a
+    deck ``h`` tall (the robot spawns on it) and the potholes are gaps in the
+    deck down to the base slab at z = 0, as in the scenario eval's uneven track
+    (``scripts/_track_builder.py``, ``_pothole_deck``). A heightfield would
+    turn every edge into a ramp one 0.2 m cell wide.
+
+        side view                       top view (field part)
+        z = h  ====   =====   =====      +--------------------+
+                  |_|     |___|          | ==  ===  =   ===  |
+        z = 0                            |  =  spawn   ==    |
+                                         +--------------------+
+
+    Inside a square of half-side ``max_radius`` around the spawn platform the
+    deck is laid in strips ``strip_width`` wide (along y); each pothole is a
+    gap ``strip_width`` x 1 or 2 strips across and ``hole_len_range`` long
+    along x, so a robot driving along x meets 0.25-1.0 m gaps and one driving
+    along y meets 0.5-1.0 m gaps. Solid runs of a strip are one box, so the
+    geom count is ``strips + 1.5 x holes`` (about 150-180 at the defaults).
+    Outside the square the deck is four plain boxes. The tile edge is a step
+    down of ``h`` to the neighbouring tile (50 m away on 100 m tiles).
+
+    ``h`` (pothole depth) grows with difficulty; the hole count is fixed so
+    the encounter rate does not change by row.
+    """
+
+    depth_range: tuple[float, float] = (0.02, 0.10)
+    """Pothole depth = deck height at difficulty 0 and 1 [m]."""
+    hole_len_range: tuple[float, float] = (0.25, 1.0)
+    """Pothole length along x [m]."""
+    strip_width: float = 0.5
+    """Deck strip width along y [m]; a pothole is 1 or 2 strips wide."""
+    hole_fraction: float = 0.10
+    """Share of the field area (outside the spawn platform) that is pothole."""
+    min_gap: float = 0.6
+    """Minimum solid deck between two potholes in the same strip [m]."""
+    platform_size: float = 3.0
+    """Side of the solid square at the centre the robot spawns on [m]."""
+    max_radius: float = 10.0
+    """Half-side of the pothole field around the tile centre [m]."""
+    edge_margin: float = 0.5
+    max_tries: int = 4000
+    horizontal_scale: float = 0.2
+    """Unused; accepted so this reads like the heightfield configs beside it."""
+
+    def function(
+        self, difficulty: float, spec: mujoco.MjSpec, rng: np.random.Generator
+    ) -> TerrainOutput:
+        body = spec.body("terrain")
+        sx, sy = float(self.size[0]), float(self.size[1])
+        cx, cy = sx / 2.0, sy / 2.0
+        h = _lerp(self.depth_range, difficulty)
+        r = min(float(self.max_radius), sx / 2.0 - float(self.edge_margin), sy / 2.0 - float(self.edge_margin))
+        w = float(self.strip_width)
+        n_strips = int(2.0 * r / w)
+        r = n_strips * w / 2.0  # field half-side, a whole number of strips
+        x0, x1, y0 = cx - r, cx + r, cy - r
+        half_p = float(self.platform_size) / 2.0
+        geoms = [TerrainGeometry(geom=_slab(body, sx, sy), color=_GROUND)]
+
+        def deck(xa, xb, ya, yb):
+            if xb - xa > 1e-6 and yb - ya > 1e-6:
+                geoms.append(TerrainGeometry(
+                    geom=_box(body, (xa + xb) / 2.0, (ya + yb) / 2.0, (xb - xa) / 2.0, (yb - ya) / 2.0, h),
+                    color=_GROUND))
+
+        # Deck outside the field: the bands above/below it, then left/right.
+        deck(0.0, sx, 0.0, y0)
+        deck(0.0, sx, cy + r, sy)
+        deck(0.0, x0, y0, cy + r)
+        deck(x1, sx, y0, cy + r)
+
+        # Holes: (x_start, x_end, first strip, n strips), never on the platform
+        # and never closer than min_gap to another hole in the same strip.
+        field_area = (2.0 * r) ** 2 - float(self.platform_size) ** 2
+        mean_area = 0.5 * sum(self.hole_len_range) * 1.5 * w
+        n_target = int(round(float(self.hole_fraction) * field_area / mean_area))
+        gap = float(self.min_gap)
+        holes: list[list[tuple[float, float]]] = [[] for _ in range(n_strips)]
+        placed, tries = 0, 0
+        while placed < n_target and tries < int(self.max_tries):
+            tries += 1
+            span = 1 + int(rng.random() < 0.5)
+            j = int(rng.integers(0, n_strips - span + 1))
+            length = float(rng.uniform(*self.hole_len_range))
+            xa = float(rng.uniform(x0 + gap, x1 - gap - length))
+            xb = xa + length
+            ya, yb = y0 + j * w, y0 + (j + span) * w
+            if xa < cx + half_p + gap and xb > cx - half_p - gap and ya < cy + half_p + gap and yb > cy - half_p - gap:
+                continue
+            if any(xa < hb + gap and xb > ha - gap for k in range(j, j + span) for ha, hb in holes[k]):
+                continue
+            for k in range(j, j + span):
+                holes[k].append((xa, xb))
+            placed += 1
+
+        # Each strip: solid runs between its holes, one box each.
+        for k in range(n_strips):
+            ya, yb = y0 + k * w, y0 + (k + 1) * w
+            xa = x0
+            for ha, hb in sorted(holes[k]):
+                deck(xa, ha, ya, yb)
+                xa = hb
+            deck(xa, x1, ya, yb)
+        return TerrainOutput(origin=np.array([cx, cy, h]), geometries=geoms)

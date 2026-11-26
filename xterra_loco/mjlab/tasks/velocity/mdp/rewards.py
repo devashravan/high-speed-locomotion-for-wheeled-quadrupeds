@@ -4575,3 +4575,113 @@ def diagonal_stance_match(
         ok = lifted[:, r] & (t_r >= min_stance) & (t_f > 0.0)
         out = out + err * ok.float()
     return out * _forward_speed_gate(env, command_name, v0, v1)
+
+
+# ---------------------------------------------------------------------------
+# Split-VPIES terrain stage (phase2_env_cfg_split_vpies_terrain.py)
+# ---------------------------------------------------------------------------
+
+
+def command_overspeed_avg(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    window_s: float = 0.5,
+    settle_s: float = 1.0,
+    allowance: float = 0.03,
+    v0: float = 0.1,
+    v1: float = 0.3,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Overshoot of the STRIDE-AVERAGED forward speed past the command [m/s]:
+    ``clamp(sign(cmd) * (ema_vx - cmd) - allowance, 0)`` x :func:`speed_gate`.
+
+    The body speed swings inside every stride (sd ~0.34 m/s at 6 m/s), so a
+    per-step test needs a wide allowance (``command_overspeed``: 0.1 m/s) and
+    still taxes the stride's peaks. An EMA over ``window_s`` (about two
+    strides) sees the speed the robot holds, so the allowance can be tight.
+    A10 model_200 holds +0.09 m/s at 0.5-1 m/s and +0.14-0.21 at 3-5 m/s in the
+    training env. The EMA restarts at every new command (and reset) and the
+    first ``settle_s`` of a command is not scored, so braking from a faster
+    command is not charged while it happens. State on ``env._xt_ovs_*``."""
+    asset: Entity = env.scene[asset_cfg.name]
+    cmd = env.command_manager.get_command(command_name)
+    vx = asset.data.root_link_lin_vel_b[:, 0]
+    alpha = min(float(env.step_dt) / max(float(window_s), 1e-3), 1.0)
+    ema = getattr(env, "_xt_ovs_ema", None)
+    prev = getattr(env, "_xt_ovs_cmd", None)
+    age = getattr(env, "_xt_ovs_age", None)
+    if ema is None or ema.shape != vx.shape or prev is None or age is None:
+        ema, age = vx.clone(), torch.zeros_like(vx)
+    else:
+        new_leg = torch.any(cmd != prev, dim=1) | (env.episode_length_buf <= 1)
+        ema = torch.where(new_leg, vx, (1.0 - alpha) * ema + alpha * vx)
+        age = torch.where(new_leg, torch.zeros_like(age), age + float(env.step_dt))
+    env._xt_ovs_ema, env._xt_ovs_cmd, env._xt_ovs_age = ema.detach(), cmd.clone(), age
+    cx = cmd[:, 0]
+    over = torch.clamp(torch.sign(cx) * (ema - cx) - float(allowance), min=0.0)
+    settled = (age >= float(settle_s)).float()
+    return speed_gate(env, command_name, v0, v1) * settled * over
+
+
+def front_swing_abduction(
+    env: "ManagerBasedRlEnv",
+    sensor_name: str,
+    command_name: str,
+    asset_cfg: SceneEntityCfg,
+    wheel_ids: tuple[int, ...] = (0, 1),
+    tol: float = 0.07,
+    v0: float = 1.0,
+    v1: float = 2.0,
+    max_cmd_y: float = 0.3,
+    max_cmd_wz: float = 0.5,
+) -> torch.Tensor:
+    """Front hip abduction past ``tol`` [rad] from default while the wheel is
+    in the air, summed over the front legs, on straight forward commands.
+
+    A10 model_200 at 6 m/s (MuJoCo, FK of the logged joints): the front hips
+    swing out to ~10-11 deg late in the swing, the wheel lands ~4.5 cm wider
+    than it lifted (A7 200: 2.3 cm) and is dragged back in under load during
+    the stance; the stance itself sits at ~3 deg. The rear legs do not do it.
+    In the air only, so the stance (and the lateral push it carries) is
+    untouched; straight commands only (|vy| < ``max_cmd_y``, |wz| <
+    ``max_cmd_wz``), so sidesteps and turns keep their abduction.
+    ``asset_cfg``: the front hip joints, in ``wheel_ids`` order."""
+    asset: Entity = env.scene[asset_cfg.name]
+    sensor = env.scene[sensor_name]
+    ids = asset_cfg.joint_ids
+    dev = asset.data.joint_pos[:, ids] - asset.data.default_joint_pos[:, ids]
+    airborne = sensor.data.current_air_time[:, list(wheel_ids)] > 0.0
+    excess = torch.clamp(dev.abs() - float(tol), min=0.0) * airborne.float()
+    cmd = env.command_manager.get_command(command_name)
+    straight = ((cmd[:, 1].abs() < float(max_cmd_y)) & (cmd[:, 2].abs() < float(max_cmd_wz))).float()
+    return excess.sum(dim=1) * _forward_speed_gate(env, command_name, v0, v1) * straight
+
+
+def terrain_fall(
+    env: "ManagerBasedRlEnv",
+    fall_terms: tuple[str, ...] = ("fell_over", "base_contact", "self_collision"),
+    free_columns: tuple[str, ...] = ("flat",),
+) -> torch.Tensor:
+    """1 x tile difficulty (row / (num_rows - 1)) on the step a real fall ends
+    an episode on a terrain column (not ``free_columns``), else 0.
+
+    On top of the flat ``termination`` penalty: the harder the tile, the more a
+    fall costs, so on rough ground slowing down beats falling. Reward only
+    (the row is privileged; the actor never sees it). A blind policy can only
+    feel the ground, so what it learns is "ease off when it feels rough"."""
+    terrain = env.scene.terrain
+    fell = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    for name in fall_terms:
+        if name in env.termination_manager.active_terms:
+            fell |= env.termination_manager.get_term(name)
+    if terrain is None or getattr(terrain, "terrain_levels", None) is None:
+        return torch.zeros(env.num_envs, device=env.device)
+    names = list(terrain.cfg.terrain_generator.sub_terrains.keys())
+    free = torch.zeros(len(names), dtype=torch.bool, device=env.device)
+    for name in free_columns:
+        if name in names:
+            free[names.index(name)] = True
+    nrow = int(terrain.terrain_origins.shape[0])
+    difficulty = terrain.terrain_levels.float() / max(nrow - 1, 1)
+    on_terrain = ~free[terrain.terrain_types.long()]
+    return fell.float() * on_terrain.float() * difficulty

@@ -262,8 +262,12 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         """``[num_envs]`` forward cap of each env's terrain column, or None."""
         if self.column_cap_x is None:
             return None
-        types = self._env.scene.terrain.terrain_types.long()
-        return self.column_cap_x.to(self.device)[types]
+        terrain = self._env.scene.terrain
+        types = terrain.terrain_types.long()
+        cap = self.column_cap_x.to(self.device)
+        if cap.dim() == 2:  # [num_cols, num_rows]: one cap per tile (row_speed_and_terrain_levels)
+            return cap[types, terrain.terrain_levels.long()]
+        return cap[types]
 
     def _resample_column_x(self, env_ids: torch.Tensor) -> None:
         """Redraw forward commands uniformly on ``[-min(rev, cap), cap]`` with

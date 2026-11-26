@@ -71,6 +71,8 @@ from .phase2_env_cfg_split_vpies_sprint import dhav1w_phase2_split_vpies_sprint_
 from .split_vpies_sprint_rl_cfg import dhav1w_split_vpies_sprint_ppo_runner_cfg
 from .phase2_env_cfg_split_vpies_rear_stroke import dhav1w_phase2_split_vpies_rear_stroke_env_cfg
 from .split_vpies_rear_stroke_rl_cfg import dhav1w_split_vpies_rear_stroke_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_terrain import dhav1w_phase2_split_vpies_terrain_env_cfg
+from .split_vpies_terrain_rl_cfg import dhav1w_split_vpies_terrain_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -371,5 +373,18 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_rear_stroke_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_rear_stroke_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_rear_stroke_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "terrain" (Exp B1): A10 on rough ground. One forward cap per tile
+# (speed and terrain level rise together, all terrain columns up to 6.5 m/s),
+# a potholes column, terrain_fall (a fall costs more on harder tiles),
+# command_overspeed_avg, a slow-command lane, front_swing_abduction, flat cap
+# 5.0 -> 6.5. Warm-start from A10 model_200.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesTerrain-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_terrain_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_terrain_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_terrain_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )
