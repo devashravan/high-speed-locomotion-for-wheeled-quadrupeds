@@ -4,13 +4,26 @@ Branch `Arpit_MoE` (from `main` 21d2684). Paper: He et al., *Front. Robot. AI*
 13:1788395 (2026). Design rationale and the audit behind it:
 [MOE_PHASE0_AUDIT.md](MOE_PHASE0_AUDIT.md).
 
-**Update 2026-11-26.** Stages 1–4 (WheelMean, Clear, Success, Robust) were trained from `model_4400` and swept on a new
-93-case suite (M.23). **Clear** (self-collision termination) is the best stage: `clear_6800` scores 85/93 with 5
-self-collision runs and a 19.36 s dash, and it is the base of the next stage. **M.25** builds the stages that resume it:
-- a common base with the judge's bars and potholes, a stacked-disturbance curriculum, wheels kept out of their
-  37–40 rad/s top band (judges: no derating) and one-sided tracking
-- three parallel stages: clearance, speed and both
-- two queued: the base alone as control, and both + Robust's disturbances
+**Update 2026-11-26 (evening).** Everything since the stage sweep resumes Clear `model_6800` (M.23: 85/93, 5
+self-collision runs, 19.36 s dash):
+- **Built** (commits 9786e99 → 302c11c):
+  - M.25: a common base with the judge's bars and potholes, a stacked-disturbance curriculum, wheels kept out of their
+    37–40 rad/s top band (the judges' derating rule) and one-sided tracking; on it the clearance, speed and combined
+    stages.
+  - M.26: one stage per change, against the `clear_cont` control.
+  - M.27: drive posture (thigh-driven sweep, knee in a band, stance wheel push, load shared across the legs).
+- **Swept** (M.28; 93-case set, heading hold only on uneven ground and obstacles): clear_cont, only_wheel,
+  only_barrier and csw_both.
+  - **csw_both_9200 is the most robust checkpoint so far:** 87/93, 1 fall, E 17/18, the first stacked gain (H 4/9),
+    and the wheel above 40 rad/s 0 % of the flat dash (was 60 %).
+  - **It costs speed** (dash 19.89 s vs 19.36) **and knee speed** (24 runs past 12.15 rad/s vs 8).
+  - Clear trained on without changes degrades (85 → 74).
+- **Fixed:** the runner put every env back on terrain row 0 when a resume changed the terrain columns. The first
+  csw_gap / csw_speed / csw_both runs trained with that reset (M.27).
+- **Training now:** csw_gap, csw_speed. **Queued:** only_drive → csw_drive (knee-overspeed limit ×3, front landing band
+  0–5 cm), csw, csw_both_robust, only_stride, only_stack, only_terrain, only_track.
+- **Checkpoints are picked** by `rank_sweeps.py --max-payload 10 --constrained`: the fastest dash among those within
+  clear_6800's robustness plus a small allowance (M.28).
 
 **Update 2026-11-25.** The newest line is the scratch Settle run (M.20): its `model_4400` passes 103/114 with a 19.90 s
 flat dash (M.20.2) and is the base of the next five stages (M.21, M.22). An earlier std-schedule bug had switched the
@@ -1325,7 +1338,13 @@ change the history length.
 | M.19 | 559c68e | `…Tile40PrivLat1LowCaps` | M.18 `model_1200` | 2026-11-24_03-48-05 | Per-terrain speed caps start at 2.0 m/s |
 | M.20 | b6d31ad | `…Tile40PrivLat12AbsCapsSettleScratch` | M.19 `model_3200` | 2026-11-24_19-11-42 → `model_4400` (best, 103/114) | Lateral 1.2, absolute-error cap exams, self-collision −20, staged std caps (adaptive LR silently off: M.21) |
 | M.21 | 934bd78, 305e01f | `…Tile40PrivLat12AbsCapsWheelMean` | M.20 `model_4400` | 2026-11-25 (smoke) | std-schedule shadow bug fixed; hinge on the wheel actor mean beyond ±9 with warm-up |
-| M.22 | – | `…AbsCapsClear`, `Success`, `Robust`, `All` | M.20 `model_4400` | – | Report stages 2–5: self-collision termination; collision-aware exams; stacked disturbances + axis-gated standstill; all together |
+| M.22 | 9871dc0, bf976e7 | `…AbsCapsClear`, `Success`, `Robust`, `All` | M.20 `model_4400` | 2026-11-25_04-24-57_clear → `model_6800` (best, 85/93) | Report stages 2–5: self-collision termination; collision-aware exams; stacked disturbances + axis-gated standstill; all together (results M.23) |
+| M.23 | 994638a | – | – | – | Results of stages 1–4 on the new 93-case sweep: Clear best (clear_6800 85/93, 19.36 s) |
+| M.24 | 9786e99 | `…AbsCapsClearGap` | Clear `model_6800` | not trained (superseded by M.25 Gap) | Barrier on the same-side wheel-cylinder gap, checked against `mj_geomDistance` |
+| M.25 | 9786e99, 100bb4d | `…AbsCapsClearStackWheel`, `…Gap`, `…Speed`, `…GapSpeed`, `…GapSpeedRobust` | Clear `model_6800` | 2026-11-26_05-51-41_csw_both → `model_9200` (87/93); csw_gap, csw_speed training | Bars + potholes, stack curriculum, wheel headroom (target 39, band 37–40 rad/s, idle spin), one-sided tracking; clearance barriers; thigh-driven stride |
+| M.26 | 5bcf095 | `…ClearWheel`, `…Stride`, `…Barrier`, `…Stack`, `…JudgeTerrain`, `…Track` | Clear `model_6800` | only_wheel, only_barrier, clear_cont swept (M.28); others queued | One stage per M.25 change, against the `clear_cont` control |
+| M.27 | 29f1c69, 302c11c | `…ClearDrive`, `…ClearStackWheelGapSpeedDrive` | Clear `model_6800` | queued (only_drive → csw_drive) | Thigh sweep, stance knee band [−1.45, −1.15], stance wheel push, leg load balance; knee overspeed ×3; front landing band 0–5 cm; terrain levels kept by column name on resume |
+| M.28 | 302c11c | – | – | – | Sweep of 11 checkpoints (93-case set); constrained selection rule in `rank_sweeps.py` |
 
 Training-side fixes in the same period:
 - **239c9eb.** `--resume` and `--warm_start` restart at the checkpoint's own
@@ -2352,7 +2371,7 @@ full range:
 `export_final.py --check` tries only input widths 360, 270 and 60, so it fails every 12-frame policy (35900
 included). That is a gap in the checker, not in the export.
 
-### M.25 ClearStackWheel: judge obstacles, stacked disturbances, wheel headroom, tracking; three parallel stages from Clear `model_6800` (not trained yet)
+### M.25 ClearStackWheel: judge obstacles, stacked disturbances, wheel headroom, tracking; three parallel stages from Clear `model_6800` (csw_both trained and swept: M.28)
 
 All tasks are `…Tile40PrivLat12AbsCaps<Stage>H12BlendXml-Dhav1w-Phase1` with the Settle RL config (Clear's), and all
 resume Clear `model_6800`. The network is unchanged, so the resume is strict. M.25 supersedes M.24 as the next
@@ -2550,7 +2569,7 @@ CPU training smoke run (GapSpeed, 32 envs, 3 iterations): exit 0.
 - All new reward terms are logged.
 - `model_2_jit.pt` maps 720 → 16 finite actions.
 
-### M.26 Single-change stages: which M.25 change helps or hurts (not trained yet)
+### M.26 Single-change stages: which M.25 change helps or hurts (only_wheel, only_barrier and clear_cont swept: M.28)
 
 M.25's stages each bundle several changes: the base alone has four. A sweep difference of `csw_both` can't be
 traced to any one of them, and two changes can cancel. M.26 adds **one stage per change**:
