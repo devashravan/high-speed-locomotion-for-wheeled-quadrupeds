@@ -4938,3 +4938,74 @@ def rough_zone_only(
     the wrapped term's stay at the top level of ``params``."""
     value = zone_func(env, **term_params)
     return value * rough_zone(env, zone_free_columns, zone_margin).to(value.dtype)
+
+
+def turn_accel_scale(
+    env: "ManagerBasedRlEnv",
+    command_name: str = "twist",
+    accel_free: float = 2.0,
+    floor: float = 0.25,
+) -> torch.Tensor:
+    """``[B]`` forward-pay scale for a commanded turn:
+    ``clip(accel_free / (|cmd_vx| * |cmd_wz|), floor, 1)``.
+
+    1 while the commanded centripetal acceleration ``|vx * wz|`` is at most
+    ``accel_free`` [m/s^2] (straight runs and gentle turns keep full pay);
+    above it the pay falls inversely with that acceleration, down to
+    ``floor``. The harder the turn, the less holding the forward command is
+    worth, so slowing down to make the turn costs little."""
+    cmd = env.command_manager.get_command(command_name)
+    accel = (cmd[:, 0] * cmd[:, 2]).abs()
+    return torch.clamp(float(accel_free) / accel.clamp_min(1e-6), min=float(floor), max=1.0)
+
+
+def tracking_relaxed_turn(
+    env: "ManagerBasedRlEnv",
+    relax_func,
+    relax_command: str = "twist",
+    relax_terrain_scale: float = 0.5,
+    relax_free_columns: tuple[str, ...] = ("flat",),
+    relax_zone_margin: float = 1.0,
+    relax_turn_accel_free: float = 2.0,
+    relax_turn_floor: float = 0.25,
+    **term_params,
+) -> torch.Tensor:
+    """:func:`tracking_relaxed_zone` with the on/off turn cut (``|cmd_wz| >
+    threshold`` -> x``relax_yaw_scale``) replaced by :func:`turn_accel_scale`:
+
+        s = min(relax_terrain_scale if rough_zone else 1,
+                turn_accel_scale(accel_free, floor))
+
+    B3 halved forward pay in every turn above 0.2 rad/s, the same at 2.5 m/s
+    as at 6 m/s. MuJoCo, B3 model_100-599: mean yaw rate 0.74-0.76 of a
+    1.0 rad/s command at 2.5 m/s, 0.11-0.24 at 4.5 m/s (0.5 and 1.0 rad/s),
+    0.06-0.08 of 0.3 rad/s at 6 m/s, forward speed held at the command."""
+    value = relax_func(env, **term_params)
+    scale = torch.ones(env.num_envs, device=env.device)
+    rough = rough_zone(env, relax_free_columns, relax_zone_margin)
+    scale = torch.where(rough, torch.full_like(scale, float(relax_terrain_scale)), scale)
+    turn = turn_accel_scale(env, relax_command, relax_turn_accel_free, relax_turn_floor)
+    return value * torch.minimum(scale, turn)
+
+
+def track_ang_vel_z_at_speed(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    scale: float = 1.0,
+    vx_min: float = 2.0,
+    vx_full: float = 4.0,
+    wz_min: float = 0.1,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Yaw-rate tracking paid only on turns at speed:
+    ``clamp(1 - |cmd_wz - w_z| / scale, 0, 1)`` (:func:`track_ang_vel_z_lin`)
+    x a ramp on ``|cmd_vx|`` from 0 at ``vx_min`` to 1 at ``vx_full`` [m/s],
+    on envs commanded ``|cmd_wz| >= wz_min`` [rad/s]. Adds yaw pay where the
+    policy gives the turn up to hold speed, nothing at low speed (where it
+    already turns) or on straight commands."""
+    asset: Entity = env.scene[asset_cfg.name]
+    cmd = env.command_manager.get_command(command_name)
+    err = torch.abs(cmd[:, 2] - asset.data.root_link_ang_vel_b[:, 2])
+    kernel = torch.clamp(1.0 - err / float(scale), min=0.0, max=1.0)
+    ramp = torch.clamp((cmd[:, 0].abs() - float(vx_min)) / max(float(vx_full) - float(vx_min), 1e-6), 0.0, 1.0)
+    return kernel * ramp * (cmd[:, 2].abs() >= float(wz_min)).to(kernel.dtype)
