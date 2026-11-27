@@ -355,3 +355,45 @@ def generated_commands(env: "ManagerBasedRlEnv", command_name: str) -> torch.Ten
     what mjlab's does."""
     term = env.command_manager.get_term(command_name)
     return getattr(term, "observed_command", term.command)
+
+
+DISTILL_ROUTE_DIM = 7
+"""Width of :func:`distill_route`: ``[on_teacher_terrain, stack_scale, payload_kg, lag_steps, cmd_vx, cmd_vy, cmd_wz]``."""
+
+
+def distill_route(
+    env: ManagerBasedRlEnv,
+    command_name: str = "twist",
+    terrains: tuple[str, ...] = ("flat",),
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=("base",)),
+) -> torch.Tensor:
+    """Per-env facts the distillation loss routes on (``KickstartPPO``, DISTIL_PROGRESS.md §4.2); training only.
+
+    ``[B, 7]``, raw units, no normalisation:
+
+    * ``on_teacher_terrain``: 1 if the env's terrain column is one of ``terrains``
+      (:func:`.domain_randomization.terrain_column_mask`; 1 everywhere without a curriculum grid);
+    * ``stack_scale``: this episode's stacked-disturbance intensity (:func:`.curriculums.stack_scale`, 0 = not a
+      stack episode, 0 without the stack curriculum);
+    * ``payload_kg``: payload mass on the base above its pristine mass (:func:`payload_system_privileged`);
+    * ``lag_steps``: the actuator delay of the first delayed actuator, in physics steps (0 without delays);
+    * ``cmd_vx, cmd_vy, cmd_wz``: the command the env is tracking (``command_name``'s ``command``, not the
+      over-asked ``observed_command``).
+
+    Privileged (terrain, payload, latency): it may feed the loss, never the actor or the critic."""
+    from .curriculums import stack_scale  # noqa: PLC0415
+    from .domain_randomization import terrain_column_mask  # noqa: PLC0415
+
+    n, dev = env.num_envs, env.device
+    on = terrain_column_mask(env, torch.arange(n, device=dev), tuple(terrains)).float()
+    s = stack_scale(env)
+    s = torch.zeros(n, device=dev) if s is None else s.float()
+    payload = payload_system_privileged(env, asset_cfg=asset_cfg)[:, 0] * 20.0  # mass_norm 20
+    lag = torch.zeros(n, device=dev)
+    for act in env.scene[asset_cfg.name].actuators:
+        buf = getattr(act, "_delay_buffer", None)
+        if buf is not None and getattr(buf, "_current_lags", None) is not None:
+            lag = buf._current_lags.float().reshape(n)
+            break
+    cmd = env.command_manager.get_term(command_name).command[:, :3].float()
+    return torch.cat((on[:, None], s[:, None], payload[:, None], lag[:, None], cmd), dim=1)

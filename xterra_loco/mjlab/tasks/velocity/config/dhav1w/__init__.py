@@ -120,6 +120,10 @@ from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_u
 from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_speed_sprint_h12_env_cfg import (
     dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_speed_sprint_h12_env_cfg,
 )
+from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_speed_sprint_distil_a10_h12_env_cfg import (
+    dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_speed_sprint_distil_a10_h12_env_cfg,
+)
+from .moe_distil_a10_rl_cfg import dhav1w_moe_distil_a10_ppo_runner_cfg
 from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_gap_speed_h12_env_cfg import (
     dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_gap_speed_h12_env_cfg,
 )
@@ -1382,3 +1386,21 @@ register_mjlab_task(
     rl_cfg=dhav1w_moe_ref_scratch_settle_h30_phase_ppo_runner_cfg(**_MOE_EST_STUDY["M3bEst"][1]),
     runner_cls=Dhav1wMoePhaseRunner,
 )
+
+# ...AbsCapsClearStackWheelSpeedSprintDistilA10 (DISTIL_PROGRESS.md §4, Arpit_Distil): the csw_sprint env plus the
+# teacher_a10 (A10's 50-frame input) and distill_route groups; KickstartPPO adds behaviour cloning to A10 on flat
+# sprint commands and to the starting policy elsewhere. Same networks and experiment name as csw_sprint: resume
+# 2026-11-27_03-21-33_csw_sprint model_10800. The ...RetainOnly variant drops the A10 term (ablation).
+for _suffix, _teacher in (("DistilA10", "default"), ("DistilRetainOnly", None)):
+    _rl_kwargs = dict(_MOE_EST_STUDY["M3bEst"][1])
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiStableFastNoRefLat15SpeedUnlockTile40PrivLat12AbsCapsClearStackWheelSpeedSprint{_suffix}H12BlendXml-Dhav1w-Phase1",
+        env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_speed_sprint_distil_a10_h12_env_cfg(),
+        play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_speed_sprint_distil_a10_h12_env_cfg(play=True),
+        rl_cfg=(
+            dhav1w_moe_distil_a10_ppo_runner_cfg(**_rl_kwargs)
+            if _teacher == "default"
+            else dhav1w_moe_distil_a10_ppo_runner_cfg(teacher_path=None, **_rl_kwargs)
+        ),
+        runner_cls=Dhav1wMoeStrideRunner,
+    )

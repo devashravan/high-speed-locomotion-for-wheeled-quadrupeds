@@ -160,3 +160,30 @@ class MoeWheelMeanPpoCfg(MoeStdSchedulePpoCfg):
     (45 rad/s / 5 rad/s per unit)."""
     wheel_mean_warmup_iters: int = 0
     """Updates of the run over which ``wheel_mean_coef`` ramps linearly from 0 (restarts on every resume)."""
+
+
+# --- MoE std-schedule PPO kickstarted by A10 + a retention copy (kickstart_ppo.py) ----------------
+@dataclass
+class KickstartPpoCfg(MoeStdSchedulePpoCfg):
+    class_name: str = "xterra_loco.mjlab.rl.kickstart_ppo:KickstartPPO"
+    teacher_path: str | None = None
+    """TorchScript sprint teacher (N, 3000) -> (N, 16); None = retention only."""
+    teacher_obs_group: str = "teacher_a10"
+    teacher_wheel_clip: float | None = 8.0
+    """Clamp the teacher's wheel actions to +-this (raw units; 8 x 5 = 40 rad/s)."""
+    route_obs_group: str = "distill_route"
+    bc_action_weights: tuple[float, ...] = ()
+    """Per action dim (16); () = all 1. DISTIL_PROGRESS.md §3.3: 1 / label variance."""
+    a_coef_start: float = 0.5
+    a_coef_end: float = 0.1
+    a_anneal_iters: int = 1500
+    b_coef_start: float = 1.0
+    b_coef_end: float = 0.1
+    b_hold_iters: int = 300
+    b_anneal_iters: int = 1500
+    a_min_vx: float = 4.5
+    a_max_vy: float = 0.3
+    a_max_wz: float = 0.3
+    a_max_payload_kg: float = 10.0
+    a_max_lag_steps: int = 4
+    """Physics steps (5 ms): 4 = 20 ms, the largest latency A10 passed (§3.2)."""
