@@ -4732,3 +4732,120 @@ def tracking_relaxed(
     turning = wz.abs() > float(relax_yaw_threshold)
     scale = torch.where(turning, torch.minimum(scale, torch.full_like(scale, float(relax_yaw_scale))), scale)
     return value * scale
+
+
+def roll_sin2(env: "ManagerBasedRlEnv", asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG) -> torch.Tensor:
+    """``g_y^2`` of the projected gravity = ``sin^2(roll) cos^2(pitch)``: roll
+    alone, at every speed and terrain. Use a negative weight.
+
+    Ported from branch Arpit_MoE (``rewards.roll_sin2``, roll_attitude -30).
+    B1c model_600 in MuJoCo: g_y^2 mean 0.0003 on a 6 m/s flat run (x30 =
+    0.008 /s), 0.0026 on 80 m of uneven at 6 m/s (0.077 /s, roll peak 11.5 deg)."""
+    asset: Entity = env.scene[asset_cfg.name]
+    return torch.square(asset.data.projected_gravity_b[:, 1])
+
+
+def track_bias_avg(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    axis: str,
+    tau_s: float = 1.0,
+    dead_zone: float = 0.02,
+    warmup_s: float = 1.0,
+) -> torch.Tensor:
+    """Persistent yaw-rate (``axis="yaw"``, body wz, rad/s) or lateral
+    (``axis="y"``, body vy, m/s) tracking offset: an exponential mean (time
+    constant ``tau_s``) of ``v - cmd``, ``relu(|mean| - dead_zone)``, from
+    ``warmup_s`` after each twist resample. Use a negative weight.
+
+    Ported from branch Arpit_MoE (``rewards.track_bias_avg``, -3 per axis).
+    Over ~1 s the per-stride yaw and sway cancel, so only a steady offset (the
+    slow heading drift that takes B1c off an 80 m uneven strip: heading -15.6
+    deg, lateral -17 m) is charged. B1c model_600 in MuJoCo, x3: 0.007 /s yaw,
+    0.000 /s lateral on a 6 m/s flat run; 0.12 / 0.14 /s on uneven.
+    State: ``env._xt_track_bias_ema[axis]`` [B], restarted at every resample
+    and episode start."""
+    asset: Entity = env.scene["robot"]
+    term = env.command_manager.get_term(command_name)
+    cmd = env.command_manager.get_command(command_name)
+    if axis == "y":
+        e = asset.data.root_link_lin_vel_b[:, 1] - cmd[:, 1]
+    elif axis == "yaw":
+        e = asset.data.root_link_ang_vel_b[:, 2] - cmd[:, 2]
+    else:
+        raise ValueError(f"axis must be 'y' or 'yaw', got {axis!r}")
+    store = getattr(env, "_xt_track_bias_ema", None)
+    if store is None:
+        store = env._xt_track_bias_ema = {}
+    ema = store.get(axis)
+    if ema is None or ema.shape != e.shape:
+        ema = e.clone()
+    since = getattr(term, "time_since_resample", None)
+    fresh = env.episode_length_buf <= 1
+    if since is not None:
+        fresh = fresh | (since <= env.step_dt * 0.5)
+    alpha = min(env.step_dt / max(tau_s, 1e-6), 1.0)
+    ema = torch.where(fresh, e, ema + alpha * (e - ema))
+    store[axis] = ema
+    active = since >= warmup_s if since is not None else torch.ones_like(fresh)
+    return torch.clamp(ema.abs() - dead_zone, min=0.0) * active.float()
+
+
+def front_hip_splay(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    asset_cfg: SceneEntityCfg,
+    outward_sign: tuple[float, ...] = (1.0, -1.0),
+    tol: float = 0.035,
+    v0: float = 1.0,
+    v1: float = 2.0,
+    max_cmd_y: float = 0.3,
+    max_cmd_wz: float = 0.5,
+) -> torch.Tensor:
+    """Front hip abduction OUTWARD past ``tol`` [rad] from default, in stance
+    and swing alike, summed over the front legs, on straight forward commands.
+
+    The "swimming" posture: B1c model_600 in MuJoCo (6 m/s) holds the front
+    hips 3.3 deg outward on average on flat (p95 8.8 deg) and swings them out
+    6-8 deg on average, p95 12-16 deg, on uneven, while the rear hips sit 4 deg
+    inward. :func:`front_swing_abduction` (airborne only, |dev| > 4 deg) barely
+    sees it. Inward abduction is free here; turns and sidesteps (|cmd_wz| >=
+    ``max_cmd_wz`` or |cmd_vy| >= ``max_cmd_y``) keep their abduction.
+    ``asset_cfg``: the front hip joints; ``outward_sign`` per joint (+1 for a
+    left hip, -1 for a right hip: positive rotation about +x swings a left foot
+    out)."""
+    asset: Entity = env.scene[asset_cfg.name]
+    ids = asset_cfg.joint_ids
+    dev = asset.data.joint_pos[:, ids] - asset.data.default_joint_pos[:, ids]
+    sign = torch.tensor(outward_sign, device=dev.device, dtype=dev.dtype)
+    excess = torch.clamp(dev * sign - float(tol), min=0.0)
+    cmd = env.command_manager.get_command(command_name)
+    straight = ((cmd[:, 1].abs() < float(max_cmd_y)) & (cmd[:, 2].abs() < float(max_cmd_wz))).float()
+    return excess.sum(dim=1) * _forward_speed_gate(env, command_name, v0, v1) * straight
+
+
+def terrain_only(
+    env: "ManagerBasedRlEnv",
+    terrain_func,
+    terrain_free_columns: tuple[str, ...] = ("flat",),
+    **term_params,
+) -> torch.Tensor:
+    """``terrain_func(env, **term_params)`` on terrain tiles, 0 on the
+    ``terrain_free_columns`` (flat). For penalties that would cost top speed
+    on flat: B1c model_600 at 6 m/s on flat pays leg action_rate 17.5 x weight
+    per second (x0.01 = 0.18 /s), so a 4x weight everywhere would cost ~0.5 /s
+    against ~0.7 /s of forward-speed reward. Reward only; the actor never sees
+    the tile. Wrapper parameters take the ``terrain_`` prefix; the wrapped
+    term's stay at the top level of ``params``."""
+    value = terrain_func(env, **term_params)
+    terrain = env.scene.terrain
+    gen = getattr(getattr(terrain, "cfg", None), "terrain_generator", None)
+    if terrain is None or gen is None or getattr(terrain, "terrain_types", None) is None:
+        return torch.zeros_like(value)
+    names = list(gen.sub_terrains.keys())
+    free = torch.zeros(len(names), dtype=torch.bool, device=env.device)
+    for name in terrain_free_columns:
+        if name in names:
+            free[names.index(name)] = True
+    on_terrain = ~free[terrain.terrain_types.long()]
+    return value * on_terrain.to(value.dtype)

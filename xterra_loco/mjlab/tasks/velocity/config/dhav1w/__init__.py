@@ -77,6 +77,8 @@ from .phase2_env_cfg_split_vpies_terrain_relaxed import dhav1w_phase2_split_vpie
 from .split_vpies_terrain_relaxed_rl_cfg import dhav1w_split_vpies_terrain_relaxed_ppo_runner_cfg
 from .phase2_env_cfg_split_vpies_terrain_safe import dhav1w_phase2_split_vpies_terrain_safe_env_cfg
 from .split_vpies_terrain_safe_rl_cfg import dhav1w_split_vpies_terrain_safe_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_terrain_smooth import dhav1w_phase2_split_vpies_terrain_smooth_env_cfg
+from .split_vpies_terrain_smooth_rl_cfg import dhav1w_split_vpies_terrain_smooth_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -414,5 +416,16 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_terrain_safe_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_terrain_safe_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_terrain_safe_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "terrain, smooth" (Exp B2): B1c with roll_attitude, track_bias
+# (yaw / lateral drift), front_hip_splay, 2x leg smoothing and ang_vel_xy on
+# terrain tiles only, forward pay on terrain x 0.3. Warm-start from B1c model_600.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesTerrainSmooth-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_terrain_smooth_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_terrain_smooth_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_terrain_smooth_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )
