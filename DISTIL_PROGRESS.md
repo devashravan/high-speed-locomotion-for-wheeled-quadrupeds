@@ -66,7 +66,7 @@ Status values:
 - **needs correction**: present but wrong or incomplete.
 - **new**: nothing equivalent in the repository.
 
-The effective csw_sprint config was dumped by loading the task (`scratchpad/dump_cfg.py`); it is listed in §2.3.
+The effective csw_sprint config was dumped by loading the task (`scripts/distil/dump_cfg.py`); it is listed in §2.3.
 
 ### 2.1 Environment, actuator, curriculum
 
@@ -123,7 +123,7 @@ The effective csw_sprint config was dumped by loading the task (`scratchpad/dump
 
 ### 3.1 Flat 100 m dash from standing
 
-Command 6.0 m/s unless noted, line hold, `runs/a10_200/a10_200/params/deploy.yaml`. One deterministic run per row. Output: `scratchpad/a10_eval/<case>/metrics.json`.
+Command 6.0 m/s unless noted, line hold, `runs/a10_200/a10_200/params/deploy.yaml`. One deterministic run per row. Output (local, not kept): `scratchpad/a10_eval/<case>/metrics.json`.
 
 | Case | Motor | Dash s | Held / peak m/s | t90 s | Self-coll. | Min clearance (pair) | Knee peak / 12.15 | Wheel peak rad/s | Wheel / leg torque-limited | Pitch / roll err rms ° | CoT steady |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -148,7 +148,7 @@ Command 6.0 m/s unless noted, line hold, `runs/a10_200/a10_200/params/deploy.yam
 ### 3.2 93-case measured sweep of A10
 
 **Setup:**
-- Local run: `scripts/eval_scenario_dhav1w.sh --jobs 4`, `--actuator-model measured`, deploy file vx 6.0 / vy ±1.2 / wz ±1.5.
+- Local run: `scripts/eval_scenario_dhav1w.sh --jobs 4`, `--actuator-model measured`, deploy file vx 6.0 / vy ±1.2 / wz ±1.5 (`python scripts/make_sweep_deploy.py runs/a10_200/a10_200/params/deploy.yaml`, defaults). The evaluator scripts (`scripts/eval_scenario_dhav1w.{sh,py}`, `_sweep_summary.py`, `_track_builder.py`) are committed on this branch from 2026-11-28; this copy runs group C at 10 kg only (`PAYLOAD_KGS` adds heavier), the server's copy 10-25 kg, hence 93 against 114 cases.
 - Output: `analysis/scenario_sweep_dhav1w/stages_measured/a10_200/` (93 cases, payload ≤ 10 kg).
 - The server ran the same sweep at 114 cases (payload to 25 kg): 83/114 passed. Groups D–H agree with the local run apart from the uneven seed that fails (local `uneven_4cm_s0`, server `_s2`). Locally A and B are all clean; the server failed `dash_uneven_s0`, `dash_uneven_s2` and `backward_s0` **[cause not checked: the server copy is not local yet]**.
 
@@ -203,10 +203,10 @@ Command 6.0 m/s unless noted, line hold, `runs/a10_200/a10_200/params/deploy.yam
 ### 3.3 History feasibility (H12 / H30 / H50)
 
 **Method:**
-- `scratchpad/record_policy.py` records every A10 input (T × 3000) and output (T × 16) from an evaluator rollout.
+- `scripts/distil/record_policy.py` records every A10 input (T × 3000) and output (T × 16) from an evaluator rollout.
 - The teacher is the wheel-clipped (±8) A10, on the measured motor.
-- Recorded rollouts (`scratchpad/record_all.sh`): flat dash 6.0, ramp to 6.3, random commands, pushes at 5.5, 10 kg with COM shift, 6 cm uneven, 20 ms latency, turns, lateral, stop-go, sensor noise and μ 0.3. That is 12 rollouts, 13.5 k steps.
-- `scratchpad/fit_history.py`:
+- Recorded rollouts (`scripts/distil/record_all.sh`; recordings kept locally in `analysis/distil/rec/`, gitignored): flat dash 6.0, ramp to 6.3, random commands, pushes at 5.5, 10 kg with COM shift, 6 cm uneven, 20 ms latency, turns, lateral, stop-go, sensor noise and μ 0.3. That is 12 rollouts, 13.5 k steps.
+- `scripts/distil/fit_history.py`:
   - Slices the newest H frames of every term out of A10's 50-frame input, which is our actor's layout at history H. The layout was checked: the newest command frame is the current command.
   - Fits a 512-256-128 ELU MLP (our expert's shape) with variance-normalised MSE for 60 epochs.
   - Tests on whole held-out rollouts: `dash60`, `push55` and `stopgo`.
