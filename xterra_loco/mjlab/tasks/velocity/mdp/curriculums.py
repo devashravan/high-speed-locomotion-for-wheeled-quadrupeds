@@ -816,3 +816,61 @@ def row_speed_and_terrain_levels(
             out[f"rowband{b}/rel_err/{name}"] = torch.tensor(rel)
             out[f"rowband{b}/fall_frac/{name}"] = torch.tensor(ff)
     return out
+
+
+def turn_ladder_level(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    command_name: str,
+    v_min: float = 2.5,
+    v_max: float = 6.0,
+    step: float = 0.25,
+    up_rel_err: float = 0.3,
+    down_rel_err: float = 0.5,
+    min_count: int = 20000,
+    cooldown_steps: int = 480,
+) -> dict[str, torch.Tensor]:
+    """Turn-ladder speed of the twist term's turn-ladder lane
+    (``rel_turn_ladder_envs``), gated on the lane's yaw tracking.
+
+    Finished episodes add their ``ladder_*`` metrics (lane steps after the
+    settle window) to a window; once it holds ``min_count`` steps it is judged
+    on ``rel_err = sum|cmd_wz - w_z| / sum|cmd_wz|``: raise the ladder speed
+    by ``step`` below ``up_rel_err``, lower it above ``down_rel_err``, at most
+    one change per ``cooldown_steps`` env steps, within ``[v_min, v_max]``.
+    Only the commanded forward speed paired with the hard turns moves; the
+    forward speed actually driven in them is the policy's choice (logged as
+    ``ladder_vx``). State lives on ``env._xt_ladder_*``; a warm start or a
+    resume restarts at the command's ``turn_ladder_v_start``."""
+    term = env.command_manager.get_term(command_name)
+    assert term is not None
+    if not hasattr(env, "_xt_ladder_win"):
+        env._xt_ladder_win = [0.0, 0.0, 0.0, 0.0]  # err, mag, vx, cnt
+        env._xt_ladder_last_change = 0
+        env._xt_ladder_rel_err = float("nan")
+        env._xt_ladder_vx = float("nan")
+    if env.common_step_counter > 0 and env_ids.numel() > 0:
+        sums = torch.stack([term.metrics[k][env_ids].sum() for k in
+                            ("ladder_yaw_err", "ladder_yaw_mag", "ladder_vx_sum", "ladder_cnt")]).tolist()
+        env._xt_ladder_win = [a + b for a, b in zip(env._xt_ladder_win, sums)]
+    err, mag, vx, cnt = env._xt_ladder_win
+    if cnt >= min_count:
+        rel = err / max(mag, 1e-6)
+        env._xt_ladder_rel_err = rel
+        env._xt_ladder_vx = vx / cnt
+        env._xt_ladder_win = [0.0, 0.0, 0.0, 0.0]
+        if env.common_step_counter - env._xt_ladder_last_change >= cooldown_steps:
+            v = term.turn_ladder_v
+            if rel < up_rel_err:
+                v += step
+            elif rel > down_rel_err:
+                v -= step
+            v = min(max(v, v_min), v_max)
+            if v != term.turn_ladder_v:
+                term.turn_ladder_v = v
+                env._xt_ladder_last_change = env.common_step_counter
+    return {
+        "ladder_v": torch.tensor(term.turn_ladder_v),
+        "ladder_rel_err": torch.tensor(env._xt_ladder_rel_err),
+        "ladder_vx": torch.tensor(env._xt_ladder_vx),
+    }

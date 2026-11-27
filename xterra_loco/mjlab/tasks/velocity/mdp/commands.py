@@ -209,6 +209,16 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self.is_axis_only_env = torch.zeros(
             self.num_envs, dtype=torch.bool, device=self.device
         )
+        # TURN LADDER lane: hard turns at a forward command up to a ladder speed
+        # that a curriculum (mdp.curriculums.turn_ladder_level) raises while the
+        # lane's yaw is tracked. Achieved yaw / forward speed are accumulated
+        # after the settle window (``ladder_*`` metrics).
+        self.is_turn_ladder_env = torch.zeros(
+            self.num_envs, dtype=torch.bool, device=self.device
+        )
+        self.turn_ladder_v = float(getattr(cfg, "turn_ladder_v_start", 2.5))
+        for _k in ("ladder_yaw_err", "ladder_yaw_mag", "ladder_vx_sum", "ladder_cnt"):
+            self.metrics[_k] = z()
         self.probe_axis = torch.zeros(
             self.num_envs, dtype=torch.long, device=self.device
         )
@@ -454,6 +464,41 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 self.vel_command_w[ids] = cmd
                 self.is_sprint_env[ids] = True
 
+        # ---- turn-ladder lane ----
+        # Hard turns (|wz| at ``turn_ladder_wz_frac`` of min(yaw cap,
+        # max_turn_accel / vx)) with a forward command uniform on
+        # [turn_ladder_vx_min, turn_ladder_v] (and under the env's column cap).
+        # The ladder speed starts where the policy already turns and rises only
+        # while the lane's yaw is tracked, so each step asks for the same turn
+        # at a slightly higher commanded speed; how much forward speed to give
+        # up is left to the policy. Non-standing, non-heading, non-forward-only
+        # envs; disjoint from every other lane.
+        self.is_turn_ladder_env[env_ids] = False
+        tl_frac = float(getattr(self.cfg, "rel_turn_ladder_envs", 0.0))
+        if tl_frac > 0.0:
+            sel = torch.rand(n, device=self.device) < tl_frac
+            sel &= ~self.is_standing_env[env_ids] & ~self.is_heading_env[env_ids]
+            sel &= ~self.is_forward_env[env_ids] & ~self.is_sprint_env[env_ids]
+            ids = env_ids[sel]
+            if ids.numel() > 0:
+                m = ids.numel()
+                hi = torch.clamp(caps[0][ids], max=self.turn_ladder_v)
+                lo = torch.minimum(torch.full_like(hi, float(self.cfg.turn_ladder_vx_min)), hi)
+                vx = lo + torch.rand(m, device=self.device) * (hi - lo)
+                wz_max = caps[2][ids]
+                lim = self._turn_rate_limit(vx)
+                if lim is not None:
+                    wz_max = torch.minimum(wz_max, lim)
+                f_lo, f_hi = (float(v) for v in self.cfg.turn_ladder_wz_frac)
+                mag = wz_max * (f_lo + torch.rand(m, device=self.device) * (f_hi - f_lo))
+                sign = torch.where(torch.rand(m, device=self.device) < 0.5, -1.0, 1.0)
+                cmd = torch.zeros(m, 3, device=self.device)
+                cmd[:, 0] = vx
+                cmd[:, 2] = sign * mag
+                self.vel_command_b[ids] = cmd
+                self.vel_command_w[ids] = cmd
+                self.is_turn_ladder_env[ids] = True
+
         # ---- at-cap lane ----
         # Uniform sampling on (-x_reverse_abs, +cap_x) barely reaches the forward
         # edge the promotion gate certifies: at cap 5 with reverse 2 only ~7% of
@@ -471,6 +516,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 torch.rand(n, device=self.device) <= cap_frac
             ) & ~self.is_standing_env[env_ids]
             sel &= ~self.is_sprint_env[env_ids]  # lanes are disjoint
+            sel &= ~self.is_turn_ladder_env[env_ids]
             ids = env_ids[sel]
             if ids.numel() > 0:
                 cap_ids = caps[0][ids]
@@ -496,6 +542,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 env_ids
             ]
             sel &= ~self.is_atcap_env[env_ids] & ~self.is_sprint_env[env_ids]
+            sel &= ~self.is_turn_ladder_env[env_ids]
             ids = env_ids[sel]
             if ids.numel() > 0:
                 xy = self.vel_command_b[ids, :2]
@@ -519,7 +566,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             sel &= ~self.is_standing_env[env_ids] & ~self.is_heading_env[env_ids]
             sel &= ~self.is_forward_env[env_ids]  # forward-only envs keep y = yaw = 0
             sel &= ~self.is_atcap_env[env_ids] & ~self.is_lowspeed_env[env_ids]
-            sel &= ~self.is_sprint_env[env_ids]
+            sel &= ~self.is_sprint_env[env_ids] & ~self.is_turn_ladder_env[env_ids]
             ids = env_ids[sel]
             if ids.numel() > 0:
                 m = ids.numel()
@@ -546,6 +593,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         sel &= ~self.is_atcap_env[env_ids]
         sel &= ~self.is_axis_only_env[env_ids]
         sel &= ~self.is_sprint_env[env_ids]
+        sel &= ~self.is_turn_ladder_env[env_ids]
         axis = torch.randint(0, 3, (n,), device=self.device)
         # Forward-only envs zero y and yaw, so only an x probe survives them.
         sel &= ~(self.is_forward_env[env_ids] & (axis != 0))
@@ -598,6 +646,13 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         settle = float(getattr(self.cfg, "band_settle_s", 0.0))
         self.metrics["sprint_v_sum"] += torch.where(self.is_sprint_env, v_xy[:, 0], zero)
         self.metrics["sprint_cnt"] += self.is_sprint_env.float()
+        tl = self.is_turn_ladder_env & (self.time_since_resample >= settle)
+        cmd_wz = self.vel_command_b[:, 2]
+        wz_err = (cmd_wz - self.robot.data.root_link_ang_vel_b[:, 2]).abs()
+        self.metrics["ladder_yaw_err"] += torch.where(tl, wz_err, zero)
+        self.metrics["ladder_yaw_mag"] += torch.where(tl, cmd_wz.abs(), zero)
+        self.metrics["ladder_vx_sum"] += torch.where(tl, v_xy[:, 0], zero)
+        self.metrics["ladder_cnt"] += tl.float()
         off_cap = self.is_probe_env | self.is_sprint_env
         certifies = ~off_cap & (self.time_since_resample >= settle)
         # ``band_*_seen`` ignores the settle; standing envs are excluded
@@ -722,6 +777,16 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     ``vx = 0``). None (default) leaves lateral uncoupled."""
     lateral_fade_min_frac: float = 0.0
     """Fraction of the lateral cap left at and above ``lateral_fade_speed``."""
+    rel_turn_ladder_envs: float = 0.0
+    """Fraction of non-standing, non-heading, non-forward-only envs given a
+    hard turn at a forward command up to the turn-ladder speed each resample
+    (see :func:`~..curriculums.turn_ladder_level`). 0.0 (default) disables."""
+    turn_ladder_v_start: float = 2.5
+    """Turn-ladder speed [m/s] at the start of a run."""
+    turn_ladder_vx_min: float = 1.5
+    """Lower edge [m/s] of the turn-ladder lane's forward command."""
+    turn_ladder_wz_frac: tuple[float, float] = (0.6, 1.0)
+    """Turn-ladder |wz| as a fraction range of min(yaw cap, max_turn_accel / vx)."""
 
     def build(self, env: ManagerBasedRlEnv) -> XTerraVelocityCommand:
         return XTerraVelocityCommand(self, env)

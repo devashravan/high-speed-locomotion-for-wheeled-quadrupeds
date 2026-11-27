@@ -5009,3 +5009,23 @@ def track_ang_vel_z_at_speed(
     kernel = torch.clamp(1.0 - err / float(scale), min=0.0, max=1.0)
     ramp = torch.clamp((cmd[:, 0].abs() - float(vx_min)) / max(float(vx_full) - float(vx_min), 1e-6), 0.0, 1.0)
     return kernel * ramp * (cmd[:, 2].abs() >= float(wz_min)).to(kernel.dtype)
+
+
+def straight_only(
+    env: "ManagerBasedRlEnv",
+    straight_func,
+    straight_command: str = "twist",
+    straight_accel_max: float = 2.0,
+    **term_params,
+) -> torch.Tensor:
+    """``straight_func(env, **term_params)`` while the commanded turn is
+    gentle (``|cmd_vx * cmd_wz| <= straight_accel_max`` [m/s^2]), 0 in harder
+    turns. For terms that pay holding speed itself (:func:`sprint_speed`,
+    :func:`launch_speed_deficit`): in a hard turn no speed bonus is paid, and
+    what forward speed to keep is left to the tracking terms. Wrapper
+    parameters take the ``straight_`` prefix; the wrapped term's stay at the
+    top level of ``params``."""
+    value = straight_func(env, **term_params)
+    cmd = env.command_manager.get_command(straight_command)
+    gentle = (cmd[:, 0] * cmd[:, 2]).abs() <= float(straight_accel_max)
+    return value * gentle.to(value.dtype)

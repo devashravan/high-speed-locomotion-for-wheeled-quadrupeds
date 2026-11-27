@@ -85,6 +85,8 @@ from .phase2_env_cfg_split_vpies_terrain_lean import dhav1w_phase2_split_vpies_t
 from .split_vpies_terrain_lean_rl_cfg import dhav1w_split_vpies_terrain_lean_ppo_runner_cfg
 from .phase2_env_cfg_split_vpies_terrain_yaw import dhav1w_phase2_split_vpies_terrain_yaw_env_cfg
 from .split_vpies_terrain_yaw_rl_cfg import dhav1w_split_vpies_terrain_yaw_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_terrain_turn import dhav1w_phase2_split_vpies_terrain_turn_env_cfg
+from .split_vpies_terrain_turn_rl_cfg import dhav1w_split_vpies_terrain_turn_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -468,5 +470,17 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_terrain_yaw_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_terrain_yaw_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_terrain_yaw_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "terrain, turn ladder" (Exp B3d): B3c with a turn-ladder lane (hard
+# turns at a forward command that rises 2.5 -> 6 m/s while yaw is tracked),
+# no sprint / launch bonus in hard turns, start rows from B3c at 100.
+# Warm-start from B3c model_100.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesTerrainTurn-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_terrain_turn_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_terrain_turn_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_terrain_turn_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )
