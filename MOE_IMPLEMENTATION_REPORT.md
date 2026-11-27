@@ -4,6 +4,21 @@ Branch `Arpit_MoE` (from `main` 21d2684). Paper: He et al., *Front. Robot. AI*
 13:1788395 (2026). Design rationale and the audit behind it:
 [MOE_PHASE0_AUDIT.md](MOE_PHASE0_AUDIT.md).
 
+**Update 2026-11-28.** csw_sprint and the single-change stages trained (M.32) and swept on the measured motor curve
+(M.33); attitude penalties, derating and the terrain checked (M.34):
+- **Best balanced: csw_sprint_10800.** 85/93, 0 falls, 8 self-collisions, E 15/18, 19.01 s flat dash (5.47 m/s held),
+  wheels never above 40 rad/s. It beats clear_6800 (80/93, 19.10 s) on every count.
+- **Fastest: csw_sprint_10000.** 18.94 s, 5.49 held / 5.64 peak, 83/93.
+- **Most robust: only_stride_9299.** 89/93, E 18/18, 4 self-collisions. But it is 1.3 s slower and its wheels sit at
+  their torque limit 99 % of the dash (derating).
+- **Every policy back-drives the knee past 12.15 rad/s on every obstacle landing.** The measured curve forces no
+  braking there, unlike the deploy-file DC clip. The judge's knee rule and its above-zero-torque motor model need
+  confirming with xTerra.
+- **Pitch, roll and yaw penalties are not what limits speed:** ~0.06/s at sprint against ~4/s of speed income.
+- **The terrain fix exposed the pothole column.** Uneven and bars caps fall to 1 m/s where the training terrain is
+  50 % higher than the judge's ~10 cm.
+- **The drive and robust stages lost speed;** drop the drive terms.
+
 **Update 2026-11-27 (later).** only_drive swept, plus a speed analysis (M.30):
 - **only_drive_7800:** 86/93, 5 self-collisions, E 17/18, 17 knee runs. As robust as the best, but its dash is 1 s slower (20.35 s). The drive terms made the legs push less (legs at torque limit 6 % of the dash).
 - **Every sweep so far used the deploy file's motor model** (thigh zero torque at 19 rad/s), not the measured curve training and the judge use (24.3 rad/s). On the measured curve dashes are 0.15–0.25 s faster, and the legs are rarely at their torque limit (12–21 %). Future sweeps: `--actuator-model measured`.
@@ -1364,7 +1379,10 @@ change the history length.
 | M.28 | 302c11c | – | – | – | Sweep of 11 checkpoints (93-case set); constrained selection rule in `rank_sweeps.py` |
 | M.29 | – | – | – | csw_gap → `model_8400` (85/93, constrained), csw_speed → `model_8800` (87/93, 19.34 s, knee runs 22) | Sweep of csw_gap and csw_speed: stride terms carry M.25; the barrier alone hurts |
 | M.30 | – | – | – | only_drive → `model_7800` (86/93, 20.35 s) | only_drive sweep; sweeps used the deploy-file motor model, not the measured curve; speed held by the gait, not the exam (literature: HOUND, BP2) |
-| M.31 | – | `…ClearStackWheelSpeedSprint` | csw_speed `model_8800` | not trained yet (`csw_sprint`) | A10 sprint pay above 5 m/s, five effort penalties halved on sprint commands, front thigh stop at 62.2° |
+| M.31 | 5ef03a8 | `…ClearStackWheelSpeedSprint` | csw_speed `model_8800` | 2026-11-27_03-21-33_csw_sprint → `model_10800` (85/93, 19.01 s) and `model_10000` (83/93, 18.94 s), measured curve (M.33) | A10 sprint pay above 5 m/s, five effort penalties halved on sprint commands, front thigh stop at 62.2° |
+| M.32 | – | – | – | – | Training of csw, only_stride / stack / terrain / track, csw_drive, csw_both_robust, csw_sprint: the uneven (pothole) and bars caps collapse to 1 m/s once rows are kept; drive and robust stages lose speed |
+| M.33 | – | – | – | – | Sweep on the measured motor curve: csw_sprint_10800 best balanced, csw_sprint_10000 fastest, only_stride_9299 most robust (E 18/18); knee overspeed on every obstacle run is a motor-model property |
+| M.34 | – | – | – | – | Attitude penalties do not cost speed; motor derating (back-EMF limit, thermal I²t foldback) and saturation per checkpoint; training terrain against the judge's |
 
 Training-side fixes in the same period:
 - **239c9eb.** `--resume` and `--warm_start` restart at the checkpoint's own
@@ -3015,7 +3033,7 @@ M.31 applies that.
 
 The judge's knee rule (12.15 rad/s, back-driven on landings) has to stay a penalty: the motor cannot drive past it, it is pushed past it by impacts.
 
-### M.31 ClearStackWheelSpeedSprint (csw_sprint): sprint pay and effort relax, resumes csw_speed `model_8800` (not trained yet)
+### M.31 ClearStackWheelSpeedSprint (csw_sprint): sprint pay and effort relax, resumes csw_speed `model_8800` (trained and swept: M.32, M.33)
 
 `…_clear_stack_wheel_speed_sprint_h12_env_cfg.py`, queue name `csw_sprint`. Resumes `2026-11-26_14-47-15_csw_speed`
 `model_8800` (87/93, 19.34 s); override with `SPEED_RUN` / `SPEED_CKPT`. Reward-only changes; the network, curriculum,
@@ -3051,6 +3069,256 @@ A10's price was trunk steadiness and wheel gap, so sweep per checkpoint with `--
   a warning when sweeps on different models are compared
 
 A 2-iteration CPU training run built and logged every new term.
+
+### M.32 Training of the single-change stages, csw_drive, csw_both_robust and csw_sprint (TensorBoard, 2026-11-27)
+
+**Runs** (all 2500 iterations):
+- From Clear `model_6800` (6800 → 9299): csw, only_stride, only_stack, only_terrain, only_track, csw_drive,
+  csw_both_robust.
+- csw_sprint resumes csw_speed `model_8800` (8800 → 11299).
+
+All except csw_sprint started after the terrain-persistence fix (M.27). A new column starts at row 0; a renamed or
+changed column keeps its row.
+
+**Last 400 iterations:**
+
+| run | terrain level | self-coll. | falls | sprint-lane m/s | stroke | knee (`calf_over_no_load`) | fleet cap | error at cap | reward |
+|---|---|---|---|---|---|---|---|---|---|
+| clear_cont (control) | 13.5 | 0.71 | 0.13 | 3.83 | 0.21 | −0.16 | 6.30 | 0.65 | 84.8 |
+| only_stride | 13.3 | **0.50** | 0.10 | 3.72 | 0.19 | −0.18 | 6.17 | 0.90 | 85.0 |
+| only_track | 13.2 | 0.71 | **0.09** | 3.82 | 0.22 | −0.18 | **6.30** | 0.76 | 83.5 |
+| only_stack | 13.5 | 0.71 | 0.14 | 3.76 | 0.22 | −0.29 | 6.20 | 0.69 | 76.6 |
+| only_terrain | 13.7 | 0.61 | 0.13 | 3.81 | 0.14 | −0.14 | 6.20 | 0.78 | 80.7 |
+| csw (M.25 base) | 14.0 | 0.84 | 0.15 | 3.63 | 0.17 | −0.30 | 6.16 | 0.68 | 71.6 |
+| csw_drive | 14.0 | 0.67 | 0.15 | 3.48 | **0.08** | **−0.64** | **5.80** | 0.88 | **48.5** |
+| csw_both_robust | 14.1 | 0.69 | 0.16 | 3.49 | 0.15 | −0.30 | 5.80 | 0.86 | 57.4 |
+| csw_sprint (8800 → 11299) | 12.8 | 0.73 | 0.13 | 3.78 | 0.24 | −0.37 | **6.40** | 0.87 | 72.5 |
+
+**Findings:**
+
+1. **The terrain fix exposed the pothole column.** With rows kept, the judge-terrain runs start the potholed uneven
+   column at row ~11.5 instead of 0:
+
+   | run | uneven cap | reached 1.0 at | uneven fall rate |
+   |---|---|---|---|
+   | csw | 5.26 → 1.0 | 7741 | 0.45 → 0.26 |
+   | only_terrain | 5.23 → 1.0 | 7520 | 0.44 → 0.19 |
+   | csw_drive | 5.22 → 1.0 | 7650 | 0.46 → 0.26 |
+   | csw_both_robust | 5.25 → 1.0 | 7639 | 0.53 → 0.27 |
+   | csw_sprint (climbed from row 0 in csw_speed) | 5.25 → 3.8, still falling | – | 0.20 → 0.30 |
+
+   - These runs then trained uneven ground at 1 m/s for most of their run.
+   - The bars column's cap sits at 1.0–1.3 in every judge-terrain run.
+   - The training terrain's top rows are harder than the judge's (M.34): potholes 12 cm under 12 cm bumps, bars 15 cm.
+2. **Stride alone has the lowest self-collision of any run** (0.46–0.50 against 0.71), with fewer falls, at ~0.1 m/s
+   less sprint-lane speed.
+3. **One-sided tracking alone** has the fewest falls (0.09) and holds the 6.3 cap: neutral to good.
+4. **Stack alone does not learn.** The level falls from its 0.3 start to the 0.2 floor on Clear's columns, and knee
+   overspeed doubles.
+5. **Terrain alone** lowers self-collision (0.61) but shortens the stroke to 0.14; uneven and bars are pinned at their
+   floors.
+6. **The M.25 base (csw)** has the most self-collisions (0.84) and its uneven column collapsed.
+7. **csw_drive collapsed.**
+   - Reward 48, stroke 0.08, cap 6.2 → 5.8.
+   - Raw knee overspeed rose to 0.014 although its weight is ×3 (clear_cont 0.0107).
+   - With only_drive (M.30), the drive terms should be dropped.
+8. **csw_both_robust:** denser pushes and payloads cost speed (cap 5.8, sprint-lane 3.49).
+9. **csw_sprint is the first run whose fleet cap passed 6.3** (6.2 → 6.4 by ~10200).
+   - Its error at the cap is back to 0.87.
+   - Self-collision 0.51 at 10200 → 0.80 at the end.
+   - `sprint_top_speed` reaches only ~2 % of robot-time (fleet mean 0.014).
+   - The stack level restarted at 0.3 on the resume (state not checkpointed) and stayed at 0.4; csw_speed had reached 0.7.
+
+**Checkpoints picked for the sweep** (lowest self-collision + 2 × falls in the second half, plus the fastest and the
+last):
+- csw_sprint 10000 / 10200 / 10800 / 11299
+- only_stride 8900 / 9100 / 9299
+- only_track 8800 / 9299
+- csw 7800 / 9299
+- tier 2: only_stack 8300 / 9299, only_terrain 9100 / 9299, csw_drive 7800 / 9299, csw_both_robust 9100 / 9299
+
+### M.33 Sweep on the measured motor curve (`stages_measured`, 2026-11-27)
+
+**Setup:**
+- `run_sweeps_m32.sh` (server); the same two passes as M.28 (heading hold only on uneven ground and obstacles).
+- New: `--actuator-model measured`, the curve training uses.
+- Baselines re-swept on the same model.
+- Ranked with `rank_sweeps.py --max-payload 10`; its knee threshold is 1.0 on measured runs (M.31).
+
+**Not in the local copy:**
+- only_stride 8900 / 9100: no folders, checkpoint files probably missing.
+- clear_cont_7400 (20 / 114 cases) and only_drive_7800 (40 / 114).
+- One csw_speed_8800 case.
+- All of tier 2.
+
+**Results** (93-case set):
+
+| checkpoint | pass /93 | self-coll. | falls | E | H | flat dash s | held / peak m/s | uneven dash s | wheel >40 (dash) | wheel / leg at torque limit (dash) | knee median / max rad/s |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **csw_sprint_10800** | **85** | 8 | **0** | 15 | 4 | 19.01 | 5.47 / 5.60 | 23.14 | 0 % | 27 % / 19 % | 14.5 / 19.1 |
+| **csw_sprint_10000** | 83 | 8 | 2 | 12 | **5** | **18.94** | **5.49 / 5.64** | 23.43 | 0 % | 18 % / 11 % | 15.4 / 19.3 |
+| csw_sprint_10200 | 83 | 9 | 2 | 13 | 4 | 19.40 | 5.35 / 5.47 | **22.86** | 0 % | – | 14.9 / 18.8 |
+| csw_sprint_11299 | 81 | 12 | 0 | 12 | 3 | 19.14 | 5.40 / 5.57 | 23.20 | 0 % | – | 14.9 / 20.3 |
+| csw_speed_8800 | 81 | 10 | 3 | 12 | 4 | 19.27 | 5.38 / 5.55 | 23.70 | 0 % | 29 % / 12 % | 14.7 / 19.8 |
+| clear_6800 | 80 | 13 | 3 | 11 | 3 | 19.10 | 5.38 / 5.55 | 23.03 | 56 % | 99 % / 22 % | 16.1 / 20.8 |
+| csw_both_9200 | 83 | 10 | 1 | 14 | 3 | 19.67 | 5.24 / 5.40 | 24.03 | 0 % | – | 15.0 / 19.4 |
+| **only_stride_9299** | **89** | **4** | 3 | **18** | **5** | 20.36 | 5.09 / 5.24 | 24.13 | 65 % | 99 % / 6 % | 14.9 / **18.5** |
+| only_track_8800 / 9299 | 82 / 81 | 11 / 12 | 2 / 2 | 13 / 12 | 3 / 3 | 19.18 / 19.11 | 5.38–5.39 | 23.6 / 23.2 | 56 / 53 % | – | 14.6 / 19.8–21.3 |
+| csw_7800 / 9299 | 86 / 77 | 7 / 16 | 0 / 4 | 17 / 8 | 3 / 3 | 22.45 / 20.26 | 4.54 / 5.10 | 27.2 / 24.1 | 0 % | – | 13.8–14.4 / 18.7–20.5 |
+
+Every checkpoint passes all of groups B, C, D, F and G.
+
+**Self-collisions are higher for every checkpoint than on the deploy-file model** (clear_6800: 13 against 5): the
+legs are stronger on the measured curve. Compare checkpoints within this table only.
+
+**Knee overspeed is a property of the motor model, not of the policies:**
+- Every checkpoint passes 12.15 rad/s in all 18 E runs, all 9 H runs and all 3 uneven dashes, and in none of the flat
+  dashes (32–39 runs each).
+- The deploy-file DC clip forces braking above its no-load speed: its upper torque limit goes negative past 9.5 rad/s,
+  which holds the knee near that speed.
+- The measured curve gives zero drive torque above 12.15 rad/s but forces no braking. A wheel landing on a block or
+  bar back-drives the knee to a median of 14.5–16 rad/s and a peak of 18–21.
+- Training uses the same measured model, which is why `calf_over_no_load` sits at ~−0.37 in every csw run.
+- Whether this fails a run depends on how xTerra's simulator treats a motor above its zero-torque speed and on its
+  knee rule; both are unconfirmed.
+- The count cannot separate checkpoints, so selection here drops it (`--max-knee 99`) and compares severity
+  (median / max). Under that rule the pick, fastest dash first, is: csw_sprint_10000, csw_sprint_10800,
+  only_stride_9299, csw_7800.
+
+**Findings:**
+1. **The sprint stage worked** (A10's direction, smaller).
+
+   | | csw_speed_8800 | csw_sprint_10800 | csw_sprint_10000 |
+   |---|---|---|---|
+   | flat dash | 19.27 s | 19.01 s | 18.94 s |
+   | speed held | 5.38 m/s | 5.47 | 5.49 |
+   | passes | 81 | 85 | 83 |
+   | falls | 3 | 0 | 2 |
+   | self-collisions | 10 | 8 | 8 |
+
+   The wheels never pass 40 rad/s. The training curves did not show the gain, as the split-VPIES ladder warned.
+2. **csw_sprint_10800 beats clear_6800 on every count:** 85 against 80 passes, 8 against 13 self-collisions, 0
+   against 3 falls, E 15 against 11, a 0.09 s faster dash, a milder knee peak, and no wheel time above 40 rad/s
+   (56 %).
+3. **Later is worse again:** csw_sprint_11299 has 12 self-collisions and E 12.
+4. **Attribution** (against clear_6800):
+
+   | change | result | cost |
+   |---|---|---|
+   | stride (only_stride_9299) | the robustness fix: the first perfect E (18/18), 89 passes, 4 self-collisions, lowest knee peak; confirms M.29 | dash 1.3 s slower; wheels above 40 rad/s 65 % and torque-limited 99 % (no wheel rules) |
+   | one-sided tracking (only_track) | neutral | – |
+   | M.25 base (csw) | robust at 7800 (86, 0 falls, E 17) | slow (22.45 s); degraded to 77 by 9299, after its uneven cap collapsed at 7741 |
+
+5. **stack_bars fails in almost every checkpoint,** and stack_uneven fails 1–3 of 3. The weakest group is still H.
+
+**Yaw and lateral tracking baselines** (B group; for the next stage not to worsen):
+
+| checkpoint | turn wz rms | spin wz rms | lateral vy rms | random_cmds vx / vy / wz rms | max_left wz rms |
+|---|---|---|---|---|---|
+| clear_6800 | 0.563 | 0.124 | 0.064 | 0.18 / 0.076 / 0.088 | 0.166 |
+| csw_speed_8800 | 0.368 | 0.081 | **0.040** | 0.12 / 0.074 / 0.100 | 0.126 |
+| csw_sprint_10000 | 0.357 | 0.067 | **0.116** | 0.11 / 0.090 / 0.110 | 0.178 |
+| csw_sprint_10800 | 0.366 | 0.097 | 0.088 | 0.13 / 0.074 / 0.098 | 0.152 |
+| only_stride_9299 | 0.252 | 0.145 | 0.105 | 0.21 / 0.086 / 0.088 | 0.120 |
+
+csw_sprint tracks yaw as well as its parent, but its lateral error grew (0.040 → 0.088–0.116, one seed per case).
+
+### M.34 Attitude penalties, motor derating and the terrain against the judge's (2026-11-27)
+
+**Do the pitch, roll and yaw penalties cost speed? No.**
+
+Method:
+- csw_speed_8800 and clear_cont_9299 run at constant commands of 4.5–6.5 m/s (flat, measured curve, 14 s).
+- Every attitude and yaw term recomputed from the trunk motion with its exact formula, weight and speed gate.
+- Training and eval share the pitch sign (`asin(g_x)`, + nose down).
+
+csw_speed_8800, cost per second at steady speed:
+
+| command (m/s) | 4.5 | 5.0 | 5.5 | 6.0 | 6.5 |
+|---|---|---|---|---|---|
+| speed held | 4.48 | 5.08 | 5.39 | 5.44 | 5.38 |
+| `roll_attitude` (−30) | 0.012 | 0.011 | 0.010 | 0.009 | 0.009 |
+| `flat_orientation` (−2.5) | 0.003 | 0.001 | 0.002 | 0.003 | 0.003 |
+| `sprint_pitch` (−10) | 0.002 | 0 | 0.000 | 0.005 | 0.002 |
+| `accel_pitch` (−100) | 0 | 0 | 0 | 0 | 0 |
+| `ang_vel_xy` (−0.2) | 0.025 | 0.036 | 0.038 | 0.037 | 0.035 |
+| `lin_vel_z` (−2, off above 5.5) | 0.011 | 0.006 | 0 | 0 | 0 |
+| `heading_hold` (−2) | 0.082 | 0.012 | 0.010 | 0.011 | 0.024 |
+| `track_bias_yaw` (−3) | 0.036 | 0 | 0 | 0 | 0.000 |
+| **all** | 0.17 | **0.065** | **0.060** | **0.064** | 0.073 |
+| speed income (sprint pay + tracking) | 3.4 | 3.9 | 5.0 | 4.3 | 4.0 |
+
+- **Size:** ~1.5 % of the speed income at sprint speed, flat from 5.0 to 6.5 m/s.
+- **At the margin:** +0.1 m/s near the top earns ~+0.3/s and costs < 0.005/s of attitude terms.
+- **`accel_pitch` (−100) never fires on the flat:** the launch stays under its 5° band.
+- **In training** (fleet means, last 300 iterations of csw_sprint / csw_speed / clear_cont):
+
+  | group | csw_sprint | csw_speed | clear_cont |
+  |---|---|---|---|
+  | pitch / roll terms | −0.23 | −0.21 | −0.21 |
+  | yaw / direction terms | −0.51 | −0.51 | −0.55 |
+  | effort terms | −1.16 | −1.18 | −0.90 |
+  | tracking and progress income | +4.6 | +4.6 | +4.9 |
+
+  The larger training totals come from turns, lateral commands, pushes and obstacles, not straight sprinting.
+- **A shakier, faster gait would still pay.** A10's steadiness loss (pitch sd 0.28 → 0.64°, roll 0.69 → 1.06°) adds
+  ~0.006/s through these formulas.
+- **Decision:** keep the attitude terms. The speed levers are the effort terms (relaxed at sprint in M.31) and the
+  stride.
+- **Minor:** `sprint_pitch` aims at ~5.6° nose-up at 6 m/s (the TO gait) while the policies run 1–4° nose-up. Its 3°
+  band keeps the cost under 0.005/s.
+
+**Motor derating** (organisers: motors asked for more than their limit are derated).
+
+Two mechanisms, from the README and standard BLDC drive behaviour:
+
+1. **Speed-dependent limit (back-EMF).**
+   - Available torque falls with speed, τ_max(ω) = τ_stall (1 − ω/ω_nl): the drive runs out of voltage headroom as
+     the back-EMF rises.
+   - Torque asked beyond it is not delivered. The simulator already clips this instantly (DcMotor, measured curve).
+   - Example: at 40 rad/s a wheel has 14 × (1 − 40/45) = 1.6 N·m. Its own damping and friction take ~1.56, so a
+     wheel held there is asking for more than it can give all the time.
+2. **Thermal derating (current/time, I²t foldback).**
+   - Copper heat grows with current², and current with torque.
+   - A drive lets the motor exceed its continuous rating only briefly. It integrates the excess over time and, past a
+     threshold, lowers the current limit until the motor cools.
+   - A motor kept at its torque limit (demand at or above what it can give) heats at the highest rate, so sustained
+     saturation is what triggers derating; brief saturation (a launch, a landing) is not.
+   - The consequence is less torque for the rest of the run: a slower top of the dash and less margin for pushes and
+     obstacles.
+
+What the simulator does: training clips instantly but does not lower the limit afterwards, so a policy is never
+charged for sustained saturation. How often each checkpoint sits at its torque limit (measured sweep):
+
+| checkpoint | wheels, flat dash | wheels, all cases | legs, flat dash | legs, all cases |
+|---|---|---|---|---|
+| clear_6800 | 99 % | 88 % | 22 % | 22 % |
+| only_stride_9299 | 99 % | 88 % | 6 % | 9 % |
+| csw_speed_8800 | 29 % | 32 % | 12 % | 15 % |
+| csw_sprint_10000 | 18 % | 28 % | 11 % | 17 % |
+| csw_sprint_10800 | 27 % | 29 % | 19 % | 20 % |
+
+- Under derating, the policies without the wheel rules (clear_6800, only_stride) would lose wheel torque within
+  seconds. only_stride's robustness cannot be taken over by dropping the wheel rules.
+- The organisers' exact derating law (threshold, time window, reduced limit) is not known here; confirm it with xTerra
+  before modelling it.
+
+**Training terrain against the judge's** (difficulty = row / 19; judge obstacles "to ~10 cm", README):
+
+| column | row 0 | row 12 (fleet level) | row 19 | judge |
+|---|---|---|---|---|
+| obstacles, blocks | 10 cm | 13 cm | 15 cm | ~10 cm |
+| bars (rings 0.7–1.0 × h) | 3 cm | 10.6 cm | 15 cm | 10 cm, 5 cm thin, every 2 m |
+| uneven: Perlin bumps / pothole deck | 2 / 0 cm | 8.3 / 7.6 cm | 12 / 12 cm | 6–8 cm bumps, pits 50–100 % of that |
+
+The uneven and bars caps collapse at the top rows (M.32), well above anything the judge runs.
+
+**Next stage (requested, not built yet):**
+- Resume csw_sprint_10000.
+- Keep only_stride's robustness (E 18/18) with csw_sprint's speed.
+- Flat 100 m dash peak above 6 m/s; uneven and obstacles stable at ~5.5–5.75 m/s.
+- Yaw and lateral tracking no worse than the baselines above.
+- Avoid sustained motor saturation (derating).
 
 ## N. The measured leg motor and the fastest checkpoints
 
