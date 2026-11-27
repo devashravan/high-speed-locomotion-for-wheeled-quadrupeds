@@ -16,6 +16,7 @@ import torch
 
 from mjlab.entity import Entity
 from mjlab.managers.command_manager import CommandTerm, CommandTermCfg
+from mjlab.utils.lab_api.math import quat_apply_inverse
 from mjlab.tasks.velocity.mdp.velocity_command import (
     UniformVelocityCommand,
     UniformVelocityCommandCfg,
@@ -228,6 +229,17 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         # accumulators skip the first ``band_settle_s`` of every segment, so the
         # speed gate scores steady-state tracking, not the catch-up transient.
         self.time_since_resample = torch.zeros(self.num_envs, device=self.device)
+        # Each segment's settle (s): ``band_settle_s``, plus the speed step over
+        # ``band_settle_accel`` when that is set (see ``_set_settle``).
+        settle = float(getattr(cfg, "band_settle_s", 0.0))
+        accel = float(getattr(cfg, "band_settle_accel", 0.0))
+        settle_max = float(getattr(cfg, "band_settle_max_s", 0.0))
+        if accel < 0.0 or (accel > 0.0 and settle_max <= settle):
+            raise ValueError(
+                "XTerraVelocityCommand: need band_settle_accel = 0 (fixed settle) or "
+                f"> 0 with band_settle_max_s > band_settle_s, got {accel}, {settle_max}, {settle}"
+            )
+        self.settle_s = torch.full((self.num_envs,), settle, device=self.device)
         # Per-terrain-column forward cap [num_cols] and reverse limit, written
         # by the ``column_speed_and_terrain_levels`` curriculum. None = one
         # fleet-wide cap from ``cfg.ranges.lin_vel_x``.
@@ -295,6 +307,23 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self._apply_speed_coupling(env_ids)
         self._apply_terrain_speed_caps(env_ids)
         self._set_overcap_reference(env_ids)
+        self._set_settle(env_ids)
+
+    def _set_settle(self, env_ids: torch.Tensor) -> None:
+        """Settle of the new segment: ``band_settle_s + |cmd_xy - v_xy| /
+        band_settle_accel``, capped at ``band_settle_max_s`` (v_xy the base's
+        body-frame speed now). Read from qpos / qvel: at an episode reset the
+        derived velocities still hold the last episode's until the next
+        forward()."""
+        accel = float(getattr(self.cfg, "band_settle_accel", 0.0))
+        if accel <= 0.0 or env_ids.numel() == 0:
+            return
+        d, idx = self.robot.data.data, self.robot.data.indexing
+        quat = d.qpos[env_ids][:, idx.free_joint_q_adr[3:7]]
+        v_b = quat_apply_inverse(quat, d.qvel[env_ids][:, idx.free_joint_v_adr[:3]])
+        step = torch.norm(self.vel_command_b[env_ids, :2] - v_b[:, :2], dim=1)
+        base = float(self.cfg.band_settle_s)
+        self.settle_s[env_ids] = torch.clamp(base + step / accel, max=float(self.cfg.band_settle_max_s))
 
     @property
     def reward_command(self) -> torch.Tensor:
@@ -670,11 +699,10 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         # scoring them would keep the gate shut.
         cap_x, cap_y, cap_yaw = self._axis_caps()
         self.time_since_resample += dt
-        settle = float(getattr(self.cfg, "band_settle_s", 0.0))
         self.metrics["sprint_v_sum"] += torch.where(self.is_sprint_env, v_xy[:, 0], zero)
         self.metrics["sprint_cnt"] += self.is_sprint_env.float()
         off_cap = self.is_probe_env | self.is_sprint_env | self.is_overcap_env
-        certifies = ~off_cap & (self.time_since_resample >= settle)
+        certifies = ~off_cap & (self.time_since_resample >= self.settle_s)
         # ``band_*_seen`` ignores the settle; standing envs are excluded
         # explicitly because right after a reset their sampled command is
         # zeroed only by the next _update_command.
@@ -786,7 +814,16 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     band_settle_s: float = 0.0
     """Seconds after each twist resample that the band/lo accumulators ignore,
     so the speed gate scores steady-state tracking rather than the transient
-    of chasing a new command. 0.0 (phase1) scores every step."""
+    of chasing a new command. 0.0 (phase1) scores every step. With
+    ``band_settle_accel`` set, the fixed part of a per-segment settle."""
+    band_settle_accel: float = 0.0
+    """m/s^2. > 0: each segment's settle is ``band_settle_s + |cmd_xy - v_xy| /
+    band_settle_accel`` (v_xy the base's body-frame speed at the resample),
+    capped at ``band_settle_max_s``, so small speed steps are scored sooner
+    than launches. 0.0 = a fixed ``band_settle_s``."""
+    band_settle_max_s: float = 0.0
+    """Cap on the per-segment settle (s); must exceed ``band_settle_s`` when
+    ``band_settle_accel`` > 0."""
 
     rel_axis_only_envs: float = 0.0
     """Fraction of non-standing, non-heading envs given a PURE lateral or PURE

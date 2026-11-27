@@ -33,10 +33,12 @@ the wheel action std to ``unlock_wheel_std`` (0.2 = 1 rad/s). Against stage 1:
     2026-11-17_22-12-58) commanded 40-43 rad/s and saturated the wheel
     torque; cap 30 (2026-11-18_22-16-01) left the stance axles 0.3-0.55 m/s
     faster than the rims at 4.5-5 m/s, so every stance braked.
-  - Wheel targets soft-limited, knee 38 / max 40 rad/s: on a rolling wheel a
-    leg pushes only through wheel torque, 0.5 x (target - omega). The
-    straight-run feed-forward (~35.7) sits under the knee, so ~+4 rad/s of
-    room is the wheel head's, ~4.5 N m (~52 N) per stance wheel.
+  - Wheel targets soft-limited, knee 40 / max 45 rad/s (was 38 / 40): on a
+    rolling wheel a leg pushes only through wheel torque,
+    0.5 x (target - omega). 40 is the free-spin speed, not a limit; 45 is the
+    curve's zero-torque speed and the env's clip. The soft limit stays: the
+    clip is outside the policy, so a mean above 45 would drift with no
+    gradient.
   - ``leg_lr_scale`` 0.3: the leg path trains at 0.3 x the adaptive PPO rate
     while the wheel head and the critic catch up.
   - std cap 0.6 -> 0.5 (init 0.5); the warm start projects the donor's leg
@@ -78,8 +80,8 @@ _LEG_STD_FLOOR = (0.6, 600, 1200)  # floor, held until iteration, 0 at iteration
 
 # ---- stage 2 (unused in stage 1: cap 0 with the wheels locked) ----
 _SPLIT_CAP = 32.0  # rad/s
-_WHEEL_TARGET_MAX = 40.0  # rad/s, soft limit on feed-forward + head
-_WHEEL_TARGET_KNEE = 38.0  # rad/s, identity below
+_WHEEL_TARGET_MAX = 45.0  # rad/s, soft limit on feed-forward + head (the env clip)
+_WHEEL_TARGET_KNEE = 40.0  # rad/s, identity below (the free-spin speed)
 _UNLOCKED_STD_CAP = 0.5
 _LEG_LR_SCALE = 0.3
 

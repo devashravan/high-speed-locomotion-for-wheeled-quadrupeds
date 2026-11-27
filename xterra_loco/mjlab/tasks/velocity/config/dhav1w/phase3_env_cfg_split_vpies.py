@@ -1,71 +1,150 @@
-"""dhav1w split-head VPIES ladder, stage 1 / Phase 3: wheels still soft-locked,
-a short fine-tune of Phase 2 for top speed on the legs.
+"""dhav1w split-head VPIES ladder, stage 2 / Phase 3: wheels unlocked, the
+wheels carry the forward command up to the split speed and the legs add the
+rest, up to 6.5 m/s.
 
 Builds on :func:`.phase2_env_cfg_split_vpies.dhav1w_phase2_split_vpies_env_cfg`
-(everything as Phase 2 unless listed, payload and pushes at full from
-iteration 0 included). Train with
-:func:`.split_vpies_rl_cfg.dhav1w_split_vpies_softlock_warm_ppo_runner_cfg`,
-warm-started from a 20-frame Phase 2 run (not trained yet). About 500-1000
-iterations.
+(everything as Phase 2 unless listed: its fixed reward weights, hip splay
+term, braking-only landing impulse, heading_hold -4 with max_err 1.0, and
+payload and pushes at full from iteration 0). Train with
+:func:`.split_vpies_rl_cfg.dhav1w_split_vpies_unlocked_ppo_runner_cfg`,
+warm-started from Phase 2 run 2026-11-26_16-45-42, ``model_1700.pt`` (flat:
+no falls in 19 runs, 2.90 / 3.25 m/s at 3.0 / 3.5 commands; the thigh on its
+joint limit and the calf on its speed limit at 3.5, so the locked-wheel
+top-speed phase was skipped).
 
-Why (measured on the 50-frame Phase 2b run 2026-11-25_14-37-27,
-``model_1000.pt``: flat 1.93 / 2.39 / 2.80 / 3.09 m/s at 2.0 / 2.5 / 3.0 /
-3.5 commands; check it still holds for the 20-frame donor): model_1000's
-top speed is set by the rear knees. At a 3.5 m/s command
-they fold at -11 rad/s in swing and unfold / push off at +11-12 rad/s, at
-92-96 % of the knee's zero-torque speed (12.17 rad/s), on that limit 13 % of
-the time. Stance is ~0.08 s of a ~0.28 s stride. The rear thighs peak at
-7.5 rad/s and 30 N m (full 38.7 N m to 9.94 rad/s) and move the wheel
-~0.35 m/s per rad/s against the knee's ~0.19. The training cap sat at 3.3 on
-flat with ~16 % error, between the promote and demote bars, not at its 3.5
-ceiling. Stage 2's wheels top out at 40 rad/s x 0.086 m = 3.44 m/s, so the
-6.5 m/s target needs ~3.2 m/s or more from the legs.
+The split (``rl/split_vpies.py``, ``split_vpies_rl_cfg.py``): the wheels
+take min(|vx|, 32 rad/s x R = 2.75 m/s) through the skid-steer feed-forward
+plus the wheel head, and turn the robot; the leg head is commanded the rest
+of vx and all of vy. Below 2.75 m/s the legs are told 0 and hold their stance
+on rolling wheels.
 
-Rewards changed
-  - Forward tracking sharper: ``track_lin_vel_x`` and
-    ``track_avg_lin_vel_xy`` k 0.3 -> 0.2 (std at a 3.5 m/s command
-    1.05 -> 0.7 m/s). Closing the last 0.4 m/s there paid ~0.65/s over the
-    three forward terms; now ~0.95/s.
+Wheels
+  - Phase 2's ``wheel_lock`` event (frictionloss 3 N m) is removed, play
+    included. The robot model is the hardware's.
+Simulation
+  - 8 s episodes (base 10 s): at 6.5 m/s a 10 s run covers ~60 m, past the
+    50 m from tile centre to edge, onto the next column's tile.
+Commands
+  - Forward: the curriculum's cap up to 6.5 m/s on flat and uneven (column
+    fraction 1.0), a ceiling, not a promise.
+  - Obstacle ceilings blocks 2.0 -> 4.0, hurdles 2.5 -> 4.5 m/s: with the
+    wheels locked both already reached 2.0 / 2.5. Above the split speed the
+    legs get a share and the gait terms open, which obstacles need. Rows
+    still promote from 1.2 / 1.5 m/s (Phase 1's ``row_promote_cap_by_column``),
+    so obstacle height climbs apart from the speed.
+Rewards (everything else as Phase 2)
+  - Gait terms (``trot_gait``, ``wheel_air_time``, ``swing_clearance``) gated
+    on the legs' share of the command, ||(max(|vx| - 2.75, 0), vy)||
+    (``gate_on="legs"``), open from 0.1 to 0.3 m/s. On any motion command
+    (Phase 1-2) they would pay a trot on rolling wheels at 2 m/s. Yaw is left
+    out: the wheels turn the robot.
   - ``swing_clearance`` cap 5 cm up to 2.5 m/s, 3 cm from 3.0 m/s (rewarded
     |vx|, linear in between): less lift paid at speed, a smaller knee fold
-    per stride. Hurdles (2.5) and blocks (2.0) never reach the lower cap.
-    This only stops paying for lift past 3 cm; nothing penalises a higher
-    swing.
+    per stride, where the 50-frame Phase 2b donor's rear knees sat at their
+    speed limit. Only stops paying for lift past 3 cm.
+  - Stall (``_wheel_stall_state``): a wheel grounded for 0.1 s with its axle
+    moving forward at under 30 % of a settled |vx| command (> 0.3 m/s). The
+    swing terms pay a swing that lifted off within 0.5 s of its wheel's
+    stall in full whatever the gate, and ``wheel_stall`` charges -0.5 per
+    stalled wheel per second, so lifting is the cheap way out: over a block
+    or hurdle edge, and on ice, where all four wheels spin in place and a
+    trot is what moves the robot.
+  - Kept from Phase 2: ``wheel_contact_slip`` -2, ``wheel_landing_impulse``
+    -0.02 (braking only), ``wheel_landing_approach_slip`` -3 (on a rolling
+    wheel they price landing with the rim speed not matched to the ground),
+    ``heading_hold`` -4 (the donor's critic, with the heading error, was
+    trained on it). Now live: the base's ``wheel_action_rate`` -0.01 and
+    ``wheel_action_smoothness`` -0.005 (0 on locked wheels).
+  - Forward tracking k stays 0.3: the wheel head starts from zero, and a
+    sharper kernel gives it a weak signal early on.
 Curriculum
-  - Flat (and uneven) ceiling 3.5 -> 4.0 m/s, so the cap can climb if the
-    gait gets faster; the obstacle ceilings stay 2.5 / 2.0.
-  - Speed caps start at the donor's. PLACEHOLDER: the values (flat 3.3,
-    uneven 3.1, hurdles 2.0, blocks 1.4 m/s) are the 50-frame model_1000's;
-    set them from the 20-frame Phase 2 run's ``Curriculum/`` caps before
-    training.
-
-Watch in the eval: the rear knee's time on its limit (13 % at 3.5), the rear
-thigh's peak speed (7.5 rad/s), the stance fraction, falls and the landing
-impulse.
+  - ``speed_terrain_levels``, target 6.5. Every cap restarts at 0.5 m/s
+    (Phase 2's ``start_cap_by_column`` is dropped), so the wheel head learns
+    to roll before the legs rejoin above 2.75 m/s.
+  - Speed caps judged on relative error alone (as Phase 1-2), from a settle
+    that grows with each new command's speed step: 0.5 s + |cmd_xy - v_xy| /
+    2 m/s^2, at most 3 s (base: a fixed 1.0 s). A 1 m/s step is scored after
+    1.0 s, a launch to 5 m/s after 3.0 s. In the deleted Phase 3 runs the
+    fixed 1.0 s scored the launch (at-cap rel_err 0.15-0.17 in training,
+    2-3 % in clean MuJoCo; ~2.1 s from standing to 90 % of 5 m/s, i.e.
+    ~2.1 m/s^2), and a fixed 2.5 s lifted the flat cap 5.4 -> 6.1. Commands
+    resample every 4-5 s, so the cap leaves 1-2 s of a launch scored.
+Watch: the flat cap past 5 m/s, stance rim speed against the axle (slip
+under 0.2 m/s), rear-knee saturation in swing, legs stepping below 2.75 m/s
+on flat, ``wheel_stall`` on blocks and hurdles, yaw at cruise.
 """
 
 from mjlab.envs import ManagerBasedRlEnvCfg
+from mjlab.managers.reward_manager import RewardTermCfg
+from mjlab.managers.scene_entity_config import SceneEntityCfg
+
+from xterra_loco.mjlab.assets.dhav1w import DHAV1W_WHEEL_RADIUS
+from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
+from xterra_loco.mjlab.tasks.velocity.mdp.commands import XTerraVelocityCommandCfg
 
 from .base_env_cfg_split_vpies import with_speed_target
+from .env_cfgs import AXLE_SITES
 from .phase2_env_cfg_split_vpies import dhav1w_phase2_split_vpies_env_cfg
+from .split_vpies_rl_cfg import dhav1w_split_vpies_unlocked_ppo_runner_cfg
+
+# ---- split: the leg head's share of vx starts here (m/s), from the actor ----
+_SPLIT_SPEED = dhav1w_split_vpies_unlocked_ppo_runner_cfg().actor.split_cap * DHAV1W_WHEEL_RADIUS
+
+# ---- simulation ----
+_EPISODE_LENGTH_S = 8.0
+
+# ---- commands and curriculum ----
+_TARGET = 6.5  # m/s flat ceiling (uneven too)
+_X_REVERSE = 1.0  # m/s, as Phase 1-2
+_TRACK_K = 0.3  # as Phase 1-2
+_OBSTACLE_SPEED_CAPS = {"blocks": 4.0, "hurdles": 4.5}  # m/s ceilings; Phase 1-2: 2.0 / 2.5
+_BAND_SETTLE_S = 0.5  # s, fixed part of the speed judge's settle (base 1.0)
+_BAND_SETTLE_ACCEL = 2.0  # m/s^2, the settle grows by speed step / this
+_BAND_SETTLE_MAX_S = 3.0  # s
 
 # ---- rewards ----
-_TRACK_K = 0.2  # Phase 1-2 0.3: per-command std = k |cmd|, std_max = k x target
+_GAIT_TERMS = ("trot_gait", "wheel_air_time", "swing_clearance")
+_SWING_TERMS = ("wheel_air_time", "swing_clearance")
 _SWING_CLEARANCE_FAST_MAX = 0.03  # m, cap from _SWING_FAST_V1 (Phase 1-2 0.05)
-_SWING_FAST_V0 = 2.5  # m/s, the hurdles' ceiling: 0.05 m cap up to here
-_SWING_FAST_V1 = 3.0  # m/s, 0.03 m cap from here
+_SWING_FAST_V0 = 2.5  # m/s: 0.05 m cap up to here
+_SWING_FAST_V1 = 3.0  # m/s: 0.03 m cap from here
+_WHEEL_STALL_WEIGHT = -0.5  # per stalled wheel per second
+_STALL = {
+    "contact_force": 10.0,  # N, grounded
+    "min_cmd": 0.3,  # m/s of |vx|
+    "min_ratio": 0.3,  # axle forward speed / |vx| below which the wheel is stuck
+    "min_stall_s": 0.1,
+    "window_s": 0.5,  # a lift-off this soon after a stall is paid in full
+    "settle_s": 1.0,  # s after a new command (as the base's speed check)
+}
 
-# ---- curriculum ----
-_TARGET = 4.0  # m/s flat ceiling (uneven too); Phase 1-2 3.5
-# PLACEHOLDER (50-frame model_1000's): set from the 20-frame Phase 2 run.
-_START_CAPS = {"flat": 3.3, "uneven": 3.1, "hurdles": 2.0, "blocks": 1.4}  # m/s
+
+def _stall_cfg() -> dict:
+    return {
+        "sensor_name": "wheels_ground_contact",
+        "site_cfg": SceneEntityCfg("robot", site_names=AXLE_SITES, preserve_order=True),
+        "command_name": "twist",
+        **_STALL,
+    }
 
 
 def dhav1w_phase3_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     cfg = dhav1w_phase2_split_vpies_env_cfg(play=play)
 
-    # ================= rewards: sharper speed tracking, lower lift at speed =================
-    with_speed_target(cfg, _TARGET, k=_TRACK_K)
+    # ================= wheels: unlocked =================
+    cfg.events.pop("wheel_lock")
+
+    # ================= simulation =================
+    if not play:
+        cfg.episode_length_s = _EPISODE_LENGTH_S
+
+    # ================= rewards: gait on the legs' share, stall, lower lift at speed =================
+    for name in _GAIT_TERMS:
+        term = cfg.rewards[name]
+        term.params = {**term.params, "gate_on": "legs", "split_speed": _SPLIT_SPEED}
+    for name in _SWING_TERMS:
+        term = cfg.rewards[name]
+        term.params = {**term.params, "stall_cfg": _stall_cfg()}
     swing = cfg.rewards["swing_clearance"]
     swing.params = {
         **swing.params,
@@ -73,15 +152,27 @@ def dhav1w_phase3_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
         "fast_v0": _SWING_FAST_V0,
         "fast_v1": _SWING_FAST_V1,
     }
+    cfg.rewards["wheel_stall"] = RewardTermCfg(func=xr.wheel_stall, weight=_WHEEL_STALL_WEIGHT, params=_stall_cfg())
+
+    # ================= commands and curriculum =================
+    twist = cfg.commands["twist"]
+    assert isinstance(twist, XTerraVelocityCommandCfg)
+    if not play:
+        # Before with_speed_target: it sizes the obstacle columns from these.
+        twist.terrain_speed_caps = {**twist.terrain_speed_caps, **_OBSTACLE_SPEED_CAPS}
+    with_speed_target(cfg, _TARGET, k=_TRACK_K)
 
     if play:
         # The trained envelope (the viser joystick sizes its sliders from it).
-        twist = cfg.commands["twist"]
-        twist.ranges.lin_vel_x = (twist.ranges.lin_vel_x[0], _TARGET)
+        twist.ranges.lin_vel_x = (-_X_REVERSE, _TARGET)
         return cfg
 
-    # ================= curriculum: speed caps from the donor =================
+    # Every cap restarts at 0.5 m/s: the wheel head learns to roll first.
     speed = cfg.curriculum["speed_terrain_levels"]
-    speed.params = {**speed.params, "start_cap_by_column": dict(_START_CAPS)}
+    speed.params = {k: v for k, v in speed.params.items() if k != "start_cap_by_column"}
+    # The judge waits longer after bigger speed steps.
+    twist.band_settle_s = _BAND_SETTLE_S
+    twist.band_settle_accel = _BAND_SETTLE_ACCEL
+    twist.band_settle_max_s = _BAND_SETTLE_MAX_S
 
     return cfg

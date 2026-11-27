@@ -5,6 +5,54 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
+## Split VPIES: stage 2 restart, Phase 3 on Phase 2 with wheel limit 40 / 45 and a speed-step settle
+
+**What:**
+- Phase 3 is stage 2 again (wheels unlocked), on Phase 2's env:
+  `phase3_env_cfg_split_vpies.py` and `__init__.py` restored to `1229b5c`,
+  `phase4_env_cfg_split_vpies.py` and its task deleted. So Phase 2's hip
+  splay -10, `heading_hold` -4 with the kept reference, braking-only landing
+  impulse and full payload / pushes carry over; obstacle ceilings 4.0 / 4.5,
+  the swing-clearance cap at speed, 8 s episodes. Every speed cap starts at
+  0.5 m/s. Warm start from Phase 2 run 2026-11-26_16-45-42 `model_1700.pt`.
+- Stage 2 wheel target soft limit knee 38 -> 40, max 40 -> 45 rad/s
+  (`split_vpies_rl_cfg.py`, as `5892e22`), without the
+  `wheel_torque_saturation` penalty.
+- Speed judge settle per segment (new `band_settle_accel`,
+  `band_settle_max_s` in `XTerraVelocityCommandCfg`): at each resample,
+  settle = `band_settle_s` + |cmd_xy - v_xy| / `band_settle_accel`, capped.
+  v_xy is the base's body-frame speed, read from qpos / qvel (the derived
+  velocities are the last episode's at a reset). Accel 0 keeps the fixed
+  settle, so Phase 1-2 are unchanged. Phase 3: 0.5 s + step / 2 m/s^2, at
+  most 3 s.
+- The wheel path keeps v_wheels in column 0 (no raw vx).
+
+**Why:** the deleted runs (`1229b5c` .. `8e0bf28`, above) showed raw vx
+collapsed the flat cap and a fixed 2.5 s settle lifted it 5.4 -> 6.1, but a
+fixed 2.5 s also waits 2.5 s after a 0.5 m/s step that settles in well under
+a second. The settle now follows the step: 1 m/s -> 1.0 s, 3 m/s -> 2.0 s,
+5 m/s -> 3.0 s. 2 m/s^2 is a little under `model_1800`'s ~2.1 m/s^2 from
+standing to 90 % of 5 m/s, as the stage 1 donor will start slower. Caps
+start at 0.5 because the donor is stage 1 (locked wheels). 40 / 45: 40 is
+the wheels' free-spin speed, 45 the motor's zero-torque speed and the env
+clip. The saturation penalty is left out: the run without it (Phase 3a)
+behaved as the one with it.
+
+**Checked (CPU):** tasks Phase 1-3 registered, no Phase 4. Phase 3: settle
+0.5 / 2.0 / 3.0, no start caps, no `wheel_lock`, 8 s episodes, wheels
+unlocked, limit 40 / 45, obstacle caps 4.0 / 4.5, hip splay, `heading_hold`
+-4 with the kept reference, no saturation term, 40 rewards. Phase 2
+unchanged (settle 1.0 fixed, its start caps, locked). Play builds (settle
+0, lin_vel_x -1..6.5). `model_1700.pt` loads into the Phase 3 actor
+strictly. `_set_settle` on a stub: standing -> 5.4 gives 3.0 s, 4.5 -> 5.4
+0.95 s, standing -> 1.0 1.0 s, a yawed base at 5.0 commanded 5.0 0.5 s (the
+qvel is rotated into the body frame). Not run in a full env (no GPU here).
+
+**Watch:** the flat cap climbing from 0.5 past 2.75 m/s (wheel head first),
+and past 5.4 by ~iteration 900-1500; flat at-cap rel_err about 0.10 or
+lower; whether the cap still slides after it peaks (the last runs did, with
+the wheel std at its 0.5 cap). Wheel targets near 45 rad/s in eval.
+
 ## Gone: `1229b5c` .. `8e0bf28`
 
 **These commits are gone.** On 2026-11-28 the branch was hard reset to
