@@ -73,6 +73,8 @@ from .phase2_env_cfg_split_vpies_rear_stroke import dhav1w_phase2_split_vpies_re
 from .split_vpies_rear_stroke_rl_cfg import dhav1w_split_vpies_rear_stroke_ppo_runner_cfg
 from .phase2_env_cfg_split_vpies_terrain import dhav1w_phase2_split_vpies_terrain_env_cfg
 from .split_vpies_terrain_rl_cfg import dhav1w_split_vpies_terrain_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_terrain_relaxed import dhav1w_phase2_split_vpies_terrain_relaxed_env_cfg
+from .split_vpies_terrain_relaxed_rl_cfg import dhav1w_split_vpies_terrain_relaxed_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -386,5 +388,18 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_terrain_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_terrain_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_terrain_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "terrain, relaxed" (Exp B1b): B1 with forward-speed pay halved on
+# rough tiles and in clear turns (|wz| > 0.5), turns up to 4.5 m/s^2, terrain
+# rows promoted on survival and started where B1 stood at ~300, obstacles at
+# <= 10 cm over the whole run, flat ceiling 6.4, action-std cap 0.4.
+# Warm-start from B1 model_300.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesTerrainRelaxed-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_terrain_relaxed_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_terrain_relaxed_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_terrain_relaxed_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )

@@ -604,6 +604,7 @@ def row_speed_and_terrain_levels(
     row_min_band_steps: int = 50,
     row_bands: int = 4,
     row_band_min_episodes: int = 40,
+    start_level_by_column: dict[str, int] | None = None,
     **column_params,
 ) -> dict[str, torch.Tensor]:
     """Speed and terrain level rising together: one forward cap per TILE.
@@ -639,6 +640,11 @@ def row_speed_and_terrain_levels(
     (mean cap of the envs on that column): the speed actually trained per
     difficulty, which a pooled number hides. State lives on
     ``env._xt_speed_row_*`` (checkpointed with the column state).
+
+    ``start_level_by_column`` (``{name: row}``, None = off): on a new run's
+    first call, every env on that column is put on that row (clipped to the
+    grid), so a warm start from a policy that already held those rows does not
+    re-climb from row 0. A resume restores ``_xt_speed_row_*`` and skips it.
     """
     terrain = env.scene.terrain
     assert terrain is not None and terrain.cfg.terrain_generator is not None
@@ -652,6 +658,16 @@ def row_speed_and_terrain_levels(
     clash = sorted(set(row_cap_by_column) & set(fixed))
     if clash:
         raise ValueError(f"row_cap_by_column names {clash} are fixed columns (rows never move)")
+    start_rows = start_level_by_column or {}
+    unknown = sorted(set(start_rows) - set(row_cap_by_column))
+    if unknown:
+        raise ValueError(f"start_level_by_column names {unknown} are not row_cap_by_column columns")
+    if start_rows and not hasattr(env, "_xt_speed_row_win"):  # new run, first call
+        top_row = int(terrain.terrain_origins.shape[0]) - 1
+        for name, row in start_rows.items():
+            on_col = terrain.terrain_types == names.index(name)
+            terrain.terrain_levels[on_col] = min(max(int(row), 0), top_row)
+        terrain.env_origins[:] = terrain.terrain_origins[terrain.terrain_levels, terrain.terrain_types]
 
     # ---------------- per-column caps (flat), no row moves ----------------
     out = column_speed_and_terrain_levels(

@@ -4685,3 +4685,50 @@ def terrain_fall(
     difficulty = terrain.terrain_levels.float() / max(nrow - 1, 1)
     on_terrain = ~free[terrain.terrain_types.long()]
     return fell.float() * on_terrain.float() * difficulty
+
+
+def tracking_relaxed(
+    env: "ManagerBasedRlEnv",
+    relax_func,
+    relax_command: str = "twist",
+    relax_terrain_scale: float = 0.5,
+    relax_free_columns: tuple[str, ...] = ("flat",),
+    relax_yaw_threshold: float = 0.5,
+    relax_yaw_scale: float = 0.5,
+    **term_params,
+) -> torch.Tensor:
+    """A forward-speed term, scaled down where speed is not the priority:
+    ``relax_func(env, **term_params) x s`` with
+
+        s = min(relax_terrain_scale if the env is on a terrain tile (not a
+                ``relax_free_columns`` column) else 1,
+                relax_yaw_scale if |cmd_wz| > relax_yaw_threshold else 1)
+
+    On flat ground with a straight (or gently steered) command the term is
+    exactly the wrapped one, so top speed keeps its full pay. On rough tiles,
+    and during clear turns, falling short of the forward command costs half
+    as much, so slowing down to stay up, or to make the turn, wins. The two
+    never stack (min, not product).
+
+    The tile is privileged; it is read here, in the reward only, never by the
+    actor. A blind policy can only feel the ground, so what it can learn is
+    "ease off when it feels rough". Wrapper parameters take the ``relax_``
+    prefix (as :func:`sprint_relaxed`); the wrapped term's stay at the top
+    level of ``params``."""
+    assert 0.0 <= relax_terrain_scale <= 1.0 and 0.0 <= relax_yaw_scale <= 1.0
+    value = relax_func(env, **term_params)
+    scale = torch.ones(env.num_envs, device=env.device)
+    terrain = env.scene.terrain
+    gen = getattr(getattr(terrain, "cfg", None), "terrain_generator", None)
+    if terrain is not None and gen is not None and getattr(terrain, "terrain_types", None) is not None:
+        names = list(gen.sub_terrains.keys())
+        free = torch.zeros(len(names), dtype=torch.bool, device=env.device)
+        for name in relax_free_columns:
+            if name in names:
+                free[names.index(name)] = True
+        on_terrain = ~free[terrain.terrain_types.long()]
+        scale = torch.where(on_terrain, torch.full_like(scale, float(relax_terrain_scale)), scale)
+    wz = env.command_manager.get_command(relax_command)[:, 2]
+    turning = wz.abs() > float(relax_yaw_threshold)
+    scale = torch.where(turning, torch.minimum(scale, torch.full_like(scale, float(relax_yaw_scale))), scale)
+    return value * scale
