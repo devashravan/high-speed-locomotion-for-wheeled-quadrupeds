@@ -177,6 +177,8 @@ class KickstartPpoCfg(MoeStdSchedulePpoCfg):
     a_coef_start: float = 0.5
     a_coef_end: float = 0.1
     a_anneal_iters: int = 1500
+    a_warmup_iters: int = 0
+    """lambda_A is multiplied by min(1, k / a_warmup_iters) (0 = no warm-up)."""
     b_coef_start: float = 1.0
     b_coef_end: float = 0.1
     b_hold_iters: int = 300

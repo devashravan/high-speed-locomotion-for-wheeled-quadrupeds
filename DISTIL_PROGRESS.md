@@ -280,7 +280,7 @@ This plan supersedes the training sections of `PLAN_distillation_a10.md`; that f
     - flat column, not a stack env;
     - vx_cmd ≥ `a10_vx_min` (4.5);
     - |vy_cmd| ≤ 0.3 and |wz_cmd| ≤ 0.3;
-    - payload ≤ 10 kg;
+    - payload ≤ 10 kg (raised to 15.5 kg after the server smoke, §5.3);
     - latency ≤ 1 policy step (§3.2 reading 4).
   - **Retention (10800) for all other samples.**
   - The thresholds are config fields and are set from §3.2's competence table.
@@ -385,6 +385,34 @@ This plan supersedes the training sections of `PLAN_distillation_a10.md`; that f
 - `distil/loss_B` was 0.0035 then 0.071, and `lambda_A` / `lambda_B` were logged.
 - `share_A` was 0: with 16 envs the speed curriculum was not restored ("num_envs changed"), so no command reached 4.5 m/s. The A10 path on live data is covered by T2 and the unit tests, not by this run.
 - **To watch on the server:** `moe/kl_all` rose to 0.13 and the adaptive LR fell to its 1e-5 floor in two iterations. This may only be the tiny batch, but compare the KL of P3 and P4 over the first 50 iterations.
+
+### 5.3 Server smoke run and two changes (2026-11-28)
+
+**Run.** `~/arpit-distil` (a worktree of `Arpit_Distil` at `b9de132`), run `2026-11-28_02-02-46_smoke_distil_a10`: `--resume` of `model_10800`, 4096 envs, iterations 10800–10814. Read from TensorBoard and compared with the csw_sprint run (`2026-11-27_03-21-33_csw_sprint`) around 10800.
+
+| Signal | Smoke (10800–10814) | csw_sprint (10700–10800, and its own resume at 8803–8815) | Reading |
+|---|---|---|---|
+| Curricula on resume | speed cap 6.4, terrain mean 12.5, std stage 3, stack level 0.3 | – | restored (stack level restarts, as known) |
+| `distil/agree_A` | 0.52 → 0.07 in 13 iterations | – | the student copies A10 quickly (offline H12 fit: 0.03, §3.3) |
+| `distil/share_A` | 0 → **0.025** | – | **too few A samples**; see change 2 |
+| `distil/loss_B` | 0.001 → 0.60 (10810) → 0.38 | – | the A10 pull spreads to states A10 does not label; retention pulls back |
+| `moe/kl_all` | **0.41** (first update), 0.58 (10809), 0.04 (10813) | 0.014 mean, 0.012–0.014 after its resume | **30–40× the run's own KL** |
+| learning rate | 7.6e-5 → **1e-5 floor** from the first update | 5e-5 mean | the adaptive LR reads the BC step as too large; see change 1 |
+| `Episode_Termination/self_collision` | 0–0.83 per iteration | 0.75 mean (max 1.21); 0.79 after its resume | normal for this line, not caused by distillation |
+| `fell_over` | 0–0.09 | 0.13 mean | normal |
+
+**Change 1: λ_A warm-up** (`a_warmup_iters` = 100; `KickstartPPO.coefs` multiplies λ_A by min(1, k / 100)).
+- Cause: 10800 starts far from A10 (`loss_A` 8.4 at λ_A 0.5, against a PPO surrogate of ~0.03), so the first updates moved the policy far enough to pin the adaptive LR at its floor.
+- Why it matters for the comparison: the control (P3) would keep its normal LR, so a slower P4 could not be told apart from the LR collapse.
+- The ramp lets PPO and the retention term absorb the A10 pull gradually. Watch `moe/kl_all` and the LR over the first 150 iterations.
+
+**Change 2: A10 payload limit 10 → 15.5 kg** (`a_max_payload_kg`).
+- Training gives 75 % of robots 10–15 kg, so the 10 kg limit admitted only the 25 % with no payload. That is ≈ 0.27 (flat) × 0.25 × the share of sprint commands ≈ 2.5 %, as measured.
+- 15.5 covers every training draw. Expected share: about 4×, ≈ 10 % **[estimate, to be read from `share_A`]**.
+- Evidence that A10's labels are usable there: it was trained with 0–15 kg, and the server sweep passed its 15 kg cases except the corner COM shift. That case also failed at 10 kg, and `distill_route` has no COM entry to filter it.
+- Cost: A10 is slower with a payload (5.87 m/s held at 10 kg, §3.1), but still above 10800's 5.47.
+
+Tests: `test_lambda_A_warm_up` added; the config test checks both values; 12 unit tests pass. Before P3/P4: **re-run the 20-iteration smoke with these changes** and check that the LR stays above its floor and `share_A` rises to ≈ 0.1.
 
 ## 6. Open items
 

@@ -101,6 +101,15 @@ def test_schedules():
     assert linear(299, 1.0, 0.1, 300, 1500) == 1.0 and linear(1500, 1.0, 0.1, 300, 1500) == pytest.approx(0.1)
 
 
+def test_lambda_A_warm_up(teacher_path):
+    a = _build(teacher_path, a_warmup_iters=100)
+    assert a.coefs(0)[0] == 0.0 and a.coefs(50)[0] == pytest.approx(0.5 * linear(50, 0.5, 0.1, 0, 1500))
+    assert a.coefs(100)[0] == pytest.approx(linear(100, 0.5, 0.1, 0, 1500)) and a.coefs(0)[1] == 1.0
+    assert _build(teacher_path).coefs(0)[0] == 0.5  # default: no warm-up
+    with pytest.raises(ValueError):
+        _build(teacher_path, a_warmup_iters=-1)
+
+
 def test_route_rules(teacher_path):
     alg = _build(teacher_path)
     r = _route_rows(8, 0)[:1].repeat(8, 1)  # all in the region
@@ -240,6 +249,7 @@ def test_task_changes_only_the_algorithm_and_adds_two_groups():  # T8 (config pa
     assert rl.actor == base_rl.actor and rl.critic == base_rl.critic and rl.obs_groups == base_rl.obs_groups
     assert rl.experiment_name == base_rl.experiment_name and rl.clip_actions == base_rl.clip_actions
     assert rl.algorithm.teacher_path.endswith("model_200_jit.pt") and ro.algorithm.teacher_path is None
+    assert rl.algorithm.a_warmup_iters == 100 and rl.algorithm.a_max_payload_kg == 15.5
     w = rl.algorithm.bc_action_weights
     assert len(w) == 16 and w[0:4] == w[4:8] == w[8:12] == w[12:16]
 

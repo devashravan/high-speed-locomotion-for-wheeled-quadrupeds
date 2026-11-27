@@ -22,7 +22,10 @@ unchanged). The PPO actor loss gets two behaviour-cloning terms on the policy me
   kickstarting, Schmitt et al. 2018), so the student learns to recover from its own mistakes.
 
 Weights (``k`` = updates done by this algorithm, saved, so a resume continues the schedule):
-``lambda_A`` linear ``a_coef_start`` -> ``a_coef_end`` over ``a_anneal_iters``; ``lambda_B`` holds
+``lambda_A`` linear ``a_coef_start`` -> ``a_coef_end`` over ``a_anneal_iters``, times a linear warm-up 0 -> 1 over
+``a_warmup_iters`` (the server smoke, DISTIL_PROGRESS.md §5.3: switched on at full weight, the A10 term moved the
+policy so far per update (KL 0.41-0.58 against csw_sprint's 0.014) that the adaptive LR fell to its 1e-5 floor);
+``lambda_B`` holds
 ``b_coef_start`` for ``b_hold_iters``, then linear to ``b_coef_end`` at ``b_anneal_iters`` (a floor, not 0).
 
 ``mu`` is read BEFORE the parent's loss: the mirror loss re-runs the actor on mirrored observations, which
@@ -64,6 +67,7 @@ class KickstartPPO(MoeStdSchedulePPO):
         a_coef_start: float = 0.5,
         a_coef_end: float = 0.1,
         a_anneal_iters: int = 1500,
+        a_warmup_iters: int = 0,
         b_coef_start: float = 1.0,
         b_coef_end: float = 0.1,
         b_hold_iters: int = 300,
@@ -82,6 +86,8 @@ class KickstartPPO(MoeStdSchedulePPO):
             raise ValueError(f"bc_action_weights needs {n_act} non-negative values")
         if min(a_coef_start, a_coef_end, b_coef_start, b_coef_end) < 0:
             raise ValueError("kickstart coefficients must be >= 0")
+        if a_warmup_iters < 0:
+            raise ValueError("a_warmup_iters must be >= 0")
         if not 0 <= b_hold_iters <= b_anneal_iters:
             raise ValueError("need 0 <= b_hold_iters <= b_anneal_iters")
         self.bc_w = w.to(self.device)
@@ -90,6 +96,7 @@ class KickstartPPO(MoeStdSchedulePPO):
         if self.teacher_wheel_clip is not None and not self.wheel_action_ids:
             raise ValueError("teacher_wheel_clip needs wheel_action_ids")
         self.a_coef = (float(a_coef_start), float(a_coef_end), int(a_anneal_iters))
+        self.a_warmup_iters = int(a_warmup_iters)
         self.b_coef = (float(b_coef_start), float(b_coef_end), int(b_hold_iters), int(b_anneal_iters))
         self.a_region = dict(min_vx=float(a_min_vx), max_vy=float(a_max_vy), max_wz=float(a_max_wz),
                              max_payload_kg=float(a_max_payload_kg), max_lag=float(a_max_lag_steps))
@@ -107,7 +114,8 @@ class KickstartPPO(MoeStdSchedulePPO):
         k = self._kick_iter if k is None else k
         a0, a1, an = self.a_coef
         b0, b1, bh, bn = self.b_coef
-        return linear(k, a0, a1, 0, an), linear(k, b0, b1, bh, bn)
+        warm = 1.0 if self.a_warmup_iters <= 0 else min(1.0, k / self.a_warmup_iters)
+        return warm * linear(k, a0, a1, 0, an), linear(k, b0, b1, bh, bn)
 
     def route(self, r: torch.Tensor) -> torch.Tensor:
         """``[N]`` float: 1 where the sample is in A10's region (``r`` = ``distill_route`` rows)."""
