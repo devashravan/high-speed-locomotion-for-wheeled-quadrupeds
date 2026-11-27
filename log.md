@@ -5,7 +5,332 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Split VPIES: Phase 2b merged into Phase 2 (no leak); Phase 3 builds on Phase 2
+## Gone: `1229b5c` .. `8e0bf28`
+
+**These commits are gone.** On 2026-11-28 the branch was hard reset to
+`e49af29` (before stage 2) to start stage 2 fresh. Nine commits,
+`1229b5c` .. `8e0bf28`, are no longer on the branch: the eight below, plus
+`190713f`, which only edited this log. Their entries are kept for the record
+only; none of their code is in the tree.
+
+## `8e0bf28` Split VPIES: Phase 3 wheel std capped at 0.25; caps start at Phase 3 model_200's
+
+**What** (no reward, network or deploy change):
+- `wheel_std_cap` (new, `SplitVpiesPpoCfg` / `rl/split_vpies_ppo.py`): after
+  every update the 4 wheel dims' action std is clamped to this, under the
+  shared `std_range` cap; 0 = off. Stage 2 (`split_vpies_rl_cfg.py`) sets
+  0.25 (1.25 rad/s); the legs keep 0.5. Stage 1 and Phase 2 have it off.
+- Phase 3 `start_cap_by_column` at the caps of run 2026-11-27_22-01-34
+  `model_200`: flat 6.1, uneven 5.6, blocks 4.0, hurdles 4.1 m/s. Warm start
+  from that checkpoint (the warm start still sets the wheel std to 0.2).
+  Settle stays 2.5 s.
+
+**Why:** the settle-2.5 s run (`d8e6fa9`, 2026-11-27_22-01-34) climbed flat
+5.4 -> 6.1 by iteration 150 (uneven 4.9 -> 5.7), held 6.1 to 400, then fell
+back to 5.4 by 637, with flat falls at 0.5-3 %. Its flat at-cap rel_err rose
+0.08 (iteration 0-50) -> 0.11 (100) -> 0.14 (150) -> 0.15 (300) -> 0.20
+(450), as the wheel std went 0.21 -> 0.29 -> 0.34 -> 0.50 (the shared
+cap, reached by 300 and held). The mid-speed rel_err stayed ~0.05 the whole
+time, and the leg stds stayed 0.32-0.48. The judge scores the sampled
+actions, and the clean eval error is 2-3 %. Near the wheel target limit
+(knee 40 / max 45 rad/s) the noise can only take speed away. Not proven:
+from 300 to 450 the error still rose at a fixed std and cap. The deva runs'
+wheel std was at 0.5 too, but at lower caps. `model_200` is the newest
+checkpoint before the slide with the cap at its peak (rel_err 0.16, wheel
+std 0.41 there).
+
+**Checked (CPU):** Phase 3 runner cfg has `wheel_std_cap` 0.25, `std_range`
+(1e-6, 0.5); Phase 2's is 0. `SplitVpiesPPO` takes the field. Phase 3 env:
+start caps as above, settle 2.5. `model_200.pt` loads into the Phase 3 actor
+strictly; its wheel std resets to 0.2. On that actor, wheel stds
+0.1 / 0.3 / 0.5 / 0.7 project to 0.1 / 0.25 / 0.25 / 0.25, and the legs
+only to the shared 0.5.
+
+**Watch:** `Policy/std/dim_03/07/11/15` at 0.2-0.25; flat rel_err at the
+cap staying about 0.08-0.11 and the flat cap holding near 6.1 or climbing,
+past iteration ~400. If rel_err still climbs to 0.16+, the wheel std is
+ruled out; next is Phase 3 with `326ab8b`'s reward settings. If the cap
+holds, eval at 6.0 / 6.5 m/s and check the nose-down pitch (the user's
+5.5 m/s eval of the last run).
+
+## `d8e6fa9` Split VPIES: Phase 3 speed judge settles 2.5 s; caps start at Phase 3 model_1800's
+
+**What** (`phase3_env_cfg_split_vpies.py` only; no reward, network or
+deploy change):
+- `twist.band_settle_s` 1.0 -> 2.5 s: the speed curriculum's at-cap error
+  counts only from 2.5 s after each new command (commands resample every
+  4-5 s). Only the judge reads it; no reward does.
+- `start_cap_by_column` back, at the caps of run 2026-11-27_20-02-51
+  `model_1800`: flat 5.4, uneven 4.9, blocks 4.0, hurdles 3.8 m/s (they
+  restarted at 0.5 since `1229b5c`).
+- Warm start from that run's `model_1800.pt`, not from Phase 2
+  `model_1700` (the warm start resets the wheel std to 0.2 and the
+  optimizer).
+
+**Why:** the v_wheels run (`d758526`) dipped (flat 5.40 at 1800 -> 5.00 at
+2100) but then held 4.9-5.2 to iteration 2919 (uneven 4.9 -> 4.4), where the
+first Phase 3 run (raw vx) kept sliding: 4.6 at 2700, 4.2 at 3000, 2.9 by
+6000. So the raw-vx revert stopped the collapse; a slow drift with rel_err
+0.15-0.17 remains, as in `deva-split-arch` run 2026-11-23_00-54-10. Its
+`model_1800` is healthy in clean MuJoCo (4.08 / 5.12 m/s at 4 / 5, no
+falls), while the training at-cap error sits at 0.16-0.17. From standing it
+needs ~2.1 s to reach 90 % of 5 m/s, so a 1 s settle scores the launch.
+`shravan_split_arch2` (A7/A8 -> A8b) had a frozen cap from the same 1 s
+settle and fixed it with 2.5 s. Comparing with `deva-split-arch`: its runs
+also had the wheel std on the 0.5 cap (so not the cause), and its run
+2026-11-23_00-54-10 (`326ab8b`, our base) slid too, slower (5.3 -> 4.9 by
+3000, rel_err 0.15-0.18). Caps start at the donor's level because a restart
+at 0.5 spends ~900 iterations re-climbing through wheel-only speeds
+(`shravan_split_arch2` A/A2/A3 lost leg speed that way).
+Not settled: the deva runs with the same 1 s settle had rel_err 0.09-0.14,
+so the settle is the main lead, not a proven cause.
+
+**Checked (CPU):** Phase 3 builds; settle 2.5, start caps as above, all 41
+reward terms unchanged. Phase 2 untouched (settle 1.0, its own start caps).
+Play builds (settle 0, lin_vel_x -1..6.5).
+
+**Watch:** flat rel_err in the first 100-300 iterations (expect about
+0.10 or lower); the flat cap holding or climbing past 5.4, and past
+iteration ~2000. If rel_err stays at 0.16, next is Phase 3 with
+`326ab8b`'s reward settings. If the cap climbs, eval 5.5 / 6.0 m/s.
+
+## `d758526` Split VPIES: wheel path back to v_wheels in column 0 (revert raw vx); Phase 3a removed
+
+**What:**
+- `rl/split_vpies.py` restored to `5892e22`: the wheel path's frames have
+  column 0 = v_wheels = sign(vx) min(|vx|, 2.752) again (raw vx since
+  `c360ef7`), in training and in the JIT export. The feed-forward is
+  unchanged (it always took v_wheels).
+- `phase3a_env_cfg_split_vpies.py` and its task `...-Phase3a` deleted.
+- Phase 3's env and RL cfgs unchanged: every reward as in `1229b5c` /
+  `5892e22`, saturation penalty included. Warm start from Phase 2
+  run 2026-11-26_16-45-42 `model_1700.pt` again.
+- The Phase 3 / 3a JIT files stay valid (each export carries its own
+  forward pass); their `.pt` files would now export with v_wheels.
+
+**Why:** Phase 3a (`a9cb097`, saturation penalty off, resumed from
+`model_1900`) slid at the same rate as Phase 3 (flat cap 5.3 -> 5.0 by
+2200), so the penalty was not the cause. The wheel targets at high
+commands track the slide instead (front wheels, flat, noise-free eval):
+4 m/s 38.2 (500), 39.5 (1900), 39.2 (2000), 37.0 (3500), -5.7 rad/s
+(6000); at `model_3500` the target is 41.5 at 3 m/s but 37.0 at 4. A head
+whose column 0 reads 2.75 for every command above the split cannot do
+that; with raw vx it shaped a separate high-command wheel response that
+drifted down until it drove the wheels backwards (`model_6000`). Which
+reward pushes it down is not known. The payload eval ruled out payload as
+the training floor: `model_1900` 5.04 / 4.85 m/s at 5 m/s without / with
+15 kg, against ~16 % at-cap error in training.
+
+**Checked (CPU):** Phase 1-3 registered (no 3a). Phase 2 `model_1700`
+loads strictly into the Phase 3 actor. Wheel frames' column 0 =
+clamp(vx, 2.752), leg frames' = vx - clamp; the wheel actions are
+bit-identical at 3 and 6 m/s commands (same frames otherwise). JIT vs
+eager 0.0; mirror 9e-7.
+
+**Watch:** the flat cap past iteration ~2000 (where Phase 3 began to
+slide) and its at-cap error; the wheel targets at 4-5 m/s in an eval of
+checkpoints near 2000 and 3500. `Loss/estimator/wheel_vx_rmse_fast` may
+rise: above 2.75 m/s the wheel estimator loses the command as a speed cue
+and has only the joint states (wheel speeds, leg motion).
+
+## `a9cb097` Split VPIES: Phase 3a, Phase 3 without the wheel torque saturation penalty
+
+**What:**
+- `phase3a_env_cfg_split_vpies.py` (new): Phase 3 with
+  `wheel_torque_saturation` removed, nothing else.
+- Task `xTerra-Mjlab-Velocity-HighSpeedSplitVpies-Dhav1w-Phase3a`
+  (`__init__.py`), the same unlocked RL cfg as Phase 3. Logs go to
+  `.../split_vpies/phase3a/`.
+- Meant to be **resumed** from Phase 3 run 2026-11-27_03-10-04
+  `model_1900.pt`, not warm-started: a resume restores the speed caps (flat
+  5.3, uneven 4.8, blocks 3.3, hurdles 3.1 m/s, saved in `xt_curriculum`),
+  the optimizer, the adaptive learning rate, the iteration count and the
+  wheel action std (0.5; a warm start would reset it to 0.2).
+
+**Why:** a one-change test of the Phase 3 speed-cap slide. The flat cap
+held at 5.2-5.4 m/s from iteration ~830 to ~1950 (ups and downs balanced),
+then slid to 2.9 by 6899 with the at-cap error stuck at 0.16-0.19, never
+back to the 0.07 it had at the same caps early on. `wheel_torque_saturation`
+fell from about -0.019 to -0.007 between 1600 and 2000, just before the
+first sustained demotions; no other logged quantity changed there. Above
+2.75 m/s the extra speed needs wheel targets of ~39-41 rad/s at
+~34-35 rad/s, u ~0.7-0.9, over the 0.7 bar (`model_2000` at 3-4 m/s:
+fronts at the torque limit ~50 % of the time; `model_3500` at 4 m/s:
+targets 39.2 -> 37.0 rad/s, 4.22 -> 3.67 m/s). The bar was set from
+cruising at the 32 rad/s cap on the feed-forward alone (u ~0.46). The late
+trap at 2.9-3.1 m/s (`model_6000`: wheel targets -2 to -15 rad/s from 3 m/s
+up, legs stepping in place) only appears after the cap fell to ~3.3; raw vx
+(`c360ef7`) lets the head do that, and it is not changed here.
+
+**Checked (CPU):** Phase 3 -> Phase 3a (train and play): only
+`wheel_torque_saturation` is gone. Phase 3a registered; its RL cfg equals
+Phase 3's. `model_1900.pt` loads strictly into an actor built from it; it
+holds `xt_curriculum` with caps 5.3 / 4.8 / 3.3 / 3.1, iteration 1900,
+wheel std 0.5 on all four wheels. `train.py` reads `phase3a` as the phase
+folder (`phase\d+[a-z]?`).
+
+**Watch:** the flat cap holding at 5.2-5.4 m/s well past iteration ~3000
+(Phase 3 had slid to 4.2 by then). If it slides anyway, the penalty was not
+the cause; next suspects: the wheel std at its 0.5 cap, the 0.12 / 0.2
+error bars.
+
+## `d9e8b36` Split VPIES: log each estimator's vx error
+
+**What:** `rl/split_vpies_ppo.py` logs, per PPO update, the forward-speed
+RMSE (m/s) of each estimator alone, over every minibatch of the update
+(unmirrored, prediction before that minibatch's estimator step):
+- `Loss/estimator/wheel_vx_rmse`: wheel-path estimator, body vx.
+- `Loss/estimator/leg_vx_rmse`: leg-path estimator, its label's vx
+  (vx - mean wheel speed x R).
+- `Loss/estimator/wheel_vx_rmse_fast`: the wheel one on samples with
+  true |vx| > 2 m/s (`_FAST_VX`), left out when there are none.
+The estimator loss and training are unchanged; `estimator/vel_mse` stays
+the sum over both estimators, x y z and the mirrored half.
+
+**Why:** the speed-error wheel boost needs the wheel estimator's v_x, which
+at Phase 2 `model_1700` reads ~0 with the wheels unlocked. This Phase 3 run
+measures how it recovers (with raw vx in its frames, `c360ef7`); the boost
+and its ramp (fixed schedule, or gated on this error under ~0.25 m/s) are
+decided from the curve. If it never gets near ~0.2, revisit the frozen
+wheel encoders or use the leg v_hat + R omega instead.
+
+**Checked (CPU):** `SplitVpiesPPO` built from the Phase 3 RL cfg on fake
+observations: one estimator step logs exactly the by-hand RMSE of the same
+predictions (wheel 3.5395, leg 1.0586, fast 4.2239 on 22 of 32 samples);
+a full `update()` on a fake rollout returns the three keys next to
+`estimator/vel_mse`; with no |vx| > 2 samples the fast key is left out.
+
+**Watch:** the wheel vx RMSE in the first few hundred iterations, and the
+fast one, before planning the boost run.
+
+## `c360ef7` Split VPIES: raw vx in the wheel path's frames
+
+**What:**
+- `rl/split_vpies.py`: `split_frames` returns the full frames with the raw
+  command vx as the wheel sequence (was: column 0 = v_wheels); the leg
+  sequence is unchanged (v_legs in column 0). The feed-forward still takes
+  the wheels' share: `wheel_actions` splits column 0 per frame with
+  `split_forward_command`, then takes the window mean, as before.
+- Same in the JIT export (`_JitSplitVpiesActor._mean`): the wheel encoders,
+  estimator and head read `seq` directly, the feed-forward the window mean
+  of v_wheels.
+- Module docstring updated.
+
+**Why:** v_wheels is constant above 2.75 m/s (cap 32 rad/s x R), so the wheel
+head could not tell a 3.5 from a 6.5 m/s command, and the wheel estimator,
+which reads the same frames, could not learn speed from the command at all.
+The wheel estimator at Phase 2 `model_1700` reads v_x ~ 0 with the wheels
+unlocked; this run measures how it recovers before a speed-error boost is
+added. Shapes are unchanged, so the strict warm start still works.
+
+Stage 1 also sees this: its wheel encoders are frozen and its wheel outputs
+are 0, but its wheel estimator now trains on raw-vx frames (before: column
+0 = 0 with the cap at 0). Nothing the stage 1 robot does changes; a re-run
+of Phase 1 or 2 would only give a different wheel estimator.
+
+**Checked (CPU):** old (`5892e22`) vs new actor, same weights, random inputs
+with vx in [-1, 6.5] and command steps inside the window: head residual 0
+(the warm start) -> actions equal (max 1.9e-6, float order); with a nonzero
+head, leg actions bit-identical, wheel actions differ (the head sees raw
+vx). Wheel frames' column 0 = raw vx, leg frames' = vx - clamp(vx, 2.752).
+JIT vs eager 0.0; mirror equivariance 1e-8 (eager and JIT); a fresh
+Phase 2 (locked) actor loads strictly into the Phase 3 actor, stage 1 wheel
+outputs 0.
+
+**Watch:** the wheel estimator's vx error over the run (logging comes in the
+next change), the wheel head at commands above 2.75 m/s.
+
+## `5892e22` Split VPIES: wheel target limit 40 / 45 and a wheel torque saturation penalty
+
+**What:**
+- `split_vpies_rl_cfg.py`: stage 2 wheel target soft limit knee 38 -> 40,
+  max 40 -> 45 rad/s (`_WHEEL_TARGET_KNEE`, `_WHEEL_TARGET_MAX`). Stage 1
+  is unaffected (wheels locked, no wheel outputs).
+- `wheel_torque_saturation` (`mdp/rewards.py`, new): per wheel,
+  u = kd (target - omega) / min(14, 14 (1 - |omega| / 45)) clamped to
+  [0, 1] on the motoring side, 0 when braking, 1 for a motoring request at
+  |omega| >= 45. A 0.2 s EMA in real time (airborne too), reset on episode
+  reset, kept on the env as `_xt_wheel_sat_mean`; the term is
+  sum(max(mean_u - 0.7, 0)). Target = the joint velocity target after the
+  +-45 action clip (the wheels have no actuator delay).
+- `phase3_env_cfg_split_vpies.py`: adds it at weight -1, with the actuator
+  constants from `dhav1w_constants.py` (`WHEEL_DAMPING`,
+  `WHEEL_SATURATION_EFFORT`, `EFFORT_WHEEL`, `WHEEL_NO_LOAD_SPEED`).
+
+**Why:** 40 rad/s is the wheel's free-spin speed, not a limit, and 45 is the
+curve's zero-torque speed and the env clip. Knee 38 / max 40 kept the head
+from adding torque at speed; at the 32 rad/s cap the stance wheels have only
+~2.2 N m of thrust left. The soft limit stays so the mean never passes 45
+without a gradient. Targets above what a wheel can reach were the failure of
+run 2026-11-17_22-12-58 (cap 34, no limit: targets 40-43, wheels saturated,
+nothing for the legs to push against), so the higher limit comes with a
+price on sustained saturation. No speed-error boost in this run: at
+`model_1700` with the wheels unlocked, the wheel estimator reads
+v_x ~ 0 (it learned speed from the stepping legs); it is measured first.
+
+**Checked (CPU):** u by hand against the curve on 8 (target, omega) pairs,
+max error 2e-7: cruise at the cap (35.7 / 32) 0.457, 45 / 38 -> 1, a stall
+start 40 / 0 -> 1, 4 / 0 -> 0.143, braking 20 / 30 -> 0, reverse
+-40 / -38 -> 0.459, above 45 motoring -> 1, braking -> 0; the same pairs
+through mjlab's `dc_motor_clip` saturate exactly where u = 1. EMA: 0.651
+after 0.2 s of u = 1 from a reset (1 - 0.9^10). Phase 3 train and play
+build with the term at -1; RL cfg knee 40 / max 45; Phase 1-2 still locked.
+At init the targets are unchanged: the feed-forward tops out at ~35.7 rad/s
+at the cap, under both knees.
+
+**Watch:** `Episode_Reward/wheel_torque_saturation` (it should stay small;
+large early means the head pushes targets past ~40), wheel targets above
+40 rad/s, stance thrust at speed, the flat cap past 2.75 m/s.
+
+## `1229b5c` Split VPIES: Phase 3 is stage 2 (wheels unlocked), Phase 4 removed
+
+**What:**
+- `phase3_env_cfg_split_vpies.py` rewritten: the old Phase 4 (stage 2,
+  wheels unlocked) on top of Phase 2, replacing the locked-wheel top-speed
+  fine-tune. Train with `dhav1w_split_vpies_unlocked_ppo_runner_cfg`
+  (registration switched in `__init__.py`); donor Phase 2 run
+  2026-11-26_16-45-42 `model_1700.pt`.
+- Carried over from the old Phase 4: `wheel_lock` removed (play too), 8 s
+  episodes, flat / uneven target 6.5 m/s, tracking k 0.3, gait terms gated on
+  the legs' share (`gate_on="legs"`, split 2.752 m/s), stall terms
+  (`stall_cfg`, `wheel_stall` -0.5).
+- Kept from Phase 2 instead of the old Phase 4's values: `heading_hold` -4
+  with `keep_ref_on_resample` and `max_err` 1.0 (old Phase 4: -2), hip splay,
+  braking-only landing impulse, payload and pushes at full from iteration 0
+  (old Phase 4: push re-ramp over 0-500).
+- From the old Phase 3: `swing_clearance` cap 5 cm up to 2.5 m/s, 3 cm from
+  3.0 m/s.
+- Obstacle ceilings blocks 4.0, hurdles 4.5 m/s (were 2.0 / 2.5); row
+  promotion still from 1.2 / 1.5.
+- Every speed cap restarts at 0.5 m/s: Phase 2's `start_cap_by_column` is
+  dropped.
+- `phase4_env_cfg_split_vpies.py` deleted, with its task `...-Phase4`.
+
+**Why:** Phase 2 `model_1700` at a 3.5 m/s command has the thigh on its joint
+limit 22 % of the time and the calf on its speed limit 17 %, so a
+locked-wheel top-speed phase would gain little; stage 2 comes next. The old
+Phase 4 was written against Phase 1 and would have dropped Phase 2's fixes.
+With locked wheels the obstacle columns already reached their 2.0 / 2.5
+ceilings. The caps restart at 0.5 because below 2.75 m/s the legs are now
+told 0, so the wheel head has to learn to roll first.
+
+**Checked (CPU):** split tasks registered: Phase 1, 2, 3; Phase 3 train and
+play build, its RL cfg is the unlocked one (cap 32, knee 38 / max 40, leg lr
+x0.3, no std floor). Old Phase 4 -> new Phase 3: only the Phase 2 items
+above, the swing cap, the obstacle ceilings and their column fractions
+(0.62 / 0.69 of 6.5). Phase 2 -> new Phase 3: only the stage 2 changes
+listed.
+
+**Watch:** the wheel head learning to roll from 0.5 m/s (flat cap climb,
+falls), legs stepping below 2.75 m/s, `wheel_stall` on blocks / hurdles,
+yaw at cruise with `heading_hold` -4.
+
+## End of gone commits
+
+**The commits above are gone** (hard reset to `e49af29` on 2026-11-28).
+Everything below is on the branch.
+
+## `e49af29` Split VPIES: Phase 2b merged into Phase 2 (no leak); Phase 3 builds on Phase 2
 
 **What:**
 - `phase2_env_cfg_split_vpies.py`: speed caps start at the 20-frame Phase 1
