@@ -79,6 +79,8 @@ from .phase2_env_cfg_split_vpies_terrain_safe import dhav1w_phase2_split_vpies_t
 from .split_vpies_terrain_safe_rl_cfg import dhav1w_split_vpies_terrain_safe_ppo_runner_cfg
 from .phase2_env_cfg_split_vpies_terrain_smooth import dhav1w_phase2_split_vpies_terrain_smooth_env_cfg
 from .split_vpies_terrain_smooth_rl_cfg import dhav1w_split_vpies_terrain_smooth_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_terrain_clean import dhav1w_phase2_split_vpies_terrain_clean_env_cfg
+from .split_vpies_terrain_clean_rl_cfg import dhav1w_split_vpies_terrain_clean_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -427,5 +429,17 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_terrain_smooth_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_terrain_smooth_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_terrain_smooth_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "terrain, clean" (Exp B3): B2's recipe restarted from the flat sprint
+# policy, forward pay x0.3 and terrain-only smoothing inside the rough zone
+# only (flat decks of obstacle tiles at full pay), forward pay halved from
+# |cmd wz| > 0.2, start rows 0. Warm-start from A10 model_200.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesTerrainClean-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_terrain_clean_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_terrain_clean_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_terrain_clean_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )

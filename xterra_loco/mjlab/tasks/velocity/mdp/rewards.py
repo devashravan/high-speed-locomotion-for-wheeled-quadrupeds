@@ -4849,3 +4849,92 @@ def terrain_only(
             free[names.index(name)] = True
     on_terrain = ~free[terrain.terrain_types.long()]
     return value * on_terrain.to(value.dtype)
+
+
+def rough_zone(
+    env: "ManagerBasedRlEnv",
+    free_columns: tuple[str, ...] = ("flat",),
+    margin: float = 1.0,
+) -> torch.Tensor:
+    """[B] bool: the robot is on rough ground, judged by its position on its
+    tile (reward side only; the actor never sees it).
+
+    A column in ``free_columns`` (flat) is never rough. A column whose
+    sub-terrain config has ``max_radius`` (blocks, potholes, hurdles: their
+    obstacles all lie inside a square of that half-side around the tile
+    centre) is rough only within ``max_radius + margin`` of the centre
+    (Chebyshev distance of the trunk from ``env.scene.env_origins``); the rest
+    of that tile is a flat deck. Any other column (uneven: bumps over the
+    whole tile) is rough everywhere. Per-column half-sides are cached on
+    ``env._xt_rough_zone_half``."""
+    terrain = env.scene.terrain
+    gen = getattr(getattr(terrain, "cfg", None), "terrain_generator", None)
+    if terrain is None or gen is None or getattr(terrain, "terrain_types", None) is None:
+        return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    key = (tuple(free_columns), float(margin))
+    cache = getattr(env, "_xt_rough_zone_half", None)
+    if cache is None:
+        cache = env._xt_rough_zone_half = {}
+    half = cache.get(key)
+    if half is None:
+        vals = []
+        for name, sub in gen.sub_terrains.items():
+            r = getattr(sub, "max_radius", None)
+            if name in free_columns:
+                vals.append(-1.0)
+            elif r is None:
+                vals.append(float("inf"))
+            else:
+                vals.append(float(r) + float(margin))
+        half = cache[key] = torch.tensor(vals, device=env.device)
+    asset: Entity = env.scene["robot"]
+    off = asset.data.root_link_pos_w[:, :2] - env.scene.env_origins[:, :2]
+    cheb = off.abs().max(dim=1).values
+    return cheb <= half[terrain.terrain_types.long()]
+
+
+def tracking_relaxed_zone(
+    env: "ManagerBasedRlEnv",
+    relax_func,
+    relax_command: str = "twist",
+    relax_terrain_scale: float = 0.5,
+    relax_free_columns: tuple[str, ...] = ("flat",),
+    relax_zone_margin: float = 1.0,
+    relax_yaw_threshold: float = 0.5,
+    relax_yaw_scale: float = 0.5,
+    **term_params,
+) -> torch.Tensor:
+    """:func:`tracking_relaxed` with the terrain cut applied only inside the
+    rough zone (:func:`rough_zone`), not over the whole tile:
+
+        s = min(relax_terrain_scale if rough_zone else 1,
+                relax_yaw_scale if |cmd_wz| > relax_yaw_threshold else 1)
+
+    The flat decks around the blocks / potholes / hurdles fields (blocks 12 m,
+    potholes 12.5 m, hurdles 30 m half-side on a 100 m tile) get full forward
+    pay like the flat column. B2 relaxed the whole tile and lost flat speed
+    (MuJoCo 50 m dash held 5.81 -> 5.39-5.48 m/s at iterations 100-300)."""
+    assert 0.0 <= relax_terrain_scale <= 1.0 and 0.0 <= relax_yaw_scale <= 1.0
+    value = relax_func(env, **term_params)
+    scale = torch.ones(env.num_envs, device=env.device)
+    rough = rough_zone(env, relax_free_columns, relax_zone_margin)
+    scale = torch.where(rough, torch.full_like(scale, float(relax_terrain_scale)), scale)
+    wz = env.command_manager.get_command(relax_command)[:, 2]
+    turning = wz.abs() > float(relax_yaw_threshold)
+    scale = torch.where(turning, torch.minimum(scale, torch.full_like(scale, float(relax_yaw_scale))), scale)
+    return value * scale
+
+
+def rough_zone_only(
+    env: "ManagerBasedRlEnv",
+    zone_func,
+    zone_free_columns: tuple[str, ...] = ("flat",),
+    zone_margin: float = 1.0,
+    **term_params,
+) -> torch.Tensor:
+    """``zone_func(env, **term_params)`` inside the rough zone
+    (:func:`rough_zone`), 0 elsewhere: :func:`terrain_only` without the flat
+    decks of the obstacle tiles. Wrapper parameters take the ``zone_`` prefix;
+    the wrapped term's stay at the top level of ``params``."""
+    value = zone_func(env, **term_params)
+    return value * rough_zone(env, zone_free_columns, zone_margin).to(value.dtype)
