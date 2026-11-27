@@ -63,12 +63,16 @@ Curriculum
     to roll before the legs rejoin above 2.75 m/s.
   - Speed caps judged on relative error alone (as Phase 1-2), from a settle
     that grows with each new command's speed step: 0.5 s + |cmd_xy - v_xy| /
-    2 m/s^2, at most 3 s (base: a fixed 1.0 s). A 1 m/s step is scored after
-    1.0 s, a launch to 5 m/s after 3.0 s. In the deleted Phase 3 runs the
-    fixed 1.0 s scored the launch (at-cap rel_err 0.15-0.17 in training,
-    2-3 % in clean MuJoCo; ~2.1 s from standing to 90 % of 5 m/s, i.e.
-    ~2.1 m/s^2), and a fixed 2.5 s lifted the flat cap 5.4 -> 6.1. Commands
-    resample every 4-5 s, so the cap leaves 1-2 s of a launch scored.
+    1.4 m/s^2, at most 3 s (base: a fixed 1.0 s). A 1 m/s step is scored
+    after 1.2 s, a launch to 3.5 m/s or more after 3.0 s. 1.4 m/s^2: deleted
+    run 2026-11-27_23-01-57 ``model_500`` (clean MuJoCo, flat, from standing)
+    reached 90 % of 3.5 / 4.4 / 5.0 m/s in 2.1 / 2.9 / 3.4 s, 1.35-1.5 m/s^2.
+    In the deleted Phase 3 runs the fixed 1.0 s scored the launch, and a
+    fixed 2.5 s lifted the flat cap 5.4 -> 6.1.
+  - At-cap lane commands (``rel_atcap_envs`` 0.25) are held to the episode's
+    end (``atcap_hold``), not resampled every 4-5 s: an 8 s episode then
+    gives the judge ~4.5-5 s of steady running at the cap. Every other lane
+    resamples as before, so speed changes on the move are still trained.
 Watch: the flat cap past 5 m/s, stance rim speed against the axle (slip
 under 0.2 m/s), rear-knee saturation in swing, legs stepping below 2.75 m/s
 on flat, ``wheel_stall`` on blocks and hurdles, yaw at cruise.
@@ -99,7 +103,7 @@ _X_REVERSE = 1.0  # m/s, as Phase 1-2
 _TRACK_K = 0.3  # as Phase 1-2
 _OBSTACLE_SPEED_CAPS = {"blocks": 4.0, "hurdles": 4.5}  # m/s ceilings; Phase 1-2: 2.0 / 2.5
 _BAND_SETTLE_S = 0.5  # s, fixed part of the speed judge's settle (base 1.0)
-_BAND_SETTLE_ACCEL = 2.0  # m/s^2, the settle grows by speed step / this
+_BAND_SETTLE_ACCEL = 1.4  # m/s^2, the settle grows by speed step / this
 _BAND_SETTLE_MAX_S = 3.0  # s
 
 # ---- rewards ----
@@ -174,5 +178,7 @@ def dhav1w_phase3_split_vpies_env_cfg(play: bool = False) -> ManagerBasedRlEnvCf
     twist.band_settle_s = _BAND_SETTLE_S
     twist.band_settle_accel = _BAND_SETTLE_ACCEL
     twist.band_settle_max_s = _BAND_SETTLE_MAX_S
+    # At-cap commands last the episode, so the judge sees steady running.
+    twist.atcap_hold = True
 
     return cfg

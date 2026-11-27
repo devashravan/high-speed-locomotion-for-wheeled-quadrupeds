@@ -5,7 +5,49 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Split VPIES: stage 2 restart, Phase 3 on Phase 2 with wheel limit 40 / 45 and a speed-step settle
+## Split VPIES: Phase 3 settle at the measured 1.4 m/s^2; at-cap commands held to the episode's end
+
+**What:**
+- `atcap_hold` (new, `XTerraVelocityCommandCfg`, default off): an at-cap
+  lane command keeps its `time_left` past the episode length, so it lasts
+  until the reset resamples it. Every other lane resamples every 4-5 s as
+  before. Phase 3 turns it on; Phase 1-2 and play leave it off.
+- Phase 3 `band_settle_accel` 2.0 -> 1.4 m/s^2 (base 0.5 s and max 3 s
+  unchanged): 1 m/s -> 1.2 s, 2 m/s -> 1.9 s, 3.5 m/s and up -> 3.0 s.
+
+**Why:** launch curves of deleted run 2026-11-27_23-01-57 `model_500`
+(clean MuJoCo, flat, from standing; scratch script, not in the repo):
+
+| cmd m/s | rel err 1.0-4.5 s | 2.5-4.5 s | steady 5-9 s | t to 90 % |
+|---|---|---|---|---|
+| 1.0 | 0.071 | 0.059 | +0.058 | 0.88 s |
+| 2.0 | 0.250 | 0.135 | +0.123 | 1.78 s |
+| 3.5 | 0.171 | 0.043 | +0.016 | 2.12 s |
+| 4.4 | 0.223 | 0.046 | -0.026 | 2.88 s |
+| 5.0 | 0.269 | 0.101 | +0.015 | 3.38 s |
+
+The robot speeds up at a near-constant 1.35-1.5 m/s^2, so 2.0 started the
+judge before it got near the command. With 8 s episodes and 4-5 s commands
+about half of all segments are launches from standing, and an at-cap
+command had 1-2 s scored before the next one; held, it gets ~4.5-5 s of
+steady running. In clean MuJoCo a lower cap gave a lower judged error (0.10
+at 5.0 vs 0.05 at 4.4 with 2.5 s), while training stayed at ~0.17 at every
+cap, so part of the training error comes from what the clean eval leaves
+out (pushes every 1-3 s, payload, low friction, turns up to 3 m/s^2).
+Also seen, not addressed here: 6-12 % overspeed at 1-2 m/s (wheel path
+only), and at a 2 m/s command the base is at -0.32 m/s after 1 s.
+
+**Checked (CPU):** Phase 3 settle 0.5 / 1.4 / 3.0, `atcap_hold` on,
+at-cap lane 0.25 with band 0.1, resample 4-5 s, 8 s episodes. Phase 1-2:
+settle 1.0 fixed, hold off. Play: hold off. Not run in a full env (no GPU
+here): the hold is set after the base command draws `time_left` and before
+any later lane, and no later lane picks at-cap envs.
+
+**Watch:** `Curriculum/speed_terrain_levels/rel_err/flat` under 0.12 once
+the cap passes ~3 m/s; if it still sits at 0.12-0.20 the cap can only
+drain (promote < 0.12, demote > 0.20), and the disturbances are next.
+
+## `c06415c` Split VPIES: stage 2 restart, Phase 3 on Phase 2 with wheel limit 40 / 45 and a speed-step settle
 
 **What:**
 - Phase 3 is stage 2 again (wheels unlocked), on Phase 2's env:

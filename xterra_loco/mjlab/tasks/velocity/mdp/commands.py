@@ -580,6 +580,9 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                     self.vel_command_b[ids, 0] = cap_ids
                 self.vel_command_w[ids] = self.vel_command_b[ids]
                 self.is_atcap_env[ids] = True
+                if getattr(self.cfg, "atcap_hold", False):
+                    # Held to the episode's end: the reset resamples it.
+                    self.time_left[ids] = self._env.max_episode_length_s + 1.0
 
         # ---- low-speed lane ----
         # Commands are uniform on [-cap, cap], so the slow band THINS OUT as the
@@ -798,6 +801,10 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     Every lane env still certifies at every ``f``: the band floor
     ``(1-f)*cap_x`` stays inside the high band ``|cmd_x| > max(0.75*cap_x, 0.5)``
     for any ``f <= 0.25``."""
+    atcap_hold: bool = False
+    """An at-cap lane command lasts until the episode ends instead of
+    ``resampling_time_range``, so the speed judge scores steady running at
+    the cap. Other lanes resample as usual."""
 
     rel_lowspeed_envs: float = 0.0
     """Fraction of non-standing envs held in the SLOW band regardless of cap
