@@ -1383,6 +1383,7 @@ change the history length.
 | M.32 | – | – | – | – | Training of csw, only_stride / stack / terrain / track, csw_drive, csw_both_robust, csw_sprint: the uneven (pothole) and bars caps collapse to 1 m/s once rows are kept; drive and robust stages lose speed |
 | M.33 | – | – | – | – | Sweep on the measured motor curve: csw_sprint_10800 best balanced, csw_sprint_10000 fastest, only_stride_9299 most robust (E 18/18); knee overspeed on every obstacle run is a motor-model property |
 | M.34 | – | – | – | – | Attitude penalties do not cost speed; motor derating (back-EMF limit, thermal I²t foldback) and saturation per checkpoint; training terrain against the judge's |
+| M.35 | – | `…ClearStackWheelSpeedSprintSix` | csw_sprint `model_10000` | not trained yet (`csw_sprint6`) | Bars / pothole columns at the judge's heights + 20–25 %, sprint lane from 5 m/s, `motor_heat` derating guard (sustained RMS use above 71 %), stack level kept on resume |
 
 Training-side fixes in the same period:
 - **239c9eb.** `--resume` and `--warm_start` restart at the checkpoint's own
@@ -3313,12 +3314,67 @@ charged for sustained saturation. How often each checkpoint sits at its torque l
 
 The uneven and bars caps collapse at the top rows (M.32), well above anything the judge runs.
 
-**Next stage (requested, not built yet):**
+**Next stage (built as M.35):**
 - Resume csw_sprint_10000.
 - Keep only_stride's robustness (E 18/18) with csw_sprint's speed.
 - Flat 100 m dash peak above 6 m/s; uneven and obstacles stable at ~5.5–5.75 m/s.
 - Yaw and lateral tracking no worse than the baselines above.
 - Avoid sustained motor saturation (derating).
+
+### M.35 ClearStackWheelSpeedSprintSix (csw_sprint6): judge-height terrain, sprint lane from 5 m/s, derating guard (not trained yet)
+
+`…_clear_stack_wheel_speed_sprint_six_h12_env_cfg.py`, queue name `csw_sprint6`. It resumes
+`2026-11-27_03-21-33_csw_sprint` `model_10000` (the fastest dash of the line: 18.94 s, 5.49 m/s held, 83/93);
+override with `SPRINT_RUN` / `SPRINT_CKPT`.
+
+**Goals:**
+- Flat 100 m dash peak above 6 m/s.
+- Uneven ground and obstacles stable at ~5.5–5.75 m/s.
+- only_stride's obstacle robustness.
+- Yaw and lateral tracking no worse than the M.33 baselines.
+- No sustained motor saturation.
+
+| Change | Value | Why (evidence) |
+|---|---|---|
+| `bars` height | 3–15 → 3–**12 cm** | The bars cap sits at 1.0–1.3 m/s in every judge-terrain run (M.32). The judge's bars are 10 cm; 12 cm keeps a 20 % margin |
+| `uneven` bumps / pothole deck | 2–12 / 0–12 → 2–**10** / 0–**10 cm** | The uneven cap collapsed to 1 m/s in csw, only_terrain, csw_drive and csw_both_robust (falls 44–53 % at row ~11.5). csw passed E 17/18 at 7800 and 8/18 at 9299, after its collapse at 7741. The judge's bumps are 4–8 cm with pits 50–100 % of that; 10 cm is +25 % |
+| obstacles, blocks | unchanged (10–15 cm) | Never collapsed; only_stride passed every E run trained on them |
+| sprint lane `sprint_range` | 3.5–7.5 → **5.0**–7.5 m/s (still ≤ fleet cap + 1) | `sprint_top_speed` reached ~2 % of robot-time (A10, which held 6.09 m/s: 3–4 %). ~40 % of sprint-lane commands were below 5 m/s and earned none of it. 3.5–5 m/s is still drawn by the uniform, at-cap and terrain-capped lanes |
+| `motor_heat` (new) | −1 × Σ over 16 motors of relu(h − 0.5) / 0.5, h = 2 s mean of use², use = torque / what the motor can give at its speed | Derating with a safe margin (M.34; the exact rule is unknown). Sustained RMS use is allowed up to 71 %; a launch or landing at full use for 0.3 s stays free; a motor held at its limit costs 1/s, what +0.5 m/s of top speed earns. Calibration on the flat runs: csw_speed_8800 h ≤ 0.38 on every motor (0 cost); clear_cont_9299 wheels 0.84–0.86 (~2.9/s) |
+| runner | `_CURRICULUM_PREFIXES` += `"_xt_stack"` | The stacked-disturbance level now survives a resume (csw_sprint fell from 0.7 to 0.3 and stuck at 0.4). This run still starts at 0.3, because `model_10000` predates the fix |
+
+**Kept from csw_sprint:**
+- the sprint pay and effort relax
+- the front thigh stop
+- every yaw, lateral and attitude term (M.34: ~0.06/s at sprint)
+- the judge's knee rule and the wheel rules
+
+**Checks against the parent** (M.33 baselines):
+
+| signal | target | parent's value |
+|---|---|---|
+| B/turn wz rms | ≤ 0.37 | – |
+| B/lateral vy rms | ≤ 0.08 | csw_speed 0.040, csw_sprint 0.088–0.116 |
+| random_cmds vy rms | ≤ 0.09 | – |
+| flat-dash wheel / leg time at torque limit | not above the parent's | 18–27 % / 11–19 % |
+
+**Watch in training:**
+- `Curriculum/terrain_speed_caps/cap/uneven` and `cap/bars` climbing off their floors
+- `Episode_Reward/sprint_top_speed` above csw_sprint's 0.014
+- `Episode_Reward/motor_heat` staying small
+- self-collision near csw_sprint's 0.51–0.73
+- the fleet cap above 6.4 with the error at the cap falling
+
+**Sweep:** with `--actuator-model measured`, against csw_sprint_10000 / 10800.
+
+**Tests** (`tests/test_m35_sprint_six.py`, 9 passed):
+- The diff against csw_sprint is exactly `motor_heat`, the sprint lane's lower bound and the two terrain columns. The
+  parent's generator is not mutated.
+- `motor_heat` maths: a pinned motor converges to 1; 0.3 s at full use is free; 71 % RMS is the margin; a new
+  episode starts cool.
+- The runner saves `_xt_stack` and `_xt_stack_scale`.
+- The queue resumes csw_sprint `model_10000`.
+- A live env steps on CPU, and a 2-iteration CPU training run logs the term.
 
 ## N. The measured leg motor and the fastest checkpoints
 

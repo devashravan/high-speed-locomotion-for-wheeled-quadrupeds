@@ -3326,6 +3326,38 @@ def joint_past_default(
     q0 = asset.data.default_joint_pos[:, asset_cfg.joint_ids]
     return torch.clamp(q - (q0 + float(offset)), min=0.0).sum(dim=1)
 
+
+def motor_heat(
+    env: "ManagerBasedRlEnv",
+    tau_s: float = 2.0,
+    safe: float = 0.5,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Sustained torque demand near each motor's limit, a stand-in for the organisers' derating:
+    ``sum over joints of relu(h - safe) / (1 - safe)``, with ``h`` an exponential mean (time constant ``tau_s``) of
+    ``use^2`` and ``use`` = |torque| / the torque the motor can give at its current speed (:func:`dc_torque_use`: the
+    measured curve for the legs, the DcMotor line for the wheels). Use a negative weight.
+
+    A motor asked for more than it can give is derated by the drive. Copper heat goes with current squared, and
+    current with torque, so a drive lets a motor run past its continuous rating only briefly: it integrates the
+    excess (I^2 t) and lowers the current limit once it passes a threshold. The organisers' threshold, window and
+    reduced limit are not known, so this keeps a safe margin: ``safe`` 0.5 allows a sustained RMS use of 71 % of the
+    available torque, and ``tau_s`` 2 s lets a launch or a landing saturate briefly for free (0.3 s at full use from
+    h = 0.3 ends near 0.4). Calibration on the flat runs at 4.5 and 6 m/s (M.34): csw_speed_8800 keeps every motor
+    at h <= 0.38 (cost 0); clear_cont_9299 holds its wheels at h 0.84-0.86 (cost ~2.9 /s at this weight's scale).
+    In [0, n_joints]. State: ``env._xt_motor_heat`` [B, J], zero (a cool motor) at each episode start."""
+    asset: Entity = env.scene[asset_cfg.name]
+    use = dc_torque_use(env, asset, asset_cfg.joint_ids)
+    sq = use * use
+    h = getattr(env, "_xt_motor_heat", None)
+    if h is None or h.shape != sq.shape:
+        h = torch.zeros_like(sq)
+    alpha = min(env.step_dt / max(float(tau_s), 1e-6), 1.0)
+    fresh = (env.episode_length_buf <= 1).unsqueeze(1)
+    h = torch.where(fresh, torch.zeros_like(sq), h + alpha * (sq - h))
+    env._xt_motor_heat = h
+    return (torch.clamp(h - float(safe), min=0.0) / max(1.0 - float(safe), 1e-6)).sum(dim=1)
+
 _HIP_JOINTS_CFG = SceneEntityCfg(
     "robot", joint_names=("FL_hip_joint", "FR_hip_joint", "RL_hip_joint", "RR_hip_joint"), preserve_order=True,
 )

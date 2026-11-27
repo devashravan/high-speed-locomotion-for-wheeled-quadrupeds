@@ -64,6 +64,12 @@
 #
 #     DEVICE=cuda:1 scripts/mjlab/queue_stages.sh csw_sprint
 #
+# M.35 resuming csw_sprint model_10000 (SPRINT_RUN / SPRINT_CKPT override the source):
+#   csw_sprint6    ClearStackWheelSpeedSprintSix csw_sprint + bars / pothole columns at the judge's heights + 20-25 %,
+#                                                sprint lane from 5 m/s, motor_heat derating guard
+#
+#     DEVICE=cuda:1 scripts/mjlab/queue_stages.sh csw_sprint6
+#
 # Every stage starts from the same checkpoint, so each one is compared with the others (and with the
 # model_4400 baseline) on its own: run the 114-case sweep on the stage's checkpoints afterwards.
 # Resume (not warm start): weights, optimizer, std schedule, curricula and terrain levels carry over.
@@ -88,7 +94,7 @@ declare -A TASK=( [wheel_mean]=WheelMean [ceil]=Ceil [clear]=Clear [success]=Suc
                   [only_wheel]=ClearWheel [only_stride]=ClearStride [only_barrier]=ClearBarrier
                   [only_stack]=ClearStack [only_terrain]=ClearJudgeTerrain [only_track]=ClearTrack
                   [only_drive]=ClearDrive [csw_drive]=ClearStackWheelGapSpeedDrive
-                  [csw_sprint]=ClearStackWheelSpeedSprint )
+                  [csw_sprint]=ClearStackWheelSpeedSprint [csw_sprint6]=ClearStackWheelSpeedSprintSix )
 CLEAR_CKPT="${CLEAR_CKPT:-model_6800.pt}"
 declare -A SRC_RUN=() SRC_CKPT=()
 for s in clear_gap clear_cont csw csw_gap csw_speed csw_both csw_both_robust \
@@ -96,6 +102,7 @@ for s in clear_gap clear_cont csw csw_gap csw_speed csw_both csw_both_robust \
   SRC_RUN[$s]="${CLEAR_RUN:-}"; SRC_CKPT[$s]="$CLEAR_CKPT"
 done
 SRC_RUN[csw_sprint]="${SPEED_RUN:-2026-11-26_14-47-15_csw_speed}"; SRC_CKPT[csw_sprint]="${SPEED_CKPT:-model_8800.pt}"
+SRC_RUN[csw_sprint6]="${SPRINT_RUN:-2026-11-27_03-21-33_csw_sprint}"; SRC_CKPT[csw_sprint6]="${SPRINT_CKPT:-model_10000.pt}"
 ORDER=(wheel_mean clear success robust all)  # 'ceil' is run only when named
 STAGES=("$@"); [ ${#STAGES[@]} -eq 0 ] && STAGES=("${ORDER[@]}")
 

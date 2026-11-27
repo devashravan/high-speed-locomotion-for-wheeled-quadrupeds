@@ -55,7 +55,10 @@ _WARM_START_LOAD_CFG = {
 # Env attributes that hold curriculum state. ``curriculums.py`` names
 # everything it persists with this prefix precisely so a checkpoint can
 # round-trip it without enumeration.
-_CURRICULUM_PREFIXES = ("_xt_speed",)
+# Saved with every checkpoint and restored on --resume: the speed exam and, since M.35, the stacked-disturbance
+# curriculum (``env._xt_stack`` level and window, ``env._xt_stack_scale`` per env), which used to restart at its
+# first intensity on every resume (csw_sprint: 0.7 -> 0.3, stuck at 0.4).
+_CURRICULUM_PREFIXES = ("_xt_speed", "_xt_stack")
 
 
 class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
@@ -220,7 +223,7 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
             for k, v in xt.items()
             if k not in skipped
         }
-        print(f"[INFO] restored speed-curriculum state: {shown}")
+        print(f"[INFO] restored curriculum state: {shown}")
         if skipped:
             print(
                 "[WARN] curriculum per-env buffers dropped (num_envs changed): "
