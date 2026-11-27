@@ -605,6 +605,9 @@ def row_speed_and_terrain_levels(
     row_bands: int = 4,
     row_band_min_episodes: int = 40,
     start_level_by_column: dict[str, int] | None = None,
+    row_max_fall_up: float | None = None,
+    row_fall_down: float | None = None,
+    row_fall_min_episodes: int = 20,
     **column_params,
 ) -> dict[str, torch.Tensor]:
     """Speed and terrain level rising together: one forward cap per TILE.
@@ -645,6 +648,20 @@ def row_speed_and_terrain_levels(
     first call, every env on that column is put on that row (clipped to the
     grid), so a warm start from a policy that already held those rows does not
     re-climb from row 0. A resume restores ``_xt_speed_row_*`` and skips it.
+
+    Fall limits per row (None = off). Each (column, row) keeps the real falls
+    of the episodes that ended on it; once ``row_fall_min_episodes`` have
+    ended there, its fall fraction is updated and the window restarts.
+
+        ``row_max_fall_up``: an env may move up only if its row's fall
+            fraction and the next row's are both <= this (a row with no
+            measurement yet counts as safe). Without it, "no fall this
+            episode" promotes until falls and promotions balance, which on
+            the obstacle columns settled at 25-48 % falls (B1) and climbed
+            past 30 % within 100 iterations (B1b).
+        ``row_fall_down``: an env ending an episode on a row whose fall
+            fraction is above this moves down, fall or not, so a fleet that
+            has climbed into a dangerous row is walked back out of it.
     """
     terrain = env.scene.terrain
     assert terrain is not None and terrain.cfg.terrain_generator is not None
@@ -707,6 +724,36 @@ def row_speed_and_terrain_levels(
     move_up = on_ramp & ~fell & tested & (ratio >= promote_at[types]) & at_speed
     move_down = on_ramp & (fell | (tested & (ratio < float(column_params.get("demote_ratio", 0.4)))))
     levels_before = terrain.terrain_levels[env_ids].clone()
+
+    # ---------------- per-row fall limits ----------------
+    if row_max_fall_up is not None or row_fall_down is not None:
+        if not hasattr(env, "_xt_speed_rowfall_win"):
+            env._xt_speed_rowfall_win = [[[0.0, 0.0] for _ in range(nrow)] for _ in names]
+            env._xt_speed_rowfall_frac = [[float("nan")] * nrow for _ in names]
+        if started and env_ids.numel() > 0:
+            key = types * nrow + levels_before.long()
+            per = torch.zeros(len(names) * nrow, 2, device=env.device)
+            per.index_add_(0, key, torch.stack((torch.ones_like(ratio), fell.float()), dim=1))
+            for idx, (eps, nf) in enumerate(per.tolist()):  # one host sync
+                if eps > 0:
+                    win = env._xt_speed_rowfall_win[idx // nrow][idx % nrow]
+                    win[0] += eps
+                    win[1] += nf
+                    if win[0] >= int(row_fall_min_episodes):
+                        env._xt_speed_rowfall_frac[idx // nrow][idx % nrow] = win[1] / win[0]
+                        env._xt_speed_rowfall_win[idx // nrow][idx % nrow] = [0.0, 0.0]
+        frac = torch.tensor(env._xt_speed_rowfall_frac, dtype=torch.float32, device=env.device)  # [cols, rows]
+        lv = levels_before.long()
+        here = frac[types, lv]
+        nxt = frac[types, (lv + 1).clamp(max=nrow - 1)]
+        if row_max_fall_up is not None:
+            ok_here = torch.isnan(here) | (here <= float(row_max_fall_up))
+            ok_next = torch.isnan(nxt) | (nxt <= float(row_max_fall_up))
+            move_up &= ok_here & ok_next
+        if row_fall_down is not None:
+            risky = ~torch.isnan(here) & (here > float(row_fall_down))
+            move_down |= on_ramp & risky
+            move_up &= ~risky
     terrain.update_env_origins(env_ids, move_up, move_down)
 
     # ---------------- per-row-band windows (judged on the row played) -------

@@ -75,6 +75,8 @@ from .phase2_env_cfg_split_vpies_terrain import dhav1w_phase2_split_vpies_terrai
 from .split_vpies_terrain_rl_cfg import dhav1w_split_vpies_terrain_ppo_runner_cfg
 from .phase2_env_cfg_split_vpies_terrain_relaxed import dhav1w_phase2_split_vpies_terrain_relaxed_env_cfg
 from .split_vpies_terrain_relaxed_rl_cfg import dhav1w_split_vpies_terrain_relaxed_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_terrain_safe import dhav1w_phase2_split_vpies_terrain_safe_env_cfg
+from .split_vpies_terrain_safe_rl_cfg import dhav1w_split_vpies_terrain_safe_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -401,5 +403,16 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_terrain_relaxed_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_terrain_relaxed_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_terrain_relaxed_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "terrain, safe rows" (Exp B1c): B1b with a fall limit per terrain
+# row: move up only if this row and the next have <= 5 % falls, move down from
+# a row with > 15 % falls. Warm-start from B1 model_300.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesTerrainSafe-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_terrain_safe_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_terrain_safe_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_terrain_safe_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )
