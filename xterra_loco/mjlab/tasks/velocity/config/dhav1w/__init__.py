@@ -87,6 +87,8 @@ from .phase2_env_cfg_split_vpies_terrain_yaw import dhav1w_phase2_split_vpies_te
 from .split_vpies_terrain_yaw_rl_cfg import dhav1w_split_vpies_terrain_yaw_ppo_runner_cfg
 from .phase2_env_cfg_split_vpies_terrain_turn import dhav1w_phase2_split_vpies_terrain_turn_env_cfg
 from .split_vpies_terrain_turn_rl_cfg import dhav1w_split_vpies_terrain_turn_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_terrain_gate import dhav1w_phase2_split_vpies_terrain_gate_env_cfg
+from .split_vpies_terrain_gate_rl_cfg import dhav1w_split_vpies_terrain_gate_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -482,5 +484,17 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_terrain_turn_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_terrain_turn_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_terrain_turn_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "terrain, yaw gate" (Exp B3e): B3d with forward pay in hard turns
+# (|vx wz| > 2 m/s^2) x exp(-(wz error / 0.3 |cmd wz|)^2), turn ladder 15 %
+# from 3.0 m/s with a 40 / 60 % yaw bar, B3c's start rows. Warm-start from
+# B3c model_100.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesTerrainGate-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_terrain_gate_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_terrain_gate_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_terrain_gate_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )

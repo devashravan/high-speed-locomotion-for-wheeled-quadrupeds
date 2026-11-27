@@ -5029,3 +5029,37 @@ def straight_only(
     cmd = env.command_manager.get_command(straight_command)
     gentle = (cmd[:, 0] * cmd[:, 2]).abs() <= float(straight_accel_max)
     return value * gentle.to(value.dtype)
+
+
+def yaw_gated(
+    env: "ManagerBasedRlEnv",
+    gate_func,
+    gate_command: str = "twist",
+    gate_accel_min: float = 2.0,
+    gate_sigma_frac: float = 0.3,
+    gate_sigma_min: float = 0.15,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+    **term_params,
+) -> torch.Tensor:
+    """``gate_func(env, **term_params)`` x how well the commanded turn is
+    followed, in turns harder than ``gate_accel_min`` [m/s^2] of commanded
+    ``|vx * wz|``:
+
+        g = exp(-((cmd_wz - w_z) / sigma)^2),  sigma = max(gate_sigma_frac * |cmd_wz|, gate_sigma_min)
+
+    and 1 in gentler turns and on straight commands. For the forward-speed
+    terms: in a hard turn forward speed is paid only while the robot actually
+    turns, so holding speed and missing the turn earns nothing, and every gain
+    in yaw tracking raises the forward pay at once. Which speed to drive is
+    left to the policy. B3c / B3d (MuJoCo): forward speed stayed at the command
+    in every hard turn at 3.5-6 m/s, yaw 0.1-0.4 of 1.0-1.5 rad/s. Wrapper
+    parameters take the ``gate_`` prefix; the wrapped term's stay at the top
+    level of ``params``."""
+    value = gate_func(env, **term_params)
+    asset: Entity = env.scene[asset_cfg.name]
+    cmd = env.command_manager.get_command(gate_command)
+    hard = (cmd[:, 0] * cmd[:, 2]).abs() > float(gate_accel_min)
+    sigma = torch.clamp(float(gate_sigma_frac) * cmd[:, 2].abs(), min=float(gate_sigma_min))
+    err = cmd[:, 2] - asset.data.root_link_ang_vel_b[:, 2]
+    g = torch.exp(-torch.square(err / sigma))
+    return value * torch.where(hard, g, torch.ones_like(g))
