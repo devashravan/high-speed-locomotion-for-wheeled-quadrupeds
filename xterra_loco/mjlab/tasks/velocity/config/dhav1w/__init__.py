@@ -81,6 +81,8 @@ from .phase2_env_cfg_split_vpies_terrain_smooth import dhav1w_phase2_split_vpies
 from .split_vpies_terrain_smooth_rl_cfg import dhav1w_split_vpies_terrain_smooth_ppo_runner_cfg
 from .phase2_env_cfg_split_vpies_terrain_clean import dhav1w_phase2_split_vpies_terrain_clean_env_cfg
 from .split_vpies_terrain_clean_rl_cfg import dhav1w_split_vpies_terrain_clean_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_terrain_lean import dhav1w_phase2_split_vpies_terrain_lean_env_cfg
+from .split_vpies_terrain_lean_rl_cfg import dhav1w_split_vpies_terrain_lean_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -441,5 +443,16 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_terrain_clean_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_terrain_clean_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_terrain_clean_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "terrain, lean flat" (Exp B3b): B3 with the flat column cut to 15 %
+# of the envs (uneven 30 %, blocks / hurdles 17.5 %). Warm-start from A10
+# model_200.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesTerrainLean-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_terrain_lean_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_terrain_lean_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_terrain_lean_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )
