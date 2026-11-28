@@ -1,0 +1,57 @@
+nohup: ignoring input
+[course] policy : logs/him_rsl_rl/mjlab/dhav1w/ablation_20261103_014834/2026-11-03_02-27-39_m3_vpies_speedcurr/model_1700_jit.pt
+[course] speeds : 0.5 1.0 1.5 2.0 m/s
+[course] out    : analysis/course/m3_1700
+/home/mars/high-speed-locomotion-for-wheeled-quadrupeds/scripts/sim2sim_mujoco_dhav1w.py:696: UserWarning: 'torch.load' received a zip file that looks like a TorchScript archive dispatching to 'torch.jit.load' (call 'torch.jit.load' directly to silence this warning)
+  ckpt = torch.load(policy_path, map_location="cpu", weights_only=False)
+[course] /home/mars/high-speed-locomotion-for-wheeled-quadrupeds/xterra_loco/mjlab/assets/dhav1w/xmls/scene_course_10941745.xml  length 53.8 m
+[course]   start     s =   0.00 ..   4.00 m
+[course]   uneven    s =   4.00 ..  12.00 m
+[course]   blocks    s =  12.00 ..  18.00 m
+[course]   stairs    s =  18.00 ..  19.90 m
+[course]   drop      s =  19.90 ..  24.90 m
+[course]   hurdles   s =  24.90 ..  33.40 m
+[course]   push      s =  33.40 ..  39.40 m
+[course]   corridor  s =  39.40 ..  49.80 m
+[course]   finish    s =  49.80 ..  53.80 m
+
+[course] loading policy from logs/him_rsl_rl/mjlab/dhav1w/ablation_20261103_014834/2026-11-03_02-27-39_m3_vpies_speedcurr/model_1700_jit.pt
+[INFO] Reading deploy descriptor: logs/him_rsl_rl/mjlab/dhav1w/ablation_20261103_014834/2026-11-03_02-27-39_m3_vpies_speedcurr/params/deploy.yaml
+[WARN] Could not parse logs/him_rsl_rl/mjlab/dhav1w/ablation_20261103_014834/2026-11-03_02-27-39_m3_vpies_speedcurr/params/env.yaml for legacy obs detection: while constructing a Python object
+cannot find 'OriginType' in the module 'mjlab.viewer.viewer_config'
+  in "logs/him_rsl_rl/mjlab/dhav1w/ablation_20261103_014834/2026-11-03_02-27-39_m3_vpies_speedcurr/params/env.yaml", line 1579, column 16
+[INFO] Actuator model: DC motor torque-speed curve (deploy.yaml); per-joint JOINT-side parameters:
+         hip/thigh x8         tau_lim= 40.0 N.m  sat= 40.0  v_nl= 19.03 rad/s  v_corner= 38.06  [deploy.yaml]
+         calf x4              tau_lim= 80.0 N.m  sat= 80.0  v_nl=  9.52 rad/s  v_corner= 19.03  [deploy.yaml]
+         wheel x4             tau_lim= 14.0 N.m  sat= 14.0  v_nl= 45.00 rad/s  v_corner= 90.00  [deploy.yaml]
+[INFO] Raw action clip: ±100 (training wrapper contract)
+[INFO] model_1700_jit: policy history layout: term_major_oldest_first
+[INFO] Loaded TorchScript policy: logs/him_rsl_rl/mjlab/dhav1w/ablation_20261103_014834/2026-11-03_02-27-39_m3_vpies_speedcurr/model_1700_jit.pt
+[INFO] 6-D command policy: pose command (height, pitch, roll) = (+0.00 m from nominal → 0.44 m absolute, 0.00 rad, 0.00 rad) — held constant across the battery.
+[course] speed 0.5 m/s (cap 225 s) ...
+[course]   video analysis/course/m3_1700/videos/course_0.5.mp4
+[course]   -> stuck@blocks: 12.6/53.8 m in 41.0 s, wall contact 0.00 s
+[course] speed 1 m/s (cap 118 s) ...
+[course]   video analysis/course/m3_1700/videos/course_1.mp4
+[course]   -> stuck@blocks: 12.7/53.8 m in 20.3 s, wall contact 0.00 s
+[course] speed 1.5 m/s (cap 82 s) ...
+[course]   video analysis/course/m3_1700/videos/course_1.5.mp4
+[course]   -> fell@blocks: 13.8/53.8 m in 13.1 s, wall contact 0.00 s
+[course] speed 2 m/s (cap 64 s) ...
+[course]   video analysis/course/m3_1700/videos/course_2.mp4
+[course]   -> fell@blocks: 13.1/53.8 m in 6.9 s, wall contact 0.00 s
+
+[course] wrote analysis/course/m3_1700/course_runs.csv and analysis/course/m3_1700/course_segments.csv
+[course] figures: analysis/course/m3_1700/course_map.png, analysis/course/m3_1700/course_profile.png
+
+[course] summary
+  speed  result               dist   time  sections reached
+    0.5  stuck@blocks         12.6   41.0  start > uneven > blocks
+    1.0  stuck@blocks         12.7   20.3  start > uneven > blocks
+    1.5  fell@blocks          13.8   13.1  start > uneven > blocks
+    2.0  fell@blocks          13.1    6.9  start > uneven > blocks
+
+[course] figures:
+  analysis/course/m3_1700/course_map.png
+  analysis/course/m3_1700/course_profile.png
+[course] tables : analysis/course/m3_1700/course_runs.csv, analysis/course/m3_1700/course_segments.csv

@@ -1,0 +1,34 @@
+nohup: ignoring input
+[eval] policy 'model_2999'  terrains=['uneven', 'stairs', 'drop']  -> analysis/hs_dhav1w/2026-11-03_01-48-40_m2_mlp_speedcurr/model_2999/terrain
+[eval] terrain 'uneven' (uneven) -> /home/mars/high-speed-locomotion-for-wheeled-quadrupeds/xterra_loco/mjlab/assets/dhav1w/xmls/scene_uneven.xml
+[eval] terrain 'stairs' (stairs) -> /home/mars/high-speed-locomotion-for-wheeled-quadrupeds/xterra_loco/mjlab/assets/dhav1w/xmls/scene_stairs.xml
+[eval] terrain 'drop' (drop) -> /home/mars/high-speed-locomotion-for-wheeled-quadrupeds/xterra_loco/mjlab/assets/dhav1w/xmls/scene_drop.xml
+[eval] drop terrain: a 2 m cliff at x=3 m, robot spawns on the deck. Commands below ~0.50 m/s cannot reach the lip in 6 s and just measure the deck.
+
+[eval] loading policy from logs/him_rsl_rl/mjlab/dhav1w/ablation_20261103_014834/2026-11-03_01-48-40_m2_mlp_speedcurr/model_2999.pt
+[INFO] Reading deploy descriptor: logs/him_rsl_rl/mjlab/dhav1w/ablation_20261103_014834/2026-11-03_01-48-40_m2_mlp_speedcurr/params/deploy.yaml
+[WARN] Could not parse logs/him_rsl_rl/mjlab/dhav1w/ablation_20261103_014834/2026-11-03_01-48-40_m2_mlp_speedcurr/params/env.yaml for legacy obs detection: while constructing a Python object
+cannot find 'OriginType' in the module 'mjlab.viewer.viewer_config'
+  in "logs/him_rsl_rl/mjlab/dhav1w/ablation_20261103_014834/2026-11-03_01-48-40_m2_mlp_speedcurr/params/env.yaml", line 1511, column 16
+[INFO] Actuator model: DC motor torque-speed curve (deploy.yaml); per-joint JOINT-side parameters:
+         hip/thigh x8         tau_lim= 40.0 N.m  sat= 40.0  v_nl= 19.03 rad/s  v_corner= 38.06  [deploy.yaml]
+         calf x4              tau_lim= 80.0 N.m  sat= 80.0  v_nl=  9.52 rad/s  v_corner= 19.03  [deploy.yaml]
+         wheel x4             tau_lim= 14.0 N.m  sat= 14.0  v_nl= 45.00 rad/s  v_corner= 90.00  [deploy.yaml]
+[INFO] Raw action clip: ±100 (training wrapper contract)
+[INFO] model_2999: policy history layout: term_major_oldest_first
+[INFO] Loaded actor-critic checkpoint: logs/him_rsl_rl/mjlab/dhav1w/ablation_20261103_014834/2026-11-03_01-48-40_m2_mlp_speedcurr/model_2999.pt (iter 2999, actor 360->512->256->128->16 elu, num_one_step_obs=60, history_length=6, action std min/median/max 0.331/0.374/1.065)
+[INFO] 6-D command policy: pose command (height, pitch, roll) = (+0.00 m from nominal → 0.44 m absolute, 0.00 rad, 0.00 rad) — held constant across the battery.
+[eval] auto-orienting each command toward +x (the terrain feature): forward/backward/lateral all drive into the stairs.
+[eval] battery: 5 commands × 3 terrains = 15 rollouts
+
+[eval] === terrain 'uneven' (mass=22.91 kg, wheel_r=0.086 m) ===
+  5/5 runs done (0 with falls)
+
+[eval] === terrain 'stairs' (mass=22.91 kg, wheel_r=0.086 m) ===
+  5/5 runs done (0 with falls)
+
+[eval] === terrain 'drop' (mass=22.91 kg, wheel_r=0.086 m) ===
+  5/5 runs done (3 with falls)
+
+[eval] wrote analysis/hs_dhav1w/2026-11-03_01-48-40_m2_mlp_speedcurr/model_2999/terrain/runs.csv and analysis/hs_dhav1w/2026-11-03_01-48-40_m2_mlp_speedcurr/model_2999/terrain/summary.csv
+[eval] figures written under analysis/hs_dhav1w/2026-11-03_01-48-40_m2_mlp_speedcurr/model_2999/terrain

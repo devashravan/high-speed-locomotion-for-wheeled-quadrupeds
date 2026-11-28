@@ -1,0 +1,139 @@
+seed: 42
+num_steps_per_env: 24
+max_iterations: 2500
+obs_groups:
+  actor: !!python/tuple
+  - actor
+  critic: !!python/tuple
+  - critic
+save_interval: 200
+experiment_name: mjlab/dhav1w_moe_speed_unlock_scratch
+run_name: csw_speed
+logger: tensorboard
+wandb_project: mjlab
+wandb_tags: !!python/tuple []
+resume: true
+load_run: 2026-11-25_04-24-57_clear
+load_checkpoint: model_6800.pt
+clip_actions: 100.0
+upload_model: true
+class_name: OnPolicyRunner
+actor:
+  hidden_dims: !!python/tuple
+  - 512
+  - 256
+  - 128
+  activation: elu
+  obs_normalization: false
+  cnn_cfg: null
+  distribution_cfg:
+    class_name: GaussianDistribution
+    init_std: 1.0
+    std_type: scalar
+    std_range: !!python/tuple
+    - 1.0e-06
+    - 4.0
+  rnn_type: null
+  rnn_hidden_dim: 256
+  rnn_num_layers: 1
+  class_name: xterra_loco.mjlab.rl.moe:MoeActor
+  num_experts: 2
+  top_k: 1
+  routing: dense
+  gate_hidden_dims: !!python/tuple
+  - 128
+  - 64
+  gate_activation: elu
+  speed_obs_index: 33
+  estimator_hidden_dims: !!python/tuple
+  - 256
+  - 128
+  estimator_activation: elu
+  estimator_target_group: estimator_target
+  phase_hidden_dims: null
+  phase_activation: elu
+  phase_target_group: phase_target
+critic:
+  hidden_dims: !!python/tuple
+  - 512
+  - 256
+  - 128
+  activation: elu
+  obs_normalization: true
+  cnn_cfg: null
+  distribution_cfg: null
+  rnn_type: null
+  rnn_hidden_dim: 256
+  rnn_num_layers: 1
+  class_name: MLPModel
+algorithm:
+  num_learning_epochs: 5
+  num_mini_batches: 8
+  learning_rate: 1.0e-05
+  schedule: adaptive
+  gamma: 0.99
+  lam: 0.95
+  entropy_coef: 0.01
+  desired_kl: 0.01
+  max_grad_norm: 1.0
+  value_loss_coef: 1.0
+  use_clipped_value_loss: true
+  clip_param: 0.2
+  normalize_advantage_per_mini_batch: false
+  optimizer: adam
+  share_cnn_encoders: false
+  class_name: xterra_loco.mjlab.rl.moe_std_schedule_ppo:MoeStdSchedulePPO
+  moe_aux_coef: 0.0
+  moe_dead_frac: 0.01
+  wheel_action_ids: !!python/tuple
+  - 3
+  - 7
+  - 11
+  - 15
+  speed_band_edges: !!python/tuple
+  - 1.0
+  - 2.5
+  - 3.44
+  estimator_learning_rate: 0.001
+  phase_learning_rate: 0.001
+  kl_on_kept_routes: true
+  project_std: true
+  wheel_std_max: null
+  leg_std_max: null
+  moe_gate_entropy_coef: 0.0
+  route_v0: 3.8
+  route_width: 0.2
+  route_coef_start: 0.5
+  route_coef_end: 0.5
+  route_anneal_iters: 1500
+  route_high_expert: 1
+  upcycle_from: 0
+  tie_until_fast_share: 0.01
+  symmetry_coef: 0.3
+  std_stages: !!python/tuple
+  - !!python/tuple
+    - 3200
+    - 0.0
+    - 2.5
+    - 0.8
+    - 0.006
+  - !!python/tuple
+    - 3800
+    - 5.0
+    - 1.5
+    - 0.6
+    - 0.004
+  - !!python/tuple
+    - 4400
+    - 5.3
+    - 1.0
+    - 0.5
+    - 0.003
+  - !!python/tuple
+    - 5000
+    - 5.6
+    - 0.5
+    - 0.4
+    - 0.002
+  std_ramp_iters: 300
+  std_speed_quantile: 0.95

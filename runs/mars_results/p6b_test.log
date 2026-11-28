@@ -1,0 +1,134 @@
+1. exam_decision
+  ok   low cap, good tracking -> raise
+  ok   low cap, abs 0.40 >= 0.35 -> hold
+  ok   low cap, abs > 0.50 -> lower
+  ok   5 m/s, rel 8 %, abs 0.40 < 0.48 -> raise
+  ok   5 m/s, abs 0.50 >= 0.48 -> hold
+  ok   5 m/s, abs 0.90 > 0.83 -> lower
+  ok   6 m/s, rel 18 % -> hold (Phase5 would raise)
+  ok   6 m/s, falls 7 % >= 6 % -> hold
+  ok   falls 30 % -> hard lower
+  ok   abs_up(9) = 0.80
+2. seed_grid
+  ok   flat easy seeded at 4.35 (got 4.350)
+  ok   stairs capped at 1.0
+  ok   monotone non-increasing with difficulty
+  ok   obstacles seeded slower than flat
+3. speed_grid_from_tracking (fake env)
+[INFO] Phase6 speed grid seeded from base 4.35 m/s:
+  flat                      4.3  4.0  3.7  3.3
+  random_rough              3.9  3.6  3.3  3.0
+  hf_pyramid_slope          3.5  3.2  2.9  2.6
+  hf_pyramid_slope_inv      3.5  3.2  2.9  2.6
+  obstacles                 3.3  3.0  2.7  2.5
+  stairs                    1.0  1.0  1.0  1.0
+  ok   seeded flat-easy cell 4.35 from Phase5 cap 5.8
+  ok   good exam raises flat-easy by 0.1
+  ok   harder bin stays <= easier bin
+  ok   cooldown blocks a second change
+  ok   other cells unaffected by flat exams
+  ok   first bad exam: strike only, no lower
+  ok   second bad exam lowers by 0.1
+  ok   hard fall fraction lowers at once
+  ok   falls before settling (commanded fast, never scored) count: 40 % -> hard lower
+[INFO] Phase6 speed grid seeded from base 0.50 m/s:
+  flat                      0.5  0.5  0.5  0.5
+  random_rough              0.5  0.5  0.5  0.5
+  hf_pyramid_slope          0.5  0.5  0.5  0.5
+  hf_pyramid_slope_inv      0.5  0.5  0.5  0.5
+  obstacles                 0.5  0.5  0.5  0.5
+  stairs                    0.5  0.5  0.5  0.5
+  ok   no fleet cap yet -> floor seed
+[INFO] Phase6 speed grid seeded from base 4.35 m/s:
+  flat                      4.3  4.0  3.7  3.3
+  random_rough              3.9  3.6  3.3  3.0
+  hf_pyramid_slope          3.5  3.2  2.9  2.6
+  hf_pyramid_slope_inv      3.5  3.2  2.9  2.6
+  obstacles                 3.3  3.0  2.7  2.5
+  stairs                    1.0  1.0  1.0  1.0
+  ok   restored Phase5 cap reseeds the grid (4.35)
+  ok   consistent grid is not reseeded again
+[INFO] Phase6 speed grid seeded from base 15.00 m/s:
+  flat                      9.0  9.0  9.0  9.0
+  random_rough              9.0  9.0  9.0  9.0
+  hf_pyramid_slope          9.0  9.0  9.0  9.0
+  hf_pyramid_slope_inv      9.0  9.0  9.0  9.0
+  obstacles                 9.0  9.0  9.0  8.6
+  stairs                    1.0  1.0  1.0  1.0
+  ok   ceiling 9.0 respected at seeding
+  ok   grid pushed to the command term
+  ok   fleet range = largest cell cap
+  ok   carried-over cooldowns clamped to this run
+4. AdaptiveDistillPPO coefficient
+  ok   reference fall rate from first updates
+  ok   no extra pull when falls are at reference (floor 0.05)
+  ok   falls tripled -> gap 2.00
+  ok   teacher pull rises to 1.00
+  ok   pull capped at guidance_max
+5. observation/action contract vs Phase5
+  ok   teacher: obs group 'actor' unchanged
+  ok   teacher: obs group 'critic' unchanged
+  ok   teacher: obs group 'estimator_target' unchanged
+  ok   teacher: obs group 'privileged' unchanged
+  ok   teacher: actions unchanged
+  ok   student: obs group 'actor' unchanged
+  ok   student: obs group 'critic' unchanged
+  ok   student: obs group 'estimator_target' unchanged
+  ok   student: obs group 'privileged' unchanged
+  ok   student: actions unchanged
+  ok   twist command upgraded
+  ok   stairs command cap kept
+  ok   Phase6 reward terms in place
+
+PASS
+1. RampedReferenceCommand
+  ok   0 -> 4.6 at 3 m/s^2: 3.0 after 1 s (got 3.000)
+  ok   reverse -1.0 reached (0.33 s at 3 m/s^2)
+  ok   2.0 reached, lateral and yaw copied as is
+  ok   reaches the command and holds it (no overshoot)
+  ok   slowing down at 4 m/s^2: 4.6 -> 2.6 in 0.5 s (got 2.600)
+  ok   speeding up again uses the accel limit
+  ok   reset: forward ref back to 0
+2. speed_grid_with_ceiling (fake env)
+[INFO] Phase6 speed grid seeded from base 4.65 m/s:
+  flat                      4.7  4.3  3.9  3.5
+  random_rough              4.7  4.3  3.9  3.5
+  hf_pyramid_slope          4.7  4.3  3.9  3.5
+  hf_pyramid_slope_inv      4.7  4.3  3.9  3.5
+  obstacles                 4.7  4.3  3.9  3.5
+  stairs                    1.0  1.0  1.0  1.0
+  ok   seeded flat-easy 4.65 (got 4.650)
+  ok   a passed exam cannot raise past the ceiling
+  ok   clipped grid pushed to the command
+  ok   lowering still works under the ceiling
+  ok   and the cell can climb back up to the ceiling
+  ok   logged fleet cap = grid max
+  ok   fleet cap consistent with the grid (no stale reseed)
+  ok   falls 12 %: hold, not lower (6b bar: lower > 20 %)
+[INFO] Phase6 speed grid seeded from base 4.65 m/s:
+  flat                      4.7  4.3  3.9  3.5
+  random_rough              4.7  4.3  3.9  3.5
+  hf_pyramid_slope          4.7  4.3  3.9  3.5
+  hf_pyramid_slope_inv      4.7  4.3  3.9  3.5
+  obstacles                 4.7  4.3  3.9  3.5
+  stairs                    1.0  1.0  1.0  1.0
+  ok   no ceiling (fine-tune): falls 8 % < 10 % -> raise
+3. observation/action contract vs Phase6
+  ok   teacher: obs group 'actor' unchanged (terms and params)
+  ok   teacher: obs group 'critic' unchanged (terms and params)
+  ok   teacher: obs group 'estimator_target' unchanged (terms and params)
+  ok   teacher: obs group 'privileged' unchanged (terms and params)
+  ok   teacher: actions unchanged
+  ok   student: obs group 'actor' unchanged (terms and params)
+  ok   student: obs group 'critic' unchanged (terms and params)
+  ok   student: obs group 'estimator_target' unchanged (terms and params)
+  ok   student: obs group 'privileged' unchanged (terms and params)
+  ok   student: actions unchanged
+  ok   twist_ref command added
+  ok   forward tracking rewards read twist_ref
+  ok   lateral tracking still reads twist
+  ok   PS push kept, speed-aware
+  ok   6b exam fall bar
+  ok   play cfg: no training-only changes
+
+PASS

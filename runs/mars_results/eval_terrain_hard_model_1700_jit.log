@@ -1,0 +1,31 @@
+nohup: ignoring input
+/home/mars/high-speed-locomotion-for-wheeled-quadrupeds/scripts/sim2sim_mujoco_dhav1w.py:696: UserWarning: 'torch.load' received a zip file that looks like a TorchScript archive dispatching to 'torch.jit.load' (call 'torch.jit.load' directly to silence this warning)
+  ckpt = torch.load(policy_path, map_location="cpu", weights_only=False)
+[eval] policy 'model_1700_jit'  terrains=['uneven', 'stairs']  -> analysis/hs_dhav1w/2026-11-03_02-27-39_m3_vpies_speedcurr/model_1700_jit/terrain_hard
+[eval] terrain 'uneven' (uneven:0.1) -> /home/mars/high-speed-locomotion-for-wheeled-quadrupeds/xterra_loco/mjlab/assets/dhav1w/xmls/scene_uneven_h10.xml
+[eval] terrain 'stairs' (stairs:0.12) -> /home/mars/high-speed-locomotion-for-wheeled-quadrupeds/xterra_loco/mjlab/assets/dhav1w/xmls/scene_stairs_h12.xml
+
+[eval] loading policy from logs/him_rsl_rl/mjlab/dhav1w/ablation_20261103_014834/2026-11-03_02-27-39_m3_vpies_speedcurr/model_1700_jit.pt
+[INFO] Reading deploy descriptor: logs/him_rsl_rl/mjlab/dhav1w/ablation_20261103_014834/2026-11-03_02-27-39_m3_vpies_speedcurr/params/deploy.yaml
+[WARN] Could not parse logs/him_rsl_rl/mjlab/dhav1w/ablation_20261103_014834/2026-11-03_02-27-39_m3_vpies_speedcurr/params/env.yaml for legacy obs detection: while constructing a Python object
+cannot find 'OriginType' in the module 'mjlab.viewer.viewer_config'
+  in "logs/him_rsl_rl/mjlab/dhav1w/ablation_20261103_014834/2026-11-03_02-27-39_m3_vpies_speedcurr/params/env.yaml", line 1579, column 16
+[INFO] Actuator model: DC motor torque-speed curve (deploy.yaml); per-joint JOINT-side parameters:
+         hip/thigh x8         tau_lim= 40.0 N.m  sat= 40.0  v_nl= 19.03 rad/s  v_corner= 38.06  [deploy.yaml]
+         calf x4              tau_lim= 80.0 N.m  sat= 80.0  v_nl=  9.52 rad/s  v_corner= 19.03  [deploy.yaml]
+         wheel x4             tau_lim= 14.0 N.m  sat= 14.0  v_nl= 45.00 rad/s  v_corner= 90.00  [deploy.yaml]
+[INFO] Raw action clip: ±100 (training wrapper contract)
+[INFO] model_1700_jit: policy history layout: term_major_oldest_first
+[INFO] Loaded TorchScript policy: logs/him_rsl_rl/mjlab/dhav1w/ablation_20261103_014834/2026-11-03_02-27-39_m3_vpies_speedcurr/model_1700_jit.pt
+[INFO] 6-D command policy: pose command (height, pitch, roll) = (+0.00 m from nominal → 0.44 m absolute, 0.00 rad, 0.00 rad) — held constant across the battery.
+[eval] auto-orienting each command toward +x (the terrain feature): forward/backward/lateral all drive into the stairs.
+[eval] battery: 4 commands × 2 terrains = 8 rollouts
+
+[eval] === terrain 'uneven' (mass=22.91 kg, wheel_r=0.086 m) ===
+  4/4 runs done (0 with falls)
+
+[eval] === terrain 'stairs' (mass=22.91 kg, wheel_r=0.086 m) ===
+  4/4 runs done (2 with falls)
+
+[eval] wrote analysis/hs_dhav1w/2026-11-03_02-27-39_m3_vpies_speedcurr/model_1700_jit/terrain_hard/runs.csv and analysis/hs_dhav1w/2026-11-03_02-27-39_m3_vpies_speedcurr/model_1700_jit/terrain_hard/summary.csv
+[eval] figures written under analysis/hs_dhav1w/2026-11-03_02-27-39_m3_vpies_speedcurr/model_1700_jit/terrain_hard

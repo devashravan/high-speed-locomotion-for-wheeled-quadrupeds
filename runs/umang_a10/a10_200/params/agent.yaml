@@ -1,0 +1,139 @@
+seed: 42
+num_steps_per_env: 24
+max_iterations: 600
+obs_groups:
+  actor: !!python/tuple
+  - actor
+  critic: !!python/tuple
+  - critic
+save_interval: 100
+experiment_name: mjlab/dhav1w_split_vpies_sprint
+run_name: a10_sprint
+logger: tensorboard
+wandb_project: mjlab
+wandb_tags: !!python/tuple []
+resume: false
+load_run: .*
+load_checkpoint: model_\d+\.pt
+clip_actions: 100.0
+upload_model: true
+class_name: OnPolicyRunner
+actor:
+  hidden_dims: !!python/tuple
+  - 512
+  - 256
+  - 128
+  activation: elu
+  obs_normalization: false
+  cnn_cfg: null
+  distribution_cfg:
+    class_name: GaussianDistribution
+    init_std: 0.5
+    std_type: scalar
+    std_range: !!python/tuple
+    - 1.0e-06
+    - 0.5
+  rnn_type: null
+  rnn_hidden_dim: 256
+  rnn_num_layers: 1
+  class_name: xterra_loco.mjlab.rl.split_vpies:SplitVpiesActor
+  term_dims: !!python/tuple
+  - 3
+  - 3
+  - 3
+  - 16
+  - 16
+  - 16
+  - 3
+  history_long: 50
+  history_short: 5
+  short_hidden_dims: !!python/tuple
+  - 128
+  short_out_dim: 64
+  long_frame_hidden_dims: !!python/tuple
+  - 64
+  long_channels: 32
+  long_kernels: !!python/tuple
+  - 8
+  - 5
+  - 5
+  long_strides: !!python/tuple
+  - 4
+  - 1
+  - 1
+  long_out_dim: 64
+  est_hidden_dims: !!python/tuple
+  - 128
+  - 64
+  - 32
+  mirror: true
+  wheel_ff_gain: 1.0
+  wheel_half_track: 0.1976
+  wheel_radius: 0.086
+  wheel_action_scale: 5.0
+  wheel_ff_max_speed: 40.0
+  wheel_ff_window: 25
+  wheel_ff_total_max_speed: 45.0
+  wheel_ff_kd: 0.5
+  wheel_ff_roll_torque: 0.7619658500000002
+  wheel_ff_roll_damping: 0.033888888888888906
+  wheel_ff_fade_speed: 1.0
+  wheel_ff_turn_torque: 2.0
+  wheel_ff_turn_wz_ref: 0.5
+  wheels_locked: false
+  split_cap: 32.0
+  wheel_hidden_dims: !!python/tuple
+  - 256
+  - 128
+  - 64
+  leg_short_hidden_dims: !!python/tuple
+  - 128
+  leg_short_out_dim: 64
+  leg_long_frame_hidden_dims: !!python/tuple
+  - 64
+  leg_long_channels: 32
+  leg_long_out_dim: 64
+  leg_est_hidden_dims: !!python/tuple
+  - 128
+  - 64
+  - 32
+  leg_vel_target_group: leg_vel_target
+  unlock_wheel_std: 0.2
+  mirror_bias: 0.0
+  mirror_bias_gate_speed: 4.0
+  mirror_bias_window: 5
+  joint_vel_obs_scale: 0.05
+  wheel_target_max: 42.0
+  wheel_target_knee: 40.0
+critic:
+  hidden_dims: !!python/tuple
+  - 512
+  - 256
+  - 128
+  activation: elu
+  obs_normalization: false
+  cnn_cfg: null
+  distribution_cfg: null
+  rnn_type: null
+  rnn_hidden_dim: 256
+  rnn_num_layers: 1
+  class_name: MLPModel
+algorithm:
+  num_learning_epochs: 5
+  num_mini_batches: 8
+  learning_rate: 0.001
+  schedule: adaptive
+  gamma: 0.99
+  lam: 0.95
+  entropy_coef: 0.002
+  desired_kl: 0.01
+  max_grad_norm: 1.0
+  value_loss_coef: 1.0
+  use_clipped_value_loss: true
+  clip_param: 0.2
+  normalize_advantage_per_mini_batch: false
+  optimizer: adam
+  share_cnn_encoders: false
+  class_name: xterra_loco.mjlab.rl.split_vpies_ppo:SplitVpiesPPO
+  est_learning_rate: 0.001
+  leg_lr_scale: 0.3

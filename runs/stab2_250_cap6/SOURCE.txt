@@ -1,0 +1,5 @@
+Stab2 checkpoint 250 (raw, no averaging).
+stab2 = task Phase4-Stab2 (own-fast phase4_stab_env_cfg.py: PS-height terrain from update 0, flat bordered by obstacles and rough, aimed hazard crossings, PS payload on 75% of resets, straight-course term, limb x2, 250 N pushes), warm start own2 FastV65 model_200 (23 Nov morning deliverable), laptop 192 envs x 48 steps, lr 1e-5 adaptive, KL 0.0075.
+run dir: /d/inter iit/own-fast/logs/him_rsl_rl/mjlab/dhav1w/highspeed/2026-11-23_10-32-49_stab2
+deploy.yaml: only twist_command.lin_vel_x upper 9.0 -> 6.0 (gains / actuators untouched)
+selected 23 Nov 12:35 with Codex (rounds 26-28): fewest failures over 97 PS-style cases at 5.5 m/s, battery 46/46 at caps 6.0 and 5.5 on laptop and Mars.

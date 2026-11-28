@@ -1,0 +1,5 @@
+Weight soup (equal weights) of stab2 checkpoints 150 and 300.
+stab2 = task Phase4-Stab2 (own-fast phase4_stab_env_cfg.py), warm start own2 FastV65 model_200 (the 23 Nov morning deliverable), laptop 192 envs.
+run dir: /d/inter iit/own-fast/logs/him_rsl_rl/mjlab/dhav1w/highspeed/2026-11-23_10-32-49_stab2
+soup: own-fast/scripts/soup_checkpoints.py; jit: own-fast/scripts/export_policy_jit.py
+deploy.yaml: only twist_command.lin_vel_x upper 9.0 -> 6.0

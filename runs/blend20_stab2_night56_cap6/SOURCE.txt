@@ -1,0 +1,21 @@
+Candidate (24 Nov night), NOT the deliverable unless Soumil picks it: a weight blend of two policies of the same network.
+
+model_blend20_jit.pt = 0.8 x Stab2-250 (runs/stab2_250_cap6/model_250_jit.pt) + 0.2 x Night56 checkpoint 500
+  (Mars ~/claude_stab/logs/him_rsl_rl/mjlab/dhav1w/highspeed/2026-11-24_05-33-00_night56/model_500_jit.pt; task Phase4-Night56,
+  own-fast phase4_night56_env_cfg.py, warm start Stab2-250, 500 updates on Mars 4096 x 48), every floating-point tensor of the
+  exported module mixed (D:/inter iit/collab/tools/jit_lerp.py). sha256 610fc378...b78158. This file is the source of truth.
+model_blend20.pt = the same mix of actor_state_dict and critic_state_dict of the two training checkpoints (tools/pt_lerp.py),
+  optimizer state removed; for warm starts / re-export only.
+params/ = a copy of Stab2-250's params (deploy.yaml identical: gains, actuators, forward limit 6.0 untouched).
+
+Measured (24 Nov, against Stab2-250 under the same tools):
+  team sweep (deva-split-arch eval_scenario_dhav1w.sh, 114 runs): measured law 90 (Stab2-250 82), linear law 86 (87)
+  measured-law PS suite (collab/tools/ps_suite.sh, 32 cases, no heading hold), Mars: FAIL 2 (Stab2-250 4);
+    recovers Stab2-250's blocks_s1 fall, blocks_slow_s2 fall and blocks_s2 wheel touch; keeps the push_pay roll-over;
+    adds a 0.005 s self-contact on blocks_s3 (no fall)
+  standing 100 m, measured law, command 6.0: 18.08 s (17.78-17.84)
+  tracking (4-8 s mean, unloaded): 3.5 -> 3.56, 4.0 -> 4.57, 4.5 -> 5.32, 6.0 -> 5.95 (Stab2-250 3.66, 4.63, 5.37, 6.06)
+  gait at 6 m/s (scripts/gait_train_probe.py): flying trot 95 % of windows, 42 % airborne, p99 peak per wheel 2.6-2.8 BW (as Stab2-250)
+Not done: real-robot anything; the linear-law PS suite; seeds beyond 0 on the PS suite.
+
+Added 24 Nov 09:20: 65-case extra-seed PS suite (measured): 12 hard failures / 9 falls (Stab2-250 14 / 10); recovers 6 of Stab2-250's failures, adds 4 (blocks_s15, blocks_s16, blocks_slow_s8, payC_uneven_s0). Linear-law 32-case PS suite: FAIL 2 (Stab2-250 3). Mars measured sweep: clean on the 10 cm step and all three 10 cm blocks seeds. Marginal over Stab2-250, not a clear win.
