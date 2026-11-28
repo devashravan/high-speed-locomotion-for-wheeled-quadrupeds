@@ -8,7 +8,48 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Split head: PPO with the leg estimator loss (standalone copy of the VPIES PPO)
+## Split head: runner with label / scale startup checks; JIT carries frame_index
+
+**What:**
+- `rl/runner.py`: `XTerraSplitHeadRunner` on `XTerraSplitVpiesRunner`
+  (layout check, `model_<N>_jit.pt` on every save, warm start with std
+  projection and the wheel std reset on unlock, all unchanged). Startup
+  also checks, exiting with a message:
+  - label groups `leg_est_target` (5) and `wheel_contact_target` (4)
+    exist, with no noise;
+  - each label term's contact sensor lists the wheels FL FR RL RR and the
+    grounded-roll term's wheel joints are in the wheel joints' order;
+  - the actor's `joint_vel` scale equals `joint_vel_obs_scale` (0.05);
+  - the actor's command term has no scale and no noise.
+- `rl/split_head.py`: `_JitSplitHeadActor` has a top-level `frame_index`
+  buffer, which `scripts/time_policy_dhav1w.py` reads the input width from.
+- No robot runner, RL cfg or task yet.
+
+**Why:** each check guards an assumption the actor or its PPO makes
+silently; a missing label group would only fail at the first update.
+
+**Checked (CPU, Phase 1 split VPIES env, 4 envs, labels added by a
+script; runner construction and save only, no rollout or `learn()`):**
+- `_assert_dhav1w_deploy_contract` then the runner: layout and label
+  checks pass; each of missing group, noisy group, reordered wheel joints,
+  `joint_vel` scale 0.1 and a scaled command stops startup with its
+  message; restored, the checks pass. The sensor-order check passed on the
+  real sensor but was not broken on purpose.
+- `save()` writes `model_0.pt`, `model_0_jit.pt`, `params/`
+  (`deploy.yaml` `history_size: 20`, term-major). JIT vs eager on env obs:
+  max difference 0, stage 1 and 2.
+- Warm start stage 1 -> stage 2: strict load, leg head carried over, wheel
+  std 0.2, cap 2.752 m/s.
+- `time_policy_dhav1w.py`, this machine's CPU, 1 thread, batch 1:
+  split head 0.104 ms back-to-back (0.317 ms mean / 0.692 ms p99 paced at
+  50 Hz) vs split VPIES `model_1700_jit.pt` 0.394 ms (0.632 / 1.084). Not a
+  Pi number.
+
+**Watch:** the actor's `joint_vel` noise (+-0.5 on the 0.05-scaled obs,
++-10 rad/s per wheel) makes the wheel head's delivered-speed input noisy
+(~+-0.25 m/s from the 4-wheel mean).
+
+## `be5069f` Split head: PPO with the leg estimator loss (standalone copy of the VPIES PPO)
 
 **What:**
 - `rl/split_head_ppo.py` (new): `SplitHeadPPO` on rsl-rl's `PPO`. `update()`,

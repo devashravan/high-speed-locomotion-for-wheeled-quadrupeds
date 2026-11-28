@@ -331,6 +331,80 @@ class XTerraSplitVpiesRunner(XTerraVpiesRunner):
             print(f"[INFO] warm start: wheels unlocked, wheel action std set to {actor.unlock_wheel_std}")
 
 
+class XTerraSplitHeadRunner(XTerraSplitVpiesRunner):
+    """XTerra runner for the split-head actor (``rl/split_head.py``).
+
+    The split VPIES runner's layout check, JIT export and warm start (std
+    projection, wheel std reset on unlock) work unchanged through the actor's
+    ``history_long``, ``term_dims``, ``wheels_locked``, ``unlock_wheel_std``
+    and ``set_wheel_std``. On top, startup checks that the env provides what
+    the actor and its PPO assume:
+
+    - the estimator's label groups exist, with 5 and 4 columns and no noise;
+    - every contact sensor the labels read lists the wheels in the wheel
+      joints' order (FL FR RL RR), and the grounded-roll term's wheel joints
+      are in that order too;
+    - the actor's joint velocity term has the scale the delivered speed undoes
+      (``joint_vel_obs_scale``);
+    - the actor's command term has no scale and no noise (the split reads raw
+      vx).
+    """
+
+    def _check_actor_layout(self) -> None:
+        super()._check_actor_layout()
+        from .split_head import EST_CONTACT_DIM, EST_REGRESSION_DIM
+        from .velocity_estimator import ACTOR_TERMS, WHEEL_ACTION_COLS
+
+        actor = self.alg.get_policy()
+        uenv = getattr(self.env, "unwrapped", self.env)
+        om = uenv.observation_manager
+        robot = uenv.scene["robot"]
+        wheel_joints = [robot.joint_names[c] for c in WHEEL_ACTION_COLS]
+        wheel_legs = [n.split("_wheel")[0] for n in wheel_joints]
+
+        def fail(msg: str) -> None:
+            raise SystemExit(f"[ERROR] split head: {msg}")
+
+        # Label groups: present, widths, no noise.
+        for group, width in (
+            (actor.leg_est_target_group, EST_REGRESSION_DIM),
+            (actor.wheel_contact_target_group, EST_CONTACT_DIM),
+        ):
+            if group not in om.group_obs_dim:
+                fail(f"the env has no obs group '{group}' (the leg estimator's label)")
+            dim = om.group_obs_dim[group]
+            if tuple(dim) != (width,):
+                fail(f"obs group '{group}' has shape {tuple(dim)}, the estimator needs ({width},)")
+            gcfg = uenv.cfg.observations[group]
+            noisy = [n for n, t in gcfg.terms.items() if t.noise is not None]
+            if gcfg.enable_corruption and noisy:
+                fail(f"label group '{group}' adds noise to {noisy}: labels must be true values")
+            for name, tcfg in zip(om.active_terms[group], om._group_obs_term_cfgs[group]):
+                sensor = (tcfg.params or {}).get("sensor_name")
+                if sensor is not None:
+                    prim = [p.split("_wheel")[0] for p in uenv.scene[sensor].primary_names]
+                    if prim != wheel_legs:
+                        fail(f"'{group}.{name}' reads sensor '{sensor}' with wheels {prim}, "
+                             f"not the wheel joint order {wheel_legs}")
+                wcfg = (tcfg.params or {}).get("wheel_cfg")
+                if wcfg is not None:
+                    names = [robot.joint_names[i] for i in wcfg.joint_ids]
+                    if names != wheel_joints:
+                        fail(f"'{group}.{name}' reads wheel joints {names}, not {wheel_joints}")
+
+        # Actor terms the network reads raw or rescales.
+        terms = dict(zip([n for n, _ in ACTOR_TERMS], om._group_obs_term_cfgs["actor"]))
+        cmd = terms["command"]
+        if cmd.scale not in (None, 1.0) or cmd.noise is not None:
+            fail(f"the actor's command term has scale {cmd.scale} / noise {cmd.noise}: the split reads raw vx")
+        jv_scale = terms["joint_vel"].scale
+        if jv_scale is None or abs(float(jv_scale) - actor.policy.joint_vel_obs_scale) > 1e-9:
+            fail(f"the actor's joint_vel scale is {jv_scale}, the model's joint_vel_obs_scale "
+                 f"{actor.policy.joint_vel_obs_scale}")
+        print(f"[INFO] split head labels OK: '{actor.leg_est_target_group}' ({EST_REGRESSION_DIM}), "
+              f"'{actor.wheel_contact_target_group}' ({EST_CONTACT_DIM}), wheels {wheel_legs}")
+
+
 class XTerraVelocityEstimatorRunner(XTerraOnPolicyRunner):
     """XTerra runner for the velocity-estimator actor (``rl/velocity_estimator.py``).
 

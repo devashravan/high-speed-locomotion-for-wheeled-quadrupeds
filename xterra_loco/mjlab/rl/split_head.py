@@ -466,6 +466,8 @@ class _JitSplitHeadActor(nn.Module):
         super().__init__()
         self.policy = copy.deepcopy(m.policy)
         self.deterministic_output = m.distribution.as_deterministic_output_module()
+        # Top-level copy: scripts/time_policy_dhav1w.py reads the input width from it.
+        self.register_buffer("frame_index", m.policy.frame_index.clone())
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.deterministic_output(self.policy(x))
