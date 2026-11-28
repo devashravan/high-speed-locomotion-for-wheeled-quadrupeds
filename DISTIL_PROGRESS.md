@@ -414,6 +414,102 @@ This plan supersedes the training sections of `PLAN_distillation_a10.md`; that f
 
 Tests: `test_lambda_A_warm_up` added; the config test checks both values; 12 unit tests pass. Before P3/P4: **re-run the 20-iteration smoke with these changes** and check that the LR stays above its floor and `share_A` rises to ≈ 0.1.
 
+**Smoke 2** (`2026-11-28_02-12-27_smoke2_distil_a10`, `dd00769`; TensorBoard had iterations 10800–10809 when read):
+
+| Signal | Smoke 1 (no warm-up, 10 kg) | Smoke 2 (warm-up 100, 15.5 kg) | csw_sprint |
+|---|---|---|---|
+| `moe/kl_all` | 0.41, 0.25, 0.14 … 0.58 (10809) | **0.012–0.018** | 0.014 |
+| learning rate | 1e-5 floor from the first update | **3.4e-5–7.6e-5** (1e-5 at 10809) | 5e-5 mean |
+| `distil/loss_B` | 0.60 at 10810 | **0.001 → 0.05** | – |
+| `distil/agree_A` | 0.52 → 0.07 | 0.75 → 0.16 (λ_A only 0.005 → 0.045) | – |
+| `distil/share_A` at 10809 | 0.016 | **0.029** (1.8×) | – |
+| self-collision / fell_over | 0–0.83 / 0–0.09 | 0–0.25 / 0–0.04 | 0.75 / 0.13 |
+
+**Readings:**
+1. **Change 1 works for the start of the ramp.** KL and the LR stay in csw_sprint's own range, and the policy stays near 10800 (`loss_B` 12× smaller than smoke 1). λ_A reaches its full 0.5 only at iteration 10900, so the real check of a full-weight A10 term is in P4's first 150 iterations.
+2. **At 10809 both smokes jump:** `share_A`, `agree_A`, the value loss (3.6 / 4.0) and the LR cut. csw_sprint's own resume shows the value-loss jump too. It is the resume transient: every env restarts together, so episodes and command resamples are synchronised. **[hypothesis: the first synchronised wave of sprint commands]**
+3. **`share_A` is still rising with episode length** (episodes were only 4.5 s old). 1.8× smoke 1 at the same iteration, short of the ≈ 4× estimate. Read its plateau in P4 after ~200 iterations; if it stays below ~0.05, the next lever is the command mix, not the payload.
+
+### 5.4 P3 / P4 first read (2026-11-28)
+
+Runs (server, both `--resume` of `model_10800`, `dd00769`): P4 `2026-11-28_02-17-17_distil_a10` (cuda:3, read at 11444) and P3 `2026-11-28_02-17-22_csw_sprint_cont` (cuda:0, read at 11195; it runs ~0.6× P4's speed). A third reference is the original csw_sprint run, which itself kept training past 10800 ("CS"). Values are means over the iteration window.
+
+| Signal | P4 distil 10900–11196 | P4 11196–11444 | P3 control 10900–11196 | CS 10900–11300 |
+|---|---|---|---|---|
+| `moe/kl_all` | 0.0154 | 0.0157 | 0.0141 | 0.0139 |
+| learning rate (share of iterations at the 1e-5 floor) | 3.1e-5 (6–11 %) | 3.3e-5 (6 %) | 5.0e-5 (0 %) | 5.4e-5 (0 %) |
+| speed cap | 6.4 → **6.5** at ~10930 | 6.5 | 6.4 | 6.4 |
+| terrain mean | 12.5 → 12.7 | 12.8 | 12.5 → 12.7 | 12.6 → 12.9 |
+| `terrain_levels/fall_frac/flat` | **0.23** | **0.22** | 0.09 | 0.09 |
+| `self_collision` (per iteration) | **0.90** | 0.87 | 0.76 | 0.73 |
+| `fell_over` | 0.14 | 0.15 | 0.12 | 0.13 |
+| mean reward | 69.4 | 67.2 | 73.6 | 72.8 |
+| `track_lin_vel_x` / `_fine` | 1.40 / 1.00 | 1.40 / 1.01 | 1.40 / 1.01 | 1.41 / 1.03 |
+| `distil/agree_A` | 0.071 → 0.059 | 0.056 → **0.045** | – | – |
+| `distil/share_A` | 0.048 | 0.048 | – | – |
+| `distil/loss_B` | 0.146 → 0.115 | 0.111 → 0.108 | – | – |
+| λ_A / λ_B at the read | 0.33 / 0.74 (11444) | | | |
+
+**Readings:**
+1. **The warm-up fixed the instability at full weight.** λ_A reached 0.46 at ~10960 with KL at 1.1× the control. The LR runs ~0.6× the control's and touches its floor in 6–11 % of iterations: the A10 term still pushes the policy, but it no longer stalls PPO.
+2. **The student is copying A10.** `agree_A` 0.045 is close to the offline H12 fit (0.032, §3.3) and still falling. `loss_B` (0.11) is above the 0.1 gate of §4.4 but falling.
+3. **The first speed-cap rise of this line came with distillation:** 6.4 → 6.5 at ~10930, while the control and CS stayed at 6.4 over the same iterations.
+4. **The cost is on the flat column, A10's own region.** Falls per flat episode are 2.4× the control's (0.22 vs 0.09), and were already 0.197 at 10810–10900, before the cap rose, so the higher cap does not explain them alone. Self-collision terminations are ~1.2× the control's. This matches A10's own sweep, where 23 of 93 runs failed on self-collision (§3.2): **[hypothesis]** the student takes on A10's self-colliding gait along with its speed.
+5. **`share_A` plateaued at 0.048**, just under the ~0.05 bound set in §5.3. The payload change gave ~1.7×, not the estimated 4×.
+6. Not judged yet: the gate is the measured sweep (P5), not the training curves. The flat falls may be partly the stricter 6.5 cap exam, and λ_A is still 0.33 (0.1 at 12300).
+
+**Next:** keep both running. P5 sweeps at model_11800 for both (P3 reaches it later). If the sweep shows the flat-dash falls or self-collisions above the control's, the §4.5 rule "faster but loses robustness" applies, and the candidates are: (a) lower λ_A or end it earlier; (b) the self-collision cost (P8) together with distillation.
+
+### 5.5 P3 / P4 second read: can they still improve? (2026-11-28)
+
+P4 read at 12429 (λ_A reached its 0.1 floor at 12300), P3 at 11796. Means over 300-iteration windows, first → last.
+
+| Signal | P4 distil 10800 → 12300 | P3 control 10800 → 11700 |
+|---|---|---|
+| speed cap | 6.46 → **6.5, flat since ~10930** | 6.4 → **6.3** (fell) |
+| at-cap relative error / absolute error | 0.121 → 0.129 / 0.72 → 0.77 m/s | 0.138 → **0.167** / 0.82 → **0.97** m/s |
+| at-cap rise reach fraction | 0.69 → 0.67 | 0.61 → **0.49** |
+| **at-cap sprint fall fraction** | **0.075** (flat) | **0.023–0.030** |
+| flat fall fraction (terrain curriculum) | 0.22 (flat; did not fall as λ_A dropped) | 0.08 |
+| `track_lin_vel_x_fine` | 0.96 → 1.07 (rising) | 0.94 → 1.01 |
+| terrain mean | 12.5 → **13.6** | 12.5 → 13.1 |
+| uneven speed cap | 4.3 → **1.0** | 4.5 → 2.7 (still falling) |
+| uneven fall fraction (cap exam) | 0.16 → 0.24 | 0.16 → 0.23 |
+| uneven routed to the high expert | 0.16 → 0 | 0.20 → 0 |
+| self-collision / fell_over | 0.86 → 0.84 / 0.13 → **0.18** | 0.66 → 0.68 / 0.11 → **0.16** |
+| mean reward, KL, std | flat (67, 0.015, 0.417) | flat (69, 0.014, 0.414) |
+| `agree_A` / `loss_B` | 0.095 → 0.045 / 0.11 → **0.16** (λ_B now 0.1) | – |
+
+**Readings:**
+1. **Neither run is improving its top speed.** P4 has been at 6.5 for ~1500 iterations; P3 lost 0.1 m/s. Reward, KL and std are flat in both: the optimisation has converged under these curricula.
+2. **P4 holds a real sprint gain over the control:** it tracks a higher cap with lower error (0.77 vs 0.97 m/s) and reaches it more often (0.67 vs 0.49). **The price is 3× the at-cap sprint falls (0.075 vs 0.025)**, and that rate is what keeps the cap from rising further. With λ_A at its 0.1 floor, the teacher no longer pulls harder, so the remaining iterations are not expected to remove the falls.
+3. **The uneven-terrain cap is collapsing in both runs** (and was already falling in csw_sprint, 5.25 → 4.0 over 9000–11300). The terrain rows keep climbing while the uneven cap exam fails more often, and the gate sent all uneven samples to the low-speed expert. Not caused by distillation; it is a line-wide curriculum trade (rows for speed). **[hypothesis: the uneven cap exam is judged on the harder rows the fleet is promoted to]**
+4. `loss_B` rose as λ_B fell to 0.1: the student is now drifting from 10800 outside A10's region, which is where the robustness would be lost.
+
+**Verdict:** continuing either run as is will not make the model faster; more iterations mainly trade uneven-terrain speed for terrain rows. P4's sprint gain is real in training but must survive the measured sweep. **Next:** sweep P4 at model_12400 and P3 at model_11800 now, instead of waiting for 13800.
+
+### 5.6 P5 first sweeps: P4 at 12400, P3 at 11800 (2026-11-28)
+
+Server, `~/arpit-distil` (93 cases, payload 10 kg), `--actuator-model measured`, deploy limits vx [-1, 6] / vy ±1.2 / wz ±1.5 (`make_sweep_deploy.py` defaults). Local copy: `analysis/scenario_sweep_dhav1w/distil_measured/`. The server's 10800 sweep equals the local M.33 sweep to the digit (85, 8, 0, 19.01 s), so the server and local sweeps can be compared directly.
+
+| Sweep | Passes | Self-coll. runs | Falls | Knee > 12.15 (all / outside E, H) | E+H passes | Flat dash | Flat vx held / peak | Uneven dash (s0–s2) | Highest vx peak (case) |
+|---|---|---|---|---|---|---|---|---|---|
+| csw_sprint_10800 (start) | 85 | 8 | 0 | 35 / 8 | 19 | 19.01 s | 5.47 / 5.60 | 22.9–23.3 s | 5.98 (`G/kp_1.2`) |
+| **P3** csw_sprint_cont_11800 | **88** | **4** | 2 | 35 / 8 | **22** | 20.26 s | 5.11 / 5.28 | 24.7–25.8 s | 5.74 (`G/kp_1.2`) |
+| **P4** distil_a10_12400 | 73 | 20 | 3 | **71 / 44** | 9 | **17.21 s** | **6.16 / 6.30** | **20.2–20.3 s** | **6.66** (`G/kp_1.2`) |
+| A10 (teacher, local) | 69 | 23 | 8 (7 by this count) | 79 / 52 | 5 | 17.24 s | 6.17 / 6.32 | 19.5–20.2 s | 6.88 (`G/kp_1.2`) |
+
+**Readings:**
+1. **P4 has A10's speed.** Flat dash 17.21 s against A10's 17.24 s and 10800's 19.01 s (−1.8 s). 10 kg: 18.27 s against 20.00 s. Uneven dash ~20.3 s against ~23 s. Latency 20 ms: 17.37 s.
+2. **P4 has A10's failures too, slightly fewer:** 20 self-collision runs (A10 23, 10800 8), almost all same-side wheel touches (FL–RL, FR–RR), in E (bars, step, blocks, uneven 8 cm, mixed), H and `latency_30ms`. New against 10800: `dash_uneven_s0`, `bars_10cm` ×3, `step_10cm` ×3, `stack_flat_s2`. Flat-dash leg speed reaches 1.22× the knee limit (10800: 0.94); 44 knee runs outside E and H (10800: 8). This confirms the §5.4 hypothesis: the student took A10's gait, wheel gap and knee overspeed included.
+3. **The control got slower.** P3 is the most robust checkpoint of this line (88 passes, 4 self-collisions) but 1.25 s slower than 10800 on the flat dash (held 5.11 against 5.47), as its falling speed cap (6.4 → 6.3, §5.5) predicted.
+4. **G-distil (§4.4): FAIL.** Dash: P4 beats the control by 3.05 s (pass). Passes 73 < 88 − 2, falls 3 > 2, knee runs outside E/H 44 > 8: **3 fails**. The iterations differ (12400 against 11800), but the gaps are far larger than anything 600 iterations moved either run (§5.5).
+5. **§4.5 then gives "faster, but loses robustness outside the A10 region"** → MoE specialisation (A10 term on the high expert only). P8 (constrained PPO on the wheel-gap and self-collision costs) also applies, since the self-collision failures persist in both lines.
+
+### 5.7 Why P4 learnt A10 and lost model_10800's robustness
+
+Both BC terms pull on the **same shared weights**. The blind actor cannot see terrain, so wherever its inputs look like "flat, fast, straight" it gives one answer. P4 gave that answer A10's labels at about 10× the per-sample weight of the retention labels (item 3 below), and the answer generalised into the rough, laden and yawing states that look the same to the actor. §7 lists each cause with its evidence.
+
 ## 6. Open items
 
 - ~~§3.2 sweep~~ done; ~~§3.3 history test~~ done (H12 passes); ~~commit `scripts/_actuator.py`~~ done (`d2ec7f5`).
@@ -421,3 +517,82 @@ Tests: `test_lambda_A_warm_up` added; the config test checks both values; 12 uni
 - ~~P2 local~~ done (§5). P2 code is **uncommitted**; the server needs it (commit + push `Arpit_Distil`, or copy the files) and `runs/a10_200/a10_200/model_200_jit.pt`.
 - Next: P3 and P4 on the server (§4.4).
 - `stack_levels` restore on resume (§2.1).
+
+## 7. P4 as feedback: causes and the v2 correction (2026-11-28, uncommitted)
+
+The user's goal for the restart:
+- Start again from model_10800 with corrections only.
+- Keep all of 10800's robustness: terrains, payload, pushes, frictions, yaw and lateral tracking.
+- Use A10's gait on flat ground only.
+- Reach a top speed of about 5.5–6 m/s, and at least 10800's.
+- Keep a torque safety margin on every motor, since organisers derate motors driven past their limit.
+- Fix 10800's crouched start and inward rear legs.
+- Ignore group H (stacked cases) for now.
+
+### 7.1 Causes, with evidence from P4's sweep (model_12400 against model_10800)
+
+| # | Cause | Evidence | v2 fix |
+|---|---|---|---|
+| 1 | **A10's region was the spawn column, not the ground under the robot.** | At sprint speed a robot leaves its 40 m tile within seconds (`offtile_frac` 0.5–0.6), so flat-spawned robots took A10 labels while running on the neighbouring rough column. | `distill_route(physical=True)`: on-terrain is the tile under the base (`tile_at`). |
+| 2 | **Training never asked for top speed on rough ground; the sweep does.** | The bars cap was 1.0–1.25 m/s and the uneven cap collapsed from 4.3 to 1.0 (§5.5). Every E case commands up to 6 m/s, so the blind student met a state it never trained and answered with its flat-sprint (A10) gait. Group E tilt was 30.8° for P4 against 8.8° for 10800. | Over-ask on capped columns (`terrain_cap_overask_frac` 0.3): the actor and both teachers see the uncut command, while rewards score the capped one. The retention teacher labels these states. The cap `floors` keep each column at or above 10800's restored caps (uneven 4.5, drop 5.5, obstacles 4.75, rough 4.5, blocks 2.75). |
+| 3 | **A10's term pulled ~10× harder per sample than retention.** | Each term divided by its own active count: λ_A 0.5 / 0.048 against λ_B 1.0 / 0.95. λ_B was also annealed to 0.1 by 1500 updates, and `loss_B` rose from 0.11 to 0.16 (§5.5). | `bc_reduction="batch"`: λ_A / λ_B is now the per-sample ratio. λ_A goes 4 → 1 over 1500 updates. λ_B stays at 1 for the whole run. |
+| 4 | **Torque saturation was copied and allowed.** | On the flat dash, leg torque saturation is 0.45 of the time for P4 against 0.19 for 10800, and thigh p99 \|τ\| is 0.97 of 40 Nm against 0.86–0.89. Knee overspeed is 1.22× the limit, and 44 knee runs fall outside E/H against 8. P4's `leg_torque_soft_limit` covered only thighs and calves, was relaxed to 0.97 at 5.0–5.5 m/s and had its weight halved above 4.5 m/s. | `motor_torque_margin`: 85 % of the speed-dependent torque on all 16 motors, at every speed, weight −8. Both teachers' labels are clamped into the same 85 % (`label_torque_bounds`, from each actuator's own control law). Motor scatter now draws 0.85–1.05 of the torque (was 0.92–1.08). |
+| 5 | **Yaw tracking was traded away.** | Yaw RMS error was 0.47 vs 0.20 rad/s (A), 0.30 vs 0.14 (C) and 0.25 vs 0.13 (F). Heading hold uses small \|wz\| commands, which fell inside A10's region (\|wz\| ≤ 0.3), and A10's own yaw error is the worst of the three policies. | A10's region narrowed to \|vy\|, \|wz\| ≤ 0.15. A10's wheel dimensions get half weight, since the wheel differential steers. |
+| 6 | **Latency.** | P4 failed `latency_30ms`. The A10 region allowed lag up to 4 steps. | Training lag is drawn from 1–4 steps (was 1–3). The A10 region now takes lag ≤ 3 only. |
+| 7 | **10800's posture.** | 10800 starts a dash with front thighs at 0.29 rad, rear thighs at 0.98 and the base at 0.43 m, and its rear hips sit 0.12–0.16 rad inward. A10 runs 0.77 / 0.74 at 0.47 m, with rear hips 0.06–0.08 rad inward. | While moving: `rear_hip_inward` (≤ 0.03 rad inward, −30), `front_thigh_low` (≥ 0.45, −20), `rear_thigh_high` (≤ 0.95, −20). `base_height_moving` is doubled to 2. The retention term puts the hips at 0.3 weight so the posture reward can move them. |
+
+### 7.2 What was built
+
+The code is uncommitted. Nothing existing changes behaviour: every new option defaults to P4's behaviour.
+
+- **`KickstartPPO`:** `bc_reduction`, `teacher_action_weights`, `retention_action_weights` and `label_bounds_obs_group`. New logs: `distil/nmse_A`, `distil/nmse_B` (§3.3 scale) and `distil/clip_A`, `distil/clip_B` (share of label entries the torque bounds moved). `agree_A` is now `nmse_A`.
+- **Observations:**
+  - `distill_route(physical=...)`.
+  - `label_torque_bounds(margin)`: the raw-action interval whose PD torque stays within the margin. It evaluates each actuator's `control_law` with a far target each way, then inverts the PD law and the action map.
+- **Curriculum:** `terrain_speed_caps_from_tracking(floors=...)`.
+- **Rewards:** `hip_inward` and `joint_band`, both gated on a moving command.
+- **New files:**
+  - `…sprint_distil_a10_v2_h12_env_cfg.py`.
+  - `moe_distil_a10_v2_rl_cfg.py`.
+- **Tasks:**
+  - `…SprintDistilA10V2H12BlendXml-Dhav1w-Phase1`.
+  - `…SprintDistilRetainOnlyV2H12BlendXml-Dhav1w-Phase1`, the v2 env with no A10 term, as the control.
+
+These are unchanged: the actor observations, actions, actuators, policy rate and networks. So `--resume` of model_10800 works, and `deploy.yaml` is the same.
+
+**Tests** (`tests/test_kickstart_ppo.py`, 20 in total, all pass on CPU):
+- **Batch reduction:** checks the per-term dimension weights and the argument validation.
+- **Label clamping:** labels outside the bounds are clamped; labels inside are untouched.
+- **v2 config:** route, rewards, over-ask (training only), floors, latency, algorithm fields, and that the actor and actions are unchanged.
+- **Real env, label bounds:** a raw action at a bound, through the action map and the motor's own law, gives exactly 0.85 × the available torque.
+- **Real env, routing:** the physical route equals the spawn column at reset.
+- **Posture signs:** checked on a synthetic env.
+
+### 7.3 Risks and what to watch
+
+- **Over-ask can slow the flat sprint.** In M.8 (PPO only) it pulled the fleet cap from 6.1 to 5.2. Here A10's term anchors flat ground; watch `Curriculum/…/speed_cap_x` and `distil/share_A`.
+- **The 85 % torque margin costs top speed.** 10800's thighs already reach 0.86–0.89 of 40 Nm at p99, and A10's sprint needs more. Expect a top speed between 10800's (5.47 held) and P4's (6.16 held). The target is ≥ 5.5 m/s held.
+- **The posture rewards and the retention anchor pull against each other** on the thighs, which keep full retention weight. If `distil/nmse_B` stays high while the posture terms don't fall, lower the posture weights.
+- **Watch:**
+  - `distil/clip_A` (expected high: A10 sits on its torque limit) and `distil/clip_B`.
+  - `loss_B` must not rise the way P4's did.
+  - `cap/<column>` should stay at or above its floor.
+  - `Episode_Reward/motor_torque_margin`.
+  - The yaw tracking reward.
+  - At-cap sprint falls.
+
+### 7.4 Plan and gate
+
+Two runs, both `--resume` of model_10800 for 3000 iterations, with the same experiment name as P4:
+- **v2:** `DistilA10V2`.
+- **Control:** `DistilRetainOnlyV2`.
+
+Sweep both every ~1000 iterations with the measured motor and the 6 m/s deploy limits, against 10800 (85 passes, 8 self-collision runs, 0 falls, 19.01 s), ignoring group H.
+
+**v2 passes** when all of these hold:
+- Passes outside H are ≥ 10800's.
+- Self-collisions and falls are no more than 10800's.
+- Knee runs outside E are ≤ 8.
+- Yaw RMS error is within 10800's + 20 %.
+- The flat-dash held speed is ≥ 5.5 m/s.
+- Leg torque saturation on the flat dash is ≤ 10800's 0.19.

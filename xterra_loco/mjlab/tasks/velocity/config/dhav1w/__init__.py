@@ -124,6 +124,10 @@ from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_u
     dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_speed_sprint_distil_a10_h12_env_cfg,
 )
 from .moe_distil_a10_rl_cfg import dhav1w_moe_distil_a10_ppo_runner_cfg
+from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_speed_sprint_distil_a10_v2_h12_env_cfg import (
+    dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_speed_sprint_distil_a10_v2_h12_env_cfg,
+)
+from .moe_distil_a10_v2_rl_cfg import dhav1w_moe_distil_a10_v2_ppo_runner_cfg
 from .sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_gap_speed_h12_env_cfg import (
     dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_gap_speed_h12_env_cfg,
 )
@@ -1401,6 +1405,24 @@ for _suffix, _teacher in (("DistilA10", "default"), ("DistilRetainOnly", None)):
             dhav1w_moe_distil_a10_ppo_runner_cfg(**_rl_kwargs)
             if _teacher == "default"
             else dhav1w_moe_distil_a10_ppo_runner_cfg(teacher_path=None, **_rl_kwargs)
+        ),
+        runner_cls=Dhav1wMoeStrideRunner,
+    )
+
+# ...SprintDistilA10V2 (DISTIL_PROGRESS.md §7): the P4 corrections (route on the tile under the robot, over-asked
+# commands on the capped columns, column-cap floors at model_10800's, 85 % torque margin on all motors and on the
+# teachers' labels, posture terms, lag 1-4; batch-normalised BC, lambda_B held at 1, narrower A10 region). Resume
+# 2026-11-27_03-21-33_csw_sprint model_10800 as P4. ...DistilRetainOnlyV2 is its control (A10 term off).
+for _suffix, _teacher in (("DistilA10V2", "default"), ("DistilRetainOnlyV2", None)):
+    _rl_kwargs = dict(_MOE_EST_STUDY["M3bEst"][1])
+    register_mjlab_task(
+        task_id=f"xTerra-Mjlab-Velocity-HighSpeedMoeM3bEstV2ContS6SprintTrotStrideLegClearFlyTrotRsiStableFastNoRefLat15SpeedUnlockTile40PrivLat12AbsCapsClearStackWheelSpeedSprint{_suffix}H12BlendXml-Dhav1w-Phase1",
+        env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_speed_sprint_distil_a10_v2_h12_env_cfg(),
+        play_env_cfg=dhav1w_sprint_trot_stride_leg_clear_fly_trot_rsi_stable_fast_no_ref_lat15_speed_unlock_tile40_priv_lat12_abs_caps_clear_stack_wheel_speed_sprint_distil_a10_v2_h12_env_cfg(play=True),
+        rl_cfg=(
+            dhav1w_moe_distil_a10_v2_ppo_runner_cfg(**_rl_kwargs)
+            if _teacher == "default"
+            else dhav1w_moe_distil_a10_v2_ppo_runner_cfg(teacher_path=None, **_rl_kwargs)
         ),
         runner_cls=Dhav1wMoeStrideRunner,
     )

@@ -5164,3 +5164,54 @@ def leg_load_balance(
     cost = torch.clamp(cv - float(dead_zone), min=0.0, max=float(max_excess)).sum(dim=1)
     moving = env.command_manager.get_command(command_name)[:, :2].norm(dim=1) >= float(min_cmd)
     return cost * moving.float()
+
+
+def _moving(env: "ManagerBasedRlEnv", command_name: str, command_threshold: float) -> torch.Tensor:
+    """``[B]`` float: 1 where the planar or yaw command is above ``command_threshold``."""
+    cmd = env.command_manager.get_command(command_name)
+    return ((torch.norm(cmd[:, :2], dim=1) > command_threshold) | (cmd[:, 2].abs() > command_threshold)).float()
+
+
+def hip_inward(
+    env: "ManagerBasedRlEnv",
+    max_inward: float = 0.03,
+    command_name: str = "twist",
+    command_threshold: float = 0.1,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Hip adduction past ``max_inward`` [rad] while moving, ``mean over joints of relu(inward - max_inward)^2``.
+    Use a negative weight.
+
+    The hip axis is +x on every leg, so a positive angle moves a left foot outward (+y) and a right foot inward;
+    ``inward = -q`` on left legs (names ``FL_`` / ``RL_``), ``+q`` on right legs. csw_sprint_10800 runs its rear
+    hips 0.12-0.16 rad inward at speed (A10: 0.06-0.08; DISTIL_PROGRESS.md §7), which narrows the rear track and
+    brings the rear wheels under the body."""
+    asset: Entity = env.scene[asset_cfg.name]
+    ids = asset_cfg.joint_ids
+    names = list(asset.joint_names[ids]) if isinstance(ids, slice) else [asset.joint_names[i] for i in ids]
+    sign = torch.tensor([-1.0 if nm[1] == "L" else 1.0 for nm in names], device=env.device)
+    inward = asset.data.joint_pos[:, ids] * sign
+    over = torch.clamp(inward - float(max_inward), min=0.0)
+    return torch.square(over).mean(dim=1) * _moving(env, command_name, command_threshold)
+
+
+def joint_band(
+    env: "ManagerBasedRlEnv",
+    lower: float | None = None,
+    upper: float | None = None,
+    command_name: str = "twist",
+    command_threshold: float = 0.1,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Joint position outside ``[lower, upper]`` [rad] while moving, ``mean over joints of excursion^2``. Use a
+    negative weight. A posture band on the average stance, wide enough for the stride's swing to pass through it
+    (csw_sprint_10800 starts a dash with its front thighs at 0.29 rad and rear thighs at 0.98, the base 0.43 m high;
+    A10 at 0.77 / 0.74 and 0.47 m; DISTIL_PROGRESS.md §7)."""
+    asset: Entity = env.scene[asset_cfg.name]
+    q = asset.data.joint_pos[:, asset_cfg.joint_ids]
+    ex = torch.zeros_like(q)
+    if lower is not None:
+        ex = ex + torch.clamp(float(lower) - q, min=0.0)
+    if upper is not None:
+        ex = ex + torch.clamp(q - float(upper), min=0.0)
+    return torch.square(ex).mean(dim=1) * _moving(env, command_name, command_threshold)

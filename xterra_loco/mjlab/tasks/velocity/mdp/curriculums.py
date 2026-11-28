@@ -698,8 +698,14 @@ def terrain_speed_caps_from_tracking(
     fail_on_self_collision: bool = False,
     self_collision_term: str = "self_collision",
     exclude_stack: bool = False,
+    floors: dict[str, float] | None = None,
 ) -> dict[str, torch.Tensor]:
     """Per-terrain ``||cmd_xy||`` cap, raised while the robot tracks it.
+
+    ``floors``: ``{sub-terrain name: m/s}`` per-column lower bounds on top of ``floor`` (the larger wins). A
+    column restored below its floor is raised to it at once. None (default) = ``floor`` only. Used to stop a
+    fine-tuning stage from trading a column's speed away (DISTIL_PROGRESS.md §7: in the A10 distillation run the
+    uneven cap fell 4.5 -> 1.0 while the terrain rows rose).
 
     ``exclude_stack``: episodes run under :func:`stack_levels`' stacked disturbances are left out of the
     column windows (their tracking and falls judge the stack level, not the column's cap). Off (default) =
@@ -794,6 +800,8 @@ def terrain_speed_caps_from_tracking(
             for k in ("err", "mag", "cnt", "eps", "falls"):
                 st[k] = 0.0
         state[name]["start_applied"] = float(start)
+        if floors and name in floors:
+            state[name]["cap"] = max(state[name]["cap"], float(floors[name]))
     env._xt_speed_tcap = state
 
     if env.common_step_counter > 0 and env_ids.numel() > 0:
@@ -845,7 +853,8 @@ def terrain_speed_caps_from_tracking(
                     cap += step
                 elif rel > demote_err or ff_lo > min_fall_frac_down:
                     cap -= step
-                cap = min(max(cap, float(floor)), float(ceil))
+                lo = max(float(floor), float((floors or {}).get(name, floor)))
+                cap = min(max(cap, lo), float(ceil))
                 if cap != st["cap"]:
                     st["cap"] = cap
                     st["last"] = float(env.common_step_counter)

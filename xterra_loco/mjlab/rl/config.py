@@ -189,3 +189,11 @@ class KickstartPpoCfg(MoeStdSchedulePpoCfg):
     a_max_payload_kg: float = 10.0
     a_max_lag_steps: int = 4
     """Physics steps (5 ms): 4 = 20 ms, the largest latency A10 passed (§3.2)."""
+    bc_reduction: str = "active"
+    """"active": each term / its own active-sample count (P4); "batch": both / the batch size (§7)."""
+    teacher_action_weights: tuple[float, ...] = ()
+    """Per-dimension multipliers on ``bc_action_weights`` for the A10 term only (empty = ones)."""
+    retention_action_weights: tuple[float, ...] = ()
+    """Per-dimension multipliers on ``bc_action_weights`` for the retention term only (empty = ones)."""
+    label_bounds_obs_group: str | None = None
+    """Observation group of raw-action torque bounds both teachers' labels are clamped into (None = off)."""

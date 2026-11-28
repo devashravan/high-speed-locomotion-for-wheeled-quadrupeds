@@ -326,3 +326,156 @@ def test_a10_drives_the_training_env():  # T2
     # x0.95-1.03), latency and friction are randomised: 5.80 and 5.95-6.30 m/s in two runs (2026-11-28). The bar is
     # above csw_sprint_10800's 5.47 held, so the labels are faster than the student.
     assert v >= 5.6
+
+
+# ------------------------------------------------------------------ v2 (DISTIL_PROGRESS.md §7)
+V2 = "DistilA10V2"
+
+
+def test_v2_batch_reduction_and_per_term_dimension_weights(teacher_path):
+    alg = _build(teacher_path, bc_reduction="batch", teacher_action_weights=(1.0,) * 15 + (0.5,),
+                 retention_action_weights=(0.3,) + (1.0,) * 15)
+    lab = torch.randn(10, 16)
+    w = torch.tensor([1.0] * 4 + [0.0] * 6)
+    mu = lab + 1.0
+    assert alg.bc_loss(mu, lab, w) == pytest.approx(16.0 * 4 / 10)  # / batch, not / active
+    assert alg.bc_loss(mu, lab, w, alg.bc_w_a) == pytest.approx(15.5 * 4 / 10)
+    assert alg.bc_loss(mu, lab, w, alg.bc_w_b) == pytest.approx(15.3 * 4 / 10)
+    assert alg.bc_loss(mu, lab, torch.zeros(10)) == 0.0
+    with pytest.raises(ValueError):
+        _build(teacher_path, bc_reduction="mean")
+    with pytest.raises(ValueError):
+        _build(teacher_path, teacher_action_weights=(1.0,) * 15)
+
+
+def test_v2_labels_are_clamped_into_the_bounds_group(teacher_path):
+    alg = _build(teacher_path, label_bounds_obs_group="label_bounds")
+    obs = _ko(3)
+    lo, hi = -0.5 * torch.ones(N_ENVS, 16), 0.25 * torch.ones(N_ENVS, 16)
+    obs["label_bounds"] = torch.cat((lo, hi), dim=1)
+    a = alg.teacher_labels(obs)
+    assert bool(((a >= lo - 1e-6) & (a <= hi + 1e-6)).all())
+    raw = alg.teacher_raw(obs)
+    inside = (raw > lo) & (raw < hi)
+    assert torch.equal(a[inside], raw[inside])  # labels inside the bounds are untouched
+    assert _build(teacher_path).bound_labels(obs, raw) is raw  # no group: unchanged
+
+
+def test_v2_task_config():
+    base_env, env = load_env_cfg(TASK.format("DistilA10")), load_env_cfg(TASK.format(V2))
+    assert list(env.observations) == list(base_env.observations) + ["label_bounds"]
+    assert env.observations["distill_route"].terms["route"].params["physical"] is True
+    assert env.observations["actor"] == base_env.observations["actor"]  # deploy contract
+    assert repr(env.actions) == repr(base_env.actions) and env.decimation == base_env.decimation
+    assert "leg_torque_soft_limit" not in env.rewards
+    m = env.rewards["motor_torque_margin"]
+    assert m.params["soft_limit"] == 0.85 and m.params["asset_cfg"].joint_names == (".*",) and m.weight < 0
+    assert {"rear_hip_inward", "front_thigh_low", "rear_thigh_high"} <= set(env.rewards)
+    assert env.commands["twist"].terrain_cap_overask_frac == 0.3
+    assert env.curriculum["terrain_speed_caps"].params["floors"]["uneven"] == 4.5
+    assert env.events["actuator_latency"].params["default_max_lag"] == 4
+    assert load_env_cfg(TASK.format(V2), play=True).commands["twist"].terrain_cap_overask_frac == \
+        load_env_cfg(TASK.format("DistilA10"), play=True).commands["twist"].terrain_cap_overask_frac
+    rl, base_rl, ro = (load_rl_cfg(TASK.format(s)) for s in (V2, "DistilA10", "DistilRetainOnlyV2"))
+    assert rl.actor == base_rl.actor and rl.critic == base_rl.critic and rl.obs_groups == base_rl.obs_groups
+    assert rl.experiment_name == base_rl.experiment_name
+    al = rl.algorithm
+    assert al.bc_reduction == "batch" and al.label_bounds_obs_group == "label_bounds"
+    assert (al.a_max_vy, al.a_max_wz, al.a_max_lag_steps) == (0.15, 0.15, 3)
+    assert al.b_coef_start == al.b_coef_end == 1.0
+    assert al.teacher_action_weights[3::4] == (0.5,) * 4 and al.retention_action_weights[0::4] == (0.3,) * 4
+    assert ro.algorithm.teacher_path is None and ro.algorithm.bc_reduction == "batch"
+
+
+def _v2_env(n=4, **kw):
+    from mjlab.envs import ManagerBasedRlEnv
+
+    cfg = load_env_cfg(TASK.format(V2))
+    cfg.scene.num_envs = n
+    cfg.observations["actor"].enable_corruption = False
+    for k, v in kw.items():
+        setattr(cfg, k, v)
+    return ManagerBasedRlEnv(cfg, device="cpu")
+
+
+@pytest.mark.slow
+def test_v2_label_bounds_give_the_margin_torque():
+    """A raw action at a bound, through the action map and the motor's own law, gives margin x available torque."""
+    from mjlab.actuator.actuator import ActuatorCmd
+
+    env = _v2_env(n=4)
+    obs, _ = env.reset()
+    for _ in range(10):
+        obs, *_ = env.step(0.3 * torch.randn(4, 16))
+    b = obs["label_bounds"]
+    asset = env.scene["robot"]
+    q, dq = asset.data.joint_pos, asset.data.joint_vel
+    for side, sgn in ((b[:, 16:], 1.0), (b[:, :16], -1.0)):
+        col = 0
+        for name in env.action_manager.active_terms:
+            term = env.action_manager.get_term(name)
+            ids = term.target_ids
+            a = side[:, col: col + len(ids)]
+            col += len(ids)
+            tgt = a * term.scale + term.offset
+            for act in asset.actuators:
+                sel = [i for i, j in enumerate(ids) if int(j) in [int(x) for x in act.target_ids]]
+                if not sel:
+                    continue
+                jid = [int(ids[i]) for i in sel]
+                aid = [[int(x) for x in act.target_ids].index(j) for j in jid]
+                params = {k: getattr(act, k)[:, aid] if torch.is_tensor(getattr(act, k)) and getattr(act, k).dim() == 2
+                          else getattr(act, k) for k in act.param_names}
+                p, v = q[:, jid], dq[:, jid]
+                z = torch.zeros_like(p)
+                if "velocity" in type(term).__name__.lower():
+                    cmd = ActuatorCmd(position_target=p, velocity_target=tgt[:, sel], effort_target=z, pos=p, vel=v)
+                else:
+                    pt = tgt[:, sel] - asset.data.encoder_bias[:, jid]
+                    cmd = ActuatorCmd(position_target=pt, velocity_target=z, effort_target=z, pos=p, vel=v)
+                tau = type(act).control_law(params, cmd)
+                big = 1e4 * sgn
+                full = type(act).control_law(params, ActuatorCmd(position_target=p + big, velocity_target=v + big,
+                                                                 effort_target=z, pos=p, vel=v))
+                ok = full.abs() > 1e-3
+                assert torch.allclose(tau[ok], 0.85 * full[ok], rtol=1e-3, atol=1e-3), (name, act)
+    env.close()
+
+
+@pytest.mark.slow
+def test_v2_route_is_the_tile_under_the_base():
+    from xterra_loco.mjlab.tasks.velocity.mdp.curriculums import tile_at
+
+    env = _v2_env(n=8)
+    obs, _ = env.reset()
+    asset = env.scene["robot"]
+    r = env.observation_manager.compute_group("distill_route")
+    # just after reset every robot stands on its spawn tile: the tile under the base is the spawn column
+    names = list(env.cfg.scene.terrain.terrain_generator.sub_terrains)
+    exp = torch.tensor([names[int(c)] == "flat" for c in env.scene.terrain.terrain_types], dtype=torch.float32)
+    assert torch.equal(r[:, ROUTE["on_terrain"]], exp)
+    _row, col, on_grid = tile_at(env, asset.data.root_link_pos_w[:, :2])
+    assert bool(on_grid.all()) and torch.equal(col.long(), env.scene.terrain.terrain_types.long())
+
+    env.close()
+
+
+def test_v2_posture_terms_have_the_right_sign():
+    from types import SimpleNamespace as NS
+
+    from mjlab.managers.scene_entity_config import SceneEntityCfg
+    from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
+
+    names = ["RL_hip_joint", "RR_hip_joint", "FL_thigh_joint", "FR_thigh_joint"]
+    q = torch.zeros(3, 4)
+    cmd = torch.tensor([[2.0, 0, 0], [2.0, 0, 0], [0.0, 0, 0]])
+    asset = NS(joint_names=names, data=NS(joint_pos=q))
+    env = NS(scene={"robot": asset}, device="cpu", command_manager=NS(get_command=lambda _: cmd))
+    hips, thighs = SceneEntityCfg("robot", joint_ids=[0, 1]), SceneEntityCfg("robot", joint_ids=[2, 3])
+    q[0, :2] = torch.tensor([-0.2, 0.2])  # left foot and right foot both inward by 0.2
+    q[1, :2] = torch.tensor([0.2, -0.2])  # both outward
+    q[2, :2] = torch.tensor([-0.2, 0.2])  # inward but standing
+    assert torch.allclose(xr.hip_inward(env, max_inward=0.03, asset_cfg=hips), torch.tensor([0.17 ** 2, 0.0, 0.0]))
+    q[:, 2:] = torch.tensor([0.25, 0.65])  # one front thigh 0.2 under the band, one inside it
+    assert torch.allclose(xr.joint_band(env, lower=0.45, asset_cfg=thighs), torch.tensor([0.02, 0.02, 0.0]))
+    assert torch.allclose(xr.joint_band(env, upper=0.45, asset_cfg=thighs), torch.tensor([0.02, 0.02, 0.0]))

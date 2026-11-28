@@ -366,13 +366,17 @@ def distill_route(
     command_name: str = "twist",
     terrains: tuple[str, ...] = ("flat",),
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=("base",)),
+    physical: bool = False,
 ) -> torch.Tensor:
     """Per-env facts the distillation loss routes on (``KickstartPPO``, DISTIL_PROGRESS.md §4.2); training only.
 
     ``[B, 7]``, raw units, no normalisation:
 
     * ``on_teacher_terrain``: 1 if the env's terrain column is one of ``terrains``
-      (:func:`.domain_randomization.terrain_column_mask`; 1 everywhere without a curriculum grid);
+      (:func:`.domain_randomization.terrain_column_mask`; 1 everywhere without a curriculum grid). With
+      ``physical`` it is the column of the tile UNDER THE BASE (:func:`.curriculums.tile_at`; 0 on the border):
+      a sprinting robot leaves its 40 m spawn tile within seconds (``offtile_frac`` 0.5-0.6 in the csw_sprint
+      line), so the spawn column labels the ground it runs on for only part of the episode (DISTIL_PROGRESS.md §7);
     * ``stack_scale``: this episode's stacked-disturbance intensity (:func:`.curriculums.stack_scale`, 0 = not a
       stack episode, 0 without the stack curriculum);
     * ``payload_kg``: payload mass on the base above its pristine mass (:func:`payload_system_privileged`);
@@ -386,6 +390,14 @@ def distill_route(
 
     n, dev = env.num_envs, env.device
     on = terrain_column_mask(env, torch.arange(n, device=dev), tuple(terrains)).float()
+    gen = getattr(getattr(env.cfg.scene, "terrain", None), "terrain_generator", None)
+    if physical and gen is not None and gen.curriculum and getattr(env.scene, "terrain", None) is not None:
+        from .curriculums import tile_at  # noqa: PLC0415
+
+        cols = list(gen.sub_terrains.keys())
+        allowed = torch.tensor([cols.index(t) for t in terrains], device=dev)
+        _r, c, on_grid = tile_at(env, env.scene[asset_cfg.name].data.root_link_pos_w[:, :2])
+        on = (on_grid & torch.isin(c, allowed)).float()
     s = stack_scale(env)
     s = torch.zeros(n, device=dev) if s is None else s.float()
     payload = payload_system_privileged(env, asset_cfg=asset_cfg)[:, 0] * 20.0  # mass_norm 20
@@ -397,3 +409,74 @@ def distill_route(
             break
     cmd = env.command_manager.get_term(command_name).command[:, :3].float()
     return torch.cat((on[:, None], s[:, None], payload[:, None], lag[:, None], cmd), dim=1)
+
+
+def label_torque_bounds(
+    env: ManagerBasedRlEnv,
+    margin: float = 0.85,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """``[B, 2 * A]``: per action dimension, the raw-action interval ``[lo..., hi...]`` whose PD torque stays inside
+    ``margin`` of what the motor can give right now; training only (``KickstartPPO.label_bounds_obs_group``).
+
+    For each action term (in the action manager's order, so the columns are the policy's action order) and each of
+    its joints, the motor's own control law (``type(actuator).control_law`` with this env's parameters: PD gains,
+    the DC or measured torque-speed curve, motor scatter, braking mix) is evaluated at the current joint position and
+    speed with a target far above and far below, which gives the torque the motor can deliver each way,
+    ``tau_max >= 0 >= tau_min`` (at speed one side can be small). The interval keeps ``margin`` of each:
+    ``tau_hi = tau_max - (1 - margin) |tau_max|``, ``tau_lo = tau_min + (1 - margin) |tau_min|``. Inverted through the
+    PD law (``tau = Kp (q* - q) - Kd dq`` for position terms, ``Kd (v* - v)`` for velocity terms) and the action map
+    (``q* = a * scale + offset - encoder_bias``; ``v* = a * scale + offset``) it is the raw-action interval. A label
+    clamped into it asks for at most ``margin`` of the motor's torque, so a teacher cannot pull the student onto the
+    torque limit (organisers derate motors driven past their limit; DISTIL_PROGRESS.md §7). The actuator delay
+    (5-25 ms) is ignored: the bound is for the state the label is computed in.
+    """
+    from mjlab.actuator.actuator import ActuatorCmd  # noqa: PLC0415
+    from mjlab.envs.mdp.actions.actions import JointPositionAction, JointVelocityAction  # noqa: PLC0415
+
+    asset = env.scene[asset_cfg.name]
+    n, dev = env.num_envs, env.device
+    q, dq = asset.data.joint_pos, asset.data.joint_vel
+    nj = q.shape[1]
+    tmax = torch.zeros(n, nj, device=dev)
+    tmin = torch.zeros(n, nj, device=dev)
+    kp = torch.zeros(n, nj, device=dev)
+    kd = torch.ones(n, nj, device=dev)
+    big = 1e4
+    for act in asset.actuators:
+        ids = act.target_ids
+        params = {name: getattr(act, name) for name in act.param_names}
+        z = torch.zeros(n, len(ids), device=dev)
+        pos, vel = q[:, ids], dq[:, ids]
+        for target, out in ((big, tmax), (-big, tmin)):
+            cmd = ActuatorCmd(position_target=pos + target, velocity_target=vel + target, effort_target=z, pos=pos, vel=vel)
+            out[:, ids] = type(act).control_law(params, cmd)
+        kp[:, ids] = params["stiffness"]
+        kd[:, ids] = params["damping"]
+    m = 1.0 - float(margin)
+    t_hi = tmax - m * tmax.abs()
+    t_lo = tmin + m * tmin.abs()
+    mid = 0.5 * (t_hi + t_lo)
+    t_hi, t_lo = torch.maximum(t_hi, mid), torch.minimum(t_lo, mid)
+
+    lo_cols, hi_cols = [], []
+    for name in env.action_manager.active_terms:
+        term = env.action_manager.get_term(name)
+        ids = term.target_ids
+        scale, offset = term.scale, term.offset
+        if isinstance(term, JointPositionAction):
+            bias = asset.data.encoder_bias[:, ids]
+            k = kp[:, ids].clamp(min=1e-6)
+            base = q[:, ids] + bias - offset
+            lo = (base + (t_lo[:, ids] + kd[:, ids] * dq[:, ids]) / k) / scale
+            hi = (base + (t_hi[:, ids] + kd[:, ids] * dq[:, ids]) / k) / scale
+        elif isinstance(term, JointVelocityAction):
+            k = kd[:, ids].clamp(min=1e-6)
+            lo = (dq[:, ids] + t_lo[:, ids] / k - offset) / scale
+            hi = (dq[:, ids] + t_hi[:, ids] / k - offset) / scale
+        else:
+            raise TypeError(f"label_torque_bounds: unsupported action term {name} ({type(term).__name__})")
+        lo, hi = torch.minimum(lo, hi), torch.maximum(lo, hi)  # a negative scale flips the interval
+        lo_cols.append(lo)
+        hi_cols.append(hi)
+    return torch.cat((*lo_cols, *hi_cols), dim=1)
