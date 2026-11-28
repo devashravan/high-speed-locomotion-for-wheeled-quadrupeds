@@ -1350,27 +1350,9 @@ def orientation_command_terrain_relative(
     * The command term's ``error_orientation`` metric stays gravity-referenced
       (monitoring only; approximate on steep tiles).
     """
-    from mjlab.utils.lab_api.math import quat_apply_inverse
+    from xterra_loco.mjlab.tasks.velocity.mdp.observations import terrain_relative_gravity_b
 
-    from xterra_loco.mjlab.tasks.velocity.mdp.go2_parity_rewards import _ground_normal
-
-    asset: Entity = env.scene[asset_cfg.name]
-    normal = _ground_normal(env, sensor_names) if sensor_names else None
-    if normal is None:
-        g_rel = asset.data.projected_gravity_b
-    else:
-        # Clamp the normal's tilt to max_slope_deg (same construction as
-        # slope_aligned_orientation): limit the horizontal gradient.
-        import math as _math
-
-        tan_max = _math.tan(_math.radians(max_slope_deg))
-        nz = normal[:, 2].clamp(min=1e-3)
-        grad = normal[:, :2] / nz.unsqueeze(1)
-        gmag = torch.norm(grad, dim=1, keepdim=True).clamp(min=1e-6)
-        grad = grad * (torch.clamp(gmag, max=tan_max) / gmag)
-        clamped = torch.cat([grad, torch.ones_like(nz).unsqueeze(1)], dim=1)
-        clamped = clamped / torch.norm(clamped, dim=1, keepdim=True)
-        g_rel = quat_apply_inverse(asset.data.root_link_quat_w, -clamped)
+    g_rel = terrain_relative_gravity_b(env, sensor_names, max_slope_deg, asset_cfg)
 
     cmd = env.command_manager.get_command(command_name)
     pitch_cmd, roll_cmd = cmd[:, 1], cmd[:, 2]

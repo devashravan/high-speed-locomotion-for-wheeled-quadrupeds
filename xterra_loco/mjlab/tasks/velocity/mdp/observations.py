@@ -12,6 +12,7 @@ import torch
 
 from mjlab.entity import Entity
 from mjlab.managers.scene_entity_config import SceneEntityCfg
+from mjlab.sensor import ContactSensor
 
 if TYPE_CHECKING:
     from mjlab.envs import ManagerBasedRlEnv
@@ -88,6 +89,103 @@ def base_lin_vel_minus_wheel_roll(
     vel = asset.data.root_link_lin_vel_b
     roll = asset.data.joint_vel[:, wheel_cfg.joint_ids].mean(dim=-1) * float(wheel_radius)
     return torch.cat([(vel[:, 0] - roll).unsqueeze(-1), vel[:, 1:]], dim=-1)
+
+
+def wheel_ground_contact(env: ManagerBasedRlEnv, sensor_name: str) -> torch.Tensor:
+    """1.0 where a wheel touches the ground, else 0.0, shape (N, wheels), in
+    the sensor's primary order. The split-head leg estimator's contact label
+    (``rl/split_head.py``). True values: no noise, no scale."""
+    contact: ContactSensor = env.scene[sensor_name]
+    found = contact.data.found
+    assert found is not None
+    return (found > 0).float()
+
+
+def base_lin_vel_minus_grounded_wheel_roll(
+    env: ManagerBasedRlEnv,
+    wheel_cfg: SceneEntityCfg,
+    wheel_radius: float,
+    sensor_name: str,
+) -> torch.Tensor:
+    """Body-frame ``(vx - R * w_ground, vy)``, shape (N, 2), where ``w_ground``
+    is the mean speed of the wheels on the ground (contacts from
+    ``sensor_name``, whose primaries must be in ``wheel_cfg``'s joint order),
+    0 when none is.
+
+    The split-head leg estimator's velocity label (``rl/split_head.py``): a
+    wheel in the air carries the body nowhere, so unlike
+    :func:`base_lin_vel_minus_wheel_roll` its spin is left out. With the wheels
+    locked (w = 0) it is the body velocity. True values: no noise, no scale.
+    """
+    asset: Entity = env.scene[wheel_cfg.name]
+    vel = asset.data.root_link_lin_vel_b
+    c = wheel_ground_contact(env, sensor_name)
+    w = asset.data.joint_vel[:, wheel_cfg.joint_ids]
+    w_ground = (c * w).sum(dim=-1) / c.sum(dim=-1).clamp(min=1.0)
+    return torch.stack([vel[:, 0] - w_ground * float(wheel_radius), vel[:, 1]], dim=-1)
+
+
+def base_clearance_deviation(
+    env: ManagerBasedRlEnv, command_name: str, height_sensor_name: str
+) -> torch.Tensor:
+    """Height above terrain minus the base-pose command's nominal height
+    (``default_height``), shape (N, 1): the deviation the pose command and
+    ``rewards.base_height_command`` are written in. The split-head leg
+    estimator's height label. True values: no noise, no scale."""
+    nominal = env.command_manager.get_term(command_name).cfg.default_height
+    height = env.scene[height_sensor_name].data.heights.mean(dim=1)
+    return (height - nominal).unsqueeze(-1)
+
+
+def terrain_relative_gravity_b(
+    env: ManagerBasedRlEnv,
+    sensor_names: tuple[str, ...] = ("terrain_scan",),
+    max_slope_deg: float = 40.0,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Gravity relative to the local terrain plane, in the base frame, shape
+    (N, 3): ``R_base^T (-n)`` with the ground normal ``n`` tilt-clamped to
+    ``max_slope_deg`` (a riser or scan edge can't ask for a vertical trunk).
+    On flat ground, or with no normal, it is the projected gravity.
+
+    Shared by ``rewards.orientation_command_terrain_relative`` (which
+    penalises its x, y against the commanded pitch / roll) and
+    :func:`terrain_relative_gravity_xy` (the estimator label), so the two
+    can't drift apart.
+    """
+    import math
+
+    from mjlab.utils.lab_api.math import quat_apply_inverse
+
+    from xterra_loco.mjlab.tasks.velocity.mdp.go2_parity_rewards import _ground_normal
+
+    asset: Entity = env.scene[asset_cfg.name]
+    normal = _ground_normal(env, sensor_names) if sensor_names else None
+    if normal is None:
+        return asset.data.projected_gravity_b
+    # Limit the horizontal gradient (same construction as
+    # slope_aligned_orientation).
+    tan_max = math.tan(math.radians(max_slope_deg))
+    nz = normal[:, 2].clamp(min=1e-3)
+    grad = normal[:, :2] / nz.unsqueeze(1)
+    gmag = torch.norm(grad, dim=1, keepdim=True).clamp(min=1e-6)
+    grad = grad * (torch.clamp(gmag, max=tan_max) / gmag)
+    clamped = torch.cat([grad, torch.ones_like(nz).unsqueeze(1)], dim=1)
+    clamped = clamped / torch.norm(clamped, dim=1, keepdim=True)
+    return quat_apply_inverse(asset.data.root_link_quat_w, -clamped)
+
+
+def terrain_relative_gravity_xy(
+    env: ManagerBasedRlEnv,
+    sensor_names: tuple[str, ...] = ("terrain_scan",),
+    max_slope_deg: float = 40.0,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """x, y of :func:`terrain_relative_gravity_b`, shape (N, 2): sin(pitch)
+    and -sin(roll) cos(pitch) relative to the terrain plane, the attitude
+    error ``orientation_command_terrain_relative`` charges. The split-head
+    leg estimator's pitch / roll label. True values: no noise, no scale."""
+    return terrain_relative_gravity_b(env, sensor_names, max_slope_deg, asset_cfg)[:, :2]
 
 
 def heading_error(

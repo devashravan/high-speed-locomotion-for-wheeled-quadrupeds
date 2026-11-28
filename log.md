@@ -4,8 +4,53 @@ One entry per commit, headed by `<hash> <subject>` (the hash is added in the
 next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
+Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
+and wheel head, no encoders) starts from `shravan-split-arch-new` at
+`4e037a4`.
 
-## Eval: rolling uneven terrain (heightfield crests and troughs) in the scenario track
+## Split head: estimator label terms; terrain-relative gravity in one helper
+
+**What:**
+- `mdp/observations.py`, four label terms for the split-head leg
+  estimator (training only, true values, no noise):
+  - `wheel_ground_contact`: 1 / 0 per wheel from a contact sensor's
+    `found`, in the sensor's primary order.
+  - `base_lin_vel_minus_grounded_wheel_roll`: `(vx - R w_ground, vy)`,
+    `w_ground` the mean speed of the wheels on the ground, 0 when none is.
+  - `base_clearance_deviation`: height above terrain (mean of a
+    `TerrainHeightSensor`) minus the base-pose command's `default_height`.
+  - `terrain_relative_gravity_xy`: x, y of gravity relative to the
+    tilt-clamped terrain plane (sin pitch, -sin roll cos pitch).
+- `terrain_relative_gravity_b` (new helper, same file) holds the
+  terrain-normal math that was inline in
+  `rewards.orientation_command_terrain_relative`; the reward now calls it.
+- Nothing uses the label terms yet: no env config, task or model changed.
+
+**Why:** the split-head leg estimator predicts the legs' share of vx, vy,
+the height and the terrain-relative pitch / roll, and the 4 wheel
+contacts. The split VPIES label `base_lin_vel_minus_wheel_roll` averages
+all four wheels, so a wheel spinning in the air shifted the legs' share.
+The orientation reward and the pitch / roll label now share one function,
+so they can't drift apart.
+
+**Checked (CPU):**
+- Refactored reward vs the committed one on 4096 random attitudes and
+  normals (normal slopes, beyond the 40 deg clamp, no normal,
+  `pitch_up_scale` 0.3, no sensors): bit-identical, max difference 0.
+- Phase 1 split VPIES, 4 envs on CPU, both label groups added by a script,
+  5 s of zero actions: widths 5 and 4; `wheels_ground_contact` primaries
+  FL, FR, RL, RR, the wheel joint order; vx_leg matches the hand value
+  from the true velocity, wheel speeds and contacts; g_x, g_y equal the
+  projected gravity on these tiles; 15 of 16 wheels down after 5 s (the
+  one up on a non-flat tile).
+
+**Watch:**
+- At rest with zero actions the height label is ~-3 cm in every env, flat
+  included: the base sits below `default_height`. Cause not checked.
+- The velocity term assumes the contact sensor's primaries are in the
+  wheel joints' order; true for `wheels_ground_contact` today.
+
+## `4e037a4` Eval: rolling uneven terrain (heightfield crests and troughs) in the scenario track
 
 **What:**
 - `scripts/_track_builder.py`, `uneven`: the half-buried spheres and the
