@@ -596,3 +596,275 @@ Sweep both every ~1000 iterations with the measured motor and the 6 m/s deploy l
 - Yaw RMS error is within 10800's + 20 %.
 - The flat-dash held speed is ≥ 5.5 m/s.
 - Leg torque saturation on the flat dash is ≤ 10800's 0.19.
+
+### 7.5 v2 sweeps: distil_v2, retain_only_v2, csw_sprint6 (2026-11-28)
+
+Run on the server, 93 cases, measured motor curve, deploy vx [-1, 6]. Five of the eight planned sweeps were copied: v2 13300, retain 12300 and csw_sprint6 10500 are missing. In `distil_v2_*`, `C/m10_none_s0` errored before the robot ran (the scene XML was empty, a file-writing race in the evaluator), so v2 has 83 cases outside H. Group H is left out of every count below (§7, user's instruction). Script: `v2_compare.py` (scratchpad).
+
+| Sweep | Passes outside H | Self-coll. | Falls | Knee > 1 (outside E, H) | Flat dash | Flat vx held / peak | 10 kg dash | Uneven dash s0–s2 | Latency 20 ms | Highest peak |
+|---|---|---|---|---|---|---|---|---|---|---|
+| csw_sprint_10800 (start) | 81/84 | 3 | 0 | 8 | 19.01 s | 5.47 / 5.60 | 20.00 | 22.9–23.3 | 18.87 | 5.98 |
+| P4 distil_a10_12400 | 71/84 | 13 | 2 | 44 | 17.21 s | 6.16 / 6.30 | 18.27 | 20.2–20.3 | 17.37 | 6.66 |
+| **v2 distil_a10_v2 11800** | **80/83** | **3** | **0** | 36 | **18.41 s** | **5.74 / 5.81** | (errored) | 23.4–24.4 | 18.65 | 6.37 |
+| v2 distil_a10_v2 12200 | 77/83 | 6 | 0 | 36 | 18.25 s | 5.79 / 5.85 | 20.17 | 23.2–24.6 | 18.83 | 6.41 |
+| control retain_only_v2 13400 | **84/84** | **0** | 0 | 9 | 19.59 s | 5.31 / 5.46 | 21.14 | 24.1–25.0 | 19.88 | 5.84 |
+| csw_sprint6 11200 | 79/84 | 5 | 0 | 10 | 18.82 s | 5.50 / 5.69 | **19.72** | 22.5–23.3 | 18.67 | 6.04 |
+| csw_sprint6 11800 | 83/84 | 1 | 0 | 11 | 19.55 s | 5.29 / 5.47 | 20.34 | 23.4–23.5 | 19.33 | 5.86 |
+
+| Sweep | Yaw RMS error A / C / D / F (rad/s) | vy RMS error B / D | Leg torque saturation, flat dash / all outside E, H | Leg speed, flat dash (× no-load) | Base height, flat dash (m) | Pitch, flat dash | Tilt peak, E | Pushes survived |
+|---|---|---|---|---|---|---|---|---|
+| 10800 | 0.19 / 0.14 / 0.14 / 0.13 | 0.10 / 0.15 | 0.19 / 0.16 | 0.94 | 0.446 | −2.3° | 8.8° | 56/56 |
+| P4 12400 | 0.47 / 0.30 / 0.23 / 0.25 | 0.10 / 0.13 | 0.45 / 0.29 | 1.22 | 0.466 | +2.7° | 30.8° | 53/53 |
+| v2 11800 | 0.24 / 0.27 / 0.19 / 0.23 | 0.11 / 0.14 | 0.24 / 0.14 | 1.03 | 0.455 | +4.6° | 12.0° | 56/56 |
+| v2 12200 | 0.24 / 0.25 / 0.20 / 0.23 | 0.10 / 0.14 | 0.26 / 0.15 | 1.08 | 0.454 | +5.3° | 13.1° | 56/56 |
+| retain 13400 | 0.19 / 0.14 / 0.13 / 0.14 | 0.11 / 0.15 | **0.05 / 0.05** | 0.94 | 0.449 | −2.0° | 9.0° | 53/54 |
+| sprint6 11200 | 0.19 / 0.11 / 0.15 / 0.11 | 0.12 / 0.15 | 0.09 / 0.09 | 0.96 | 0.425 | −1.9° | 8.7° | 56/56 |
+| sprint6 11800 | 0.17 / 0.13 / 0.13 / 0.12 | 0.14 / 0.16 | 0.14 / 0.13 | 0.95 | 0.419 | −0.1° | 9.7° | 53/54 |
+
+**Failures outside H:**
+- **10800:** E/mixed ×3.
+- **v2 11800:** E/mixed s0 and s2, E/uneven_8cm s0.
+- **v2 12200:** E/blocks_10cm ×2, E/mixed ×3, E/uneven_8cm s2.
+- **retain 13400:** none.
+- **sprint6 11200:** E/blocks s0, E/mixed ×2, E/uneven_8cm ×2.
+- **sprint6 11800:** E/mixed s1.
+
+Every one of these failures is a self-collision.
+
+**Readings:**
+1. **v2 fixed P4's robustness loss.**
+   - v2 11800: same self-collision count as 10800 (3), no falls, all pushes survived, E tilt 12° (P4 30.8°).
+   - It is 0.6 s faster than 10800 on the flat dash: held 5.74 m/s, above the 5.5 target.
+   - About 40 % of P4's speed gain is kept, against none of its terrain failures.
+2. **v2 misses three of its §7.4 conditions:**
+   - **Knee overspeed:** 36 runs outside E and H (10800: 8). Most are mild (median 1.05× the no-load speed) and fall in turning (D 13), friction (F 9) and latency (G 7) cases.
+   - **Yaw error:** up by 25–90 %, worst with payload (C 0.27 against 0.14; the corner COM case 0.42).
+   - **Torque saturation:** 0.24 on the flat dash, above 10800's 0.19.
+   - The margin reward and the label bounds held saturation down on average (0.14 outside E/H), but not at full speed.
+   - The posture terms did not fall in training (§7.4). The trunk is now nose-down (+4.6°; the evaluator's pitch is asin(−R[2,0]), positive = nose-down; 10800 runs −2.3°, slightly nose-up) and 1 cm higher. Hip and thigh angles need the timeseries.
+3. **The control (retain_only_v2 13400) is the most robust checkpoint of the whole line:**
+   - 84/84 outside H, no self-collisions, yaw equal to 10800.
+   - Leg torque saturation 0.05, a quarter of 10800's: the 85 % margin works when nothing pulls against it.
+   - The cost: it is 0.6 s slower than 10800 (held 5.31 m/s).
+4. **csw_sprint6:**
+   - 11200 is the fastest robust checkpoint without A10: 18.82 s, the best 10 kg dash (19.72 s) and the lowest C/F yaw error. But it has 5 self-collision runs.
+   - 11800 matches P3's robustness (83/84) but is slower.
+   - Both run 2–3 cm lower (0.42 m), the crouched posture the user wants gone.
+5. **v2 trade-off:** A10's term is what buys the speed (v2 against the control: −1.2 s, +0.43 m/s held). It also brings the knee overspeed, the yaw-error rise and the flat-dash torque saturation. The torque bound was 85 % of the available torque, but A10 still pulled the knees past their no-load speed. The bound limits torque, not joint speed, and the leg torque falls toward zero near the no-load speed.
+
+### 7.6 Posture and knee speed from the timeseries (v2 11800, control 13400)
+
+All values are means over the first 2 s of motion ("start") and from 6 s on ("steady"). Rear hip "inward" is −q on RL and +q on RR. Script: `posture_cmp.py` (scratchpad).
+
+| Case, window | Checkpoint | Height (m) | Pitch | Rear hips inward RL / RR (rad) | Thigh front / rear | Calf front / rear | Torque saturation |
+|---|---|---|---|---|---|---|---|
+| Flat dash, start | 10800 | 0.444 | −0.9° | 0.12 / 0.13 | 0.32 / 0.97 | −1.28 / −1.41 | 0.04 |
+| | P4 12400 | 0.475 | +3.0° | 0.09 / 0.09 | 0.75 / 0.73 | −1.47 / −1.17 | 0.35 |
+| | **v2 11800** | **0.476** | +2.8° | 0.08 / 0.10 | **0.72 / 0.71** | −1.46 / −1.17 | 0.16 |
+| | control 13400 | 0.442 | −0.8° | 0.11 / 0.12 | 0.31 / 0.97 | −1.29 / −1.40 | 0.00 |
+| Flat dash, steady | 10800 | 0.446 | −2.3° | 0.13 / 0.14 | 0.48 / 0.96 | −1.31 / −1.47 | 0.21 |
+| | v2 11800 | 0.454 | +4.7° | **0.07 / 0.07** | 0.69 / 0.77 | −1.55 / −1.29 | 0.25 |
+| | control 13400 | 0.448 | −2.0° | 0.12 / 0.13 | 0.46 / 0.91 | −1.29 / −1.45 | 0.06 |
+| Uneven dash s0, steady | 10800 | 0.454 | −0.6° | 0.13 / 0.14 | 0.50 / 0.98 | −1.32 / −1.44 | 0.23 |
+| | v2 11800 | 0.458 | −0.1° | 0.10 / 0.11 | 0.53 / 0.94 | −1.36 / −1.41 | 0.13 |
+| 10 kg, COM +7 cm x, steady | 10800 | 0.447 | −1.7° | 0.15 / 0.15 | 0.50 / 0.96 | −1.29 / −1.48 | 0.30 |
+| | v2 11800 | **0.414** | +6.2° | 0.00 / 0.01 | 0.73 / 0.87 | −1.72 / −1.46 | 0.28 |
+| 10 kg, corner COM, steady | 10800 | 0.440 | −1.4° | 0.12 / 0.13 | 0.49 / 0.97 | −1.32 / −1.48 | 0.40 |
+| | v2 11800 | 0.437 | +1.2° | **0.03 / 0.12** | 0.52 / 0.89 | −1.45 / −1.44 | 0.17 |
+
+**Readings:**
+1. **v2 fixed the crouched start on flat ground.**
+   - The front thighs start at 0.72 rad (10800: 0.32) and the base at 0.476 m (0.444).
+   - Rear hips are about half as far inward (0.07 against 0.13 at speed). They are still above the 0.03 target.
+   - **This posture came from A10, not from the posture rewards:** the control, trained with the same posture terms, kept 10800's posture exactly (0.31 / 0.97, hips 0.11–0.12). The penalties are too weak against the retention term. Their values also stayed flat in training (§7.4).
+2. **On uneven ground v2 switches back to 10800's posture and gait** (thighs 0.53 / 0.94). This is the intended split: A10's gait on flat ground, 10800's where the ground is rough. It is the result of the physical routing.
+3. **Payload weak points:**
+   - **10 kg forward COM:** the A10 posture sags 4 cm (0.414 m) and pitches 6° nose-down. The front calves fold to −1.72.
+   - **Corner COM:** the rear hips go asymmetric (0.03 / 0.12). This is the case with v2's worst yaw error (0.42 rad/s).
+4. **The knee overspeed is on the rear calves at top speed.**
+   - Of v2's 36 knee runs outside E and H, 33 peak on RL_calf or RR_calf while running straight at 5.6–5.9 m/s. Most of the D cases (`max_left`, `max_back`, …) start with that sprint.
+   - The peaks are 11.9–12.8 rad/s (1.03–1.14× the evaluator's limit). At its slower 5.47 m/s, 10800 peaks at 0.94×.
+   - The overshoot comes with the extra speed. `calf_over_no_load` (−15) does not stop it.
+   - **Possible fix:** weight that penalty more, or start it before the no-load speed (≥ 0.9×). The fix would cost a little top speed.
+
+### 7.7 Cross-check of the user's observations on v2 11800 (local evaluator, measured motor, 2026-11-28)
+
+Runs: flat track, 100 m or 10–12 s, v2 11800 and 10800 side by side. Scripts: `xver_an.py`, plus inline probes (scratchpad `xver/`, `xspd/`, `xturn/`).
+
+**1. Crouch at the start of a 3 m/s run: confirmed, and worse than 10800.**
+
+| Time after the 3 m/s command (s) | 0.2 | 0.4 | 0.6 | 0.8 | 1.0 | 1.5 | steady |
+|---|---|---|---|---|---|---|---|
+| v2 11800 height (m) | 0.455 | 0.450 | 0.441 | **0.435** | 0.443 | 0.467 | 0.466 |
+| 10800 height (m) | 0.451 | 0.448 | 0.446 | 0.446 | 0.449 | 0.464 | 0.467 |
+
+- v2 sinks 1.5 cm during the push-off, from 0.6 to 1.0 s: the rear thighs fold to 1.12 rad and the calves to −1.39 / −1.42. It then rises.
+- At a 6 m/s command v2 does the opposite: it rises at once to 0.48–0.49 m (A10's start). 10800 sinks to 0.430 there.
+- So the crouch belongs to commands below A10's region (vx < 4.5). There v2's start is still 10800's, with a deeper sink.
+
+**2. Legs used for the whole run at 3 m/s: confirmed, and the same in 10800.**
+
+| Command (m/s) | 2.0 | 2.5 | 2.75 | 3.0 | 3.25 | 3.5 | 4.0 |
+|---|---|---|---|---|---|---|---|
+| v2: legs' share of joint power, steady | 0.01 | 0.09 | 0.19 | 0.27 | 0.35 | 0.42 | 0.54 |
+| 10800: same | 0.01 | 0.11 | 0.17 | 0.25 | 0.34 | 0.42 | 0.53 |
+| Mean wheel speed (rad/s), both | 26 | 29 | 30 | 31 | 31 | 31 | 31 |
+
+- Both policies roll on wheels only at 2 m/s and step from about 2.5 m/s. At 3 m/s the legs give a quarter of the power for the whole run.
+- **Mean wheel speed levels off at about 31 rad/s** (2.7 m/s at r = 0.086 m) whatever the command. Above that the legs supply the rest.
+- The wheel model's free-spin top is 40 rad/s (3.44 m/s, `WHEEL_MAX_SPEED`). At 35 rad/s (3 m/s) each wheel still has about 1.7 N·m after damping and friction loss: about 80 N of drive for four wheels, against about 26 N of rolling resistance (0.01 m rolling friction).
+- So rolling at 3 m/s is physically possible with little spare thrust. That matches the user's request: legs for the initial acceleration, wheels for cruising.
+- An earlier line (39300) rolled wheels-only at 3.0 m/s (stage notes 2026-11-21), so a policy can learn it in this sim.
+
+**3. Heading error and pitch at a 6 m/s command: confirmed.**
+
+| Run | Heading error peak / final | Lateral drift peak | Pitch mean / peak |
+|---|---|---|---|
+| v2, no heading hold | 12.2° / 11.3° | 8.5 m | **+4.9° / +6.4°** (nose-down) |
+| 10800, no heading hold | 7.7° / 6.9° | 7.3 m | −2.3° / −3.3° (nose-up) |
+| v2, line hold | 1.5° / 0.6° | 0.09 m | +4.6° / +5.9° |
+| 10800, line hold | 1.4° / 0.2° | 0.03 m | −2.2° / −3.5° |
+| v2, 3 m/s, no hold | 12.3° / 12.2° | 9.6 m | −0.4° / −1.5° |
+| 10800, 3 m/s, no hold | 27.2° / 27.1° | 24.1 m | −0.1° / +2.0° |
+
+- **The 6.4° pitch peak is the sprint's nose-down lean.** It comes with A10's posture (A10 / P4 run +2.6° to +3°; v2 leans more).
+- **Without a heading controller v2 drifts 1.6× as much as 10800 at 6 m/s**, but less at 3 m/s. With the evaluator's line hold both stay within 1.5°.
+- The 5.1° the user saw lies between the held and free values: it depends on the viewer's heading control.
+
+**4. Front-left hip splaying outward and the front-left wheel landing hard while yawing: the splay is confirmed, but 10800 has it too. The hard landing doesn't show in our evaluator.**
+
+| Case (v2 / 10800) | Yaw rate got / commanded | FL hip outward mean / max (rad) | Wheel force p99 FL / FR / RL / RR (N) |
+|---|---|---|---|
+| vx 6, wz −1.5 (`B/turn_right`) | −1.19 / −1.50 vs −1.07 | +0.15 / +0.28 vs +0.13 / +0.28 | 200 / 146 / 295 / 196 vs 211 / 143 / 281 / 198 |
+| vx 5.5, wz +1.0 | +0.60 / +1.00 vs +0.56 | +0.08 / +0.27 vs +0.08 / +0.26 | 246 / 281 / 264 / 326 vs 225 / 308 / 278 / 369 |
+| vx 4, wz +1.5 | +1.17 / +1.50 vs +1.18 | +0.08 / +0.33 vs +0.08 / +0.32 | 175 / 263 / 174 / 232 vs 187 / 244 / 164 / 202 |
+
+- The front-left hip swings 0.27–0.33 rad (15–19°) outward at peak in fast turns, in both directions.
+- It is as large in 10800 and in the control. So the policy line has this trait already; distillation didn't add it.
+- The front-left wheel's p99 contact force is not above the other wheels' in these runs. The impacts the user saw may depend on the viewer's sim settings. Their motor-curve analysis can confirm.
+- **Yaw tracking at speed is weak in both:** at 5.5 m/s only 56–60 % of a 1.0 rad/s command is reached.
+
+### 7.8 clear_6800 flat dash against v2 11800, 10800 and the control (measured motor, 2026-11-28)
+
+Only the flat-dash case of clear_6800 has a timeseries in the measured sweep (`stages_measured/clear_6800/A/dash_flat_s0`).
+Steady state is from 5 s after the start; pitch positive = nose-down.
+
+| | clear 6800 | 10800 | v2 11800 | control 13400 |
+|---|---|---|---|---|
+| Dash time / held speed | 19.10 s / 5.38 | 19.01 s / 5.47 | 18.41 s / 5.74 | 19.59 s / 5.31 |
+| Pitch mean / peak | −4.2 / −5.1 (nose-up) | −2.3 / −3.6 | +4.6 / +5.9 (nose-down) | −2.0 / −3.1 |
+| Roll rms, height sd | 1.21°, 3.9 mm | 1.19°, 4.0 mm | 0.63°, 3.9 mm | 1.19°, 4.1 mm |
+| Thigh front / rear (rad) | 0.75 / 1.13 | 0.48 / 0.96 | 0.69 / 0.77 | 0.46 / 0.91 |
+| Calf front / rear (rad) | −1.36 / −1.46 | −1.31 / −1.47 | −1.55 / −1.29 | −1.29 / −1.45 |
+| Rear hips inward (RL, RR) | 0.175, 0.158 | 0.128, 0.136 | 0.066, 0.065 | 0.123, 0.126 |
+| Mean wheel speed | 38.3 rad/s | 32.4 | 33.3 | 31.6 |
+| Leg share of |power| | 0.61 | 0.70 | 0.71 | 0.69 |
+| Thigh +W / −W, ratio | 30 / 184, 6.1 | 84 / 221, 2.6 | 25 / 252, 10.2 | 83 / 193, 2.3 |
+| Calf time above 0.9 v_nl | 8.7 % | 6.9 % | 11.3 % | 2.7 % |
+| Energy per metre, legs / wheels | 89 / 58 J | 105 / 44 J | 110 / 44 J | 98 / 44 J |
+
+- clear_6800 is not more level or steadier than the others on flat ground: it pitches nose-up by about as much as v2
+  pitches nose-down, and its roll and height scatter equal 10800's.
+- What looks like a "planted" stance is the rear legs folded more (rear thigh 1.13 rad) with the rear hips 0.17 rad
+  inward, i.e. the trunk sits back on the rear wheels.
+- It does roll more: wheels 15 % faster, 15–20 % less leg energy per metre. Its total energy per metre (147 J) is the
+  same as the others' (142–153 J), and it is the slowest but one.
+- The sweep verdict from §7.5 stands: 7 self-collisions and 16.6° tilt on obstacles vs 3 and 8.8° for 10800.
+  The one transferable idea is the rear-thigh angle: v2's nose-down pitch comes with rear thighs at 0.77 rad,
+  10800/clear sit at 0.96–1.13 rad and pitch nose-up. A rear-thigh term in the wrapper's pitch edit (instead of only
+  the calves) is the variant to test.
+
+## 8. Wrapper teacher and motor-efficiency rewards (2026-11-28, uncommitted)
+
+The teammates' Approach B (`teacher_student_approaches.md`): the student (v2 11800) drives, a teacher relabels
+every state it visits. The teacher is v2 11800 itself with fixed, observation-only corrections, so it reads the
+same 720 actor values and no hidden flag decides a label. Edits that can't be expressed this way (gait,
+efficiency) are rewards.
+
+### 8.1 The wrapper (`scripts/distil/make_wrapped_teacher.py`)
+
+TorchScript module around the policy JIT: it decodes the newest frames of the actor input (command, gravity, yaw
+rate, joint positions and speeds, action history), edits the 16 targets in joint space, and returns raw actions.
+With every edit off it equals the policy (max difference 5e-7). Each edit was tested alone on v2 11800 with a
+local battery (measured motor; d6 = 100 m at 6 m/s, free heading or line hold; v3 = 3 m/s for 12 s; tR6 / tL55 =
+6 / 5.5 m/s turns; pay = 10 kg with the 7/7/14 cm corner COM shift):
+
+| Edit (alone) | What it does | Result | Kept |
+|---|---|---|---|
+| pitch, calf form | above 4.5-5 m/s: front calves +dp, rear calves -0.5 dp, dp = 0.06 + (pitch - 1.5 deg), cap 0.15 | pitch +5.0 -> +1.6 deg, dash 18.42 -> 19.30 s | no |
+| pitch, rear-thigh form | as above plus rear thighs +1.0 dp (the trunk sits back, as 10800 / clear_6800 do, §7.8) | pitch +5.0 -> +0.3 deg, dash 18.90 s, free-heading drift 11.9 -> 2.2 deg | **yes** |
+| crouch | for 0.3-3.8 m/s (fade to 4.5): rear thighs <= 0.95, front thighs >= 0.45 | 3 m/s start low point 0.434 -> 0.440 m | **yes** |
+| crouch rear-calf clamp | rear calves >= -1.35 too | leg share at 3 m/s 0.27 -> 0.16, but 3 m/s uneven pitch peak +5.7 -> +11.7 deg | no |
+| roll (wheels-only cruise) | below 3 m/s once the wheels carry the speed: legs pulled to their 12-frame mean, wheel floor | 3 m/s run sank to 0.386 m, heading -12.6 deg | no |
+| knee governor | calves faster than 9.5 rad/s: drive toward that direction scaled to 0 at 11 | dash 20.68 s, free heading 38 deg | no |
+| yaw | wheel differential from the yaw-rate error, gain 1 / 3 / 6 | turn rate stays 0.66 of the command at every gain: the wheels already run on their torque-speed line | no |
+| hip | in fast turns (wz 0.2-0.4, vx 2.5-3.5 fades) front hips <= 0.18 rad outward | FL hip peak 0.26 -> 0.18 (tL55), turn rate 0.58 -> 0.52 | **yes** |
+
+The teacher is preset `v2` (`runs/wrap_teacher/v2_11800_wrap.pt` + `.json`).
+
+Teacher (preset `v2`) against v2 11800, local battery, measured motor:
+
+| Case | v2 11800 | Teacher |
+|---|---|---|
+| d6 free: dash, held, pitch mean/peak, heading drift | 18.42 s, 5.77, +5.0/+6.2, 11.9 deg | 18.90 s, 5.59, +0.3/-1.5, 2.2 deg |
+| d6 hold: dash, pitch, thigh brake/drive | 18.39 s, +4.6, 10.1 | 19.00 s, +0.1, 8.0 |
+| v3: start low point, pitch peak, leg share | 0.434 m, -1.5, 0.27 | 0.440 m, +2.7, 0.27 |
+| v3 uneven: low point, pitch peak, leg share | 0.434 m, +5.7, 0.45 | 0.440 m, +5.0, 0.42 |
+| tR6 / tL55: turn rate got/cmd, FL hip peak | 0.66 / 0.58, 0.27 / 0.26 | 0.61 / 0.52, 0.25 / 0.18 |
+| pay corner (line hold): dash, pitch peak | 21.62 s, +5.5 | 21.70 s, +3.9 |
+| pay free (no hold, 5 m/s) | fail, 139 deg drift | fail, 133 deg drift |
+| uneven 6 cm: dash, knee peak | 24.32 s, 1.11 | 24.26 s, 1.24 |
+| bars 10 cm: dash, pitch peak | 33.33 s, +12.8 | 33.44 s, +7.9 |
+
+Costs: 0.5 s of flat dash (the sprint lean was worth ~0.2 m/s), 8-10 % less turn rate at speed (hip limit), knee
+peak on uneven 1.11 -> 1.24. Gate before training (the teammates' lesson: their first teacher passed flat tests and
+failed the battery): the server's 93-case sweep of the teacher against v2 11800's (80/83 outside H).
+
+### 8.2 Motor use (flat dash, 6 m/s, steady state)
+
+From the joint_stats curves and the timeseries (§7.8 table): the thighs mostly brake. v2 11800's thighs absorb 252 W
+and deliver 25 W (ratio 10; 10800 2.6, the control 2.3) with |tau| p95 31 N m at <= 9 rad/s, where the measured
+curve allows 38.7 N m up to ~10 rad/s and torque up to 24.3 rad/s. The calves do 82 % of the legs' positive work
+and spend 11 % of the time above 0.9 of their 12.15 rad/s no-load speed. The wheels sit at ~33 rad/s, on the
+14 N m line of their torque-speed curve. The rear-thigh pitch edit takes the thigh ratio 11 -> 8.4; a wrapper
+can't change the stride, so the rest needs rewards.
+
+### 8.3 Rewards and curriculum for what the teachers can't fix
+
+| Limitation | Teacher? | Reward / curriculum |
+|---|---|---|
+| Thigh braking (efficiency) | partly (pitch edit) | `thigh_negative_power` (-0.5) and `calf_negative_power` (-0.15): mean relu(-tau dq) / 50 W while moving. v2 11800 at 6 m/s: value 1.26 on the thighs (-0.63 /s) |
+| Legs used in a 3 m/s cruise | no (roll edit and calf clamp failed) | `cruise_leg_motion` (-1.0): mean (dq / 2)^2 of the 12 leg joints when vx_cmd 0.5-3.0 (fade to 3.3), small vy / wz, already within 0.25 m/s of the command, on the flat column (tile under the base). v2 11800 at 3 m/s: 0.49 (-0.49 /s) |
+| Yaw at speed (56-66 % of the command) | no (wheel differential saturated) | left to `track_yaw_at_speed` and the yaw tracking terms; a turn-at-speed command share is the curriculum lever if training shows no gain |
+| Payload heading drift without hold | no (133-139 deg in pay_free for v2 and the teacher alike) | the same yaw terms; heading-hold envs with payload, not changed here |
+| Same-side wheel touches (all 3 of v2 11800's sweep self-collisions: FL-RL wheels, E mixed / uneven 8 cm) | no | `wheel_pair_clearance` -5 -> -10, barrier from 5 to 7 cm (flat running keeps >= 7.9 cm, rough ground 3.2 cm). Self-collision is already counted at 1 N in training (termination; the `self_collision` penalty at any contact) and at any contact in the evaluator |
+| Knee speed peaks (1.1-1.3 x no-load on uneven) | no (governor cost speed) | `calf_over_no_load` (-15) stays; accepted |
+
+### 8.4 Training stage (`...SprintDistilA10V2WrapH12BlendXml`)
+
+* Env (`..._distil_a10_v2_wrap_h12_env_cfg.py`): the v2 env; `distill_route` over every column on the spawn
+  column (only stack episodes stay with the retention anchor); the `teacher_a10` group removed; the three rewards.
+* RL (`moe_distil_wrap_rl_cfg.py`): teacher = the wrapper on the `actor` group; region open (vx, vy, wz, payload,
+  lag); lambda_A 1 after a 30-update warm-up (batch reduction, same per-sample weight as v2's retention term);
+  `restart_on_load` (new KickstartPPO option: drop the checkpoint's kickstart iteration and anchor; the anchor is
+  the loaded student); per-dimension multipliers 1; label torque bounds kept.
+* Tests: `tests/test_distil_wrap.py` (9: wrapper identity and TorchScript, the sign of each edit, restart_on_load,
+  both rewards' gates, the task config and its unchanged actor contract).
+* Local smoke (CPU, 16 envs, 2 iterations): clean; `share_A` 0.69 (the rest are stack episodes), `lambda_A` 1/30 at
+  iteration 1.
+
+### 8.5 Corrections before the server run (2026-11-28)
+
+* **Wrapper default pose.** The wrapper decoded joint angles and limited targets with 0.65 / -1.44 rad on all four
+  legs; `deploy.yaml` has the rear legs at 0.87 / -1.37528 (the rear pose that stands the base at the front's
+  height). Additive edits (pitch, hip) were unaffected; the crouch's rear-thigh limit had acted at 1.17 rad instead
+  of 0.95. Fixed (test against `deploy_vx6p0.yaml`) and the teacher rebuilt. Battery against the §8.1 numbers: 3 m/s
+  start low point 0.440 -> 0.448 m (v2 0.434), 3 m/s pitch peak +2.7 -> +5.4 deg, 3 m/s uneven pitch peak +5.0 ->
+  +6.9 (v2 +5.7), uneven-6 cm knee peak 1.24 -> 1.34; the 6 m/s, turn, payload and bars cases within 0.05 s / 0.3 deg.
+* **Standard height.** FK on the model at the default pose, all four wheels grounded: base 0.4405 m above the
+  ground (all joints straight: 0.557 m). With zero actions the PD legs sag to ~0.41 m; v2 11800 stands at 0.450 m.
+* **Body height both ways** (`base_height_band`, weight -20): height above the terrain outside 0.445 +- 0.02 m,
+  `(excess / 0.05)^2`, standing included, upright-gated; `base_height_moving`'s target 0.48 -> 0.445 m. v2 11800:
+  standing 0.450, 6 m/s 0.454 (0.444-0.464), 3 m/s 0.466, 10 kg forward COM 0.414 m (-1 /s).
+* **Self-collision.** Training already terminates at 1 N (mjlab's default of 10 N is overridden) and the
+  `self_collision` penalty counts any contact; `wheel_pair_clearance` -5 -> -10 from 7 cm (§8.3).

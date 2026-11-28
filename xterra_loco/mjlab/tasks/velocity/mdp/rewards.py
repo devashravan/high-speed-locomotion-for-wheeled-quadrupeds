@@ -5215,3 +5215,96 @@ def joint_band(
     if upper is not None:
         ex = ex + torch.clamp(q - float(upper), min=0.0)
     return torch.square(ex).mean(dim=1) * _moving(env, command_name, command_threshold)
+
+
+# --------------------------------------------------------------------------- #
+# Motor efficiency (DISTIL_PROGRESS.md §8)                                    #
+# --------------------------------------------------------------------------- #
+def joint_negative_power(
+    env: "ManagerBasedRlEnv",
+    power_scale: float = 50.0,
+    command_name: str = "twist",
+    command_threshold: float = 0.1,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Braking work while moving: ``mean over joints of relu(-tau * dq) / power_scale`` [W / W]. Use a negative
+    weight.
+
+    In v2 11800's 6 m/s dash the thighs absorb 252 W and deliver 25 W (ratio 10, model_10800: 2.6), at <= 9 rad/s of
+    the 24.3 rad/s the measured curve allows: the thigh mostly holds against the calf's stroke. Joint-side torque
+    ``qfrc_actuator`` paired with ``joint_vel`` as in :func:`energy_consumption`."""
+    asset: Entity = env.scene[asset_cfg.name]
+    p = asset.data.qfrc_actuator[:, asset_cfg.joint_ids] * asset.data.joint_vel[:, asset_cfg.joint_ids]
+    return torch.clamp(-p, min=0.0).mean(dim=1) / power_scale * _moving(env, command_name, command_threshold)
+
+
+def cruise_leg_motion(
+    env: "ManagerBasedRlEnv",
+    v_lo: float = 0.5,
+    v_hi: float = 3.0,
+    v_off: float = 3.3,
+    max_vy: float = 0.2,
+    max_wz: float = 0.3,
+    track_tol: float = 0.25,
+    speed_ref: float = 2.0,
+    max_value: float = 4.0,
+    terrains: tuple[str, ...] = (),
+    command_name: str = "twist",
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Leg joint motion during a settled straight cruise, ``min(mean over joints (dq / speed_ref)^2, max_value)``.
+    Use a negative weight.
+
+    Active when the commanded vx is in ``[v_lo, v_hi]`` (fading out to ``v_off``), ``|vy|``, ``|wz|`` commands are
+    small and the base already moves within ``track_tol`` [m/s] of the command, so the legs stay free to accelerate,
+    turn and recover. Up to ~3.2 m/s the wheels alone can hold the speed (rolling at 3 m/s needs ~35 rad/s, under
+    ``wheel_speed_band``'s 37 rad/s soft limit; ~80 N of drive against ~26 N of rolling resistance, §7.7), yet v2
+    11800 puts 27 % of its power into the legs at 3 m/s. ``terrains`` (empty = every column): only on these
+    sub-terrain columns, read on the tile under the base (rough ground still needs the legs)."""
+    asset: Entity = env.scene[asset_cfg.name]
+    cmd = env.command_manager.get_command(command_name)
+    vx = cmd[:, 0]
+    gate = torch.clamp((v_off - vx) / max(v_off - v_hi, 1e-6), 0.0, 1.0) * (vx >= v_lo).float()
+    gate = gate * ((cmd[:, 1].abs() <= max_vy) & (cmd[:, 2].abs() <= max_wz)).float()
+    gate = gate * ((asset.data.root_link_lin_vel_b[:, 0] - vx).abs() <= track_tol).float()
+    if terrains:
+        gate = gate * _on_columns_under_base(env, terrains, asset_cfg).float()
+    dq = asset.data.joint_vel[:, asset_cfg.joint_ids] / speed_ref
+    return torch.clamp(torch.square(dq).mean(dim=1), max=max_value) * gate
+
+
+def _on_columns_under_base(env: "ManagerBasedRlEnv", terrains: tuple[str, ...], asset_cfg: SceneEntityCfg) -> torch.Tensor:
+    """``[B]`` bool: the tile under the base belongs to one of the ``terrains`` columns. All True without a
+    curriculum terrain (play, flat scenes)."""
+    gen = getattr(getattr(env.cfg.scene, "terrain", None), "terrain_generator", None)
+    if gen is None or not gen.curriculum or getattr(env.scene, "terrain", None) is None:
+        return torch.ones(env.num_envs, dtype=torch.bool, device=env.device)
+    from .curriculums import tile_at  # noqa: PLC0415
+
+    cols = list(gen.sub_terrains.keys())
+    unknown = set(terrains) - set(cols)
+    if unknown:
+        raise ValueError(f"terrain names {sorted(unknown)} not in sub_terrains {cols}")
+    allowed = torch.tensor([cols.index(t) for t in terrains], device=env.device)
+    _r, c, on_grid = tile_at(env, env.scene[asset_cfg.name].data.root_link_pos_w[:, :2])
+    return on_grid & torch.isin(c, allowed)
+
+
+def base_height_band(
+    env: "ManagerBasedRlEnv",
+    height_sensor_name: str,
+    target: float,
+    band: float,
+    scale: float = 0.05,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Base height above the terrain outside ``target +- band`` [m], up or down, standing or moving:
+    ``(relu(|h - target| - band) / scale)^2``, upright-gated as :func:`base_height_moving`. Use a negative weight.
+
+    :func:`base_height_moving` is a reward peak that acts only with a command and goes flat ~10 cm off target; this
+    charges a sag (10 kg forward COM: 0.414 m in v2 11800) or a rise in proportion, also when standing. The dhav1w
+    model stands 0.4405 m at the default pose (FK, all four wheels grounded)."""
+    asset: Entity = env.scene[asset_cfg.name]
+    h = env.scene[height_sensor_name].data.heights.mean(dim=1)
+    upright = torch.clamp(-asset.data.projected_gravity_b[:, 2], 0.0, 0.7) / 0.7
+    return torch.square(torch.relu((h - target).abs() - band) / scale) * upright

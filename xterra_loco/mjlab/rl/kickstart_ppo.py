@@ -94,6 +94,7 @@ class KickstartPPO(MoeStdSchedulePPO):
         teacher_action_weights: tuple[float, ...] = (),
         retention_action_weights: tuple[float, ...] = (),
         label_bounds_obs_group: str | None = None,
+        restart_on_load: bool = False,
         **kwargs,
     ) -> None:
         super().__init__(actor, critic, storage, **kwargs)
@@ -121,6 +122,7 @@ class KickstartPPO(MoeStdSchedulePPO):
         self.bc_w_a = self.bc_w * _mult(teacher_action_weights, "teacher_action_weights")
         self.bc_w_b = self.bc_w * _mult(retention_action_weights, "retention_action_weights")
         self.label_bounds_obs_group = label_bounds_obs_group
+        self.restart_on_load = bool(restart_on_load)
         self.teacher_obs_group, self.route_obs_group = teacher_obs_group, route_obs_group
         self.teacher_wheel_clip = None if teacher_wheel_clip is None else float(teacher_wheel_clip)
         if self.teacher_wheel_clip is not None and not self.wheel_action_ids:
@@ -272,7 +274,7 @@ class KickstartPPO(MoeStdSchedulePPO):
         resume = super().load(loaded_dict, load_cfg, strict)
         state = loaded_dict.get(_STATE_KEY)
         self._snapshot_retention()  # structure; the weights are the student's as just loaded
-        if state is not None:
+        if state is not None and not self.restart_on_load:  # restart: schedule at 0, anchor = the loaded student
             self._kick_iter = int(state.get("iter", 0))
             if state.get("retention") is not None:
                 self.retention.load_state_dict(state["retention"], strict=True)

@@ -197,3 +197,6 @@ class KickstartPpoCfg(MoeStdSchedulePpoCfg):
     """Per-dimension multipliers on ``bc_action_weights`` for the retention term only (empty = ones)."""
     label_bounds_obs_group: str | None = None
     """Observation group of raw-action torque bounds both teachers' labels are clamped into (None = off)."""
+    restart_on_load: bool = False
+    """Ignore the checkpoint's ``kickstart_state``: schedule from 0 and the loaded student as the retention anchor
+    (a new distillation stage resumed from an earlier distillation run; §8)."""
