@@ -25,6 +25,10 @@ from mjlab.tasks.velocity.mdp.velocity_command import (
 if TYPE_CHECKING:
     from mjlab.envs.manager_based_rl_env import ManagerBasedRlEnv
 
+# Twist command modes (``XTerraVelocityCommandCfg.command_mode_shares``), in
+# the order ``XTerraVelocityCommand.command_mode`` indexes them.
+_COMMAND_MODES = ("x", "x_yaw", "x_y", "all")
+
 
 class UniformBasePoseCommand(CommandTerm):
     """Uniform base-pose command ``(height, pitch, roll)``.
@@ -265,6 +269,27 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 "XTerraVelocityCommand: rel_atcap_envs and init_velocity_prob "
                 "cannot both be enabled."
             )
+        # Command modes: which of (y, yaw) a segment keeps, per resample.
+        # Cumulative shares in _COMMAND_MODES order; None = off (every axis kept).
+        self._mode_cdf: torch.Tensor | None = None
+        shares = dict(getattr(cfg, "command_mode_shares", None) or {})
+        if shares:
+            unknown = sorted(set(shares) - set(_COMMAND_MODES))
+            if unknown:
+                raise ValueError(
+                    f"XTerraVelocityCommand: command_mode_shares {unknown} not in {list(_COMMAND_MODES)}"
+                )
+            if any(float(v) < 0.0 for v in shares.values()) or sum(shares.values()) <= 0.0:
+                raise ValueError(f"XTerraVelocityCommand: bad command_mode_shares {shares}")
+            p = torch.tensor([float(shares.get(m, 0.0)) for m in _COMMAND_MODES], device=self.device)
+            self._mode_cdf = torch.cumsum(p / p.sum(), dim=0)
+        if self._mode_cdf is not None and cfg.init_velocity_prob:
+            # Same desync: the modes rewrite vel_command_b after super().
+            raise ValueError(
+                "XTerraVelocityCommand: command_mode_shares and init_velocity_prob "
+                "cannot both be enabled."
+            )
+        self.command_mode = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
 
     def _axis_caps(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """The current per-axis command ceiling, broadcast to ``[num_envs]``.
@@ -288,6 +313,27 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             return None
         types = self._env.scene.terrain.terrain_types.long()
         return self.column_cap_x.to(self.device)[types]
+
+    def _apply_command_modes(self, env_ids: torch.Tensor) -> None:
+        """Draw each env's command mode (``cfg.command_mode_shares``) and zero
+        the axes it does not use: ``x`` keeps vx only, ``x_yaw`` drops vy,
+        ``x_y`` drops yaw, ``all`` keeps the three. Runs on the uniform draw,
+        before the lanes: at-cap and low-speed keep the mode (they rewrite vx /
+        the xy speed), axis-only and sprint overwrite the whole command.
+        Heading envs keep their yaw (the heading controller sets it)."""
+        if self._mode_cdf is None or env_ids.numel() == 0:
+            return
+        u = torch.rand(env_ids.numel(), device=self.device)
+        mode = torch.searchsorted(self._mode_cdf, u, right=True).clamp(max=len(_COMMAND_MODES) - 1)
+        self.command_mode[env_ids] = mode
+        keep_y = (mode == _COMMAND_MODES.index("x_y")) | (mode == _COMMAND_MODES.index("all"))
+        keep_yaw = (mode == _COMMAND_MODES.index("x_yaw")) | (mode == _COMMAND_MODES.index("all"))
+        keep_yaw |= self.is_heading_env[env_ids]
+        zero = torch.zeros(env_ids.numel(), device=self.device)
+        for axis, keep in ((1, keep_y), (2, keep_yaw)):
+            v = torch.where(keep, self.vel_command_b[env_ids, axis], zero)
+            self.vel_command_b[env_ids, axis] = v
+            self.vel_command_w[env_ids, axis] = v
 
     def _resample_column_x(self, env_ids: torch.Tensor) -> None:
         """Redraw forward commands uniformly on ``[-min(rev, cap), cap]`` with
@@ -503,6 +549,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
     def _resample_lanes(self, env_ids: torch.Tensor) -> None:
         super()._resample_command(env_ids)
         self._resample_column_x(env_ids)
+        self._apply_command_modes(env_ids)
         self.time_since_resample[env_ids] = 0.0
         if env_ids.numel() == 0:
             return
@@ -837,6 +884,12 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     yaw command each resample (50/50), magnitude uniform on
     ``[axis_only_min_frac * cap, cap]`` with random sign. 0.0 disables."""
     axis_only_min_frac: float = 0.4
+    command_mode_shares: dict[str, float] = field(default_factory=dict)
+    """``{mode: share}`` over ``x`` (vx only), ``x_yaw`` (vx + yaw), ``x_y``
+    (vx + lateral) and ``all`` (vx + lateral + yaw), normalised. Each resample
+    an env draws one mode and the axes it does not use are zeroed, before the
+    lanes (axis-only and sprint still overwrite the whole command). Empty
+    (default) keeps every axis as sampled."""
     terrain_speed_caps: dict[str, float] = field(default_factory=dict)
     """``{sub_terrain name: max ||cmd_xy||}``, applied after every lane in
     curriculum mode. Empty (default) caps nothing."""

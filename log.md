@@ -8,7 +8,72 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Split head: RL cfgs for the soft-lock ladder and the robot runner
+## Split head: base env cfg (labels, terrain, 25 s episodes, command modes)
+
+**What:**
+- `config/dhav1w/base_env_cfg_split_head.py` (new): a copy of
+  `base_env_cfg_split_vpies.py` (names `split_vpies` -> `split_head`;
+  history read from `dhav1w_split_head_softlock_ppo_runner_cfg().actor.history`),
+  then changed:
+  - Labels: `vel_target` and `leg_vel_target` replaced by the leg
+    estimator's `leg_est_target` (vx - R x mean speed of the grounded
+    wheels, vy, height above terrain - nominal, terrain-relative g_x, g_y)
+    and `wheel_contact_target` (1 / 0 per wheel, FL FR RL RR), no noise.
+  - Terrain: hurdles removed; columns flat / uneven / blocks at
+    0.35 / 0.35 / 0.30 (was 0.30 / 0.30 / 0.20 / 0.20). Tiles 100 -> 200 m,
+    border 20 -> 60 m. Blocks spread from 18 x 18 m (60 -> 140) to
+    30 x 30 m (100 -> 240), 0.6x the density; ~3,400 terrain box geoms
+    (was ~2,400 with the hurdle bars).
+  - Episode 10 -> 25 s.
+  - Twist: resample 4-5 -> 7.5-8.5 s; standing 0.15 -> 0.08; command modes
+    (shares of the envs outside the axis-only lane): vx only 0.455,
+    vx + yaw 0.284, vx + lateral 0.170, all three 0.091.
+  - Speed curriculum: `cooldown_steps` one episode -> 625 steps (half a
+    25 s episode, ~26 iterations).
+  - Docstrings and comments updated (no encoders, no hurdles).
+- `mdp/commands.py`: `XTerraVelocityCommandCfg.command_mode_shares`
+  (`x`, `x_yaw`, `x_y`, `all`) and `_apply_command_modes`: each resample
+  an env draws a mode and the unused axes are zeroed, right after vx is
+  drawn from the column cap (at-cap and low-speed keep the mode, axis-only
+  and sprint overwrite it, heading envs keep their yaw). Empty by default,
+  so every other task is unchanged.
+
+**Why:**
+- The split-head estimator learns from these labels; the runner refuses
+  to start without them.
+- Longer episodes give longer runs at speed; 200 m tiles hold a straight
+  run at Phase 1's 3.5 m/s cap. Larger tiles are cheap (heightfield rays
+  and contacts touch only nearby cells) but the grid is centred on the
+  origin and float32 positions on the far rows resolve to ~0.24 mm.
+- Blocks: the broadphase checks every terrain box geom in every env, so
+  the area grows faster than the count.
+- Command modes: with vx, vy and wz drawn independently almost no env ran
+  a pure forward command, so the speed judge certified the cap on runs
+  that also turned and stepped sideways.
+- Cooldown: at 25 s one episode is ~52 iterations per 0.1 m/s; Phase 1's
+  flat cap would need >= 1,560 iterations to reach 3.5 m/s.
+
+**Checked (CPU):**
+- Before the terrain change: Phases 1-3 built from the copies equal the
+  split VPIES cfgs (memory addresses masked), apart from the swapped label
+  groups; the runner's contract, layout and label checks pass on a 4-env
+  env.
+- After the terrain change: Phases 1-3 build (132 s each on CPU, was
+  30 s); every block row reaches its count; runner checks pass.
+- Command modes on 200,000 fake commands: 45.5 / 28.3 / 17.0 / 9.1 %, vx
+  untouched. The cooldown, resample and standing changes are not built
+  yet (one check before the server run).
+
+**Watch:**
+- Phase 1 overrides standing (0.12) and axis-only (0.30); Phase 3 sets 8 s
+  episodes (shorter than the 625-step cooldown). Both still to update.
+- Steps/s on the GPU with 1.4x terrain geoms; startup time.
+- About 2 % of Phase 3's fleet (held at-cap, yaw < 0.13 rad/s) runs past
+  its tile into the next row.
+- `fall_frac` pools every row of a column: once rows climb, hard rows can
+  hold the cap down.
+
+## `5f0ddfd` Split head: RL cfgs for the soft-lock ladder and the robot runner
 
 **What:**
 - `config/dhav1w/split_head_rl_cfg.py` (new): `Dhav1wSplitHeadRunner`
