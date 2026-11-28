@@ -3110,3 +3110,221 @@ as evidence of a genuine recovery gain without a common-threshold audit.
   judge-defined CoT at matched speed and declared cap, export / deploy parity,
   and progressive supervised hardware validation. No real-robot validation
   or completed W3B run is claimed here.
+
+## 26 Nov, day to night: stepping turn (YS3), the sprint donor, the 95 % torque rule, and back to YS3
+
+All numbers: judge-style evaluator (rith `eval_scenario_dhav1w.py`), the judge's measured leg curve, obs noise 1,
+6 noise seeds for dashes, 3 for batteries, unless stated. "Peak" = the trunk's instantaneous max vx, which is what
+the leaderboard ranks; "held" = steady speed. All code below is uncommitted (own-fast `phase4_arm21s_env_cfg.py`,
+`phase4_arm21y_env_cfg.py`, `rl/relabel_bc.py`, `__init__.py`; tools in `D:\inter iit\collab\tools`).
+
+### 1. W3B @587 and YS3 @620: turn in place by stepping (Phase4-Arm21YS)
+
+- W3B @587 = W3A with the rear-only posture step (round 89 follow-up). It is YS3's parent.
+- Soumil wants (0, 0, wz) turned on the spot by lifting and placing the legs, not by skid-steering.
+- RL (Y0 / Y1B / Y2C: PPO + joint BC from W3B with step rewards) never produced 30 mm steps.
+- Worked: scripted teacher "A3" on top of W3B (W3B told yaw x1.3 and vx / vy = -1 x its own velocity estimate;
+  diagonal trot in place, T 0.4 s, 60 mm lift, stance sweep k 1.5, attitude feedback, wheel targets 0; engages
+  below 0.5 m/s, latched), distilled by `StepTurnBCPPO` (BC + DAgger). The teacher clock must be phase-synced to
+  the student's gait (`XT_ST_SYNC=1`), else stepping is lost once the student drives.
+
+| | W3B @587 | YS3 @620 |
+|---|---|---|
+| (0,0,±1) yaw held / drift | 70 % / 0.93 m | 94-95 % / 0.06-0.07 m |
+| (0,0,±0.5) yaw / drift | 58 % / 1.0 m | 93 % / 0.03-0.06 m |
+| (0,0,+1) mu 1.5: yaw / max roll | 60 % / 10.1 deg | 90 % / 4.1 deg |
+| (0,0,1) with 10 kg | falls 2/2 | 0 falls |
+| 100 m, cap 6.0 | 18.37 s | 18.35 s |
+| battery /93 (3 seeds) | 75.0 | 74.7 |
+| self-contact cases /54 | 2 | 0 |
+
+YS3 gaps: inner rear wheel does not step at ±0.5; scrub 0.12 m/s (target 0.05-0.07); step_10cm 3/30.
+
+### 2. Speed attempts from YS3, then the Robust3 sprint donor
+
+- SX (speed curriculum + airtime reward from YS3, Phase4-Arm21SX): 17.88 -> 18.31 s by 725, nose dip 5.7 -> 8.3
+  deg, airtime paid by micro-hops; stopped at 750. With S-RL0-3 and S2, every PPO run from YS3 tops out at
+  ~5.9-6.0 held: the YS3 gait family's ceiling.
+- Soumil switched the sprint donor to Robust3 (teammate) actions x0.85 (ChatGPT Round 99: clone -> constrained
+  PPO -> merge). `R3SprintBCPPO` rebuilds Robust3's 12-frame history from the 6-frame obs. Clone R3D0b @718
+  (init YS3-620, Robust3 labels on straight commands, YS3 labels on turns): peak 7.06, held 6.65, 16.40 s.
+- R3D1 (flight ceiling) did not lower flight (53-54 %).
+
+### 3. The 95 % torque rule (Soumil, 26 Nov)
+
+- xTerra's PoC said motors are derated near the limit; threshold and behaviour unspecified. The PS lead's
+  working rule: requested torque <= 95 % of the torque-speed limit at every omega, wheels included, no omega
+  derating; later relaxed to ">= 95 % for about <= 35 % of the time per joint, never long at the limit", 6.3+.
+- Eval: Soumil's `eval_policy_dhav1w.py` (copy in collab/evalhs) with REQUESTED torque per physics substep,
+  worst joint per group, steady 4 s at fixed commands, longest run at >= 98 %.
+- Source check of xTerra's own material: no torque-shutdown rule anywhere. README "Know the robot": wheels
+  cannot exceed 40 rad/s (45 = no-load intercept, operator spec), "Leg limits rarely bind". Judge on Discord:
+  a joint at its LIMIT is derated (kp reduced until back in the normal zone), not simulated.
+
+Runs (all from the clone line; tasks Phase4-Arm21TQ1 / TQS / TQW / TQH / RTPD / TQF, `relabel_bc.py`
+`TorqueProjBCPPO`, `WheelProjBCPPO`, `RearThighPushBCPPO`, `TQFitBCPPO`):
+
+| run | idea | result |
+|---|---|---|
+| TQW0 (no training) | wheel target cap 40 / state-dependent wheel torque projection 95 / 90 % | clone 6.65 -> 6.13-6.16 held: ~0.5 m/s cost |
+| TQWA @750 | projection distilled (BC + DAgger, wheel loss x2) | 6.12 held, wheels >= 95 % 1.5-5.5 % |
+| TQS / TQS2-6, H0, H0b, H1, H2 | PPO with torque costs, adaptive occupancy lambda, sustained / extension costs, thigh power shaping | always trade speed for compliance (legs ~35-38 % only at ~6.0); thigh shaping moved nothing |
+| rtp.py (no training) | scripted rear-thigh push 2-8 N m | +0.07 m/s at 6 N m |
+| RTPD @960 | push distilled | 6.14-6.16 held, thigh 45 % at cmd 7 |
+| TQF @769 | wheel labels fitted over the 4 substeps under a 90 % envelope | 6.10 held, wheels 0-0.5 % |
+| wheel no-load test | eval-only deploy copies with wheel v_nl 42 / 48 / 50 | clone wheel share 56.5 / 36 / 25.5 %; speed barely changes |
+
+### 4. Why the sprint line was dropped (26 Nov evening)
+
+Peaks (100 m at cap 7, `peak_stops.py`): clone 7.06, RTPD 6.52, TQWA 6.51, TQF 6.46, H1 6.36; YS3 5.89 (cap 6),
+6.08 (cap 7). But on the full gate (`gate_final.sh`: wheel gap, posture, launch, tracking, turn, transitions,
+114-case battery x 3):
+
+| | YS3-620 cap 6 | TQWA 750 cap 7 | TQF 769 cap 7 |
+|---|---|---|---|
+| battery /93 | 74-75 | 73-76 | 72-75 |
+| cases with self-contact /18 per seed | 0 | 1-5 (to -15.7 mm) | 4-8 (to -19.8 mm) |
+| obstacles E (stance gate) | 18/18 | 8/18 | 12/18 |
+| obstacle wheel-centre min | 182.5 mm | 157 mm | 172 mm |
+| all-wheel flight | ~5 % | 58 % | 60 % |
+| 2.5 m/s command held | 2.51 | 2.16 | 2.17 |
+
+At cap 6.0 both sprint models are worse (65-70/93, self-contact 3-8/18). Soumil: the flying trot is "not at
+all convincing". Non-flying models peak 5.8-6.25 (Stab2-250 6.25, W2A 6.22, Arm20g 6.20, W3A 6.13, YS3 cap-7 6.08).
+
+### 5. Joint-stop check (judge's derating simulated) and YS3's limits
+
+`stop_eval.py`: dash empty / 10 kg / turn, derating off / on (`--derate-margin 0.05 --derate-kp-scale 0.3`).
+Only the calf comes near a stop, always the STRAIGHT stop (-0.86 rad). YS3: within 0.05 rad 29 % of the dash;
+derated 98 %, held 5.81 -> 4.63 m/s (10 kg 5.42 -> 4.50). Sprint models: 2-11 % derated, no loss.
+
+YS3 at cap 7 (`ys3_w0.sh`, no training):
+
+| variant | peak | held | 100 m | wheel > 40 rad/s | wheel req >= 95 % (cmd 5 / 6 / 7) |
+|---|---|---|---|---|---|
+| raw | 6.08 | 5.99 | 17.88 | 22.2 % | 100 / 100 / 100 % (whole window at the limit) |
+| wheel target cap 40 | 5.90 | 5.81 | 18.43 | 0 % | - |
+| projection 95 % | 5.98 | 5.90 | 18.22 | 0.6 % | 59.5 / 79.5 / 85.5 % |
+| projection 90 % | 5.96 | 5.88 | 18.28 | 0.2 % | 22 / 21.5 / 28 % |
+
+- On YS3 the wheel fix costs only ~0.1 m/s (clone: ~0.5).
+- Raw YS3 cap 7 per joint (cmd 6 / 7): hip 0 %, thigh 8 / 11 %, calf 38 / 50.5 %, wheels 100 %. Calf |dq| reaches
+  13.7-15.5 rad/s, above its measured no-load 12.16.
+- Power audit at cmd 6 (mean drive W, sum of four joints): wheels 312.5, calves 181.6, thighs 39.8, hips 4.0;
+  total 538 W (wheels 58 %, calves 34 %). Front thighs mostly brake (65 W each). (Corrected 26 Nov night; the
+  first version said "310 of ~430 W", which was a summing error.)
+- YS3 battery fails every seed: 250 N pushes at max speed (D 13-14/23), 30 ms latency, stacked cases (H 1-2/9).
+
+### 6. Plan (ChatGPT Round 104, `collab/gpt_round104*.md`; step 1 approved by Soumil)
+
+Y4 line from YS3-620: A) wheels: 90 % projection + actual-speed fade near 40 rad/s, distilled; B) calf
+straight-stop margin 0.08-0.12 rad with thigh compensation and a swing-speed guard; C) combined BC + short PPO
+with derating randomised; R) push / latency recovery PPO with a protected BC anchor; S) coordinated thigh / calf
+residual search for speed; F) integrate and gate. Step 1 = no-training wrappers on YS3 cap 7: W0 (90 %),
+W1 (90 % + fade from 39.0), W2 (fade from 38.5), W3 (85 %), and calf caps K1 / K2 / K3 = -0.94 / -0.98 / -1.02 rad
+(`gov95.py` new options: mode `none`, argv[6] fade start, argv[7] calf qmax).
+
+## 27 - 29 Nov: objectives B-D, motor limits, posture (p2 @2160 = the final policy), tracking, the braking curve
+
+All numbers: judge-style evaluator (rith `eval_scenario_dhav1w.py`), the judge's measured leg curve with braking at
+the 38.71 N m plateau, obs noise 1, 12 noise seeds for dashes, 3 for batteries, unless stated. "Peak" = mean over the
+seeds of the trunk's max vx in a 100 m dash at the top command, no control delay. Wheel distances are axle to axle on
+the same side (the wheels touch at 172 mm). Day-by-day logs: `D:\inter iit\collab\NIGHT_LOG_28NOV.md` and
+`NIGHT_LOG_28NOV_part2.md`.
+
+**Where the code of this period is.** The tasks of 27-28 Nov (B1 / C1 / D2 and the E and P label blocks) were
+written on the Mars working tree as patches and are NOT in `phase4_arm21s_env_cfg.py` as committed here (that file
+is the 26 Nov state). The patch and launch scripts are copied to `scripts/mars_lineage/` (see its README); a copy of
+the Mars source of 27 Nov is in `D:\inter iit\collab\mars_src_d2`.
+
+### 1. Lineage of the final policy
+
+Bases by objective: a1e @919 (objective B start) -> b1d @1076 (delay) -> d2b @1240 -> d2f @1399 -> d2g @1528
+(tracking / turning, objective D) -> e6 @2000 -> p1 @2080 -> **p2 @2160**. Objective C (payload on bars) was parked.
+
+| Policy | Parent | What changed | Peak | Sprint pitch (- = nose up) | Battery /93 | Closest wheel distance on obstacles |
+|---|---|---|---|---|---|---|
+| d2g @1528 | d2f | tracking and turning | 6.148 | -4.1 | - | 169.1 mm |
+| e6 @2000 | d2g @1528 | wheels capped at 40 rad/s, legs inside the 35 % rule | - | -6.2 | 86 / 87 / 83 | 176.6 mm |
+| p1 @2080 | e6 @2000 | sprint posture: front legs shorter, pitch feedback on the rear legs | 6.046 | -1.8 | 86 / 86 / 86 | 169.8 mm |
+| **p2 @2160** | p1 @2080 | posture at commands 1-5: front calf, thigh and hip offsets | **6.051** | -1.8 | **87 / 86 / 87** | **180.9 mm** |
+
+Motor rules (Soumil, 26-28 Nov): requested torque at 95 % or more of the limit for at most 35 % of a run, per
+motor; wheels at most 40 rad/s; never change gains or actuator values; a child is rejected if any wheel distance is
+below its parent's.
+
+### 2. The method: wrapper teacher, then distillation (`plans/teacher_student_approaches.md`)
+
+1. Wrapper teacher, no training (`scripts/mars_lineage/pwrap.py`): a stateless TorchScript module around the policy
+   file - joint offsets, pitch feedback, wheel-speed caps, command remapping, knee-target limits, faded in by
+   command - tested in the evaluator like any policy.
+2. Distillation (`TrackBCPPO`, `patch_objd2_alg.txt`): the student starts from the current policy and drives from the
+   first update; on a command band its 16 outputs are pulled to the teacher's, elsewhere held to the old policy; PPO
+   alongside; LR 2e-5, 10 warm-up + 150 updates, labels blended in over 30.
+3. Gate: dash, posture at commands 1-7, turning, three batteries, six-seed obstacles, closest wheel distance.
+
+Seen three times (p1 @2159, p2 @2239, p3 @2319): the checkpoint at about 80 updates keeps the obstacle wheel
+distance, the one at 160 has lost it.
+
+### 3. p2 @2160, the final policy (`runs/all_obj/`)
+
+- Dash: mean peak 6.051 m/s (6.023 with 30 ms delay), about 5.96 held at command 7; wheel distance 283.6 mm (212.4
+  with delay); no falls, no self-contact; pitch -1.8 deg; launch dip 3.0-3.4 deg at every command; wheel spacing
+  380 / 295 mm; tracks 374 / 362 mm; wheels 39.8 rad/s; share of the run at 95 % or more of the limit: wheel 17.8,
+  knee 26.3, thigh 3.3 %.
+- Battery 87 / 86 / 87, self-contact 0 / 0 / 0, six-seed obstacles 105 of 108, obstacle wheel distance 180.9 mm.
+- Braking from commands 2-5.5 to 0: no falls, no self-contact.
+- Team's official eval script, default LINEAR leg law, no noise, one run: 85 of 93 (two 10 cm block cases and the
+  stack group fail).
+- Speed for each command: 1 / 1.5 / 2 / 2.5 / 3 / 3.5 / 4 / 4.5 / 5 / 5.5 / 6 / 6.5 -> 0.80 / 1.31 / 1.92 / 2.38 /
+  2.73 / 2.95 / 3.32 / 4.01 / 4.80 / 5.42 / 5.77 / 5.91 m/s.
+
+### 4. Command tracking: two attempts, neither shipped
+
+- **Command correction (no training).** A lookup table in front of the network that raises the command it sees
+  (`pwrap.py`, key `cmap`). Commands 2-5.5 within 0.05 m/s; dash, battery, six-seed obstacles and wheel distances
+  identical to p2. **Dropped on 29 Nov**: it is a hand-made table in front of the network and the organisers' rules
+  do not say that is acceptable (`final.pt` is described as the checkpoint of the run).
+- **p3 @2319** (the correction distilled into the weights): tracking within 0.14 m/s, but obstacle wheel distance
+  174.7 mm (p2 180.9) and battery 86 / 85 / 87: rejected.
+
+### 5. Braking side of the leg torque-speed curve (`plans/braking_tracking_fix_plan.md`)
+
+Review meet: "For braking, flip the existing curve for now." Until 28 Nov every evaluation and training run let the
+leg motors brake at the plateau at any speed. With braking limited like driving (zero torque past 24.3 rad/s at the
+motor, 12.2 rad/s at the knee; switch `XT_LEG_BRAKE=mirror`, `patch_brake.py`), p2 @2160 gives:
+
+| | plateau braking | flipped braking |
+|---|---|---|
+| Flat dash, no delay | clean, peak 6.051 | clean, peak 6.148 |
+| Flat dash, 30 ms delay: runs with a self-collision | 0 of 36 | 16 of 36 |
+| Obstacle cases passed (of 18, three seeds) | 18 / 17 / 18 | 8 / 12 / 9 |
+| Battery | 87 / 86 / 87 | 77 / 80 / 77 |
+| Rear knees: time with requested torque at 95 % or more of the limit, command 7 | 26 % | 46 % |
+
+Turning, push, payload and gain cases are unchanged. Cause (physics-step logs of the failing runs, `s4_coll.py`): a
+front knee carrying 30-50 N m in stance is unloaded (end of stance under delay, or a block edge with no delay),
+extends at 13-21 rad/s, and past 12.2 rad/s the flipped curve gives zero torque in either direction; the leg
+straightens and its wheel hits the rear wheel of the same side. No wrapper fixes it: a predictive front-knee guard
+takes the delayed dash from 16 to 3 of 36 but does nothing on obstacles, and under plateau braking it either drops
+the peak to 5.93 or brings the wheels closer than p2. The training fix agreed with GPT (75 % flipped / 25 % plateau
+environments, knees freed on sprint and obstacle rows; odds about 10 %) was not run. Decision (29 Nov): ship p2 as
+trained, state the risk, ask the judge.
+
+### 6. Sprint physics and the parked speed plan (`plans/speed_gain_plan.md`)
+
+Physics-step audit of p2 at the top command (`s3_sub.py`; the evaluator's physics runs RK4 at 2000 Hz): all four
+wheels are off the ground 50 % of the time; each wheel is down 21 %; limb cycle 4.2 Hz; trunk speed 5.98 m/s = wheel
+spin about 3.0 + calf rotation about 0.7 + leg sweep about 2.5. The evaluator's wheel model has a rolling resistance
+of 0.116 x load (26 N for the 224 N robot), measured saturated through every stance; it uses up the wheels' traction
+(about 25 N). Each knee makes about 70 W swinging the leg back and 6-14 W in stance. Unused ideas from the
+literature (adaptive command scheduling of arXiv 2609.13289; Hound's pre-contact penalty, diagonal-pair reward and
+tracking-weight ramp) are in the plan. Parked by Soumil on 28 Nov.
+
+### 7. Known issues of the final package
+
+- Mid-range tracking: command 4 gives 3.32 m/s (section 3); not fixed.
+- Flipped-braking risk (section 5).
+- Top speed about 6.05 m/s peak, 5.96 held.
+- The two stack cases of the battery fail on every seed, as for every parent.
+- Reverse tracking and payload speed were deferred (`D:\inter iit\collab\LEFT_FOR_LATER.md`).
