@@ -8,7 +8,44 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Split head: actor model (leg estimator, leg head, wheel head) and its cfg
+## Split head: PPO with the leg estimator loss (standalone copy of the VPIES PPO)
+
+**What:**
+- `rl/split_head_ppo.py` (new): `SplitHeadPPO` on rsl-rl's `PPO`. `update()`,
+  `save` and `load` copied from `VpiesPPO`; `leg_lr_scale` (leg head
+  only), `leg_std_floor`, the std projection after each update and the
+  update count from `SplitVpiesPPO`. Only `project_std_into_range` is
+  imported from `split_vpies_ppo.py`; the VPIES PPO files are unchanged.
+- Estimator step per minibatch, own Adam (`est_learning_rate`), outside the
+  PPO optimizer and gradient clip: summed MSE of (vx_leg, vy, h, g_x, g_y)
+  against `leg_est_target` + `contact_loss_coef` x BCE of the 4 contact
+  logits against `wheel_contact_target`; with `mirror`, averaged with the
+  loss on the mirrored history (labels permuted / signed by
+  `mirror_est_idx` / `_sgn`). Logged: `estimator/loss`, `mse_vx_leg`,
+  `mse_vy`, `mse_height`, `mse_gx`, `mse_gy`, `contact_bce`, `contact_acc`.
+- Checkpoints carry `split_head_state`: adaptive LR, estimator Adam,
+  update count, RNG.
+- `rl/config.py`: `SplitHeadPpoCfg` (on `SplitVpiesPpoCfg`) with
+  `contact_loss_coef` 1.0.
+
+**Why:** the split head has one estimator with a regression and a contact
+part; the user preferred a new file over refactoring the VPIES PPO.
+
+**Checked (CPU, fake rollout 64 envs x 8 steps, random obs, synthetic
+labels, PPO / critic from the committed split VPIES cfgs):**
+- Stage 1: one PPO group (leg head, std, critic), no wheel head; the
+  estimator only in its Adam. After `update()`: leg estimator and leg head
+  changed, wheel std unchanged.
+- Stage 2, `leg_lr_scale` 0.3: leg head at 3e-4, wheel head + std + critic
+  at 1e-3. After `update()`: estimator and both heads changed.
+- All 11 log keys present; 300 estimator steps on one batch: loss 6.5 ->
+  0.003, contact accuracy 0.53 -> 1.00, every other parameter untouched.
+- Save / load: LR, update count, estimator Adam state and actor restored.
+
+**Watch:** the mirrored labels are not checked against env labels of a
+mirrored state (the synthetic labels are not mirror-consistent).
+
+## `fb34905` Split head: actor model (leg estimator, leg head, wheel head) and its cfg
 
 **What:**
 - `rl/split_head.py` (new): `SplitHeadPolicy` holds all the math,

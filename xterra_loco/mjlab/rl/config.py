@@ -183,6 +183,18 @@ class SplitVpiesPpoCfg(VpiesPpoCfg):
     to 0 at update ``zero_at`` (one update per iteration). floor 0 = off."""
 
 
+@dataclass
+class SplitHeadPpoCfg(SplitVpiesPpoCfg):
+    """PPO for the split-head actor (``rl/split_head_ppo.py``): its leg
+    estimator trained by its own Adam, plus the split VPIES PPO's per-path
+    rate, std projection and leg std floor. ``leg_lr_scale`` scales the leg
+    head only (the split head has no encoders)."""
+
+    class_name: str = "xterra_loco.mjlab.rl.split_head_ppo:SplitHeadPPO"
+    contact_loss_coef: float = 1.0
+    """Weight of the contact BCE against the summed regression MSE."""
+
+
 # --- Velocity estimator (concurrent body-velocity estimator, IROS 2025) -------
 @dataclass
 class VelocityEstimatorModelCfg(RslRlModelCfg):
