@@ -1,0 +1,16 @@
+00_stand3s_launch                fell=False self=False dist=  30.0 m  time= 6.36 s  vx_mean=5.62  video=True
+01_dash_100m_flat                fell=False self=False dist= 100.1 m  time=17.68 s  vx_mean=6.01  video=True
+02_dash_100m_uneven6cm           fell=False self=False dist= 100.0 m  time=23.12 s  vx_mean=4.48  video=True
+03_turn_left                     fell=False self=False dist=  -0.8 m  time= 9.98 s  vx_mean=3.36  video=True
+04_stop_from_max                 fell=False self=False dist=  43.6 m  time=13.98 s  vx_mean=3.46  video=True
+05_payload10kg_x+7               fell=False self=False dist= 100.0 m  time=18.96 s  vx_mean=5.60  video=True
+06_push250N_left                 fell=False self=False dist= 100.0 m  time=18.12 s  vx_mean=5.86  video=True
+07_bars_10cm                     fell=False self=False dist= 100.0 m  time=35.41 s  vx_mean=2.84  video=True
+08_steps_10cm                    fell=False self=False dist= 100.0 m  time=26.91 s  vx_mean=3.80  video=True
+09_low_friction_mu0.3            fell=False self=False dist= 100.1 m  time=19.01 s  vx_mean=5.64  video=True
+10_latency_10ms                  fell=False self=False dist= 100.1 m  time=17.07 s  vx_mean=6.24  video=True
+F1_fwdhigh10kg_pothole_deck      fell=True  self=False dist=  26.2 m  time= 6.22 s  vx_mean=4.92  video=True
+F2_brake_with_front_push         fell=False self=False dist=  45.6 m  time=13.98 s  vx_mean=3.45  video=True
+F3_blocks_10cm_selfcollision     fell=False self=False dist= 100.0 m  time=30.09 s  vx_mean=3.37  video=True
+F4_stacked_hazards_bars          fell=True  self=True  dist=   5.7 m  time= 2.46 s  vx_mean=1.04  video=True
+F5_stacked_hazards_uneven        fell=True  self=True  dist=  12.6 m  time= 4.66 s  vx_mean=2.92  video=True
