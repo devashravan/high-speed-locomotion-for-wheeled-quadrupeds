@@ -8,7 +8,81 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Split head: Phase 1 env cfg (per-env wheel lock, wheel motor off)
+## Split head: Phase 1 fixes after run 2026-11-29_01-39-32 (falls, ramps, rows, estimator KL)
+
+**What:**
+- `config/dhav1w/phase1_env_cfg_split_head.py`:
+  - Fall thresholds 0.06 / 0.15 -> 0.12 / 0.30 (`max_fall_frac_up`,
+    `min_fall_frac_down`).
+  - Push ramp 600 -> 1100 moved to 1200 -> 2000; payload held to 1200
+    (was 600), then half -> full over 800 iterations (was 500), full at
+    2000. The landing ramps, `heading_hold`, the leg std floor and the wheel
+    lock keep their windows.
+- `mdp/curriculums.py`: `column_speed_and_terrain_levels` gets
+  `demote_below_row_bar` (default False, so the split VPIES tasks are
+  unchanged): while a column's cap is below its row promotion bar, every
+  env ending an episode there also moves down a row.
+- `config/dhav1w/base_env_cfg_split_head.py`: `demote_below_row_bar=True`;
+  the `self_contact` comment and docstring say what it counts.
+- `rl/split_head_ppo.py`: the estimator's Adam steps run as their own pass
+  after the PPO epochs (same epochs and minibatch count), not after every
+  PPO minibatch. `estimator/*` losses are averaged over that pass.
+- `config/dhav1w/phase2_env_cfg_split_head.py` (uncommitted): docstring's
+  Phase 1 ramp iterations.
+
+**Why (run 2026-11-29_01-39-32, iterations 0-1309):**
+- The caps fell from about iteration 900 (flat 2.53 -> 2.0, uneven 2.49 ->
+  1.9, blocks 1.4 -> 0.5 m/s) on falls alone: relative error stayed under
+  0.10, and every drop had `fall_frac` above 0.15. Terminations per
+  ~3.7 episode ends: self_collision 0.13 (iteration 500) -> 0.47 (1000),
+  fell_over 0.12 -> 0.31 (1100); base_contact ~0.
+- Fall thresholds: `fall_frac` is per episode, and 0.06 / 0.15 came from
+  10 s episodes. At the same falls per second they are ~0.14 / 0.33 over
+  25 s; 0.12 / 0.30 is a little stricter.
+- Ramps: pushes, payload, the leg std floor release, both landing
+  penalties and `heading_hold` all started at 600, and the falls peaked as
+  push and payload reached full (1000-1100). Self-collisions were already
+  rising at 500 with the caps, so pushes and payload now start once the
+  floor is gone (1200).
+- Rows: uneven and blocks rows promote from a cap of 2.0 / 1.2 m/s and
+  came down only per env on a fall. Once falls on the hard rows put the
+  cap below the bar, promotion stopped but the rows stayed: uneven
+  level_mean rose 1 -> 7.5 while its cap fell, and blocks sat on rows 4-6
+  with the cap on its 0.5 m/s floor, held there by the pooled fall
+  fraction.
+- Learning rate: from iteration ~1000 the adaptive rate sat on its 1e-5
+  floor in ~60 % of updates (median 3.8e-4 before 600). The leg and wheel
+  heads read the estimator's outputs, and its 1e-3 Adam stepped after
+  every PPO minibatch, so the policy moved between minibatches by an
+  amount the PPO rate does not control; the KL check charged it to PPO,
+  and more so as the leg std fell 0.6 -> 0.4 (KL ~ 1/std^2). Likely, not
+  measured: a 1e-5 PPO step alone should not exceed KL 0.02.
+- Self contact: the sensor's secondary is the `base` subtree, which is the
+  whole robot, so it already counts leg-to-leg contacts (and a wheel on
+  its own thigh; MuJoCo skips only parent-child pairs). Plain MuJoCo with
+  self-collisions on: front thighs touching and a front thigh against a
+  rear calf both set `found` for both legs.
+
+**Checked (CPU):**
+- Synthetic SplitHeadPPO update (random obs, stage 1 and 2): update runs,
+  estimator and leg head change, estimator alone lowers its loss, save /
+  load round trip.
+- Phase 1 (64 envs) builds in 135 s; runner checks pass; fall 0.12 / 0.30,
+  payload hold 1200 + ramp 800, push 1200 -> 2000, `demote_below_row_bar`
+  on. Every env on row 5 with each cap 0.1 below its bar: uneven and
+  blocks step to row 4, flat stays (fixed); caps at the bar: all stay on 5.
+  One env step runs.
+
+**Watch:**
+- `Loss/learning_rate` after the std floor release (600-1200): if it
+  still hits 1e-5, the estimator was not the cause.
+- `Episode_Termination/self_collision` (which bodies touch is not logged).
+- `level_mean` on uneven / blocks stepping down when their caps dip below
+  2.0 / 1.2 m/s, and the caps recovering.
+- Launch with the config's 8 minibatches (the run used
+  `--num_mini_batches 4`).
+
+## `5dc918b` Split head: Phase 1 env cfg (per-env wheel lock, wheel motor off)
 
 **What:**
 - `config/dhav1w/phase1_env_cfg_split_head.py` (new): a copy of

@@ -4,8 +4,15 @@ A standalone copy of ``VpiesPPO`` + ``SplitVpiesPPO`` (``vpies_ppo.py``,
 ``split_vpies_ppo.py``) for the split head's single estimator; those files
 stay as they are. ``update()`` is rsl-rl 5.4.0's ``PPO.update`` with:
 
-* An estimator step per minibatch with its own Adam (``est_learning_rate``).
-  The leg estimator is left out of the PPO optimizer AND its gradient clip.
+* Estimator steps with their own Adam (``est_learning_rate``), one per
+  minibatch, in a pass of their own after the PPO epochs (same epochs and
+  minibatch count). The leg estimator is left out of the PPO optimizer AND
+  its gradient clip. The heads read its outputs, so a step inside the PPO
+  loop moved the policy between minibatches, which the adaptive rate's KL
+  check charged to the PPO step (the likely reason run 2026-11-29_01-39-32's
+  rate sat on its 1e-5 floor in ~60 % of updates from iteration ~1000). After
+  the epochs, the next rollout's distribution already includes the new
+  estimator.
   Its loss: the summed MSE of (vx_leg, vy, h, g_x, g_y) against
   ``leg_est_target`` plus ``contact_loss_coef`` x the BCE of the 4 contact
   logits against ``wheel_contact_target``. With the actor's ``mirror`` on, the
@@ -174,22 +181,26 @@ class SplitHeadPPO(PPO):
             nn.utils.clip_grad_norm_(self._critic_params, self.max_grad_norm)
             self.optimizer.step()
 
-            # Leg estimator: updates the estimator only.
-            for k, v in self._estimator_step(batch.observations).items():
-                est_sums[k] = est_sums.get(k, 0.0) + v
-
             mean_value_loss += value_loss.item()
             mean_surrogate_loss += surrogate_loss.item()
             mean_entropy += entropy.mean().item()
 
+        # Leg estimator: its own pass, after the PPO epochs (module docstring).
+        num_est = 0
+        for batch in self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs):
+            num_est += 1
+            for k, v in self._estimator_step(batch.observations).items():
+                est_sums[k] = est_sums.get(k, 0.0) + v
+
         num_updates = max(num_updates, 1)
+        num_est = max(num_est, 1)
         loss_dict = {
             "value": mean_value_loss / num_updates,
             "surrogate": mean_surrogate_loss / num_updates,
             "entropy": mean_entropy / num_updates,
         }
         for k, v in est_sums.items():
-            loss_dict[f"estimator/{k}"] = v / num_updates
+            loss_dict[f"estimator/{k}"] = v / num_est
         if torch.cuda.is_available() and str(self.device).startswith("cuda"):
             loss_dict["diag/cuda_peak_mem_gb"] = torch.cuda.max_memory_allocated(self.device) / 1e9
 

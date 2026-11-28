@@ -56,13 +56,16 @@ Events (payload and pushes ramp in, see below; play keeps the nominal robot)
     locked wheels a trot carries the robot on two legs, and at 48 kg a
     stance leg peaks near ~470 N, past what the knee gives at mid-stride
     speed; 38 kg peaks near ~370 N.
-  - Payload ramp (``payload_envelope``): no payload for the first 600
-    iterations (the leg std floor's hold, while the trot forms), then the
-    mass bound and every shift start at half (7.5 kg, +-3.5 / +7 cm) and
-    reach full 500 iterations later (1100).
+  - Payload ramp (``payload_envelope``): no payload for the first 1200
+    iterations (until the leg std floor is gone, rl cfg: 0.6 to 600, 0 at
+    1200), then the mass bound and every shift start at half (7.5 kg,
+    +-3.5 / +7 cm) and reach full 800 iterations later (2000). Run
+    2026-11-29_01-39-32 started both ramps at 600, with the floor release,
+    the landing ramps and heading_hold: falls peaked as they reached full
+    (1000-1100) and every speed cap dropped.
   - Pushes 50-250 N for 0.1-0.2 s in a random horizontal direction, every
     3-6 s (PDF: 250 N for 0.1 s). ``push_ramp`` scales the force from 0 at
-    iteration 600 to full at 1100 (after the trot forms, as the payload): a 250 N x 0.2 s push gives a locked-wheel
+    iteration 1200 to full at 2000 (as the payload): a 250 N x 0.2 s push gives a locked-wheel
     robot ~2 m/s, which it can only answer by stepping.
   - Yaw moment +-1.5 N m per episode (0 in 30 % of envs).
   - Wheel friction U(0.3, 1.5), the same on all four wheels, re-drawn every
@@ -162,7 +165,9 @@ Rewards
     stepping shaping (added if the blocks rows stall).
 Curriculum
   - The base's ``speed_terrain_levels`` with target 3.5 and a fall gate of
-    6 % up / 15 % down (randomisation from the start makes falls common).
+    12 % up / 30 % down. ``fall_frac`` is per episode, so it grows with
+    episode length: 6 / 15 % over the old 10 s episodes is about 14 / 33 %
+    over 25 s at the same falls per second; 12 / 30 % is a little stricter.
     Caps judged on relative error: up below 12 %, down above 20 % (the
     base's 0.15 / 0.30 m/s absolute escapes kept, so low caps can move);
     no absolute bars (the last run's flat cap sat at 3.3 m/s with an
@@ -233,7 +238,7 @@ _WHEEL_GEOMS = tuple(f"{leg}_wheel_collision" for leg in LEG_ORDER)
 _FRICTION = (0.3, 1.5)  # wheel mu, whole run
 _ENCODER_BIAS = (-0.015, 0.015)
 _PUSH_FORCE_N = (50.0, 250.0)  # full range; the push_ramp schedule scales it
-_PUSH_RAMP_ITERS = (600, 1100)  # no pushes before, full after
+_PUSH_RAMP_ITERS = (1200, 2000)  # no pushes before, full after
 _PUSH_DURATION_S = (0.1, 0.2)
 _PUSH_COOLDOWN_S = (3.0, 6.0)
 _YAW_MOMENT_NM = (-1.5, 1.5)
@@ -252,9 +257,9 @@ _PAYLOAD_HALF_SIZE = (0.10, 0.08, 0.05)  # m, eval_scenario_dhav1w.py's box
 # The nominal robot at its default stance, base frame: the shift's reference.
 _ROBOT_MASS = 22.914  # kg
 _ROBOT_COM = (-0.031, 0.0, -0.086)  # m
-_PAYLOAD_HOLD_ITERS = 600  # no payload before the ramp
+_PAYLOAD_HOLD_ITERS = 1200  # no payload before the ramp
 _PAYLOAD_ENVELOPE_START = 0.5
-_PAYLOAD_RAMP_ITERS = 500
+_PAYLOAD_RAMP_ITERS = 800
 
 # ---- rewards: base-term overrides (exploration and forward pull) ----
 # Random leg noise is what these two mostly price (at std 0.47 noise alone
@@ -336,8 +341,8 @@ _JOINT_VEL_RESERVE_U0 = 0.85
 _TORQUE_RATE_WEIGHT = -5.0e-8
 
 # ---- curriculum ----
-_MAX_FALL_FRAC_UP = 0.06
-_MIN_FALL_FRAC_DOWN = 0.15
+_MAX_FALL_FRAC_UP = 0.12  # per 25 s episode (see the docstring)
+_MIN_FALL_FRAC_DOWN = 0.30
 _PROMOTE_ERR = 0.12  # relative; base 0.10 (demote stays at the base's 0.20)
 # Rows promote once the column's cap reaches these (the previous ceilings).
 _ROW_PROMOTE_CAPS = {"uneven": 2.0, "blocks": 1.2}

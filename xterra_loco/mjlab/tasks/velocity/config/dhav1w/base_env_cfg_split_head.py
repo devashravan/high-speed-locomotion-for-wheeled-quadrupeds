@@ -87,8 +87,8 @@ Terminations (all of them, final for the ladder)
     be traded for speed). All but ``time_out`` pay the -200 failure penalty;
     the curriculum's ``fall_terms`` are ``fell_over``, ``base_contact`` and
     ``self_collision`` (it ends an episode on hardware and in the evaluator
-    like a fall; in training it is mostly a thigh hitting the trunk while
-    the robot rolls over).
+    like a fall). The ``self_contact`` sensor counts a leg touching the
+    trunk, another leg, or a non-adjacent part of itself.
 Events
   - Resets only (``reset_base``, ``reset_robot_joints``). Stages add
     friction, encoder bias, payload, pushes and (stage 1) the wheel lock.
@@ -112,7 +112,8 @@ Curriculum
     the column's cap is at its ceiling and the episode had no real fall and
     covered >= 90 % of the commanded distance (65 % on blocks, where every
     obstacle costs a stall and a step); down on a real fall or
-    < 40 %.
+    < 40 %, and on every episode end while the cap is below the promotion
+    bar (``demote_below_row_bar``).
 """
 
 import dataclasses
@@ -448,7 +449,9 @@ def dhav1w_base_split_head_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
             num_slots=1,
             history_length=4,
         ),
-        # Legs touching the trunk.
+        # A leg touching the trunk, another leg, or a non-adjacent part of
+        # itself (wheel on thigh): the secondary ``base`` subtree is the
+        # whole robot, and MuJoCo skips only parent-child pairs.
         ContactSensorCfg(
             name="self_contact",
             primary=ContactMatch(
@@ -623,6 +626,9 @@ def dhav1w_base_split_head_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
                     # the evaluator like a fall, and in training it is mostly a
                     # thigh hitting the trunk while the robot rolls over.
                     "fall_terms": ("fell_over", "base_contact", "self_collision"),
+                    # Rows step down while the cap is below their promotion
+                    # bar, so hard rows cannot hold the cap down.
+                    "demote_below_row_bar": True,
                     "promote_ratio": 0.9,
                     "demote_ratio": 0.4,
                     "promote_ratio_by_column": {k: _OBSTACLE_PROMOTE_RATIO for k in _OBSTACLE_SPEED_CAPS},

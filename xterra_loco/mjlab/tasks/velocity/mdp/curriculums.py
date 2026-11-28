@@ -293,6 +293,7 @@ def column_speed_and_terrain_levels(
     max_abs_err_down: float | None = None,
     row_promote_cap_by_column: dict[str, float] | None = None,
     start_cap_by_column: dict[str, float] | None = None,
+    demote_below_row_bar: bool = False,
 ) -> dict[str, torch.Tensor]:
     """One forward speed cap per terrain column; rows promote once it is reached.
 
@@ -350,6 +351,15 @@ def column_speed_and_terrain_levels(
     (the lower of the two wins), so the cap can keep climbing to a ceiling the
     harder rows may never be trained at without freezing the rows below it. Passing the top row sends the env to a random row (mjlab). Envs on
     ``fixed_columns`` (flat: every row is the same) never move.
+
+    ``demote_below_row_bar``: while a column's cap is below the cap its rows
+    promote at (the ceiling, or ``row_promote_cap_by_column``), every env
+    ending an episode on that column also moves down a row. Without it the
+    rows climbed past what the cap could hold: falls on the hard rows
+    lowered the cap, the cap below the bar stopped promotion but nothing
+    brought the rows back, and the pooled fall fraction kept the cap down
+    (run 2026-11-29_01-39-32: blocks cap at its 0.5 m/s floor on rows 4-6).
+    The rows then settle where the falls let the cap hold the bar.
 
     Logged only (no gate): the forward error below the cap, per column, over
     the same window as the cap test: ``mid_rel_err`` (|cmd_x| from the low
@@ -429,6 +439,8 @@ def column_speed_and_terrain_levels(
             movable[names.index(name)] = False
     move_up = at_ceil[types] & ~fell & tested & (ratio >= promote_at[types])
     move_down = fell | (tested & (ratio < demote_ratio))
+    if demote_below_row_bar:
+        move_down |= ~at_ceil[types]
     move_up &= movable[types] & started
     move_down &= movable[types] & started
     terrain.update_env_origins(env_ids, move_up, move_down)
