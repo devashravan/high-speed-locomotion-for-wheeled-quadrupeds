@@ -5063,3 +5063,47 @@ def yaw_gated(
     err = cmd[:, 2] - asset.data.root_link_ang_vel_b[:, 2]
     g = torch.exp(-torch.square(err / sigma))
     return value * torch.where(hard, g, torch.ones_like(g))
+
+
+def stability_gated(
+    env: "ManagerBasedRlEnv",
+    stab_func,
+    stab_free_columns: tuple[str, ...] = ("flat",),
+    stab_zone_margin: float = 1.0,
+    stab_tilt_free_deg: float = 10.0,
+    stab_tilt_sigma_deg: float = 15.0,
+    stab_rate_free: float = 1.0,
+    stab_rate_sigma: float = 2.0,
+    stab_floor: float = 0.3,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+    **term_params,
+) -> torch.Tensor:
+    """``stab_func(env, **term_params)`` x how steady the trunk is, inside the
+    rough zone (:func:`rough_zone`) only:
+
+        g = max(stab_floor, exp(-(tilt_excess / sigma_tilt)^2 - (rate_excess / sigma_rate)^2))
+
+    with ``tilt_excess`` the trunk tilt (from the projected gravity) beyond
+    ``stab_tilt_free_deg`` [deg] and ``rate_excess`` the roll / pitch rate
+    norm beyond ``stab_rate_free`` [rad/s]; 1 outside the rough zone (flat
+    column, flat decks of the obstacle tiles). For the forward-speed terms:
+    on rough ground speed pays fully only while the trunk stays steady, so
+    easing off when it bounces or tips is cheap. Tilt and body rates are what
+    the actor already feels through the IMU; the rough zone is read here, in
+    the reward, only. ``stab_floor`` keeps part of the pay so the gate cannot
+    make standing still the best answer. Wrapper parameters take the
+    ``stab_`` prefix; the wrapped term's stay at the top level of ``params``.
+
+    B3c model_100, full sweep: 2 falls, both stacked bars (10 kg corner COM,
+    3 x 250 N pushes, random friction, 20 ms latency, noise), at 6.5 / 10.9 m,
+    tilt 71-72 deg."""
+    value = stab_func(env, **term_params)
+    asset: Entity = env.scene[asset_cfg.name]
+    gz = asset.data.projected_gravity_b[:, 2].clamp(-1.0, 1.0)
+    tilt = torch.rad2deg(torch.acos(-gz))
+    rate = torch.linalg.norm(asset.data.root_link_ang_vel_b[:, :2], dim=1)
+    t = torch.clamp(tilt - float(stab_tilt_free_deg), min=0.0) / float(stab_tilt_sigma_deg)
+    r = torch.clamp(rate - float(stab_rate_free), min=0.0) / float(stab_rate_sigma)
+    g = torch.clamp(torch.exp(-(t * t + r * r)), min=float(stab_floor))
+    rough = rough_zone(env, stab_free_columns, stab_zone_margin)
+    return value * torch.where(rough, g, torch.ones_like(g))

@@ -89,6 +89,8 @@ from .phase2_env_cfg_split_vpies_terrain_turn import dhav1w_phase2_split_vpies_t
 from .split_vpies_terrain_turn_rl_cfg import dhav1w_split_vpies_terrain_turn_ppo_runner_cfg
 from .phase2_env_cfg_split_vpies_terrain_gate import dhav1w_phase2_split_vpies_terrain_gate_env_cfg
 from .split_vpies_terrain_gate_rl_cfg import dhav1w_split_vpies_terrain_gate_ppo_runner_cfg
+from .phase2_env_cfg_split_vpies_terrain_steady import dhav1w_phase2_split_vpies_terrain_steady_env_cfg
+from .split_vpies_terrain_steady_rl_cfg import dhav1w_split_vpies_terrain_steady_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -496,5 +498,17 @@ register_mjlab_task(
     env_cfg=dhav1w_phase2_split_vpies_terrain_gate_env_cfg(),
     play_env_cfg=dhav1w_phase2_split_vpies_terrain_gate_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_terrain_gate_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Phase 2 "terrain, steady" (Exp B3g): B3c with self-contact charged from 1 N
+# (weight -2), forward pay on rough ground x max(0.3, steadiness of the trunk
+# from tilt and roll / pitch rate), flat cap floor 6.0. Warm-start from B3c
+# model_100.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitVpiesTerrainSteady-Dhav1w-Phase2",
+    env_cfg=dhav1w_phase2_split_vpies_terrain_steady_env_cfg(),
+    play_env_cfg=dhav1w_phase2_split_vpies_terrain_steady_env_cfg(play=True),
+    rl_cfg=dhav1w_split_vpies_terrain_steady_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
 )
