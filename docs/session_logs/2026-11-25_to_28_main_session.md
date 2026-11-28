@@ -18,7 +18,7 @@ This log is the map: what was asked, what was built, which commit holds it, what
 | Best checkpoints so far (measured motor curve, 93 cases) | csw_sprint_10800: 85/93, 0 falls, 19.01 s (best balanced). csw_sprint_10000: 83/93, 18.94 s, 5.49 held / 5.64 peak (fastest). only_stride_9299: 89/93, E 18/18, 20.36 s (most robust) |
 | Submission folder | Still the starter example; nothing submitted from this line yet |
 | Last commit | `4f54395` (M.35 csw_sprint6), pushed to `origin/Arpit_MoE` |
-| Uncommitted on purpose | `runs/` (local checkpoint copies, ~57 MB), `server_scripts/` (copy of the server's `scripts/`), `scripts/sim2sim_mujoco_dhav1w.py` (crash fix and quiet default, made in a side chat) |
+| Uncommitted on purpose | `runs/` (local checkpoint copies, ~57 MB), `server_scripts/` (copy of the server's `scripts/`) |
 
 **Next steps:**
 1. Check csw_sprint6 on TensorBoard around iteration 10800–11000:
@@ -398,7 +398,7 @@ Built **M.25 ClearStackWheel** (commits `9786e99`, `100bb4d`):
 | `scripts/rank_sweeps.py` | `--max-payload`, `--constrained`, `--max-knee`, measured-curve knee threshold, mixed-model warning |
 | `tests/` | `test_clear_gap.py`, `test_m25_stages.py`, `test_m26_single_stages.py`, `test_m27_drive.py`, `test_m31_sprint.py`, `test_m35_sprint_six.py` (plus `test_terrain_persistence.py` and `test_report_stages.py`) |
 | `MOE_IMPLEMENTATION_REPORT.md` | sections M.23–M.35 and stage index rows |
-| `scripts/sim2sim_mujoco_dhav1w.py` | **uncommitted:** crash fix when `--analyze` is off, and status lines off by default (`--print-every`); see the side-session log |
+| `scripts/sim2sim_mujoco_dhav1w.py` | crash fix when `--analyze` is off, and status lines off by default (`--print-every`), commit `9cb7a4b`; see the side-session log |
 
 **Commits (all on `origin/Arpit_MoE`):**
 

@@ -58,7 +58,7 @@ Run local Python as `env -u PYTHONPATH ~/.venvs/dhav-cpu/bin/python`.
   rsync -avP vineet51005@192.168.104.73:"~/$R/model_9299_jit.pt" vineet51005@192.168.104.73:"~/$R/params/deploy.yaml" \
     vineet51005@192.168.104.73:"~/$R/params/agent.yaml" vineet51005@192.168.104.73:"~/$R/params/env.yaml" runs/clear_cont_9299/
   ```
-- **Two fixes in `scripts/sim2sim_mujoco_dhav1w.py`. Both are UNCOMMITTED** (the 6-line diff in `git status`):
+- **Two fixes in `scripts/sim2sim_mujoco_dhav1w.py`**, committed later in `9cb7a4b`:
   1. It crashed unless `--analyze` was passed: two contact probes were created only in that mode. They are now set to `None` first (around line 1137).
   2. The periodic status lines are now off by default. Use `--print-every <s>` to turn them back on.
 - **Ground scene:** `dhav1w.xml` holds only the robot, so it fell forever. `scene_flat.xml` (floor added) was generated in the same `xmls/` folder; other scenes come from `scripts/_scene_builder.py uneven|stairs`. First local test: clear_cont_9299 held 3.02 m/s at a 3 m/s command.
@@ -211,7 +211,7 @@ Then make its deploy file with `make_sweep_deploy.py runs/clear_6800/deploy.yaml
 |---|---|
 | `runs/clear_cont_9299/`, `runs/csw_speed_8800/`, `runs/csw_sprint_10000/`, `runs/clear_6800/` | local checkpoint copies (JIT plus yamls); untracked, not for git (~57 MB) |
 | `server_scripts/` | copy of the server's `scripts/`, used for local scenario evals; untracked |
-| `scripts/sim2sim_mujoco_dhav1w.py` | crash fix and quiet default; **uncommitted** |
+| `scripts/sim2sim_mujoco_dhav1w.py` | crash fix and quiet default; committed in `9cb7a4b` |
 | `xterra_loco/mjlab/assets/dhav1w/xmls/scene_flat.xml` (and other `scene_*.xml`) | generated viewer scenes |
 | `analysis/local_eval/…` | local eval outputs |
 | Server: `~/arpit-hsl/prune_stage_ckpts.sh`, `prune_run.sh`, `prune_tb.sh`, `prune_timeseries.sh`, `clean_ckpts.sh` | cleanup scripts; all dry by default |
