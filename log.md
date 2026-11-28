@@ -8,7 +8,47 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Split head: runner with label / scale startup checks; JIT carries frame_index
+## Split head: RL cfgs for the soft-lock ladder and the robot runner
+
+**What:**
+- `config/dhav1w/split_head_rl_cfg.py` (new): `Dhav1wSplitHeadRunner`
+  (`_assert_dhav1w_deploy_contract`, then `XTerraSplitHeadRunner`) and
+  three cfg functions, each on its split VPIES parent, swapped by
+  `_to_split_head`:
+  - `dhav1w_split_head_softlock_ppo_runner_cfg` (Phase 1, scratch): wheels
+    locked, init std 0.6, cap 1.0, leg std floor (0.6, 600, 1200).
+  - `dhav1w_split_head_softlock_warm_ppo_runner_cfg` (Phase 2): no floor.
+  - `dhav1w_split_head_unlocked_ppo_runner_cfg` (Phase 3, stage 2): split
+    cap 32, wheel limit 40 / 45, std 0.5 / cap 0.5, `leg_lr_scale` 0.3.
+- The actor takes 22 named fields from the parent (`_FROM_PARENT`: the
+  distribution, activation, mirror, stage flags, wheel limit and the
+  feed-forward) and sets leg head (256, 128, 64), wheel head (64, 32),
+  estimator (128, 64), histories 20 / 20 / 5 / 3. The PPO takes every
+  parent field plus `contact_loss_coef` 1.0. Experiment
+  `mjlab/dhav1w_split_head`.
+- Not registered as tasks yet (no split-head env cfgs).
+
+**Why:** building on the split VPIES functions keeps the ladder's PPO,
+std, floor and feed-forward settings in one place (CLAUDE.md §4.2).
+
+**Checked (CPU):**
+- The three cfgs print as above (shared: lr 1e-3, entropy 0.002,
+  estimator lr 1e-3, 5 epochs, 8 minibatches, 24 steps, 6000 iterations,
+  mirror on, critic (512, 256, 128), `clip_actions` 100); each builds a
+  227,145-parameter actor; `agent.yaml` written with mjlab's `dump_yaml`.
+- Strict load Phase 1 -> 2 -> 3.
+- `Dhav1wSplitHeadRunner` from the real cfg functions on the 4-env CPU env
+  (labels added by a script): contract, layout and label checks pass;
+  Phase 3 warm-started from a Phase 1 checkpoint has wheels unlocked, cap
+  2.752 m/s, wheel std 0.2, PPO groups leg head 3e-4 / rest 1e-3; JIT vs
+  eager 0 for both.
+
+**Watch:**
+- Phase 1 / 2 carry the parent's `split_cap` 34; unused while the wheels
+  are locked (cap speed 0).
+- A change to the split VPIES cfg constants changes the split head too.
+
+## `c4d34ff` Split head: runner with label / scale startup checks; JIT carries frame_index
 
 **What:**
 - `rl/runner.py`: `XTerraSplitHeadRunner` on `XTerraSplitVpiesRunner`
