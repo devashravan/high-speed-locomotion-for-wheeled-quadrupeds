@@ -7,16 +7,20 @@ only builds the geometry and reports where each segment is.
 Terrain kinds (``TERRAINS``), each filling its segment across ``width``::
 
     flat    nothing but the ground plane
-    uneven  half-buried spheres, peak ``height`` (the eval's bump field), plus
-            potholes ``pothole_depth`` deep (default: as deep as the bumps are tall)
+    uneven  rolling ground (a heightfield): crests up to ``height`` and troughs
+            ``trough_depth`` deep (default: as deep as the crests are tall) at
+            random points, each with its own width and so its own steepness
+            (capped at ``uneven_max_slope_deg``), on a gentle long swell
     bars    bars across the track every ``spacing`` m, ``height`` tall
     blocks  random boxes up to ``height`` tall
     step    platforms ``height`` tall: a kerb up, then a kerb down
     slope   hills: ramp up at ``slope_deg``, a plateau, ramp down
 
-MuJoCo's ground plane cannot have holes cut in it, so a segment with potholes is
-a low deck, ``pothole_depth`` tall, entered and left over a gentle ramp: the
-potholes are gaps in that deck. The bumps sit on top of it.
+MuJoCo's ground plane cannot have holes cut in it, so the uneven heightfield's
+mean level sits ``trough_depth`` above the plane and the troughs dip down to it.
+The surface blends into the plane over a gentle ramp at both ends of the segment
+and on shoulders just outside the track width, so a robot that drives on or off
+it meets no edge.
 
 Several kinds can be chained: they cycle along the track, ``segment_len`` each.
 Outside the strip the ground is the flat world plane, so a robot that drifts off
@@ -53,11 +57,14 @@ class TrackCfg:
     runup: float = 3.0            # flat ground between the spawn and the terrain [m]
     width: float = 4.0            # terrain strip width [m]
     segment_len: float = 10.0     # length of each kind when several are chained [m]
-    height: float | None = None   # bump / obstacle height [m]; None = DEFAULT_HEIGHT
-    pothole_depth: float | None = None   # uneven: pothole depth [m]; None = the bump height, 0 = no potholes
-    pothole_len: tuple[float, float] = (0.25, 0.50)    # pothole size along the track [m]
-    pothole_width: tuple[float, float] = (0.40, 1.00)  # pothole size across the track [m]
-    pothole_gap: float = 1.0      # mean solid ground between two rows of potholes [m]
+    height: float | None = None   # crest / obstacle height [m]; None = DEFAULT_HEIGHT
+    trough_depth: float | None = None   # uneven: trough depth [m]; None = the crest height, 0 = crests only
+    uneven_max_slope_deg: float = 20.0  # uneven: steepest flank of a single crest / trough [deg]
+    uneven_width: tuple[float, float] = (0.12, 0.5)  # uneven: crest / trough std across its narrow axis [m]
+    uneven_density: float = 4.0   # uneven: crests + troughs per m^2
+    uneven_swell: float = 0.2     # uneven: long-wave swell amplitude, as a fraction of the relief
+    uneven_ripple: float = 0.002  # uneven: fine surface ripple amplitude [m]
+    uneven_res: float = 0.04      # uneven: heightfield grid spacing [m]
     spacing: float = 2.0          # bars: gap between bars; step: platform and gap length [m]
     bar_depth: float = 0.05       # bars: size along the track [m]
     block_size: tuple[float, float] = (0.30, 0.60)
@@ -79,7 +86,7 @@ class Track:
     segments: list[tuple[str, float, float]]  # (kind, x_start, x_end)
     half_width: float
     x_end: float
-    heights: dict[str, float] = field(default_factory=dict)  # kind -> obstacle height used
+    heights: dict[str, float] = field(default_factory=dict)  # kind -> obstacle height used (+ uneven trough depth, max slope)
 
 
 def _box(name, half, pos, euler_y=None, rgba=None):
@@ -104,56 +111,127 @@ def _ramp(name, x0, length, rise, hw, up: bool, thickness=0.04):
     return _box(name, (half_len, hw, t), (cx, 0.0, cz), euler_y=-sign * theta)
 
 
-def _pothole_deck(geoms, tag, x0, x1, hw, depth, cfg: TrackCfg, rng):
-    """Deck ``depth`` tall over ``[x0, x1]`` with potholes; returns the pothole
-    rectangles ``(xa, xb, ya, yb)``, or None if the segment is too short for one.
+def _smoothstep(t):
+    t = np.clip(t, 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
 
-    Solid stretches alternate with rows of 2-3 potholes. A solid stretch is ONE
-    box across the whole width, so the only seams a wheel crosses are pothole
-    edges. Each pothole is 50-100 % of ``depth`` deep (a filler box raises its
-    floor above the ground plane).
+
+def _waves(X, Y, rng, n, wl):
+    """Sum of ``n`` plane waves with random wavelengths in ``wl``, directions and
+    phases, scaled to a peak of 1."""
+    z = np.zeros_like(X)
+    for _ in range(n):
+        k = 2.0 * math.pi / rng.uniform(*wl)
+        a = rng.uniform(0.0, 2.0 * math.pi)
+        z += rng.uniform(0.5, 1.0) * np.sin(k * (X * math.cos(a) + Y * math.sin(a)) + rng.uniform(0, 2 * math.pi))
+    return z / max(np.abs(z).max(), 1e-9)
+
+
+# Uneven ground look: the floor plane's blue checker (same colours as
+# _scene_builder's "groundplane"), in ~0.5 m squares.
+# A flat colour shows the relief only through shading, which the scene light
+# washes out; the checker squares bend over every crest and trough.
+_UNEVEN_MATERIAL = (
+    '    <texture type="2d" name="uneven_sand" builtin="checker" mark="edge" rgb1="0.2 0.3 0.4"'
+    ' rgb2="0.1 0.2 0.3" markrgb="0.8 0.8 0.8" width="512" height="512"/>\n'
+    '    <material name="uneven_sand" texture="uneven_sand" texuniform="true" texrepeat="4 4"'
+    ' specular="0.2" shininess="0.2"/>'
+)
+
+
+def _uneven_hfield(tag, x0, x1, hw, crest, trough, cfg: TrackCfg, rng):
+    """Rolling ground over ``[x0, x1]`` as a MuJoCo heightfield.
+
+    Crests and troughs are anisotropic Gaussians (ridges and hollows) at random
+    points with random amplitude, width and orientation. A feature's width is
+    never below what keeps its steepest flank under ``uneven_max_slope_deg``
+    (a Gaussian's peak slope is ``0.607 * amp / std``), so tall features are
+    wide and small ones may be sharp. The summed relief is rescaled so its
+    highest crest is ``crest`` and its deepest trough ``trough``, a long swell
+    and a fine ripple are added, and the whole is laid ``trough`` above the
+    ground plane and faded into it at the edges.
+
+    Returns ``(asset_xml, geom_xml, max_slope_deg)``.
     """
-    ramp = max(1.0, 10.0 * depth)  # at most ~5.7 deg
-    if x1 - x0 < 2 * ramp + cfg.pothole_gap + cfg.pothole_len[1]:
-        return None
-    geoms.append(_ramp(f"{tag}_ramp_in", x0, ramp, depth, hw, up=True))
-    geoms.append(_ramp(f"{tag}_ramp_out", x1 - ramp, ramp, depth, hw, up=False))
-    holes = []
-    x, end, n = x0 + ramp, x1 - ramp, 0
+    res = cfg.uneven_res
+    tan_max = math.tan(math.radians(cfg.uneven_max_slope_deg))
+    # Fade length: a smoothstep's peak slope is 1.5 * rise / length; keep the
+    # fade to half the slope cap. Along x it fits inside the segment; across,
+    # it is a shoulder outside the track, so the whole width keeps full relief.
+    fade_len = max(1.0, 3.0 * (trough + crest) / tan_max)
+    ramp = min(fade_len, (x1 - x0) / 3.0)
+    yw = hw + fade_len
+    nx = int(round((x1 - x0) / res)) + 1
+    ny = int(round(2 * yw / res)) + 1
+    # MuJoCo hfield: row 0 is at -y, columns run along +x.
+    X, Y = np.meshgrid(np.linspace(x0, x1, nx), np.linspace(-yw, yw, ny))
 
-    def deck(xa, xb, ya, yb, top=depth):
-        nonlocal n
-        geoms.append(_box(f"{tag}_deck_{n}", ((xb - xa) / 2, (yb - ya) / 2, top / 2),
-                          ((xa + xb) / 2, (ya + yb) / 2, top / 2),
-                          rgba=None if top == depth else "0.22 0.22 0.26 1"))  # pothole floors are dark
-        n += 1
+    crests, troughs = np.zeros_like(X), np.zeros_like(X)
+    n_feat = rng.poisson(cfg.uneven_density * (x1 - x0) * 2 * hw)
+    for _ in range(n_feat):
+        up = trough <= 0 or rng.random() < 0.5
+        amp = rng.uniform(0.3, 1.0) * (crest if up else trough)
+        if amp <= 0:
+            continue
+        s_min = max(cfg.uneven_width[0], 0.607 * amp / tan_max)
+        # Narrow axis, log-uniform so sharp and broad features are equally common: sets the steepness.
+        s1 = math.exp(rng.uniform(math.log(s_min), math.log(max(s_min, cfg.uneven_width[1]))))
+        s2 = s1 * rng.uniform(1.0, 2.5)                           # long axis: ridge / hollow length
+        cx, cy = rng.uniform(x0, x1), rng.uniform(-hw, hw)
+        a = rng.uniform(0.0, math.pi)
+        u = (X - cx) * math.cos(a) + (Y - cy) * math.sin(a)
+        v = -(X - cx) * math.sin(a) + (Y - cy) * math.cos(a)
+        g = amp * np.exp(-0.5 * ((u / s1) ** 2 + (v / s2) ** 2))
+        # Overlaps take the larger feature instead of stacking, so a crest is
+        # as tall as drawn and one tall pile-up cannot shrink the rest in `fit`.
+        if up:
+            np.maximum(crests, g, out=crests)
+        else:
+            np.maximum(troughs, g, out=troughs)
 
-    while x < end - 1e-6:
-        solid = rng.uniform(0.5, 1.5) * cfg.pothole_gap
-        length = rng.uniform(*cfg.pothole_len)
-        if x + solid + length > end - 0.3:
-            deck(x, end, -hw, hw)  # no room for another row: solid to the ramp
+    relief = max(crest, trough)
+    z = crests - troughs + cfg.uneven_swell * relief * _waves(X, Y, rng, 3, (3.0, 8.0))
+    ripple_wl = (0.3, 0.8)
+    ripple = cfg.uneven_ripple * _waves(X, Y, rng, 12, ripple_wl)
+
+    def fit(z):
+        """Crests up to exactly `crest`, troughs down to exactly `trough`."""
+        if z.max() > 0:
+            z = np.where(z > 0, z * (crest / z.max()), z)
+        if z.min() < 0:
+            z = np.where(z < 0, z * (trough / -z.min()) if trough > 0 else 0.0, z)
+        return z
+
+    # Where a crest meets a trough their flanks add up, so the sum can be
+    # steeper than any one feature: smooth it until the cap holds (leaving the
+    # ripple's share of the slope budget).
+    budget = tan_max - cfg.uneven_ripple * 2.0 * math.pi / ripple_wl[0]
+    z = fit(z)
+    for _ in range(200):
+        gy, gx = np.gradient(z, res)
+        if np.sqrt(gx ** 2 + gy ** 2).max() <= budget:
             break
-        deck(x, x + solid, -hw, hw)
-        x += solid
-        # One pothole per lane, 2-3 lanes across the width.
-        lanes = int(rng.integers(2, 4))
-        lane_w = 2 * hw / lanes
-        y = -hw
-        for lane in range(lanes):
-            w = min(rng.uniform(*cfg.pothole_width), lane_w - 0.1)
-            if w < 0.1:
-                continue
-            ya = -hw + lane * lane_w + rng.uniform(0.05, lane_w - w - 0.05)
-            deck(x, x + length, y, ya)
-            floor = depth * (1.0 - rng.uniform(0.5, 1.0))
-            if floor > 0.005:
-                deck(x, x + length, ya, ya + w, top=floor)
-            holes.append((x, x + length, ya, ya + w))
-            y = ya + w
-        deck(x, x + length, y, hw)
-        x += length
-    return holes
+        zp = np.pad(z, 1, mode="edge")
+        z = fit(0.25 * (zp[1:-1, :-2] + zp[1:-1, 2:] + zp[:-2, 1:-1] + zp[2:, 1:-1]))
+    z = z + ripple
+
+    # Fade into the plane: the mean level rises from 0 to `trough` and the
+    # relief grows in, over `ramp` at the ends and the shoulders at the sides.
+    fade = (_smoothstep((X - x0) / ramp) * _smoothstep((x1 - X) / ramp)
+            * _smoothstep((yw - np.abs(Y)) / fade_len))
+    elev = np.maximum(fade * (trough + z), 0.0)
+
+    gy, gx = np.gradient(elev, res)
+    max_slope = math.degrees(math.atan(float(np.sqrt(gx ** 2 + gy ** 2).max())))
+    ztop = max(float(elev.max()), 1e-4)
+    # The compiler rescales `elevation` to [0, 1] (min -> 0, max -> 1); the
+    # fade puts the minimum at 0, so `ztop` is the true peak height.
+    data = " ".join(f"{h:.5f}" for h in elev.ravel())
+    asset = (f'    <hfield name="{tag}_hf" nrow="{ny}" ncol="{nx}"'
+             f' size="{(x1 - x0) / 2:.4f} {yw:.4f} {ztop:.5f} 0.05" elevation="{data}"/>')
+    geom = (f'    <geom name="{tag}_ground" type="hfield" hfield="{tag}_hf" material="uneven_sand"'
+            f' pos="{(x0 + x1) / 2:.4f} 0 0" contype="1" conaffinity="1"/>')
+    return asset, geom, max_slope
 
 
 def _mu_rgba(mu: float) -> str:
@@ -171,6 +249,7 @@ def build_track(cfg: TrackCfg | None = None, robot: str = "dhav1w") -> Track:
     hw = cfg.width / 2.0
     x_end = cfg.runup + cfg.length
     geoms: list[str] = []
+    assets: list[str] = []  # heightfields
     segments: list[tuple[str, float, float]] = [("runup", 0.0, cfg.runup)]
     heights: dict[str, float] = {}
 
@@ -182,31 +261,15 @@ def build_track(cfg: TrackCfg | None = None, robot: str = "dhav1w") -> Track:
         h = cfg.height if cfg.height is not None else DEFAULT_HEIGHT.get(kind, 0.0)
         tag = f"{kind}{k}"
         if kind == "uneven":
+            trough = h if cfg.trough_depth is None else cfg.trough_depth
+            asset, geom, slope = _uneven_hfield(tag, x0, x1, hw, h, trough, cfg, rng)
+            if not assets:
+                assets.append(_UNEVEN_MATERIAL)
+            assets.append(asset)
+            geoms.append(geom)
             heights[kind] = h
-            depth = h if cfg.pothole_depth is None else cfg.pothole_depth
-            # Own random stream, so the bump layout is the same with and without potholes.
-            holes = _pothole_deck(geoms, tag, x0, x1, hw, depth, cfg,
-                                  np.random.default_rng((cfg.seed, 1, k))) if depth > 0 else None
-            ramp = max(1.0, 10.0 * depth) if holes is not None else 0.0
-            base = depth if holes is not None else 0.0  # the bumps sit on the deck
-            if holes is not None:
-                heights["potholes"] = depth
-            spacing, n = 0.55, 0
-            for xi in np.arange(x0 + ramp + 0.3, x1 - ramp - 0.3, spacing):
-                for yi in np.arange(-hw + 0.2, hw - 0.2, spacing):
-                    bx = xi + rng.uniform(-0.35, 0.35) * spacing
-                    by = yi + rng.uniform(-0.35, 0.35) * spacing
-                    rise = rng.uniform(0.35, 1.0) * h
-                    r = 0.28 * rng.uniform(0.8, 1.4)
-                    # No bump over a pothole: its cap would bridge the hole.
-                    cap = math.sqrt(max(r * r - (r - rise) ** 2, 0.0))
-                    if h <= 0 or any(xa - cap < bx < xb + cap and ya - cap < by < yb + cap
-                           for xa, xb, ya, yb in holes or ()):
-                        continue
-                    geoms.append(f'    <geom name="{tag}_bump_{n}" type="sphere" size="{r:.3f}"'
-                                 f' pos="{bx:.3f} {by:.3f} {base + rise - r:.4f}" material="stair"'
-                                 f' contype="1" conaffinity="1"/>')
-                    n += 1
+            heights["troughs"] = trough
+            heights["uneven_max_slope_deg"] = max(slope, heights.get("uneven_max_slope_deg", 0.0))
         elif kind == "bars":
             heights[kind] = h
             for n, xb in enumerate(np.arange(x0 + 1.0, x1 - 0.5, cfg.spacing)):
@@ -266,7 +329,8 @@ def build_track(cfg: TrackCfg | None = None, robot: str = "dhav1w") -> Track:
         f'<mujoco model="{robot}_track">\n'
         f'  <include file="{scenebuild.ROBOTS[robot][1]}"/>\n'
         f"{scenebuild._SCENE_VISUAL}{scenebuild._SCENE_ASSETS}"
-        "  <worldbody>\n" + scenebuild._SCENE_LIGHT + scenebuild._FLOOR_GEOM
+        + ("  <asset>\n" + "\n".join(assets) + "\n  </asset>\n" if assets else "")
+        + "  <worldbody>\n" + scenebuild._SCENE_LIGHT + scenebuild._FLOOR_GEOM
         + "\n".join(geoms) + ("\n" if geoms else "") + "  </worldbody>\n</mujoco>\n"
     )
     return Track(xml=xml, path=None, segments=segments, half_width=hw, x_end=x_end, heights=heights)

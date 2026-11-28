@@ -14,7 +14,7 @@
 # policy is tested at the top speed it claims (and that the evaluator reads).
 # Track runs are 100 m from standing with the line-hold driver unless noted.
 #
-#   A  dash:      max vx on flat and on uneven (6 cm bumps + potholes)
+#   A  dash:      max vx on flat and on uneven (6 cm crests + troughs)
 #   B  control:   drift (no heading hold), spin at +-max wz, turn at max vx +- max wz,
 #                 backward at min vx, max vy (if nonzero), stop from max vx, random commands
 #   C  payload:   10 / 15 / 20 / 25 kg x whole-robot COM shift {none, +-7 cm x, +-7 cm y,

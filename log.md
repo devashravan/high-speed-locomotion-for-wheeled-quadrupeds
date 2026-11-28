@@ -5,7 +5,52 @@ next update, since it is only known after committing),
 newest first: what changed, why, and what to check if
 something breaks. The branch starts from `deva-split-arch` at `2fddbd5`.
 
-## Split VPIES: Phase 3 settle at the measured 1.4 m/s^2; at-cap commands held to the episode's end
+## Eval: rolling uneven terrain (heightfield crests and troughs) in the scenario track
+
+**What:**
+- `scripts/_track_builder.py`, `uneven`: the half-buried spheres and the
+  pothole deck (rectangular drops) are replaced by one MuJoCo heightfield
+  per segment (`_uneven_hfield`, 4 cm grid). Crests and troughs are
+  elongated Gaussians at random points with random height (30-100 % of the
+  crest height / trough depth), width (`uneven_width`, log-uniform
+  0.12-0.5 m std across the narrow axis), length (1-2.5x the width) and
+  direction, `uneven_density` 4 per m^2 (~0.5 m apart). Overlaps keep the
+  larger feature. Under them a 3-8 m swell (`uneven_swell` 0.2 of the
+  relief), over them a 2 mm ripple. The relief is rescaled so the highest
+  crest is exactly `height` and the deepest trough exactly `trough_depth`.
+- Slope cap `uneven_max_slope_deg` 20: a feature is never narrower than
+  its height allows, and where a crest meets a trough the surface is
+  smoothed until the cap holds. Measured max 16-18 deg, median ~3-4 deg.
+- The ground plane cannot have holes, so the heightfield's mean level is
+  `trough_depth` above it, faded in over a smoothstep at both ends and on
+  shoulders just outside the track width (length
+  `max(1, 3 (crest + trough) / tan(cap))` m); the full +-2 m track keeps
+  the whole relief.
+- Rendered with the floor's blue checker (`_UNEVEN_MATERIAL`, ~0.5 m
+  squares) so the squares bend over the relief; a flat colour showed it
+  only through shading, which the scene light washed out.
+- `track.heights` (and `metrics.json` `terrain_heights`) adds `troughs` and
+  `uneven_max_slope_deg`.
+- `scripts/eval_scenario_dhav1w.py`: `--pothole-depth` -> `--trough-depth`
+  (default: the crest height, 0 = crests only); new `--uneven-max-slope`,
+  `--uneven-density`, `--uneven-width MIN MAX`. `eval_scenario_dhav1w.sh`:
+  comment only, its cases run unchanged.
+
+**Why:** spheres and rectangular potholes are not what outdoor uneven
+ground looks like; the problem's terrain is rolling, like dunes.
+
+**Checked (CPU, plain MuJoCo):** builds and loads alone and chained with
+`bars`; crest / trough heights exact at 4-10 cm; the robot dropped on it
+rests on the heightfield contacts (wheel cylinders collide fine); EGL
+render from the eval's video camera. No policy rollout on it yet. No
+training code changed.
+
+**Watch:** `uneven` results before this commit are not comparable: the
+default 6 cm is now +6 / -6 cm of continuous relief. Each 30 m segment
+writes a ~1 MB scene XML (heights inline). `_course_builder.py` still has
+its own sphere bumps.
+
+## `b7efd9c` Split VPIES: Phase 3 settle at the measured 1.4 m/s^2; at-cap commands held to the episode's end
 
 **What:**
 - `atcap_hold` (new, `XTerraVelocityCommandCfg`, default off): an at-cap

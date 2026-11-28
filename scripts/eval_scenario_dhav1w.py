@@ -28,7 +28,7 @@ What is new:
     python scripts/eval_scenario_dhav1w.py --policy runA/model_900_jit.pt \\
         --cmd-vel max 0 0 --distance 100 --payload-kg 10 --heading-hold line
 
-    # 250 N lateral pushes at 2 m/s on 8 cm bumps, 10 ms actuator latency
+    # 250 N lateral pushes at 2 m/s on 8 cm crests / troughs, 10 ms actuator latency
     python scripts/eval_scenario_dhav1w.py --policy runA/model_900_jit.pt \\
         --cmd-vel 2 0 0 --duration 20 --terrain uneven --terrain-height 0.08 \\
         --push-force 250 --push-count 3 --push-side alternate --latency-ms 10
@@ -1027,9 +1027,15 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--terrain", nargs="+", default=["flat"], choices=track_builder.TERRAINS,
                    help="Terrain kind; several are chained, --segment-len each.")
     g.add_argument("--terrain-height", type=float, default=None,
-                   help="Bump / obstacle height [m] (default: 0.06 uneven, 0.10 otherwise).")
-    g.add_argument("--pothole-depth", type=float, default=None,
-                   help="Pothole depth on uneven terrain [m] (default: the bump height; 0 = bumps only).")
+                   help="Crest / obstacle height [m] (default: 0.06 uneven, 0.10 otherwise).")
+    g.add_argument("--trough-depth", type=float, default=None,
+                   help="Trough depth on uneven terrain [m] (default: the crest height; 0 = crests only).")
+    g.add_argument("--uneven-max-slope", type=float, default=20.0,
+                   help="Uneven terrain: steepest flank of a single crest or trough [deg].")
+    g.add_argument("--uneven-density", type=float, default=4.0,
+                   help="Uneven terrain: crests + troughs per m^2; mean spacing ~ 1/sqrt(density) m.")
+    g.add_argument("--uneven-width", type=float, nargs=2, default=(0.12, 0.5), metavar=("MIN", "MAX"),
+                   help="Uneven terrain: crest / trough width (std across its narrow axis) range [m].")
     g.add_argument("--terrain-spacing", type=float, default=2.0, help="Gap between bars / platforms [m].")
     g.add_argument("--slope-deg", type=float, default=10.0)
     g.add_argument("--segment-len", type=float, default=10.0)
@@ -1179,7 +1185,9 @@ def main():
         patches.append((x0, x1, min(y0, y1), max(y0, y1), mu))
     track = track_builder.build_track(track_builder.TrackCfg(
         terrains=tuple(args.terrain), length=track_len, runup=args.runup, width=args.track_width,
-        segment_len=args.segment_len, height=args.terrain_height, pothole_depth=args.pothole_depth,
+        segment_len=args.segment_len, height=args.terrain_height, trough_depth=args.trough_depth,
+        uneven_max_slope_deg=args.uneven_max_slope,
+        uneven_density=args.uneven_density, uneven_width=tuple(args.uneven_width),
         spacing=args.terrain_spacing,
         slope_deg=args.slope_deg, seed=args.seed, friction_patches=tuple(patches)))
     scene = track_builder.write_track(track)
