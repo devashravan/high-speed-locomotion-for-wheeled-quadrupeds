@@ -1018,3 +1018,383 @@ class KneeGuardBCPPO(PostureBCPPO):
         self._updates_done += 1
         out.update({"kg_bc_all": ta / max(n, 1), "kg_bc_thigh_calf": tl / max(n, 1)})
         return out
+
+
+# ===== Objective C2 FrontShift (27 Nov, Codex 135) =====
+# Distil the front-shift wrapper (collab/tools/offset_wrap.py) into the network. See collab/tools/patch_objc2.py.
+C2_SCALE = (0.125, 0.25, 0.25, 1.0) * 4          # deploy.yaml action scales per joint (wheel entries unused)
+
+
+class FrontShiftBCPPO(RelabelBCPPO):
+    def __init__(self, actor, critic, storage, **kwargs) -> None:
+        os.environ.setdefault("XT_W2A_BETA", "1.0:10,0.5:15,0.25:15,0:40")
+        super().__init__(actor, critic, storage, **kwargs)
+        dq = [float(v) for v in os.environ["XT_C2_DQ"].split(",")]
+        assert len(dq) == 16 and all(dq[k] == 0.0 for k in WHEEL_COLS), "XT_C2_DQ: 16 values, wheels 0"
+        self._c2_dq = torch.tensor(dq, device=self.device)
+        self._c2_da = self._c2_dq / torch.tensor(C2_SCALE, device=self.device)
+        self._c2_key = os.environ.get("XT_C2_KEY", "c2_front")
+        self._c2_wg = float(os.environ.get("XT_C2_WGATE", "1.0"))
+        st = self.storage
+        self._c2_buf = torch.zeros(st.num_transitions_per_env, st.num_envs, dtype=torch.bool, device=self.device)
+        self._c2_gate = torch.zeros(st.num_envs, dtype=torch.bool, device=self.device)   # gate of the NEXT observation
+        self._c2_prev = None
+        self._c2_la = [0.0, 0.0]
+        print(f"[INFO] FrontShiftBCPPO: dq {dq}  key {self._c2_key}  gate weight {self._c2_wg}  beta {self._w2a_beta}")
+
+    def _c2_shift(self, obs, g):
+        """Copy of obs with the actor's joint_pos frames - g dq and last_action frames - g da (g: [B] float)."""
+        a = obs["actor"]
+        hist = a.shape[-1] // ONE_STEP_WIDTH
+        assert a.shape[-1] == hist * ONE_STEP_WIDTH and hist >= 1
+        jp0, la0 = 9 * hist, 41 * hist                    # term-major: command, ang_vel, gravity (3 each), then joint_pos
+        b = a.clone()
+        gg = g.unsqueeze(-1)
+        for j in range(hist):
+            b[..., jp0 + 16 * j:jp0 + 16 * (j + 1)] -= gg * self._c2_dq
+            b[..., la0 + 16 * j:la0 + 16 * (j + 1)] -= gg * self._c2_da
+        out = obs.clone()
+        out["actor"] = b
+        return out
+
+    def act(self, obs):
+        if self._w2a_teacher is None:
+            self._w2a_teacher = load_anchor_reference(self._raw_actor, self._w2a_path, self.device)
+        actions = EstimatorPPO.act(self, obs)             # the student's action (not RelabelBCPPO.act: no command remap)
+        n = actions.shape[0]
+        # layout self-check: the newest last_action frame of the observation is the action executed one step ago
+        a = obs["actor"]
+        hist = a.shape[-1] // ONE_STEP_WIDTH
+        if self._c2_prev is not None:
+            la = a[:, 41 * hist + 16 * (hist - 1):41 * hist + 16 * hist]
+            self._c2_la[0] += float((la - self._c2_prev).abs().mean(-1).median())
+            self._c2_la[1] += 1.0
+        if self._w2a_mask is None:
+            self._w2a_mask = self._draw(n, actions.device)
+        if self._beta() == 0.0:                           # Codex 136: no teacher episode carries into the student-only phase
+            self._w2a_mask.zero_()
+        if self._w2a_mask.any():
+            g = self._c2_gate.to(actions.device).float()
+            with torch.no_grad():
+                t_act = self._w2a_teacher(self._c2_shift(obs, g), stochastic_output=True) + g.unsqueeze(-1) * self._c2_da
+            actions = torch.where(self._w2a_mask.unsqueeze(-1), t_act, actions)
+            self.transition.actions = actions
+        self._c2_prev = actions.detach().clone()
+        return actions
+
+    def process_env_step(self, obs, rewards, dones, extras) -> None:
+        self._c2_buf[self.storage.step].copy_(self._c2_gate)          # gate of the observation stored in this transition
+        super().process_env_step(obs, rewards, dones, extras)
+        d = dones.to(self.device).bool().view(-1)
+        m = extras.get(self._c2_key) if extras else None
+        # the env's mask describes the episode that produced the NEXT observation; a reset env's new load is not known yet
+        self._c2_gate = torch.zeros_like(d) if m is None else (m.to(self.device).bool().view(-1) & ~d)
+
+    def update(self) -> dict[str, float]:
+        obs_all = self.storage.observations.flatten(0, 1)
+        g_all = self._c2_buf.flatten().float()
+        m = obs_all.batch_size[0]
+        assert g_all.shape[0] == m
+        out = {"w2a_beta": self._beta(), "w2a_teacher_env_frac": float(self._w2a_mask.float().mean()),
+               "c2_gate_frac": float(g_all.mean()),
+               "c2_la_check": self._c2_la[0] / max(self._c2_la[1], 1.0)}
+        self._c2_la = [0.0, 0.0]
+        tot = eg = eu = 0.0
+        ng = nu = n = 0
+        for _ in range(self._w2a_epochs):
+            perm = torch.randperm(m, device=self.device)
+            for chunk in perm.split(self._w2a_mb):
+                o, g = obs_all[chunk], g_all[chunk]
+                with torch.no_grad():
+                    self._w2a_teacher(self._c2_shift(o, g), stochastic_output=True)
+                    tgt = self._w2a_teacher.output_distribution_params[0].detach() + g.unsqueeze(-1) * self._c2_da
+                self.actor(o, stochastic_output=True)
+                mu = self.actor.output_distribution_params[0]
+                per = (mu - tgt).square().mean(-1)
+                w = 1.0 + (self._c2_wg - 1.0) * g
+                loss = (w * per).sum() / w.sum()
+                self._w2a_opt.zero_grad(set_to_none=True)
+                loss.backward()
+                nn.utils.clip_grad_norm_(self._raw_actor.mlp.parameters(), self.max_grad_norm)
+                self._w2a_opt.step()
+                tot += float(loss.detach())
+                pd = per.detach()
+                if bool((g > 0).any()):
+                    eg += float(pd[g > 0].mean())
+                    ng += 1
+                if bool((g == 0).any()):
+                    eu += float(pd[g == 0].mean())
+                    nu += 1
+                n += 1
+        # after the update: how much of the shift the student has on gated samples (1 = the full offset, 0 = none),
+        # measured against the UNSHIFTED teacher along the offset direction; and the same on ungated samples (want 0)
+        with torch.no_grad():
+            ids = torch.randperm(m, device=self.device)[:16384]
+            o, g = obs_all[ids], g_all[ids]
+            self._w2a_teacher(o, stochastic_output=True)
+            base = self._w2a_teacher.output_distribution_params[0]
+            self.actor(o, stochastic_output=True)
+            proj = ((self.actor.output_distribution_params[0] - base) * self._c2_da).sum(-1) / self._c2_da.square().sum()
+            if bool((g > 0).any()):
+                out["c2_shift_learned_gated"] = float(proj[g > 0].mean())
+            if bool((g == 0).any()):
+                out["c2_shift_learned_ungated"] = float(proj[g == 0].mean())
+        self.storage.clear()
+        self._w2a_n += 1
+        self._updates_done += 1
+        out.update({"w2a_bc": tot / max(n, 1), "c2_bc_gated": eg / max(ng, 1), "c2_bc_ungated": eu / max(nu, 1),
+                    "w2a_minibatches": float(n)})
+        return out
+# ===== end Objective C2 FrontShift =====
+
+
+# ===== Plan M MergeBC (27 Nov, Codex 137 / 138) =====
+class MergeBCPPO(RelabelBCPPO):
+    def __init__(self, actor, critic, storage, **kwargs) -> None:
+        os.environ.setdefault("XT_W2A_BETA", "1.0:5,0.5:10")
+        super().__init__(actor, critic, storage, **kwargs)
+        self._m_path = os.environ["XT_M_JIT"]
+        self._m_cap = float(os.environ.get("XT_M_CAP", "3.0"))
+        self._m_warm = int(os.environ.get("XT_M_WARM", "10"))
+        self._m_ramp = int(os.environ.get("XT_M_RAMP", "25"))
+        assert self._m_ramp > self._m_warm >= 0
+        self._m_wu = float(os.environ.get("XT_M_WU", "2.0"))
+        self._m_wl = float(os.environ.get("XT_M_WL", "1.0"))
+        self._m_key = os.environ.get("XT_M_KEY", "m_loaded")
+        st = self.storage
+        t, n = st.num_transitions_per_env, st.num_envs
+        self._m_lab = torch.zeros(t, n, 16, device=self.device)
+        self._m_w = torch.zeros(t, n, device=self.device)
+        self._m_gap = torch.zeros(t, n, device=self.device)        # |T1 - T0| at the visited state (logging)
+        self._m_gate = torch.zeros(n, dtype=torch.bool, device=self.device)   # gate of the NEXT observation
+        self._m_age = torch.zeros(n, dtype=torch.long, device=self.device)    # policy ticks since the env's reset
+        self._m_jit = None
+        self._m_hist = None           # [N, 12, 60]
+        self._m_fill = None
+        print(f"[INFO] MergeBCPPO: jit {self._m_path} cap {self._m_cap} warm {self._m_warm} ramp {self._m_ramp} "
+              f"weights unloaded {self._m_wu} loaded {self._m_wl} beta {self._w2a_beta}")
+
+    def act(self, obs):
+        if self._w2a_teacher is None:
+            self._w2a_teacher = load_anchor_reference(self._raw_actor, self._w2a_path, self.device)
+        actions = EstimatorPPO.act(self, obs)
+        mu = self.actor.output_distribution_params[0].detach()
+        a = obs["actor"]
+        n = a.shape[0]
+        h = a.shape[-1] // ONE_STEP_WIDTH
+        if self._m_jit is None:
+            self._m_jit = torch.jit.load(self._m_path, map_location=a.device)
+            self._m_jit.eval()
+        f = R3SprintBCPPO._frames(a, h)                                  # [N, h, 60]
+        full = torch.cat([f[:, :1].expand(n, 12 - h, f.shape[-1]), f], dim=1)
+        if self._m_hist is None:
+            self._m_hist = full.clone()
+            self._m_fill = torch.zeros(n, dtype=torch.bool, device=a.device)
+        else:
+            hist = torch.cat([self._m_hist[:, 1:], f[:, -1:]], dim=1)
+            self._m_hist = torch.where(self._m_fill[:, None, None], full, hist)
+            self._m_fill = torch.zeros_like(self._m_fill)
+        with torch.no_grad():
+            x12 = R3SprintBCPPO._flat(self._m_hist).clone()
+            x12[:, 0:36:3] = x12[:, 0:36:3].clamp(min=-0.5, max=self._m_cap)   # forward command of each of the 12 frames
+            arp = self._m_jit(x12)
+            self._w2a_teacher(obs, stochastic_output=True)
+            base = self._w2a_teacher.output_distribution_params[0].detach()
+        cy, cw = a[:, 3 * (h - 1) + 1], a[:, 3 * (h - 1) + 2]
+        straight = (cy.abs() < 0.1) & (cw.abs() < 0.2)
+        ramp = ((self._m_age.float() - self._m_warm) / float(self._m_ramp - self._m_warm)).clamp(0.0, 1.0)
+        w = (self._m_gate & straight).float() * ramp
+        label = base + w.unsqueeze(-1) * (arp - base)
+        k = self.storage.step
+        self._m_lab[k] = label
+        self._m_w[k] = w
+        self._m_gap[k] = (arp - base).abs().mean(-1)
+        if self._w2a_mask is None:
+            self._w2a_mask = self._draw(n, actions.device)
+        if self._beta() == 0.0:
+            self._w2a_mask.zero_()
+        if self._w2a_mask.any():
+            t_act = label + (actions - mu)
+            actions = torch.where(self._w2a_mask.unsqueeze(-1), t_act, actions)
+            self.transition.actions = actions
+        self._m_age += 1
+        return actions
+
+    def process_env_step(self, obs, rewards, dones, extras) -> None:
+        super().process_env_step(obs, rewards, dones, extras)
+        dn = dones.to(self.device).bool().view(-1)
+        m = extras.get(self._m_key) if extras else None
+        self._m_gate = torch.zeros_like(dn) if m is None else (m.to(self.device).bool().view(-1) & ~dn)
+        self._m_age[dn] = 0
+        if self._m_fill is not None:
+            self._m_fill = self._m_fill | dn
+
+    def update(self) -> dict[str, float]:
+        obs_all = self.storage.observations.flatten(0, 1)
+        lab_all = self._m_lab.flatten(0, 1)
+        w_all = self._m_w.flatten()
+        m = obs_all.batch_size[0]
+        assert lab_all.shape[0] == m
+        out = {"w2a_beta": self._beta(), "w2a_teacher_env_frac": float(self._w2a_mask.float().mean()),
+               "m_loaded_frac": float((w_all > 0.5).float().mean()), "m_ramp_frac": float(((w_all > 0) & (w_all <= 0.5)).float().mean()),
+               "m_teacher_gap_loaded": float(self._m_gap.flatten()[w_all > 0.5].mean()) if bool((w_all > 0.5).any()) else 0.0}
+        tot = tu = tl = gn = 0.0
+        n = 0
+        params = list(self._raw_actor.mlp.parameters())
+        for _ in range(self._w2a_epochs):
+            for chunk in torch.randperm(m, device=self.device).split(self._w2a_mb):
+                self.actor(obs_all[chunk], stochastic_output=True)
+                per = (self.actor.output_distribution_params[0] - lab_all[chunk]).square().mean(-1)
+                w = w_all[chunk]
+                lu = (per * (1.0 - w)).sum() / (1.0 - w).sum().clamp_min(1.0)
+                ll = (per * w).sum() / w.sum().clamp_min(1.0)
+                loss = self._m_wu * lu + self._m_wl * ll
+                self._w2a_opt.zero_grad(set_to_none=True)
+                loss.backward()
+                gn += float(nn.utils.clip_grad_norm_(params, self.max_grad_norm))
+                self._w2a_opt.step()
+                tot += float(loss.detach())
+                tu += float(lu.detach())
+                tl += float(ll.detach())
+                n += 1
+        with torch.no_grad():                                  # fit after the update, by label set, legs / wheels apart
+            ids = torch.randperm(m, device=self.device)[:32768]
+            self.actor(obs_all[ids], stochastic_output=True)
+            dd = (self.actor.output_distribution_params[0] - lab_all[ids]).abs()
+            legs = [i for i in range(16) if i not in WHEEL_COLS]
+            for name, sel in (("unl", w_all[ids] == 0), ("load", w_all[ids] > 0.5)):
+                if bool(sel.any()):
+                    out[f"m_abs_{name}_legs"] = float(dd[sel][:, legs].mean())
+                    out[f"m_abs_{name}_wheels"] = float(dd[sel][:, list(WHEEL_COLS)].mean())
+        b0 = self._beta()
+        self.storage.clear()
+        self._w2a_n += 1
+        self._updates_done += 1
+        if self._beta() != b0:        # schedule step: redraw EVERY env (the parent redraws only at resets, so in a
+            self._w2a_mask = self._draw(self._w2a_mask.numel(), self._w2a_mask.device)   # short run beta would not bite)
+        out.update({"w2a_bc": tot / max(n, 1), "m_bc_unl": tu / max(n, 1), "m_bc_load": tl / max(n, 1),
+                    "m_grad_norm": gn / max(n, 1), "w2a_minibatches": float(n)})
+        return out
+# ===== end Plan M MergeBC =====
+
+
+# ===== Objective D TurnBC (27 Nov, Codex 142) =====
+class TurnBCPPO(RelabelBCPPO):
+    def __init__(self, actor, critic, storage, **kwargs) -> None:
+        os.environ.setdefault("XT_W2A_BETA", "1.0:5,0.5:10")
+        super().__init__(actor, critic, storage, **kwargs)
+        self._d_path = os.environ["XT_D_JIT"]
+        self._d_selfpath = os.environ.get("XT_D_SELF_JIT", "")
+        self._d_wz = (float(os.environ.get("XT_D_WZ_LO", "0.1")), float(os.environ.get("XT_D_WZ_HI", "0.3")))
+        self._d_vx = (float(os.environ.get("XT_D_VX_FULL", "4.5")), float(os.environ.get("XT_D_VX_OFF", "5.0")))
+        self._d_vy = float(os.environ.get("XT_D_VY_MAX", "0.05"))
+        assert self._d_wz[1] > self._d_wz[0] >= 0 and self._d_vx[1] > self._d_vx[0]
+        self._d_wp = float(os.environ.get("XT_D_WP", "4.0"))
+        self._d_wt = float(os.environ.get("XT_D_WT", "1.0"))
+        st = self.storage
+        t, n = st.num_transitions_per_env, st.num_envs
+        self._d_lab = torch.zeros(t, n, 16, device=self.device)
+        self._d_w = torch.zeros(t, n, device=self.device)
+        self._d_gap = torch.zeros(t, n, device=self.device)        # |T1 - T0| at the visited state (logging)
+        self._d_par = torch.zeros(t, device=self.device)           # |student-parent jit - T0| (parity)
+        self._d_jit = None
+        self._d_self = None
+        print(f"[INFO] TurnBCPPO: turn teacher {self._d_path} gate |wz| {self._d_wz} vx {self._d_vx} |vy| <= {self._d_vy} "
+              f"weights protect {self._d_wp} turn {self._d_wt} beta {self._w2a_beta}")
+
+    def _gate(self, a):
+        h = a.shape[-1] // ONE_STEP_WIDTH
+        cx, cy, cw = a[:, 3 * (h - 1)], a[:, 3 * (h - 1) + 1], a[:, 3 * (h - 1) + 2]
+        wz = ((cw.abs() - self._d_wz[0]) / (self._d_wz[1] - self._d_wz[0])).clamp(0.0, 1.0)
+        vx = ((self._d_vx[1] - cx) / (self._d_vx[1] - self._d_vx[0])).clamp(0.0, 1.0)
+        return wz * vx * (cy.abs() <= self._d_vy).float() * (cx >= -0.05).float()
+
+    def act(self, obs):
+        if self._w2a_teacher is None:
+            self._w2a_teacher = load_anchor_reference(self._raw_actor, self._w2a_path, self.device)
+        actions = EstimatorPPO.act(self, obs)
+        mu = self.actor.output_distribution_params[0].detach()
+        a = obs["actor"]
+        n = a.shape[0]
+        if self._d_jit is None:
+            self._d_jit = torch.jit.load(self._d_path, map_location=a.device)
+            self._d_jit.eval()
+            if self._d_selfpath:
+                self._d_self = torch.jit.load(self._d_selfpath, map_location=a.device)
+                self._d_self.eval()
+        with torch.no_grad():
+            turn = self._d_jit(a)
+            self._w2a_teacher(obs, stochastic_output=True)
+            base = self._w2a_teacher.output_distribution_params[0].detach()
+            w = self._gate(a)
+            k = self.storage.step
+            if self._d_self is not None:
+                self._d_par[k] = (self._d_self(a) - base).abs().mean()
+        label = base + w.unsqueeze(-1) * (turn - base)
+        self._d_lab[k] = label
+        self._d_w[k] = w
+        self._d_gap[k] = (turn - base).abs().mean(-1)
+        if self._w2a_mask is None:
+            self._w2a_mask = self._draw(n, actions.device)
+        if self._beta() == 0.0:
+            self._w2a_mask.zero_()
+        if self._w2a_mask.any():
+            t_act = label + (actions - mu)
+            actions = torch.where(self._w2a_mask.unsqueeze(-1), t_act, actions)
+            self.transition.actions = actions
+        return actions
+
+    def update(self) -> dict[str, float]:
+        obs_all = self.storage.observations.flatten(0, 1)
+        lab_all = self._d_lab.flatten(0, 1)
+        w_all = self._d_w.flatten()
+        m = obs_all.batch_size[0]
+        assert lab_all.shape[0] == m
+        on = w_all > 0.5
+        out = {"w2a_beta": self._beta(), "w2a_teacher_env_frac": float(self._w2a_mask.float().mean()),
+               "d_turn_frac": float(on.float().mean()), "d_blend_frac": float(((w_all > 0) & ~on).float().mean()),
+               "d_teacher_gap_turn": float(self._d_gap.flatten()[on].mean()) if bool(on.any()) else 0.0,
+               "d_teacher_gap_other": float(self._d_gap.flatten()[w_all == 0].mean()) if bool((w_all == 0).any()) else 0.0,
+               "d_self_jit_parity": float(self._d_par.mean())}
+        tot = tp = tt = gn = 0.0
+        n = 0
+        params = list(self._raw_actor.mlp.parameters())
+        for _ in range(self._w2a_epochs):
+            for chunk in torch.randperm(m, device=self.device).split(self._w2a_mb):
+                self.actor(obs_all[chunk], stochastic_output=True)
+                per = (self.actor.output_distribution_params[0] - lab_all[chunk]).square().mean(-1)
+                w = w_all[chunk]
+                lp = (per * (1.0 - w)).sum() / (1.0 - w).sum().clamp_min(1.0)
+                lt = (per * w).sum() / w.sum().clamp_min(1.0)
+                loss = self._d_wp * lp + self._d_wt * lt
+                self._w2a_opt.zero_grad(set_to_none=True)
+                loss.backward()
+                gn += float(nn.utils.clip_grad_norm_(params, self.max_grad_norm))
+                self._w2a_opt.step()
+                tot += float(loss.detach())
+                tp += float(lp.detach())
+                tt += float(lt.detach())
+                n += 1
+        with torch.no_grad():                                  # fit after the update, by label set, legs / wheels apart
+            ids = torch.randperm(m, device=self.device)[:32768]
+            self.actor(obs_all[ids], stochastic_output=True)
+            dd = (self.actor.output_distribution_params[0] - lab_all[ids]).abs()
+            legs = [i for i in range(16) if i not in WHEEL_COLS]
+            a = obs_all["actor"][ids]
+            h = a.shape[-1] // ONE_STEP_WIDTH
+            cx = a[:, 3 * (h - 1)]
+            for name, sel in (("prot", w_all[ids] == 0), ("turn", w_all[ids] > 0.5), ("sprint", (w_all[ids] == 0) & (cx >= 5.5))):
+                if bool(sel.any()):
+                    out[f"d_abs_{name}_legs"] = float(dd[sel][:, legs].mean())
+                    out[f"d_abs_{name}_wheels"] = float(dd[sel][:, list(WHEEL_COLS)].mean())
+            out["d_sprint_frac"] = float((cx >= 5.5).float().mean())
+        b0 = self._beta()
+        self.storage.clear()
+        self._w2a_n += 1
+        self._updates_done += 1
+        if self._beta() != b0:        # schedule step: redraw every env (the parent redraws only at resets)
+            self._w2a_mask = self._draw(self._w2a_mask.numel(), self._w2a_mask.device)
+        out.update({"w2a_bc": tot / max(n, 1), "d_bc_prot": tp / max(n, 1), "d_bc_turn": tt / max(n, 1),
+                    "d_grad_norm": gn / max(n, 1), "w2a_minibatches": float(n)})
+        return out
+# ===== end Objective D TurnBC =====

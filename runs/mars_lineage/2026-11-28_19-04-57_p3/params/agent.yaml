@@ -1,0 +1,114 @@
+seed: 42
+num_steps_per_env: 48
+max_iterations: 160
+obs_groups:
+  actor: !!python/tuple
+  - actor
+  critic: !!python/tuple
+  - critic
+save_interval: 10
+experiment_name: mjlab/dhav1w_phase4_arm21b1
+run_name: p3
+logger: tensorboard
+wandb_project: mjlab
+wandb_tags: !!python/tuple []
+resume: false
+load_run: .*
+load_checkpoint: model_\d+\.pt
+clip_actions: 100.0
+upload_model: true
+class_name: OnPolicyRunner
+actor:
+  hidden_dims: !!python/tuple
+  - 512
+  - 256
+  - 128
+  activation: elu
+  obs_normalization: false
+  cnn_cfg: null
+  distribution_cfg:
+    class_name: GaussianDistribution
+    init_std: 1.0
+    std_type: scalar
+    std_range: !!python/tuple
+    - 1.0e-06
+    - 0.4
+  rnn_type: null
+  rnn_hidden_dim: 256
+  rnn_num_layers: 1
+  class_name: xterra_loco.mjlab.rl.estimator:EstimatorMLPModel
+  estimator_hidden_dims: !!python/tuple
+  - 256
+  - 128
+  estimator_activation: elu
+  estimator_target_group: estimator_target
+  wheel_ff: null
+  mirror: true
+critic:
+  hidden_dims: !!python/tuple
+  - 512
+  - 256
+  - 128
+  activation: elu
+  obs_normalization: false
+  cnn_cfg: null
+  distribution_cfg: null
+  rnn_type: null
+  rnn_hidden_dim: 256
+  rnn_num_layers: 1
+  class_name: MLPModel
+algorithm:
+  num_learning_epochs: 5
+  num_mini_batches: 8
+  learning_rate: 2.0e-05
+  schedule: fixed
+  gamma: 0.99
+  lam: 0.95
+  entropy_coef: 0.001
+  desired_kl: 0.01
+  max_grad_norm: 1.0
+  value_loss_coef: 1.0
+  use_clipped_value_loss: true
+  clip_param: 0.2
+  normalize_advantage_per_mini_batch: false
+  optimizer: adam
+  share_cnn_encoders: false
+  class_name: xterra_loco.mjlab.rl.joint_bc:TrackBCPPO
+  estimator_learning_rate: 0.0
+  actor_freeze_updates: 10
+  estimator_before_ppo: false
+  max_learning_rate: null
+  anchor_lambda: 0.0
+  anchor_lambda_end: 0.0
+  anchor_decay_updates: 1000
+  live_learning_epochs: null
+  anchor_mask_key: null
+  anchor_learning_rate: 1.0e-05
+  anchor_epochs: 1
+  anchor_action_weights: null
+  anchor_weights_from_update: 0
+  stand_bc_mask_key: null
+  stand_bc_learning_rate: 1.0e-05
+  stand_bc_lambda: null
+  stand_bc_min_samples: 0
+  stand_bc_epochs: 1
+  launch_bc_weight_key: null
+  launch_bc_teacher: null
+  launch_bc_learning_rate: 1.0e-05
+  launch_bc_term_dims: !!python/tuple
+  - 3
+  - 3
+  - 3
+  - 16
+  - 16
+  - 16
+  - 3
+  launch_bc_teacher_history: 12
+  launch_bc_obs_group: actor
+  anchor2_mask_key: null
+  anchor2_learning_rate: 1.0e-05
+  anchor2_cat_key: null
+  anchor_ref_path: null
+  risk_mask_key: null
+  risk_dilate_steps: 10
+  risk_min_samples: 64

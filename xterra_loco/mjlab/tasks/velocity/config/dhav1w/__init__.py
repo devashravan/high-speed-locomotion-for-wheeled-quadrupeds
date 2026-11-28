@@ -869,3 +869,124 @@ register_mjlab_task(
     rl_cfg=arm21a1_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+
+from .phase4_arm21s_env_cfg import arm21b1_env_cfg, arm21b1_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjB1",
+    env_cfg=arm21b1_env_cfg(),
+    play_env_cfg=arm21b1_env_cfg(play=True),
+    rl_cfg=arm21b1_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+
+from .phase4_arm21s_env_cfg import arm21b1b_env_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjB1b",
+    env_cfg=arm21b1b_env_cfg(),
+    play_env_cfg=arm21b1b_env_cfg(play=True),
+    rl_cfg=arm21b1_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+
+from .phase4_arm21s_env_cfg import arm21b1c_env_cfg, arm21b1c_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjB1c",
+    env_cfg=arm21b1c_env_cfg(),
+    play_env_cfg=arm21b1c_env_cfg(play=True),
+    rl_cfg=arm21b1c_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+
+from .phase4_arm21s_env_cfg import arm21b2_env_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjB2",
+    env_cfg=arm21b2_env_cfg(),
+    play_env_cfg=arm21b2_env_cfg(play=True),
+    rl_cfg=arm21b1c_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+
+from .phase4_arm21s_env_cfg import arm21b2b_env_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjB2b",
+    env_cfg=arm21b2b_env_cfg(),
+    play_env_cfg=arm21b2b_env_cfg(play=True),
+    rl_cfg=arm21b1c_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+
+from .phase4_arm21s_env_cfg import arm21b3_env_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjB3",
+    env_cfg=arm21b3_env_cfg(),
+    play_env_cfg=arm21b3_env_cfg(play=True),
+    rl_cfg=arm21b1c_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+
+from .phase4_arm21s_env_cfg import ObjC1Runner, arm21c1_env_cfg, arm21c1_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjC1",
+    env_cfg=arm21c1_env_cfg(),
+    play_env_cfg=arm21c1_env_cfg(play=True),
+    rl_cfg=arm21c1_runner_cfg(),
+    runner_cls=ObjC1Runner,
+)
+
+
+from .phase4_arm21s_env_cfg import ObjC2Runner as _ObjC2Runner, arm21c2_env_cfg, arm21c2_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjC2",
+    env_cfg=arm21c2_env_cfg(),
+    play_env_cfg=arm21c2_env_cfg(play=True),
+    rl_cfg=arm21c2_runner_cfg(),
+    runner_cls=_ObjC2Runner,
+)
+
+
+from .phase4_arm21s_env_cfg import ObjC1Runner as _ObjM1Runner, arm21m1_env_cfg, arm21m1_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjM1",
+    env_cfg=arm21m1_env_cfg(),
+    play_env_cfg=arm21m1_env_cfg(play=True),
+    rl_cfg=arm21m1_runner_cfg(),
+    runner_cls=_ObjM1Runner,
+)
+
+
+from .phase4_arm21s_env_cfg import arm21d1_env_cfg, arm21d1_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD1",
+    env_cfg=arm21d1_env_cfg(),
+    play_env_cfg=arm21d1_env_cfg(play=True),
+    rl_cfg=arm21d1_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+
+from .phase4_arm21s_env_cfg import arm21d2_env_cfg, arm21d2_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2",
+    env_cfg=arm21d2_env_cfg(),
+    play_env_cfg=arm21d2_env_cfg(play=True),
+    rl_cfg=arm21d2_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)

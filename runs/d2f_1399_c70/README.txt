@@ -1,0 +1,5 @@
+d2f @1399 (28 Nov 2026) - latest Objective D checkpoint: knee-stop + tuck fix on top of b1d_1076. Same 360 -> 16 contract, params = 1076's (limit 7.0), kp / kd unchanged. Evaluate model_1399_jit.pt.
+Measured vs b1d_1076 (team evaluator, measured leg curve, noise on): peak 6.151 vs 6.146 (12 seeds); rear knee past its straight stop at a 4 m/s command 0 % of the time vs 47 %; front wheels vs hip at commands 3 / 4 / 5: +32 / 0 / -45 mm vs -156 / -156 / -134; launch dip at command 4: 3.6 vs 9.3 deg; yaw reached at 1 / 2 / 4 m/s: 91 / 76 / 84 % vs 73 / 57 / 72; battery /93 on noise seeds 0 / 1 / 2: 86 / 87 / 84 vs 86 / 85 / 87.
+KNOWN PROBLEM: it FALLS FORWARD when the command jumps from a ~6 m/s sprint straight into reverse (battery B:random_cmds scenario 2, 2 of 3 noise seeds); 1076 survives that jump with 10-18 deg of pitch. Also slower at commands 3-4 (3.0 -> 2.81, 4.0 -> 3.59; 1076 3.08 / 3.90). Not an accepted base yet; a fix run (d2g) is in progress.
+43d273f4d2acbd3afb253580df8b9041 *model_1399_jit.pt
+02ade3af341c5f078dae60d566ab541f *model_1399.pt

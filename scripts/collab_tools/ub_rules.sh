@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Read-only: Slurm limits for this account and when a 1-GPU job could start. Also retire the direct-GPU picker.
+cd "D:/inter iit/collab/tools"
+bash mars_cmd.sh 'rm -f $HOME/GPU; echo "--- qos"; sacctmgr -n -p show qos format=name,priority,maxwall,maxtrespu,maxjobspu,maxsubmitpu,maxtres,grptres 2>&1 | head -6; echo "--- my assoc qos"; sacctmgr -n -p show assoc user=$(id -un) format=account,user,qos,defaultqos 2>&1 | head -3; echo "--- when would a job start"; cd $HOME; sbatch --test-only -p gpu --gres=gpu:1 --cpus-per-task=24 --mem=48G --time=00:45:00 --wrap "true" 2>&1; sbatch --test-only -p gpu --cpus-per-task=24 --mem=32G --time=00:30:00 --wrap "true" 2>&1; echo "--- pending queue with expected starts"; squeue --start -o "%.8i %.12u %.2t %.12b %.20S %R" 2>&1 | head -14; echo "--- running jobs time limits"; squeue -t R -o "%.8i %.12u %.10M %.10l %.12b" 2>&1 | head -10; date'

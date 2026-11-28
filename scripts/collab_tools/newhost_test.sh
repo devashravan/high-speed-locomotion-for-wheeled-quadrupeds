@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# New machine: login check and read-only inventory (nothing is created or changed).
+H=narmety_vamshi@10.13.1.162
+ssh -i ~/.ssh/mars_claude -o BatchMode=yes -o ConnectTimeout=10 $H 'echo LOGIN_OK; hostname; whoami; echo "--- os"; lsb_release -ds 2>/dev/null || head -2 /etc/os-release; uname -r; echo "--- cpu / ram"; nproc; free -g | sed -n 1,2p; echo "--- gpu"; nvidia-smi --query-gpu=index,name,memory.total,memory.used,utilization.gpu --format=csv 2>&1 | head -10; echo "--- gpu processes"; nvidia-smi --query-compute-apps=pid,used_memory,process_name --format=csv 2>&1 | head -10; echo "--- disk"; df -h ~ | tail -1; echo "--- home"; ls ~ | head -40; echo "--- python"; which python3 python conda uv 2>/dev/null; python3 --version 2>&1; echo "--- who else"; who | head; echo "--- tmux"; tmux ls 2>&1 | head; echo "--- load"; uptime' 2>&1

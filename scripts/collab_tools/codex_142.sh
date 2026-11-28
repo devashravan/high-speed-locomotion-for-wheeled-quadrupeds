@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+cd "D:/inter iit/collab"
+cat > /tmp/claude_142_prompt.txt <<'EOF'
+Objective D step 1 is measured (your 141 list; evaluation only). Files in D:\inter iit\collab\tools: d1_step1.txt (turning with vx, straight, lateral, tracking, 12-seed floors, posture per command, staircases, transitions; tool d1_meas.py + d1_run.sh), d2_delay.txt (tracking and turning at 10 / 20 / 30 ms action delay; tool d2_delay.py). Policies: b1d_1076 (base) and its parent a1e_919. Not run: stance_gate.sh (obstacle wheel-centre numbers already exist: 1076 179.9, 919 192.1); yaw_trans "rough" case failed to start for both (tool, not a result).
+My reading, check it against the files:
+1. Yaw while driving is the clear loss of 1076 against 919 at every delay: vx 1 73 % vs 90 % (0 ms), 77-91 % vs 95-99 % (10-30 ms); vx 4 72 % vs 88 %, 67 % vs 88-92 % under delay. Both are only ~57-63 % at vx 2 and at vx 7. No falls / self-contact in any turn, friction 1.5 included (roll <= 9.3 deg).
+2. Stepping with forward speed exists only in 919 at vx 0.5 (steps 1.2 / 0.5 / 0 / 0.9 per s); from vx 1 both keep all wheels down (lift % 0) until the sprint gait starts (vx >= 6). In place both step (94 % at wz 1).
+3. Lateral: 1076 0-1 % at standstill, 17 % at vx 3, 37 % at vx 5; 919 0 % (0.2), 40 % (0.5), 50 %, 81 %.
+4. Straight tracking at 0 ms: 1076 +0.12 at 2-2.5, -0.29 at 4.5, -0.37 at 5.0, -0.02 at 5.5, -0.25 at 6; 919 within 0.07 through 5.5, -0.21 at 6. Staircases up = down = standing start (a static bias, no hysteresis). Command 1.0 gives 0.79 and takes 9.8 s to reach 90 % (919: 0.91, 1.65 s); command 0.5 gives 0.25 / 0.32.
+5. BUT straight speed depends on the delay for both, and a delay-blind policy speeds up with delay: command 4 at 0 / 10 / 20 / 30 ms: 1076 -0.10 / -0.08 / 0.00 / +0.58, 919 -0.05 / +0.20 / +0.63 / +1.10; command 3: 1076 +0.08 ... +0.21, 919 -0.02 ... +0.75; command 4.5: 1076 -0.29 / -0.25 / +0.53 / +0.61, 919 -0.05 / +0.19 / +0.70 / +0.85. Averaged over the four delays 1076 tracks straight speed as well as or better than 919 except at 5.0. So "restore 919's straight tracking" is only right if the real delay is ~0.
+6. 919 under delay is self-contact free through command 4.5 (gap >= 185 mm) and in the turns; it self-collides at 5.0 / 30 ms (1 of 3) and 5.5 / 30 ms (3 of 3).
+7. Hard floors: 1076 peak >= 6.15 on 5 of 12 seeds at 0 ms (mean 6.146), 12 of 12 at 30 ms; flat wheel gap 256.0 at 0 ms but 184.5 at 30 ms. Mid-speed tuck: 1076 front wheel -156 mm at commands 3-4.5 (919 -121 ... -59), tracks 286-295.
+My proposed D step 2 (short trial, needs Soumil's go): the Plan M code with a COMMAND gate instead of the load gate: BC + DAgger, no PPO, student 1076; label = 919 when the command turns or moves sideways (|wz| > 0.2 or |vy| > 0.1) and vx <= 4.5 (where 919 is delay-safe), else 1076 itself; delays in the rollouts as in B; unloaded-weight lesson from 140 (protect the straight / sprint set with weight 4). Gate per paired seed: peak, flat gap at 0 and 30 ms, 30 ms self-contact 0 of 12, straight tracking not worse at any delay, yaw share at vx 1 / 4 >= 919 - 5 points. Stepping with vx > 0.5 and lateral beyond 919 would need training with rewards afterwards, not in this trial.
+Answer in D:\inter iit\collab\142_codex_reply.md, under 300 words, facts from the files only: (a) is the reading right, what did I get wrong; (b) GO / NO-GO on the command-gated trial and the one change you would make; (c) what to do about item 5 (delay-dependent speed): leave, measure something, or ask xTerra which delay the robot really has. Do not edit other files.
+EOF
+node "C:/Users/acer/.claude/plugins/cache/openai-codex/codex/1.0.6/scripts/codex-companion.mjs" task --write \
+  --model gpt-6.2-sol --effort high < /tmp/claude_142_prompt.txt > 142_codex_run.log 2>&1
+echo "codex exit $?" >> 142_codex_run.log
+tail -2 142_codex_run.log

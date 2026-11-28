@@ -86,6 +86,14 @@ class JointBCPPO(EstimatorPPO):
                         if os.environ.get("XT_STD_FREEZE", "1") == "1":
                             p.requires_grad_(False)
                         print(f"[INFO] action std {name} set to {v}")
+        # Objective B1 (Codex 116): XT_STD_KEEP=1 freezes the per-action std exactly as loaded (no overwrite)
+        if os.environ.get("XT_STD_KEEP", "0") == "1" and not getattr(self, "_std_kept", False):
+            self._std_kept = True
+            for name, p in self._raw_actor.named_parameters():
+                if "std" in name:
+                    p.requires_grad_(False)
+                    print(f"[INFO] action std {name} frozen as loaded: "
+                          f"{[round(float(v), 4) for v in p.detach().flatten()]}")
         return super().act(obs)
 
     def _ref(self):
@@ -151,8 +159,13 @@ class JointBCPPO(EstimatorPPO):
             self.storage.advantages = new.reshape(adv.shape).clone()       # storage tensors are inference tensors
             self.storage.observations["xt_bc"] = (~ms).float().unsqueeze(-1)
             s_info = {"s_ppo_frac": frac, "s_adv_nonsprint_absmax": float(new[~ms].abs().max()) if n_s < ms.numel() else 0.0}
+        # Objective B1c: BC only on the transitions the env flags (low-delay episodes); PPO on every sample
+        if os.environ.get("XT_B_BCMASK", "0") == "1" and not self._s_mode:
+            mb = self._anchor_mask_buf.clone().bool()                          # [T, N]
+            self.storage.observations["xt_bc"] = mb.float().unsqueeze(-1)
+            s_info = {"b1_bc_frac": float(mb.float().mean())}
         loss_dict = super().update()
-        if self._s_mode and "xt_bc" in self.storage.observations.keys():
+        if "xt_bc" in self.storage.observations.keys():
             del self.storage.observations["xt_bc"]
         loss_dict.update(s_info)
         loss_dict.update(self._jbc_diag)
@@ -180,3 +193,235 @@ class JointBCPPO(EstimatorPPO):
                 loss_dict[f"jbc_rmse_{name}_wheels"] = float(d[:, list(WHEELS)].square().mean().sqrt())
                 loss_dict[f"jbc_std_{name}"] = float(sd.mean())
         return loss_dict
+
+
+# ===== Objective D2 TrackBC (27 Nov, Codex 144 / 145) =====
+class TrackBCPPO(JointBCPPO):
+    """PPO + BC in one loss (JointBCPPO) with a COMMAND-gated hold, read from the newest command frame of the actor
+    observation (cx, cy, cw), at every action delay:
+      zero command (all |c| < 0.05)                                  -> frozen parent (XT_Y_ANCHOR), weight XT_D2_WSTAND
+      straight sprint (cx >= 5.5, |cy| < 0.05, |cw| < 0.1)           -> frozen parent, weight XT_D2_WSPRINT
+      gentle turn (|cy| < 1e-3, 0 <= cx <= 4.5, |cw| >= 0.3)         -> XT_D2_TURN_JIT (a1e_919 TorchScript), weight XT_D2_WTURN
+      free (weight 0): straight |cx| < 5.5 that is not zero, hard turns (cx >= 5.0, |cw| >= 0.3)
+      everything else                                                -> frozen parent, weight XT_D2_WREST
+    L_BC = sum_j w_j mse_j / max(1, number of rows with w_j > 0)   (Codex 145: divide by the row count, not by sum w)."""
+
+    def __init__(self, actor, critic, storage, **kw) -> None:
+        super().__init__(actor, critic, storage, **kw)
+        assert not self._s_mode and os.environ.get("XT_B_BCMASK", "0") != "1", "TrackBCPPO: inherited masks must be off"
+        self._d2_path = os.environ["XT_D2_TURN_JIT"]
+        self._d2_jit = None
+        g = lambda k, d: float(os.environ.get(k, d))  # noqa: E731
+        self._d2_w = {"stand": g("XT_D2_WSTAND", "1.0"), "sprint": g("XT_D2_WSPRINT", "1.0"),
+                      "turn": g("XT_D2_WTURN", "0.1"), "rest": g("XT_D2_WREST", "0.01")}
+        # Objective E1 (28 Nov): wheel request bound from the observation. XT_D2_E_WPROJ = alpha (0 = off): the wheel
+        # action may ask at most alpha x the wheel's torque-speed line at the observed wheel speed (kd 0.5, scale 5,
+        # line 14 N m / 45 rad/s), motoring faded out between XT_D2_E_WFADE and 39.8 rad/s. Applied (a) to the hold
+        # targets and (b) as a hinge on the student's own mean on EVERY row, weight XT_D2_E_WPROJ_W (x lambda).
+        self._e_alpha, self._e_fade = g("XT_D2_E_WPROJ", "0"), g("XT_D2_E_WFADE", "0")
+        self._e_wproj_w = g("XT_D2_E_WPROJ_W", "1.0")
+        # smoke 28 Nov: switched on at once the hinge moved the wheel means 0.8 action units in ONE update (KL 47, leg
+        # outputs disturbed) -> the bound is RAMPED in over XT_D2_E_WRAMP actor updates (alpha 1.7 -> alpha, fade and
+        # the 40 rad/s target cap fading in). Codex 157: only rows commanded forward >= XT_D2_E_WPROJ_CX (stand, creep,
+        # reverse, turning in place untouched); the sprint hold keeps the HIPS at XT_D2_WSPRINT_HIP.
+        self._e_ramp, self._e_cxmin = max(g("XT_D2_E_WRAMP", "60"), 1.0), g("XT_D2_E_WPROJ_CX", "2.0")
+        self._e_hipw = g("XT_D2_WSPRINT_HIP", str(self._d2_w["sprint"]))
+        self._d2_wfree = g("XT_D2_WFREE", "0")
+        self._d2_turn_parent = os.environ.get("XT_D2_TURN_PARENT", "0") == "1"
+        ro = os.environ.get("XT_D2_E_ROFF", "")
+        self._e_roff = tuple(float(v) for v in ro.split(",")) if ro else None
+        assert self._e_roff is None or (len(self._e_roff) in (2, 4) and max(abs(v) for v in self._e_roff) <= 0.3), ro
+        self._e_s0 = g("XT_D2_E_S0", "0")        # e3: ramp progress to start from when continuing a distilled student
+        self._e_flat = os.environ.get("XT_D2_E_FLAT", "0") == "1"
+        # e7: with XT_D2_E_FLAT_WHEEL=1 the wheel bound (label clamp + hinge) is also limited to flat, unloaded rows,
+        # so on rough ground and under payload the target is the parent's own wheel command (limits there are
+        # reported, not gated; the cap-only wrapper's battery showed the cap alone can cost obstacle cases).
+        self._e_flat_wheel = os.environ.get("XT_D2_E_FLAT_WHEEL", "0") == "1"
+        self._e_roff_straight = os.environ.get("XT_D2_E_ROFF_STRAIGHT", "0") == "1"
+        # e4 (Codex 160): the TEACHER label clamp may use its own bound (the exact wrapper, e.g. 0.90 / 38) while the
+        # student hinge uses XT_D2_E_WPROJ / XT_D2_E_WFADE (e.g. 0.94 / 39). Defaults = the student's values.
+        self._e_alpha_t = g("XT_D2_E_WPROJ_T", str(self._e_alpha))
+        self._e_fade_t = g("XT_D2_E_WFADE_T", str(self._e_fade))
+        self._e_last = (0.0, 0.0)
+        # P1 (28 Nov, posture; Soumil "Yes, train"): XT_D2_P_JIT = a TEACHER TorchScript (tools/pwrap.py wrapper of
+        # the start policy, e.g. ckpt/pkg_ps_em3w). Rows commanded forward > XT_D2_P_CX (default 5.0 = where the
+        # wrapper's command gate opens) take the teacher's action as the label for all 16 outputs with weight
+        # XT_D2_P_W, on every terrain / payload: the teacher is a function of the actor observation only (no
+        # privileged flag, no conflicting labels) and passed the battery itself. The label is blended in from the
+        # parent's target over XT_D2_P_RAMP actor updates (first-update jumps, see the wheel bound above).
+        self._p_path = os.environ.get("XT_D2_P_JIT", "")
+        self._p_jit = None
+        self._p_cx, self._p_w = g("XT_D2_P_CX", "5.0"), g("XT_D2_P_W", "1.0")
+        # p2 (mid / low speed posture teacher): the teacher rows are a command BAND, XT_D2_P_CX < cx < XT_D2_P_CXMAX
+        self._p_cxmax = g("XT_D2_P_CXMAX", "1e9")
+        self._p_ramp, self._p_diag = max(g("XT_D2_P_RAMP", "30"), 1.0), True
+        if self._p_path:
+            print(f"[INFO] TrackBCPPO: posture teacher {self._p_path} on rows {self._p_cx} < cx < {self._p_cxmax}, weight {self._p_w}, "
+                  f"ramp {self._p_ramp}")
+        print(f"[INFO] TrackBCPPO: lambda {self._jbc_lam} weights {self._d2_w} turn teacher {self._d2_path} "
+              f"wheel bound alpha {self._e_alpha} fade {self._e_fade} weight {self._e_wproj_w} ramp {self._e_ramp} "
+              f"cx >= {self._e_cxmin} sprint hip hold {self._e_hipw}")
+
+    def _e_wheel_bounds(self, a, alpha0=None, fade0=None):
+        """(lo, hi) [n, 4] bounds on the wheel ACTIONS from the newest observation frame (same law as tools/gov95.py),
+        ramped in; rows commanded below XT_D2_E_WPROJ_CX are unbounded. alpha0 / fade0 override the student's
+        XT_D2_E_WPROJ / XT_D2_E_WFADE (used for the TEACHER label clamp, Codex 160)."""
+        s = max(self._e_s0, min(max((self._updates_done - self._actor_freeze) / self._e_ramp, 0.0), 1.0))
+        a_fin = self._e_alpha if alpha0 is None else alpha0
+        fade = self._e_fade if fade0 is None else fade0
+        alpha = a_fin + (1.7 - a_fin) * (1.0 - s)
+        h = a.shape[-1] // ONE_STEP_WIDTH
+        jv0 = h * 25 + 16 * (h - 1)      # joint_vel_rel block (terms 3 3 3 16 16 16 3: starts at 25), newest frame
+        dq = a[:, jv0:jv0 + 16][:, list(WHEELS)] / 0.05
+        wc = dq.clamp(-90.0, 90.0)
+        hi = (14.0 * (1.0 - wc / 45.0)).clamp(max=14.0)
+        lo = (14.0 * (-1.0 - wc / 45.0)).clamp(min=-14.0)
+        anchor = torch.minimum(torch.maximum(torch.zeros_like(lo), lo), hi)
+        hi = anchor + alpha * (hi - anchor)
+        lo = anchor + alpha * (lo - anchor)
+        if fade > 0.0:
+            gf = 1.0 - s * (1.0 - ((39.8 - dq.abs()) / (39.8 - fade)).clamp(0.0, 1.0))
+            hi = torch.where(dq >= 0.0, hi.clamp(min=0.0) * gf + hi.clamp(max=0.0), hi)
+            lo = torch.where(dq < 0.0, lo.clamp(max=0.0) * gf + lo.clamp(min=0.0), lo)
+        # smoke 4: the raw wheel actions sit ABOVE the 45 rad/s action clip (sprint rmse to the bound 1.2 action units),
+        # so even alpha 1.7 pulled them down in one update (BC gradient 84 x PPO). Extra slack of 3 action units that
+        # shrinks to 0 over the ramp: the bound comes down 0.05 units per update.
+        slack = 3.0 * (1.0 - s)
+        cap = (40.0 + 10.0 * (1.0 - s)) / 5.0 + slack            # explicit wheel target cap, -> 40 rad/s
+        a_lo = ((lo / 0.5 + dq) / 5.0 - slack).clamp(min=-cap)
+        a_hi = ((hi / 0.5 + dq) / 5.0 + slack).clamp(max=cap)
+        off = (a[:, 3 * (h - 1)] < self._e_cxmin).unsqueeze(1)
+        return torch.where(off, torch.full_like(a_lo, -1e6), a_lo), torch.where(off, torch.full_like(a_hi, 1e6), a_hi)
+
+    def _d2_sets(self, a):
+        h = a.shape[-1] // ONE_STEP_WIDTH
+        cx, cy, cw = a[:, 3 * (h - 1)], a[:, 3 * (h - 1) + 1], a[:, 3 * (h - 1) + 2]
+        straight = (cy.abs() < 0.05) & (cw.abs() < 0.1)
+        stand = (cx.abs() < 0.05) & (cy.abs() < 0.05) & (cw.abs() < 0.05)      # Codex 146: all three, not |wz| < 0.1
+        sprint = straight & (cx >= 5.5)
+        turn = (cy.abs() < 1e-3) & (cx >= 0.0) & (cx <= 4.5) & (cw.abs() >= 0.3)
+        free = (straight & ~stand & ~sprint) | ((cx >= 5.0) & (cw.abs() >= 0.3))
+        rest = ~(stand | sprint | turn | free)
+        return {"stand": stand, "sprint": sprint, "turn": turn, "free": free, "rest": rest}
+
+    def _d2_target(self, obs):
+        """(weights [n], target means [n, 16], sets) for a batch of observations."""
+        ref = self._ref()
+        ref(obs, stochastic_output=True)
+        tgt = ref.output_distribution_params[0].detach().clone()
+        a = obs["actor"]
+        sets = self._d2_sets(a)
+        w = torch.zeros(a.shape[0], device=a.device)
+        for k in ("rest", "turn", "sprint", "stand"):                # later entries take precedence
+            w = torch.where(sets[k], torch.full_like(w, self._d2_w[k]), w)
+        # e2 (28 Nov, Codex 159: plain distillation of the wrapped parent): XT_D2_WFREE holds the BC-free rows to the
+        # parent too (default 0 = free), XT_D2_TURN_PARENT=1 uses the parent instead of the a1e_919 turn teacher.
+        w = torch.where(sets["free"] & ~sets["stand"] & ~sets["sprint"] & ~sets["turn"],
+                        torch.full_like(w, self._d2_wfree), w)
+        t = sets["turn"] & (not self._d2_turn_parent)
+        if bool(t.any()):
+            if self._d2_jit is None:
+                self._d2_jit = torch.jit.load(self._d2_path, map_location=a.device)
+                self._d2_jit.eval()
+            tgt[t] = self._d2_jit(a[t]).to(tgt.dtype)
+        if self._p_path:                             # P1: posture teacher labels on the sprint-command rows
+            if self._p_jit is None:
+                self._p_jit = torch.jit.load(self._p_path, map_location=a.device)
+                self._p_jit.eval()
+            hh = a.shape[-1] // ONE_STEP_WIDTH
+            pm = (a[:, 3 * (hh - 1)] > self._p_cx) & (a[:, 3 * (hh - 1)] < self._p_cxmax)
+            if self._p_diag and bool((~pm).any()):   # once: below its gate the teacher must BE the parent
+                self._p_diag = False
+                dd = (self._p_jit(a[~pm][:4096]).to(tgt.dtype) - tgt[~pm][:4096]).abs()
+                print(f"[INFO] TrackBCPPO: teacher vs parent on rows below the gate: max |diff| {float(dd.max()):.5f}, "
+                      f"99.9 % {float(torch.quantile(dd.flatten(), 0.999)):.5f} action units ({int((~pm).sum())} rows)")
+            if bool(pm.any()):
+                sp = min(max((self._updates_done - self._actor_freeze + 1) / self._p_ramp, 0.0), 1.0)
+                tt = self._p_jit(a[pm]).to(tgt.dtype)
+                tgt[pm] = tgt[pm] + sp * (tt - tgt[pm])
+                w = torch.where(pm, torch.full_like(w, self._p_w), w)
+            sets = dict(sets)
+            sets["pteach"] = pm
+        # Objective E1: rear-leg offsets of the wrapper search (tools/ws_w1 / w2: rear thigh back, rear knee more
+        # bent, faded in with the forward command 5 -> 6 m/s as in tools/gov95.py) on the parent's hold targets,
+        # ramped in with the wheel bound. XT_D2_E_ROFF = "dthigh,dcalf" in rad (thigh / calf action scale 0.25).
+        if self._e_roff is not None:
+            s = max(self._e_s0, min(max((self._updates_done - self._actor_freeze) / self._e_ramp, 0.0), 1.0))
+            h = a.shape[-1] // ONE_STEP_WIDTH
+            og = ((a[:, 3 * (h - 1)] - 5.0) / 1.0).clamp(0.0, 1.0) * (~t).to(tgt.dtype) * s
+            if "xt_flat" in obs.keys():           # e5: trims only on flat tiles with an unloaded robot
+                og = og * obs["xt_flat"].reshape(-1).to(tgt.dtype)
+            if self._e_roff_straight:             # e8: trims only on straight commands (e6 @2000 lost yaw in sprint
+                cy, cw = a[:, 3 * (h - 1) + 1], a[:, 3 * (h - 1) + 2]   # turns: 0.26 vs 0.32 rad/s at command 6, wz 0.5)
+                og = og * ((cy.abs() < 0.05) & (cw.abs() < 0.1)).to(tgt.dtype)
+            ro = self._e_roff                    # rear thigh, rear calf [, front thigh, front calf] (rad)
+            cols = [(9, ro[0]), (13, ro[0]), (10, ro[1]), (14, ro[1])]
+            if len(ro) == 4:
+                cols += [(1, ro[2]), (5, ro[2]), (2, ro[3]), (6, ro[3])]
+            for col, d in cols:
+                tgt[:, col] = tgt[:, col] + og * (d / 0.25)
+        return w, tgt, sets
+
+    def _bc_loss(self, batch, n):
+        if self._updates_done < self._actor_freeze:
+            return torch.zeros((), device=self.device)
+        mu = self.actor.output_distribution_params[0][:n]
+        with torch.no_grad():
+            w, tgt, sets = self._d2_target(batch.observations[:n])
+        ex = None
+        if self._e_alpha > 0.0:
+            with torch.no_grad():
+                ao = batch.observations[:n]["actor"]
+                lo, hi = self._e_wheel_bounds(ao)                                      # student hinge
+                lo_t, hi_t = self._e_wheel_bounds(ao, self._e_alpha_t, self._e_fade_t)   # teacher label clamp
+                ob = batch.observations[:n]
+                if self._e_flat_wheel and "xt_flat" in ob.keys():   # e7: wheel bound only on flat, unloaded rows
+                    nf = (ob["xt_flat"].reshape(-1) < 0.5).unsqueeze(1)
+                    lo, hi = torch.where(nf, torch.full_like(lo, -1e6), lo), torch.where(nf, torch.full_like(hi, 1e6), hi)
+                    lo_t = torch.where(nf, torch.full_like(lo_t, -1e6), lo_t)
+                    hi_t = torch.where(nf, torch.full_like(hi_t, 1e6), hi_t)
+                tgt[:, list(WHEELS)] = torch.maximum(torch.minimum(tgt[:, list(WHEELS)], hi_t), lo_t)
+            mw = mu[:, list(WHEELS)]
+            ex = (mw - hi).clamp(min=0.0) + (lo - mw).clamp(min=0.0)
+        per = (mu - tgt).square().mean(dim=-1)
+        bc = (w * per).sum() / (w > 0).float().sum().clamp_min(1.0)
+        if self._e_hipw != self._d2_w["sprint"]:                 # sprint rows: hips held at their own weight
+            sp = sets["sprint"].float()
+            hip = (mu - tgt)[:, [0, 4, 8, 12]].square().sum(dim=-1) / 16.0
+            bc = bc + (self._e_hipw - self._d2_w["sprint"]) * (sp * hip).sum() / (w > 0).float().sum().clamp_min(1.0)
+        if ex is not None:
+            bc = bc + self._e_wproj_w * ex.square().mean()
+            self._e_last = (float(ex.detach().mean()), float((ex.detach() > 1e-4).float().mean()))
+        if self._jbc_first:
+            self._jbc_first = False
+            self._grad_diag(batch, n, bc)
+        return bc
+
+    def update(self) -> dict[str, float]:
+        flat_on = self._e_flat and getattr(self, "_anchor_mask_buf", None) is not None
+        if flat_on:                              # e5: per-transition "flat tile, unloaded" flag for _d2_target
+            self.storage.observations["xt_flat"] = self._anchor_mask_buf.clone().float().unsqueeze(-1)
+        out = super().update()
+        if flat_on:
+            out["e_flat_frac"] = float(self._anchor_mask_buf.float().mean())
+            if "xt_flat" in self.storage.observations.keys():
+                del self.storage.observations["xt_flat"]
+        dev = torch.device(self.device)
+        with torch.no_grad(), torch.random.fork_rng(devices=[dev] if dev.type == "cuda" else []):   # Codex 146
+            obs_all = self.storage.observations.flatten(0, 1)
+            m = obs_all.batch_size[0]
+            ids = torch.randperm(m, device=self.device)[:32768]
+            o = obs_all[ids]
+            w, tgt, sets = self._d2_target(o)
+            self.actor(o, stochastic_output=True)
+            d = self.actor.output_distribution_params[0] - tgt
+            for k, s in sets.items():
+                out[f"d2_frac_{k}"] = float(s.float().mean())
+                if bool(s.any()):
+                    out[f"d2_rmse_{k}_legs"] = float(d[s][:, list(LEGS)].square().mean().sqrt())
+                    out[f"d2_rmse_{k}_wheels"] = float(d[s][:, list(WHEELS)].square().mean().sqrt())
+            out["d2_bc_rows"] = float((w > 0).float().mean())
+            if self._e_alpha > 0.0:
+                out["e_wheel_excess_action"], out["e_wheel_over_bound_frac"] = self._e_last
+        return out
+# ===== end Objective D2 TrackBC =====
