@@ -774,7 +774,7 @@ Steady state is from 5 s after the start; pitch positive = nose-down.
   10800/clear sit at 0.96–1.13 rad and pitch nose-up. A rear-thigh term in the wrapper's pitch edit (instead of only
   the calves) is the variant to test.
 
-## 8. Wrapper teacher and motor-efficiency rewards (2026-11-28, uncommitted)
+## 8. Wrapper teacher and motor-efficiency rewards (2026-11-28)
 
 The teammates' Approach B (`teacher_student_approaches.md`): the student (v2 11800) drives, a teacher relabels
 every state it visits. The teacher is v2 11800 itself with fixed, observation-only corrections, so it reads the
@@ -902,3 +902,12 @@ posture: its sensor averages 15 rays over 0.4 x 0.2 m under the base, which foll
 on 10 cm blocks: 0.375-0.507 m, 5-95 %, around a 0.447 mean). In v2's sweep the term would cost 2.9 /s in group E,
 0.17 /s with payloads (C). **Fix:** fade the term out as the ray heights under the base spread from 2 to 5 cm, and
 weight -20 -> -10. Restart from v2's model_11800 (`--run_name distil_wrap2`).
+
+### 8.7 Server check of the fixed-lean teacher and the restart (2026-11-28)
+
+Group E on the server (`analysis/scenario_sweep_dhav1w/distil_measured/wrap_teacher_v3`, measured motor, 6 m/s
+limits): **16/18**, failing mixed s0 and uneven 8 cm s0. v2 11800: 15/18 (mixed s0, mixed s2, uneven 8 cm s0); the
+first teacher 14/18 (blocks s0, mixed s0, mixed s2, uneven 8 cm s1). No failure v2 doesn't have, and mixed s2
+passes. Gate passed; training restarted from v2's model_11800 as `distil_wrap2` (9defeb3). To watch over the first
+300 iterations against the stopped run: `base_height_band` against `track_lin_vel_x` (was -4.8 / +1.25),
+`fell_over` near v2's 0.22, `Train/mean_reward` positive, `distil/agree_A` and KL.
