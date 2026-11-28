@@ -1,0 +1,625 @@
+D:\inter iit\high-speed-locomotion-for-wheeled-quadrupeds\.venv\Lib\site-packages\mjlab\scene\scene.py:66: UserWarning: Entity 'robot' has 3 keyframes; only the first one will be used.
+  self._add_entities()
+D:\inter iit\high-speed-locomotion-for-wheeled-quadrupeds\.venv\Lib\site-packages\mjlab\scene\scene.py:66: UserWarning: Entity 'robot' has non-default <option> fields (cone, impratio, integrator, timestep) that will not be propagated by MjSpec.attach(). Use MujocoCfg instead.
+  self._add_entities()
+WARNING: Attach conflict when attaching 'dhav1w' to 'mjlab scene', policy is 'warning'
+timestep: parent has 0.002, child has 0.0005, keeping parent value
+impratio: parent has 1, child has 100, keeping parent value
+integrator: parent has 0, child has 1, keeping parent value
+cone: parent has 0, child has 1, keeping parent value
+
+D:\inter iit\high-speed-locomotion-for-wheeled-quadrupeds\.venv\Lib\site-packages\mjlab\sim\sim.py:252: UserWarning: Attach conflict when attaching 'dhav1w' to 'mjlab scene', policy is 'warning'
+timestep: parent has 0.002, child has 0.0005, keeping parent value
+impratio: parent has 1, child has 100, keeping parent value
+integrator: parent has 0, child has 1, keeping parent value
+cone: parent has 0, child has 1, keeping parent value
+  compiled = spec.compile()
+[WARN] clip_actions=100.0: deploy applies per-joint clips from deploy.yaml, NOT this global box — sim and robot will differ unless the controller mirrors it.
+[INFO] substrate: mjlab=1.5.3, mujoco-warp=3.10.0.3, warp-lang=1.15.0, rsl-rl-lib=5.4.0
+[INFO] Training with: device=cuda:0, seed=42, rank=0
+[INFO] Logging experiment in directory: logs\him_rsl_rl\mjlab\smoke\highspeed\2026-11-06_22-29-14_teacher_smoke_r3
+Setting seed: 42
+Warp 1.15.0 initialized:
+   CUDA Toolkit 12.9, Driver 13.3
+   Devices:
+     "cpu"      : "Intel64 Family 6 Model 186 Stepping 2, GenuineIntel"
+     "cuda:0"   : "NVIDIA GeForce RTX 4050 Laptop GPU" (6 GiB, sm_89, mempool enabled)
+   Kernel cache:
+     D:\inter iit\high-speed-locomotion-for-wheeled-quadrupeds\.cache\warp\1.15.0
+Module mujoco_warp._src.smooth c4020f1 load on device 'cuda:0' took 12.10 ms  (cached)
+Module _nxn_broadphase__locals__kernel_cd21dc9b cd21dc9 load on device 'cuda:0' took 3.44 ms  (cached)
+Module ccd_hfield_kernel_builder__locals__ccd_hfield_kernel_0d470a88 0d470a8 load on device 'cuda:0' took 5.47 ms  (cached)
+Module ccd_hfield_kernel_builder__locals__ccd_hfield_kernel_9351116c 9351116 load on device 'cuda:0' took 5.43 ms  (cached)
+Module ccd_kernel_builder__locals__ccd_kernel_a7343ea3 a7343ea load on device 'cuda:0' took 4.96 ms  (cached)
+Module ccd_kernel_builder__locals__ccd_kernel_a7343ea3 d0387bb load on device 'cuda:0' took 5.17 ms  (cached)
+Module ccd_kernel_builder__locals__ccd_kernel_3c2dbb73 3c2dbb7 load on device 'cuda:0' took 6.81 ms  (cached)
+Module ccd_kernel_builder__locals__ccd_kernel_3c2dbb73 9d781a9 load on device 'cuda:0' took 5.57 ms  (cached)
+Module ccd_kernel_builder__locals__ccd_kernel_cbeadd26 cbeadd2 load on device 'cuda:0' took 7.10 ms  (cached)
+Module ccd_kernel_builder__locals__ccd_kernel_cbeadd26 5934896 load on device 'cuda:0' took 6.10 ms  (cached)
+Module _primitive_narrowphase__locals__primitive_narrowphase_a33400a1 a33400a load on device 'cuda:0' took 2.67 ms  (cached)
+Module mujoco_warp._src.constraint 36c8060 load on device 'cuda:0' took 2.57 ms  (cached)
+Module _friction_dof__locals__kernel_0cd98302 0cd9830 load on device 'cuda:0' took 2.98 ms  (cached)
+Module _limit_slide_hinge__locals__kernel_7e77232e 7e77232 load on device 'cuda:0' took 2.68 ms  (cached)
+Module _efc_contact_init__locals__kernel_db957632 db95763 load on device 'cuda:0' took 2.36 ms  (cached)
+Module _efc_contact_jac_dense__locals__kernel_15133f64 884864c load on device 'cuda:0' took 3.06 ms  (cached)
+Module _efc_contact_update__locals__kernel_e1a06f21 e1a06f2 load on device 'cuda:0' took 3.27 ms  (cached)
+Module mujoco_warp._src.sensor de892d8 load on device 'cuda:0' took 8.21 ms  (cached)
+Module mujoco_warp._src.forward bfd9fb5 load on device 'cuda:0' took 5.82 ms  (cached)
+Module mujoco_warp._src.passive d8c18c6 load on device 'cuda:0' took 6.67 ms  (cached)
+Module mujoco_warp._src.forward b068ad6 load on device 'cuda:0' took 5.28 ms  (cached)
+Module _qfrc_smooth__locals__kernel_3ac7164a 3ac7164 load on device 'cuda:0' took 2.66 ms  (cached)
+Module mujoco_warp._src.support ca784c5 load on device 'cuda:0' took 2.71 ms  (cached)
+Module _tile_cholesky_factorize_solve_block__locals__kernel_60466b99 75f6622 load on device 'cuda:0' took 87.81 ms  (cached)
+Module _solve_init_dof__locals__kernel_03c5735a 03c5735 load on device 'cuda:0' took 2.99 ms  (cached)
+Module mujoco_warp._src.solver 3a105a0 load on device 'cuda:0' took 6.26 ms  (cached)
+Module _solve_init_jaref_kernel__locals__kernel_b7c4a241 b7c4a24 load on device 'cuda:0' took 2.86 ms  (cached)
+Module mul_m_kernel__locals___mul_m_4f80c25f 4f80c25 load on device 'cuda:0' took 2.38 ms  (cached)
+Module _update_constraint_efc__locals__kernel_7b921a6e 7b921a6 load on device 'cuda:0' took 3.41 ms  (cached)
+Module _update_constraint_init_qfrc_constraint_dense__locals__kernel_87c13c1d 87c13c1 load on device 'cuda:0' took 2.60 ms  (cached)
+Module _update_gradient_zero_grad_dot__locals__kernel_ca4acd13 ca4acd1 load on device 'cuda:0' took 3.18 ms  (cached)
+Module _update_gradient_grad__locals__kernel_9e296ebd 9e296eb load on device 'cuda:0' took 2.54 ms  (cached)
+Module _update_gradient_JTDAJ_dense_tiled__locals__kernel_2f90a2d7 fa6332f load on device 'cuda:0' took 7.88 ms  (cached)
+Module _update_gradient_cholesky__locals__kernel_34625f6b 7497c59 load on device 'cuda:0' took 120.21 ms  (cached)
+Module _linesearch_iterative_kernel__locals__kernel_d431e7de 4c12f05 load on device 'cuda:0' took 3.94 ms  (cached)
+Module _contact_sort__locals__contact_sort_8d950af1 a76bf05 load on device 'cuda:0' took 2.62 ms  (cached)
+Module mujoco_warp._src.derivative 833f5d0 load on device 'cuda:0' took 4.13 ms  (cached)
+Module _next_time_builder__locals___next_time_8c8bbcbc 8c8bbcb load on device 'cuda:0' took 2.49 ms  (cached)
+Module reset_data__locals__reset_xfrc_applied_aec370af aec370a load on device 'cuda:0' took 2.72 ms  (cached)
+Module reset_data__locals__reset_M_96396a8d 96396a8 load on device 'cuda:0' took 2.50 ms  (cached)
+Module reset_data__locals__reset_mocap_b321694c b321694 load on device 'cuda:0' took 3.51 ms  (cached)
+Module reset_data__locals__reset_contact_88cd7446 88cd744 load on device 'cuda:0' took 2.71 ms  (cached)
+Module reset_data__locals__reset_sleep_1c5b28e7 1c5b28e load on device 'cuda:0' took 3.59 ms  (cached)
+Module reset_data__locals__reset_nworld_1ba8fb6e 1ba8fb6 load on device 'cuda:0' took 2.71 ms  (cached)
+Module mujoco_warp._src.render_util 97c6606 load on device 'cuda:0' took 4.54 ms  (cached)
+Module mujoco_warp._src.bvh f2c5137 load on device 'cuda:0' took 4.65 ms  (cached)
+Module mujoco_warp._src.ray afebb35 load on device 'cuda:0' took 3.61 ms  (cached)
+
++---------------------------------+
+|         Base Environment        |
++------------------------+--------+
+| Property               | Value  |
++------------------------+--------+
+| Number of environments | 64     |
+| Environment device     | cuda:0 |
+| Environment seed       | 42     |
+| Physics step-size      | 0.005  |
+| Environment step-size  | 0.02   |
++------------------------+--------+
+
+[INFO] <EventManager> contains 3 active terms.
++-------------------------------------+
+| Active Event Terms in Mode: 'reset' |
++--------+----------------------------+
+| Index  | Name                       |
++--------+----------------------------+
+|   0    | reset_base                 |
+|   1    | reset_robot_joints         |
+|   2    | base_inertia               |
++--------+----------------------------+
++---------------------------------------+
+| Active Event Terms in Mode: 'startup' |
++-----------+---------------------------+
+|   Index   | Name                      |
++-----------+---------------------------+
+|     0     | foot_friction             |
+|     1     | encoder_bias              |
++-----------+---------------------------+
++------------------------------------+
+| Active Event Terms in Mode: 'step' |
++------------+-----------------------+
+|   Index    | Name                  |
++------------+-----------------------+
+|     0      | push_force            |
+|     1      | yaw_moment            |
++------------+-----------------------+
++-----------------------------+
+| Domain Randomization Fields |
++-------+---------------------+
+| Index | Field Name          |
++-------+---------------------+
+|   0   | geom_friction       |
+|   1   | body_mass           |
+|   2   | body_ipos           |
+|   3   | body_inertia        |
+|   4   | body_iquat          |
+|   5   | body_subtreemass    |
+|   6   | dof_invweight0      |
+|   7   | body_invweight0     |
+|   8   | tendon_length0      |
+|   9   | tendon_invweight0   |
+|   10  | actuator_acc0       |
++-------+---------------------+
+
+Module repeat_array_kernel_f3ffbc3f f56645b load on device 'cuda:0' took 2.64 ms  (cached)
+Module repeat_array_kernel_f3ffbc3f 4f333d3 load on device 'cuda:0' took 2.74 ms  (cached)
+Module repeat_array_kernel_f3ffbc3f 4e2538d load on device 'cuda:0' took 2.39 ms  (cached)
+Module repeat_array_kernel_f3ffbc3f a3edeb9 load on device 'cuda:0' took 2.39 ms  (cached)
+[INFO] <CommandManager> contains 3 active terms.
++---------------------------------------------+
+|             Active Command Terms            |
++-------+------------+------------------------+
+| Index | Name       |          Type          |
++-------+------------+------------------------+
+|   0   | twist      | XTerraVelocityCommand  |
+|   1   | base_pose  | UniformBasePoseCommand |
+|   2   | gait_clock |    GaitClockCommand    |
++-------+------------+------------------------+
+
+[INFO] <ActionManager> contains 8 active terms.
++---------------------------------+
+| Active Action Terms (shape: 16) |
++--------+---------+--------------+
+| Index  | Name    |    Dimension |
++--------+---------+--------------+
+|   0    | Pos_FL  |            3 |
+|   1    | Vel_FL  |            1 |
+|   2    | Pos_FR  |            3 |
+|   3    | Vel_FR  |            1 |
+|   4    | Pos_RL  |            3 |
+|   5    | Vel_RL  |            1 |
+|   6    | Pos_RR  |            3 |
+|   7    | Vel_RR  |            1 |
++--------+---------+--------------+
+
+[INFO] <ObservationManager> contains 5 groups.
++------------------------------------------------------------+
+| Active Observation Terms in Group: 'actor' (shape: (360,)) |
++--------+-------------------------+-------------------------+
+| Index  | Name                    |          Shape          |
++--------+-------------------------+-------------------------+
+|   0    | command                 |     (18,)  ← 6×(3,)     |
+|   1    | base_ang_vel            |     (18,)  ← 6×(3,)     |
+|   2    | projected_gravity       |     (18,)  ← 6×(3,)     |
+|   3    | joint_pos               |     (96,)  ← 6×(16,)    |
+|   4    | joint_vel               |     (96,)  ← 6×(16,)    |
+|   5    | actions                 |     (96,)  ← 6×(16,)    |
+|   6    | pose_commands           |     (18,)  ← 6×(3,)     |
++--------+-------------------------+-------------------------+
++-------------------------------------------------------------+
+| Active Observation Terms in Group: 'critic' (shape: (414,)) |
++----------+------------------------------------+-------------+
+|  Index   | Name                               |    Shape    |
++----------+------------------------------------+-------------+
+|    0     | command                            |     (3,)    |
+|    1     | base_ang_vel                       |     (3,)    |
+|    2     | projected_gravity                  |     (3,)    |
+|    3     | joint_pos                          |    (16,)    |
+|    4     | joint_vel                          |    (16,)    |
+|    5     | actions                            |    (16,)    |
+|    6     | pose_commands                      |     (3,)    |
+|    7     | base_lin_vel                       |     (3,)    |
+|    8     | height_scan                        |    (187,)   |
+|    9     | foot_air_time                      |     (4,)    |
+|    10    | foot_contact                       |     (4,)    |
+|    11    | foot_contact_forces                |    (12,)    |
+|    12    | foot_terrain_history               |    (144,)   |
++----------+------------------------------------+-------------+
++---------------------------------------------------------------------+
+| Active Observation Terms in Group: 'estimator_target' (shape: (3,)) |
++---------------+-----------------------------------+-----------------+
+|     Index     | Name                              |      Shape      |
++---------------+-----------------------------------+-----------------+
+|       0       | base_lin_vel                      |       (3,)      |
++---------------+-----------------------------------+-----------------+
++--------------------------------------------------------------+
+| Active Observation Terms in Group: 'teacher' (shape: (377,)) |
++---------+--------------------------+-------------------------+
+|  Index  | Name                     |          Shape          |
++---------+--------------------------+-------------------------+
+|    0    | command                  |     (18,)  ← 6×(3,)     |
+|    1    | base_ang_vel             |     (18,)  ← 6×(3,)     |
+|    2    | projected_gravity        |     (18,)  ← 6×(3,)     |
+|    3    | joint_pos                |     (96,)  ← 6×(16,)    |
+|    4    | joint_vel                |     (96,)  ← 6×(16,)    |
+|    5    | actions                  |     (96,)  ← 6×(16,)    |
+|    6    | pose_commands            |     (18,)  ← 6×(3,)     |
+|    7    | base_lin_vel             |           (3,)          |
+|    8    | foot_contact             |           (4,)          |
+|    9    | gait_clock               |          (10,)          |
++---------+--------------------------+-------------------------+
++---------------------------------------------------------------------+
+| Active Observation Terms in Group: 'teacher_critic' (shape: (424,)) |
++-----------+-----------------------------------------+---------------+
+|   Index   | Name                                    |     Shape     |
++-----------+-----------------------------------------+---------------+
+|     0     | command                                 |      (3,)     |
+|     1     | base_ang_vel                            |      (3,)     |
+|     2     | projected_gravity                       |      (3,)     |
+|     3     | joint_pos                               |     (16,)     |
+|     4     | joint_vel                               |     (16,)     |
+|     5     | actions                                 |     (16,)     |
+|     6     | pose_commands                           |      (3,)     |
+|     7     | base_lin_vel                            |      (3,)     |
+|     8     | height_scan                             |     (187,)    |
+|     9     | foot_air_time                           |      (4,)     |
+|     10    | foot_contact                            |      (4,)     |
+|     11    | foot_contact_forces                     |     (12,)     |
+|     12    | foot_terrain_history                    |     (144,)    |
+|     13    | gait_clock                              |     (10,)     |
++-----------+-----------------------------------------+---------------+
+
+[INFO] <TerminationManager> contains 4 active terms.
++-----------------------------------+
+|      Active Termination Terms     |
++-------+----------------+----------+
+| Index | Name           | Time Out |
++-------+----------------+----------+
+|   0   | time_out       |   True   |
+|   1   | base_contact   |  False   |
+|   2   | bad_root_state |  False   |
+|   3   | fell_over      |  False   |
++-------+----------------+----------+
+
+[INFO] <RewardManager> contains 44 active terms.
++-----------------------------------------------+
+|              Active Reward Terms              |
++-------+------------------------------+--------+
+| Index | Name                         | Weight |
++-------+------------------------------+--------+
+|   0   | track_lin_vel_x              |    1.0 |
+|   1   | track_lin_vel_x_lin          |    0.3 |
+|   2   | track_lin_vel_y_lin          |    1.0 |
+|   3   | track_lin_vel_y              |    1.0 |
+|   4   | track_avg_lin_vel_xy         |    0.5 |
+|   5   | track_ang_vel_z              |    1.0 |
+|   6   | lin_vel_z                    |   -2.0 |
+|   7   | ang_vel_xy                   |  -0.05 |
+|   8   | flat_orientation             |   -2.5 |
+|   9   | base_height                  |   -5.0 |
+|   10  | joint_torques                | -2e-05 |
+|   11  | action_rate                  |  -0.08 |
+|   12  | smoothness                   |  -0.04 |
+|   13  | wheel_action_rate            |  -0.01 |
+|   14  | wheel_action_smoothness      | -0.005 |
+|   15  | wheel_air_dwell              |   -1.0 |
+|   16  | wheel_contact_cycles         | -0.005 |
+|   17  | soft_landing                 | -0.002 |
+|   18  | joint_deviation_hip          |   -0.1 |
+|   19  | joint_pos_penalty            |   -0.5 |
+|   20  | stand_still                  |   -0.5 |
+|   21  | no_command_motion            | -0.005 |
+|   22  | directional_progress         |    1.0 |
+|   23  | off_direction                |   -0.5 |
+|   24  | ground_reaction_force_moving | -2e-05 |
+|   25  | track_ang_vel_z_lin          |    1.0 |
+|   26  | wheel_slip                   |  -0.05 |
+|   27  | joint_torque_rate            | -5e-08 |
+|   28  | joint_pos_limits             |   -1.0 |
+|   29  | energy_eff                   |    0.5 |
+|   30  | leg_terrain_contact          |   -1.0 |
+|   31  | self_collision               |   -1.0 |
+|   32  | riser_lift                   |    1.0 |
+|   33  | riser_push                   |   -1.0 |
+|   34  | pair_double_lift             |   -1.0 |
+|   35  | terrain_rise                 |    3.0 |
+|   36  | heading_hold                 |   -0.5 |
+|   37  | sprint_speed                 |    1.0 |
+|   38  | stance_retraction            |    0.5 |
+|   39  | wheel_air_time               |    0.3 |
+|   40  | wheel_overspeed              | -0.005 |
+|   41  | clock_swing_clear            |    1.5 |
+|   42  | clock_swing_unload           |    1.0 |
+|   43  | clock_stance_load            |    0.5 |
++-------+------------------------------+--------+
+
+[INFO] <CurriculumManager> contains 2 active terms.
++-------------------------+
+| Active Curriculum Terms |
++-------+-----------------+
+| Index | Name            |
++-------+-----------------+
+|   0   | terrain_levels  |
+|   1   | speed_levels    |
++-------+-----------------+
+
+[INFO] <MetricsManager> contains 1 active terms.
++-------------------------+
+|   Active Metrics Terms  |
++-------+-----------------+
+| Index | Name            |
++-------+-----------------+
+|   0   | mean_action_acc |
++-------+-----------------+
+
+[INFO] <NullRecorderManager> (inactive)
+Module mujoco_warp._src.io 466491b load on device 'cuda:0' took 4.51 ms  (cached)
+Module _tile_cholesky_factorize_block__locals__kernel_74c7d8fe 481b1b3 load on device 'cuda:0' took 62.23 ms  (cached)
+Module _tile_cholesky_solve_block__locals__kernel_569fe69b 47fb506 load on device 'cuda:0' took 60.32 ms  (cached)
+--------------------------------------------------------------------------------
+Resolved observation sets: 
+	 actor :  ('teacher',)
+	 critic :  ('teacher_critic',)
+--------------------------------------------------------------------------------
+Actor Model: TeacherMLPModel(
+  (obs_normalizer): Identity()
+  (distribution): GaussianDistribution()
+  (mlp): MLP(
+    (0): Linear(in_features=377, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=16, bias=True)
+  )
+)
+Critic Model: MLPModel(
+  (obs_normalizer): Identity()
+  (mlp): MLP(
+    (0): Linear(in_features=424, out_features=512, bias=True)
+    (1): ELU(alpha=1.0)
+    (2): Linear(in_features=512, out_features=256, bias=True)
+    (3): ELU(alpha=1.0)
+    (4): Linear(in_features=256, out_features=128, bias=True)
+    (5): ELU(alpha=1.0)
+    (6): Linear(in_features=128, out_features=1, bias=True)
+  )
+)
+[INFO] Wrote deploy descriptor: logs\him_rsl_rl\mjlab\smoke\highspeed\2026-11-06_22-29-14_teacher_smoke_r3\params\deploy.yaml
+[INFO] warm start from runs/p3_s5b/teacher_init.pt
+[INFO] restored speed-curriculum state: {'_xt_speed_cap_x': 3.6999999999999997, '_xt_speed_last_change': 0, '_xt_speed_win_err': 15536.019718170166, '_xt_speed_win_mag': 106208.50424194336, '_xt_speed_win_cnt': 29923.0, '_xt_speed_win_eps': 113.0, '_xt_speed_win_falls': 8.0, '_xt_speed_rel_err': 0.14486665255632902, '_xt_speed_abs_err': 0.5107632778022899, '_xt_speed_fall_frac': 0.15}
+[WARN] terrain levels not restored (num_envs changed 4096 -> 64); the speed curriculum restarts from its floor.
+[INFO] warm start: curriculum restored
+[INFO] warm start: actor + critic transferred; optimizer, iteration counter and curriculum start fresh
+Storing git diff for 'high-speed-locomotion-for-wheeled-quadrupeds' in: logs\him_rsl_rl\mjlab\smoke\highspeed\2026-11-06_22-29-14_teacher_smoke_r3\git\high-speed-locomotion-for-wheeled-quadrupeds.diff
+################################################################################
+[1m                             Learning iteration 0/3                             [0m
+
+                                     Run name: teacher_smoke_r3
+                                  Total steps: 1,536
+                             Steps per second: 409
+                   Collection / learning time: 3.245s / 0.505s
+------------------------------------- PPO --------------------------------------
+                              mean value loss: 0.0666
+                          mean surrogate loss: 0.0399
+                            mean entropy loss: 7.9748
+                                learning rate: 1.00e-05
+                              mean action std: 0.40
+                       action std min/med/max: 0.32 / 0.36 / 0.50
+                                  mean reward: 0.63
+                          mean episode length: 9.50
+-------------------------------- Episode Reward --------------------------------
+                                  action_rate: -0.0014
+                                   ang_vel_xy: -0.0001
+                                  base_height: -0.0000
+                            clock_stance_load: 0.0002
+                            clock_swing_clear: 0.0012
+                           clock_swing_unload: 0.0007
+                         directional_progress: 0.0002
+                                   energy_eff: 0.0006
+                             flat_orientation: -0.0000
+                 ground_reaction_force_moving: -0.0001
+                                 heading_hold: -0.0000
+                          joint_deviation_hip: -0.0001
+                             joint_pos_limits: -0.0000
+                            joint_pos_penalty: -0.0015
+                            joint_torque_rate: -0.0003
+                                joint_torques: -0.0001
+                          leg_terrain_contact: 0.0000
+                                    lin_vel_z: -0.0006
+                            no_command_motion: -0.0003
+                                off_direction: -0.0000
+                             pair_double_lift: 0.0000
+                                   riser_lift: 0.0000
+                                   riser_push: 0.0000
+                               self_collision: 0.0000
+                                   smoothness: -0.0016
+                                 soft_landing: -0.0004
+                                 sprint_speed: 0.0000
+                            stance_retraction: 0.0000
+                                  stand_still: -0.0002
+                                 terrain_rise: 0.0000
+                              track_ang_vel_z: 0.0031
+                          track_ang_vel_z_lin: 0.0059
+                         track_avg_lin_vel_xy: 0.0001
+                              track_lin_vel_x: 0.0028
+                          track_lin_vel_x_lin: 0.0015
+                              track_lin_vel_y: 0.0063
+                          track_lin_vel_y_lin: 0.0061
+                            wheel_action_rate: -0.0002
+                      wheel_action_smoothness: -0.0001
+                              wheel_air_dwell: -0.0002
+                               wheel_air_time: 0.0000
+                         wheel_contact_cycles: -0.0007
+                              wheel_overspeed: 0.0000
+                                   wheel_slip: -0.0000
+----------------------------- Episode Termination ------------------------------
+                               bad_root_state: 0.0000
+                                 base_contact: 0.0000
+                                    fell_over: 0.0000
+                                     time_out: 1.0000
+------------------------------- Episode Metrics --------------------------------
+                              mean_action_acc: 0.6765
+---------------------------------- Curriculum ----------------------------------
+                   speed_levels/atcap_abs_err: 0.5108
+                 speed_levels/atcap_fall_frac: 0.1500
+                   speed_levels/atcap_rel_err: 0.1449
+                     speed_levels/speed_cap_x: 3.7000
+                  terrain_levels/demoted_frac: 0.0000
+                terrain_levels/fall_frac/flat: 0.0000
+    terrain_levels/fall_frac/hf_pyramid_slope: 0.0000
+        terrain_levels/fall_frac/random_rough: 0.0000
+              terrain_levels/fall_frac/stairs: 0.0000
+                           terrain_levels/max: 0.0000
+                          terrain_levels/mean: 0.0000
+                 terrain_levels/promoted_frac: 0.0000
+----------------------------------- Metrics ------------------------------------
+                       base_pose/error_height: 0.1137
+                  base_pose/error_orientation: 0.0313
+                        gait_clock/frac_bound: 0.7500
+                       gait_clock/frac_gallop: 0.2500
+                    gait_clock/phase_lock_cnt: 2.0000
+                    gait_clock/phase_lock_sum: 1.0000
+                           nonfinite_obs_envs: 0.0000
+                             twist/band_x_cnt: 0.0000
+                             twist/band_x_err: 0.0000
+                             twist/band_x_mag: 0.0000
+                             twist/band_y_cnt: 0.0000
+                             twist/band_y_err: 0.0000
+                             twist/band_y_mag: 0.0000
+                           twist/band_yaw_cnt: 0.0000
+                           twist/band_yaw_err: 0.0000
+                           twist/band_yaw_mag: 0.0000
+                           twist/error_vel_xy: 0.0407
+                          twist/error_vel_yaw: 0.0044
+                        twist/expected_net_dx: 0.0355
+                        twist/expected_net_dy: 0.1131
+                               twist/lo_x_cnt: 0.0000
+                               twist/lo_x_err: 0.0000
+                               twist/lo_x_mag: 0.0000
+                               twist/lo_y_cnt: 0.0000
+                               twist/lo_y_err: 0.0000
+                               twist/lo_y_mag: 0.0000
+                             twist/lo_yaw_cnt: 0.0000
+                             twist/lo_yaw_err: 0.0000
+                             twist/lo_yaw_mag: 0.0000
+                             twist/moving_cnt: 4.2500
+                         twist/moving_err_sum: 8.8292
+                             twist/sprint_cnt: 2.0000
+                           twist/sprint_v_sum: 0.1508
+--------------------------------------------------------------------------------
+                               Iteration time: 3.75s
+                                 Time elapsed: 0:00:03
+                                          ETA: 0:00:07
+
+################################################################################
+[1m                             Learning iteration 1/3                             [0m
+
+                                     Run name: teacher_smoke_r3
+                                  Total steps: 3,072
+                             Steps per second: 637
+                   Collection / learning time: 1.776s / 0.634s
+------------------------------------- PPO --------------------------------------
+                              mean value loss: 0.0307
+                          mean surrogate loss: -0.0148
+                            mean entropy loss: 7.9737
+                                learning rate: 1.00e-05
+                              mean action std: 0.40
+                       action std min/med/max: 0.32 / 0.36 / 0.50
+                                  mean reward: 1.13
+                          mean episode length: 17.17
+-------------------------------- Episode Reward --------------------------------
+                                  action_rate: -0.0057
+                                   ang_vel_xy: -0.0004
+                                  base_height: -0.0000
+                            clock_stance_load: 0.0000
+                            clock_swing_clear: 0.0000
+                           clock_swing_unload: 0.0000
+                         directional_progress: 0.0069
+                                   energy_eff: 0.0010
+                             flat_orientation: -0.0001
+                 ground_reaction_force_moving: -0.0013
+                                 heading_hold: 0.0000
+                          joint_deviation_hip: -0.0008
+                             joint_pos_limits: -0.0000
+                            joint_pos_penalty: -0.0048
+                            joint_torque_rate: -0.0009
+                                joint_torques: -0.0004
+                          leg_terrain_contact: 0.0000
+                                    lin_vel_z: -0.0016
+                            no_command_motion: 0.0000
+                                off_direction: -0.0001
+                             pair_double_lift: 0.0000
+                                   riser_lift: 0.0000
+                                   riser_push: 0.0000
+                               self_collision: 0.0000
+                                   smoothness: -0.0062
+                                 soft_landing: -0.0035
+                                 sprint_speed: 0.0000
+                            stance_retraction: 0.0000
+                                  stand_still: 0.0000
+                                 terrain_rise: 0.0000
+                              track_ang_vel_z: 0.0157
+                          track_ang_vel_z_lin: 0.0194
+                         track_avg_lin_vel_xy: 0.0000
+                              track_lin_vel_x: 0.0102
+                          track_lin_vel_x_lin: 0.0062
+                              track_lin_vel_y: 0.0212
+                          track_lin_vel_y_lin: 0.0204
+                            wheel_action_rate: -0.0004
+                      wheel_action_smoothness: -0.0005
+                              wheel_air_dwell: -0.0001
+                               wheel_air_time: 0.0000
+                         wheel_contact_cycles: -0.0030
+                              wheel_overspeed: 0.0000
+                                   wheel_slip: -0.0003
+----------------------------- Episode Termination ------------------------------
+                               bad_root_state: 0.0000
+                                 base_contact: 0.0000
+                                    fell_over: 0.0000
+                                     time_out: 1.0000
+------------------------------- Episode Metrics --------------------------------
+                              mean_action_acc: 0.6782
+---------------------------------- Curriculum ----------------------------------
+                   speed_levels/atcap_abs_err: 0.5108
+                 speed_levels/atcap_fall_frac: 0.1500
+                   speed_levels/atcap_rel_err: 0.1449
+                     speed_levels/speed_cap_x: 3.7000
+                  terrain_levels/demoted_frac: 0.0000
+           terrain_levels/fall_frac/obstacles: 0.0000
+        terrain_levels/fall_frac/random_rough: 0.0000
+                           terrain_levels/max: 0.0000
+                          terrain_levels/mean: 0.0000
+                 terrain_levels/promoted_frac: 0.0000
+----------------------------------- Metrics ------------------------------------
+                       base_pose/error_height: 0.0193
+                  base_pose/error_orientation: 0.0504
+                        gait_clock/frac_bound: 0.0000
+                       gait_clock/frac_gallop: 1.0000
+                    gait_clock/phase_lock_cnt: 0.0000
+                    gait_clock/phase_lock_sum: 0.0000
+                           nonfinite_obs_envs: 0.0000
+                             twist/band_x_cnt: 0.0000
+                             twist/band_x_err: 0.0000
+                             twist/band_x_mag: 0.0000
+                             twist/band_y_cnt: 0.0000
+                             twist/band_y_err: 0.0000
+                             twist/band_y_mag: 0.0000
+                           twist/band_yaw_cnt: 0.0000
+                           twist/band_yaw_err: 0.0000
+                           twist/band_yaw_mag: 0.0000
+                           twist/error_vel_xy: 0.0333
+                          twist/error_vel_yaw: 0.0258
+                        twist/expected_net_dx: 0.1456
+                        twist/expected_net_dy: -0.2613
+                               twist/lo_x_cnt: 0.0000
+                               twist/lo_x_err: 0.0000
+                               twist/lo_x_mag: 0.0000
+                               twist/lo_y_cnt: 0.0000
+                               twist/lo_y_err: 0.0000
+                               twist/lo_y_mag: 0.0000
+                             twist/lo_yaw_cnt: 0.0000
+                             twist/lo_yaw_err: 0.0000
+                             twist/lo_yaw_mag: 0.0000
+                             twist/moving_cnt: 32.5000
+                         twist/moving_err_sum: 7.4911
+                             twist/sprint_cnt: 0.0000
+                           twist/sprint_v_sum: 0.0000
+--------------------------------------------------------------------------------
+                               Iteration time: 2.41s
+                                 Time elapsed: 0:00:06
+                                          ETA: 0:00:03
+
+################################################################################
+[1m                             Learning iteration 2/3                             [0m
+
+                                     Run name: teacher_smoke_r3
+                                  Total steps: 4,608
+                             Steps per second: 287
+                   Collection / learning time: 4.558s / 0.789s
+------------------------------------- PPO --------------------------------------
+                              mean value loss: 0.0316
+                          mean surrogate loss: -0.0314
+                            mean entropy loss: 7.9715
+                                learning rate: 1.00e-05
+                              mean action std: 0.40
+                       action std min/med/max: 0.32 / 0.36 / 0.50
+                                  mean reward: 1.13
+                          mean episode length: 17.17
+----------------------------------- Metrics ------------------------------------
+                           nonfinite_obs_envs: 0.0000
+--------------------------------------------------------------------------------
+                               Iteration time: 5.35s
+                                 Time elapsed: 0:00:11
+                                          ETA: 0:00:00
+
