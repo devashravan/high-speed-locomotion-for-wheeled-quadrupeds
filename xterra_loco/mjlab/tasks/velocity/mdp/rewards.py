@@ -5296,15 +5296,28 @@ def base_height_band(
     target: float,
     band: float,
     scale: float = 0.05,
+    spread_full: float | None = None,
+    spread_zero: float | None = None,
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
     """Base height above the terrain outside ``target +- band`` [m], up or down, standing or moving:
     ``(relu(|h - target| - band) / scale)^2``, upright-gated as :func:`base_height_moving`. Use a negative weight.
 
+    ``spread_full`` / ``spread_zero`` (None = off): fade the term from 1 to 0 as the spread (max - min) of the
+    sensor's ray heights grows from ``spread_full`` to ``spread_zero`` [m]. Over blocks, steps and bars the ground
+    under the base moves while the body stays level (v2 11800 on 10 cm blocks: 5-95 % of the height 0.375-0.507 m
+    around a 0.447 mean), so without the gate the term charges the terrain, not the posture: the first wrapper run
+    logged -4.8 /s on it against +1.25 for forward tracking.
+
     :func:`base_height_moving` is a reward peak that acts only with a command and goes flat ~10 cm off target; this
     charges a sag (10 kg forward COM: 0.414 m in v2 11800) or a rise in proportion, also when standing. The dhav1w
     model stands 0.4405 m at the default pose (FK, all four wheels grounded)."""
     asset: Entity = env.scene[asset_cfg.name]
-    h = env.scene[height_sensor_name].data.heights.mean(dim=1)
+    rays = env.scene[height_sensor_name].data.heights
+    h = rays.mean(dim=1)
     upright = torch.clamp(-asset.data.projected_gravity_b[:, 2], 0.0, 0.7) / 0.7
-    return torch.square(torch.relu((h - target).abs() - band) / scale) * upright
+    out = torch.square(torch.relu((h - target).abs() - band) / scale) * upright
+    if spread_full is not None and spread_zero is not None:
+        spread = rays.max(dim=1).values - rays.min(dim=1).values
+        out = out * torch.clamp((spread_zero - spread) / (spread_zero - spread_full), 0.0, 1.0)
+    return out

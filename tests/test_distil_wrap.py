@@ -165,6 +165,13 @@ def test_base_height_band_is_two_sided():
                     "robot": NS(data=NS(projected_gravity_b=g))})
     r = xr.base_height_band(env, "base_clearance", target=0.445, band=0.02, scale=0.05)
     assert torch.allclose(r, torch.tensor([0.0, 0.0, 0.36, 0.36, 0.0]), atol=1e-5)
+    rays = h[:, None].repeat(1, 3)
+    rays[2] += torch.tensor([0.0, 0.035, -0.035])  # 7 cm spread over blocks: gated out (same mean)
+    rays[3] += torch.tensor([0.0, 0.0175, -0.0175])  # 3.5 cm spread: half weight
+    env.scene["base_clearance"].data.heights = rays
+    r = xr.base_height_band(env, "base_clearance", target=0.445, band=0.02, scale=0.05, spread_full=0.02,
+                            spread_zero=0.05)
+    assert torch.allclose(r, torch.tensor([0.0, 0.0, 0.0, 0.18, 0.0]), atol=1e-5)
 
 
 # ------------------------------------------------------------------ config

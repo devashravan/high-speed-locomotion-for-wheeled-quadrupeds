@@ -868,3 +868,37 @@ can't change the stride, so the rest needs rewards.
   standing 0.450, 6 m/s 0.454 (0.444-0.464), 3 m/s 0.466, 10 kg forward COM 0.414 m (-1 /s).
 * **Self-collision.** Training already terminates at 1 N (mjlab's default of 10 N is overridden) and the
   `self_collision` penalty counts any contact; `wheel_pair_clearance` -5 -> -10 from 7 cm (§8.3).
+
+### 8.6 Server sweep of the first teacher, the first training run, and the fixes (2026-11-28)
+
+**Teacher sweep (93 cases, server).** 80/84 outside H (after re-running `C/m10_corner_s0`, which had errored),
+against v2 11800's 80/83. All four failures are same-side wheel touches on rough ground (E blocks s0, mixed s0,
+mixed s2, uneven 8 cm s1; 0.2-1.5 cm overlap), no falls.
+
+**Which edit.** 10 local rough runs (E mixed x3, uneven 8 cm x3, blocks x2, bars, step):
+
+| Teacher | Failures | Falls | Mean wheel gap | Mean peak tilt |
+|---|---|---|---|---|
+| v2 11800 | 3 | 0 | 1.3 cm | 16.0 deg |
+| First teacher | 3 | 1 | 1.5 cm | 18.0 deg |
+| Sprint lean alone (feedback on 60 ms pitch) | 5 | 2 | 1.2 cm | 24.9 deg |
+| Crouch alone | 2 | 0 | 1.9 cm | 14.1 deg |
+| Hip limit alone | 4 | 0 | 0.8 cm | 14.9 deg |
+| Lean with feedback on 240 ms pitch, cap 0.10 | 4 | 1 | 1.4 cm | 18.9 deg |
+| Fixed lean 0.03 (no feedback) | 3 | 0 | 1.8 cm | 11.7 deg |
+| Fixed lean 0.045 / 0.06 / 0.09 | 3 / 5 / 0 | 1 / 1 / 0 | 1.7 / 1.3 / 1.4 cm | 18.0 / 19.4 / 15.3 deg |
+
+The pitch feedback answered bumps and amplified them (the teammates' 28 Nov lesson). A fixed lean has nothing to
+answer. On flat ground the fixed leans give 6 m/s pitch +1.4 / -0.7 / -3.6 / -6.9 deg and dashes of 18.73 / 19.14 /
+20.20 / 20.93 s (v2 18.42 s). **Teacher = fixed lean 0.03** (preset `v2` rebuilt; identical outputs to the tested
+file): pitch +1.4 deg, dash 18.73 s, free-heading drift 5.9 deg (v2 11.9), rough runs no worse than v2 and with less
+tilt; 3 m/s, turn and corner-payload cases as before.
+
+**First training run** (`2026-11-28_19-44-25_distil_wrap`, 11800 -> 12899, the first teacher; stopped). Against
+v2's last 300 iterations: mean reward 57 -> -34, `fell_over` 0.22 -> 0.32, self-collision terminations 0.69 ->
+0.74, stack pass rate 0.64 -> 0.585; `base_height_band` -4.8 /s against +1.25 for forward tracking (the largest
+term). The teacher was copied well (`loss_A` 0.52 -> 0.049, KL 0.014). The height term charged the terrain, not the
+posture: its sensor averages 15 rays over 0.4 x 0.2 m under the base, which follows blocks, steps and bars (v2 11800
+on 10 cm blocks: 0.375-0.507 m, 5-95 %, around a 0.447 mean). In v2's sweep the term would cost 2.9 /s in group E,
+0.17 /s with payloads (C). **Fix:** fade the term out as the ray heights under the base spread from 2 to 5 cm, and
+weight -20 -> -10. Restart from v2's model_11800 (`--run_name distil_wrap2`).

@@ -22,7 +22,8 @@ the teammates' Approach B): it reads the same 720 actor values as the student, s
    at 1 N and the ``self_collision`` penalty counts any contact; the evaluator counts any contact.
 5. **Body height held at 0.445 m both ways** (the model stands 0.4405 m at the default pose): ``base_height_band``
    (:func:`...mdp.rewards.base_height_band`) charges the height above the terrain outside 0.445 +- 0.02 m, up or
-   down, standing included; ``base_height_moving``'s peak moves 0.48 -> 0.445 m so the two don't pull apart (v2
+   down, standing included, faded out where the ground under the base is uneven (ray spread 2 -> 5 cm), weight
+   -10; ``base_height_moving``'s peak moves 0.48 -> 0.445 m so the two don't pull apart (v2
    11800 runs 0.454 m at 6 m/s, 0.441 m at 3 m/s, sags to 0.414 m with 10 kg forward).
 
 Networks, actor observations and ``deploy.yaml`` are unchanged, so v2's ``model_11800`` resumes into it.
@@ -45,8 +46,10 @@ NEGATIVE_POWER_SCALE = 50.0  # W per joint: v2 11800's thighs absorb ~63 W each 
 NEGATIVE_POWER_WEIGHTS = {"thigh_negative_power": -0.5, "calf_negative_power": -0.15}
 CRUISE = {"v_lo": 0.5, "v_hi": 3.0, "v_off": 3.3, "track_tol": 0.25, "speed_ref": 2.0, "terrains": ("flat",)}
 WHEEL_PAIR_CLEARANCE = {"weight": -10.0, "safe_gap": 0.07}  # v2: -5.0, 0.05 m
-BASE_HEIGHT = {"target": 0.445, "band": 0.02, "scale": 0.05}
-BASE_HEIGHT_BAND_WEIGHT = -20.0  # 3 cm out of the band: (0.03 / 0.05)^2 = 0.36 -> -7.2 /s
+BASE_HEIGHT = {"target": 0.445, "band": 0.02, "scale": 0.05, "spread_full": 0.02, "spread_zero": 0.05}
+BASE_HEIGHT_BAND_WEIGHT = -10.0  # 3 cm out of the band: (0.03 / 0.05)^2 = 0.36 -> -3.6 /s
+# First run (2026-11-28_19-44-25_distil_wrap, -20, no gate): -4.8 /s, mostly terrain under the base on blocks /
+# steps / bars, against +1.25 /s of forward tracking; fell_over 0.22 -> 0.32 per episode batch.
 CRUISE_WEIGHT = -1.0  # v2 11800 at 3 m/s: value 0.49 -> -0.49/s; thigh term at 6 m/s: 1.26 -> -0.63/s
 
 

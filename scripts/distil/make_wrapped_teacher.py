@@ -13,7 +13,8 @@ Edits, in the order they are applied (joint angles are position TARGETS, target 
 * ``pitch_*`` sprint lean: above ``pitch_v_lo -> pitch_v_hi`` commanded vx, the front calves extend by
   ``ff + gain * (pitch - target)`` (capped at ``pitch_cap`` rad, never negative) and the rear calves fold by
   ``pitch_rear_ratio`` of that; the rear thighs fold by ``pitch_rear_thigh_ratio`` of it (sits the trunk back, as
-  10800 and clear_6800 do). Pitch is asin(g_x) of the observed gravity (positive = nose-down).
+  10800 and clear_6800 do). Pitch is asin(g_x) of the observed gravity averaged over the newest ``pitch_frames``
+  frames (positive = nose-down).
 * ``crouch_*`` low-speed start: for commanded vx between 0.3 and ``crouch_v_lo`` (fading out by ``crouch_v_hi``),
   rear thigh targets <= ``crouch_rear_thigh_max``, rear calf targets >= ``crouch_rear_calf_min``, front thigh targets
   >= ``crouch_front_thigh_min``.
@@ -53,7 +54,7 @@ WHEEL_RADIUS = 0.086
 PARAMS: dict[str, float] = {
     # sprint lean
     "pitch_v_lo": 4.5, "pitch_v_hi": 5.0, "pitch_target_deg": 1.5, "pitch_ff": 0.0, "pitch_gain": 0.0,
-    "pitch_cap": 0.15, "pitch_rear_ratio": 0.5, "pitch_rear_thigh_ratio": 0.0,
+    "pitch_cap": 0.15, "pitch_rear_ratio": 0.5, "pitch_rear_thigh_ratio": 0.0, "pitch_frames": 3.0,
     # low-speed start crouch
     "crouch_v_lo": 3.8, "crouch_v_hi": 4.5, "crouch_rear_thigh_max": 9.0, "crouch_rear_calf_min": -9.0,
     "crouch_front_thigh_min": -9.0,
@@ -81,8 +82,11 @@ PRESETS: dict[str, dict[str, float]] = {
     # DISTIL_PROGRESS.md §8: per-edit ablation on v2 11800 kept pitch (rear-thigh form), crouch and hip; roll sank the
     # 3 m/s start (0.386 m), the knee governor cost 2.3 s of dash, yaw had no effect (wheels on their torque line).
     # No rear-calf clamp in the crouch: it pitched the 3 m/s uneven run to +11.7 deg (v2 11800: +5.7).
+    # Fixed lean, no pitch feedback: feedback on the 60 ms (or 240 ms) pitch reacted to bumps and tipped the robot on
+    # rough ground (alone: 5 / 10 rough runs failed, 2 falls; v2 11800: 3, 0). Lean 0.03: 6 m/s pitch +5.0 -> +1.4 deg,
+    # dash 18.42 -> 18.73 s, rough runs 3 / 10 failed, 0 falls, mean peak tilt 16.0 -> 11.7 deg (§8.6).
     "v2": {
-        "pitch_ff": 0.06, "pitch_gain": 1.0, "pitch_rear_ratio": 0.5, "pitch_rear_thigh_ratio": 1.0,
+        "pitch_ff": 0.03, "pitch_gain": 0.0, "pitch_rear_ratio": 0.5, "pitch_rear_thigh_ratio": 1.0,
         "crouch_rear_thigh_max": 0.95, "crouch_front_thigh_min": 0.45,
         "hip_out_max": 0.18,
     },
@@ -130,7 +134,8 @@ class WrappedTeacher(torch.nn.Module):
         th = (a * self.scale + self.default).clone()  # position targets (legs); wheel velocity targets
         # 1. sprint lean
         s_p = _ramp(vx, self.pitch_v_lo, self.pitch_v_hi)
-        pitch = torch.asin(torch.clamp(g[:, 0], -1.0, 1.0))
+        g_p = self._newest(obs, self.o_grav, 3, int(self.pitch_frames))
+        pitch = torch.asin(torch.clamp(g_p[:, 0], -1.0, 1.0))
         dp = torch.clamp(self.pitch_ff + self.pitch_gain * (pitch - self.pitch_target_deg * 3.14159265 / 180.0),
                          0.0, self.pitch_cap) * s_p
         for i in (2, 6):
