@@ -104,6 +104,66 @@ class SplitVpiesActorCfg(WheelFFVpiesActorCfg):
 
 
 @dataclass
+class SplitHeadActorCfg(RslRlModelCfg):
+    """Split-head actor: leg estimator, leg head and wheel head, no encoders
+    (``rl/split_head.py``). ``hidden_dims`` sizes the leg head.
+
+    The wheel feed-forward fields are those of :class:`WheelFFVpiesActorCfg`;
+    the runner cfg function fills them from there.
+    """
+
+    class_name: str = "xterra_loco.mjlab.rl.split_head:SplitHeadActor"
+    hidden_dims: tuple[int, ...] = (256, 128, 64)
+    term_dims: tuple[int, ...] = (3, 3, 3, 16, 16, 16, 3)
+    """Actor obs layout: per-frame term widths (must be the dhav1w layout)."""
+    history: int = 20
+    """Frames in the env's actor history (the deploy contract's history length)."""
+    est_history: int = 20
+    """Newest frames the leg estimator reads."""
+    leg_history: int = 5
+    """Newest frames the leg head reads."""
+    wheel_history: int = 3
+    """Newest frames the wheel head reads."""
+    est_hidden_dims: tuple[int, ...] = (128, 64)
+    """Leg estimator MLP."""
+    wheel_hidden_dims: tuple[int, ...] = (64, 32)
+    """Wheel head MLP."""
+    wheels_locked: bool = False
+    """Stage 1: wheel outputs exactly 0 (no feed-forward, no noise), wheel head
+    frozen, and the whole forward command goes to the legs."""
+    split_cap: float = 32.0
+    """Wheel share of the forward command (rad/s): v_wheels = sign(vx) min(|vx|, cap R)."""
+    wheel_target_max: float = 0.0
+    """Soft limit on each wheel target, feed-forward + head residual (rad/s);
+    0 = off. Identity up to ``wheel_target_knee``, then bends towards it."""
+    wheel_target_knee: float = 0.0
+    """Wheel target (rad/s) where the soft limit starts to bend."""
+    unlock_wheel_std: float = 0.2
+    """Wheel action std set by the runner after a warm start with ``wheels_locked=False``."""
+    joint_vel_obs_scale: float = 0.05
+    """Scale of the actor's joint velocity term; the delivered speed undoes it."""
+    leg_est_target_group: str = "leg_est_target"
+    """Obs group with the estimator's regression labels (vx_leg, vy, h, g_x, g_y)."""
+    wheel_contact_target_group: str = "wheel_contact_target"
+    """Obs group with the estimator's contact labels (1 / 0, FL FR RL RR)."""
+    mirror: bool = False
+    """Left/right mirror-equivariant mean action (velocity_estimator.mirror_maps)."""
+    wheel_ff_gain: float = 1.0
+    wheel_half_track: float = 0.1976
+    wheel_radius: float = 0.086
+    wheel_action_scale: float = 5.0
+    wheel_ff_max_speed: float = 40.0
+    wheel_ff_window: int = 20
+    wheel_ff_total_max_speed: float = 45.0
+    wheel_ff_kd: float = 0.5
+    wheel_ff_roll_torque: float = 0.0
+    wheel_ff_roll_damping: float = 0.0
+    wheel_ff_fade_speed: float = 1.0
+    wheel_ff_turn_torque: float = 0.0
+    wheel_ff_turn_wz_ref: float = 0.5
+
+
+@dataclass
 class VpiesPpoCfg(RslRlPpoAlgorithmCfg):
     class_name: str = "xterra_loco.mjlab.rl.vpies_ppo:VpiesPPO"
     est_learning_rate: float = 1.0e-3

@@ -8,7 +8,61 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Split head: estimator label terms; terrain-relative gravity in one helper
+## Split head: actor model (leg estimator, leg head, wheel head) and its cfg
+
+**What:**
+- `rl/split_head.py` (new): `SplitHeadPolicy` holds all the math,
+  TorchScript-compatible: the command split on every frame, the leg
+  estimator (newest 20 frames x 42 leg-path columns, MLP (128, 64) -> vx_leg,
+  vy, h, g_x, g_y, 4 contact logits), the leg head (newest 5 frames x 48
+  plus the 9 estimates, contacts as sigmoids, MLP (256, 128, 64) -> 12), the
+  wheel head (newest 3 frames x 11: v_wheels, wz, yaw rate, 4 wheel speeds,
+  4 wheel last actions, plus the 4 contact probabilities and the delivered
+  speed R sum(p w) / max(sum(p), 1); MLP (64, 32), last layer 0 -> 4
+  residuals) plus the skid-steer feed-forward, soft-limited, and the mirror
+  average. Both heads read the estimates detached.
+- `SplitHeadActor` (rsl-rl `MLPModel`) wraps it with the action
+  distribution: stage 1 (`wheels_locked`) zeroes and freezes the wheels as
+  the split VPIES does; `estimate(obs, mirrored)` for the estimator loss,
+  with `mirror_est_idx` / `_sgn` (vy, g_y flip, contacts swap left / right);
+  `set_wheel_std`; `history_long` and `term_dims` for the runner's layout
+  check. `as_jit()` exports a copy of the same `SplitHeadPolicy`.
+- `rl/config.py`: `SplitHeadActorCfg` (histories 20 / 5 / 3, the three
+  hidden dims, `split_cap` 32, soft limit, `unlock_wheel_std`,
+  `joint_vel_obs_scale` 0.05, label group names, mirror, feed-forward
+  fields).
+- `rl/wheel_ff_vpies.py`: the feed-forward buffers are built by
+  `register_wheel_ff_buffers`, shared by `WheelFFVpiesActor` and the split
+  head. Same buffers, same names, same order of values.
+- No PPO, runner, RL cfg or task uses the actor yet.
+
+**Why:** the split VPIES actor (540,846 parameters, two copies of the
+encoders and estimators) is too heavy for the Raspberry Pi 4B. The split
+head keeps the command split, the leg estimator and the feed-forward, drops
+the encoders and shows each head only what it can learn from or act on.
+
+**Checked (CPU, random actor vectors, no env):**
+- `SplitVpiesActor` from the committed cfg, before vs after the
+  feed-forward refactor: buffers, state and outputs identical (max
+  difference 0), stage 1 and 2.
+- Parameters: estimator 116,489 + leg head 105,932 + wheel head 4,708 +
+  std 16 = 227,145.
+- Mirror: max |f(M s) - M f(s)| = 0 in both stages.
+- JIT vs eager after a save / load round trip: max difference 0, both stages.
+- Stage 1: wheel columns exactly 0 (mean and sampled); no gradient on the
+  wheel head; wheel std gradient exactly 0.
+- Stage 2 at init: wheel output = the soft-limited feed-forward to 7e-7
+  (mirror-average rounding).
+- The heads' loss gives the estimator no gradient; the estimator's loss
+  reaches only the estimator.
+- Strict load stage 1 -> stage 2 works; stage 2 keeps its own cap.
+
+**Watch:**
+- The estimator's mirrored-label map is not checked against env labels
+  yet (the PPO uses it, step 3).
+- A single row differs from the same row in a batch by ~1e-7 (eager too).
+
+## `43ebab6` Split head: estimator label terms; terrain-relative gravity in one helper
 
 **What:**
 - `mdp/observations.py`, four label terms for the split-head leg

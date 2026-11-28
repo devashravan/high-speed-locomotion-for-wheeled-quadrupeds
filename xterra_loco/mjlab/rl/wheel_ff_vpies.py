@@ -115,6 +115,51 @@ def wheel_ff_actions(
     return (v + roll + turn).clamp(-w_tot, w_tot) * out_gain
 
 
+def register_wheel_ff_buffers(
+    module: nn.Module,
+    output_dim: int,
+    *,
+    gain: float,
+    half_track: float,
+    radius: float,
+    action_scale: float,
+    max_speed: float,
+    total_max_speed: float,
+    kd: float,
+    roll_torque: float,
+    roll_damping: float,
+    fade_speed: float,
+    turn_torque: float,
+    turn_wz_ref: float,
+) -> None:
+    """Register the feed-forward coefficients :func:`wheel_ff_actions` reads
+    as saved buffers of ``module``: ``wheel_ff_weight`` (2, O),
+    ``wheel_ff_side`` (O), ``wheel_ff_out_gain`` (O), ``wheel_ff_comp`` (the
+    scalars, in ``_COMP_FIELDS`` order). Zero on the leg columns. Shared by
+    every actor with the feed-forward."""
+    if output_dim <= max(WHEEL_ACTION_COLS):
+        raise ValueError(f"output_dim {output_dim} has no wheel columns {WHEEL_ACTION_COLS}")
+    if kd <= 0.0 or fade_speed <= 0.0 or turn_wz_ref <= 0.0:
+        raise ValueError("wheel_ff_kd, wheel_ff_fade_speed and wheel_ff_turn_wz_ref must be > 0")
+    # v_nom = cmd @ weight (rad/s), cmd = (vx, wz); zero on the leg columns.
+    weight = torch.zeros(2, output_dim)
+    side_vec = torch.zeros(output_dim)
+    out_gain = torch.zeros(output_dim)
+    for col, side in zip(WHEEL_ACTION_COLS, WHEEL_SIDE):
+        weight[0, col] = 1.0 / radius
+        weight[1, col] = side * half_track / radius
+        side_vec[col] = side
+        out_gain[col] = gain / action_scale
+    comp = torch.tensor(
+        [max_speed, total_max_speed, kd, roll_torque, roll_damping, fade_speed, turn_torque, turn_wz_ref],
+        dtype=torch.float32,
+    )
+    module.register_buffer("wheel_ff_weight", weight)
+    module.register_buffer("wheel_ff_side", side_vec)
+    module.register_buffer("wheel_ff_out_gain", out_gain)
+    module.register_buffer("wheel_ff_comp", comp)
+
+
 class WheelFFVpiesActor(VpiesActor):
     """``VpiesActor`` whose wheel outputs are residuals on a skid-steer feed-forward."""
 
@@ -140,40 +185,25 @@ class WheelFFVpiesActor(VpiesActor):
         **kwargs,
     ) -> None:
         super().__init__(obs, obs_groups, obs_set, output_dim, **kwargs)
-        if output_dim <= max(WHEEL_ACTION_COLS):
-            raise ValueError(f"output_dim {output_dim} has no wheel columns {WHEEL_ACTION_COLS}")
-        if wheel_ff_kd <= 0.0 or wheel_ff_fade_speed <= 0.0 or wheel_ff_turn_wz_ref <= 0.0:
-            raise ValueError("wheel_ff_kd, wheel_ff_fade_speed and wheel_ff_turn_wz_ref must be > 0")
+        register_wheel_ff_buffers(
+            self,
+            output_dim,
+            gain=wheel_ff_gain,
+            half_track=wheel_half_track,
+            radius=wheel_radius,
+            action_scale=wheel_action_scale,
+            max_speed=wheel_ff_max_speed,
+            total_max_speed=wheel_ff_total_max_speed,
+            kd=wheel_ff_kd,
+            roll_torque=wheel_ff_roll_torque,
+            roll_damping=wheel_ff_roll_damping,
+            fade_speed=wheel_ff_fade_speed,
+            turn_torque=wheel_ff_turn_torque,
+            turn_wz_ref=wheel_ff_turn_wz_ref,
+        )
         self.wheel_ff_window = int(wheel_ff_window)
         cols = command_window_cols(self.term_dims, self.history_long, self.wheel_ff_window)
         self.register_buffer("wheel_ff_cmd_idx", torch.tensor(cols), persistent=False)
-
-        # v_nom = cmd @ weight (rad/s), cmd = (vx, wz); zero on the leg columns.
-        weight = torch.zeros(2, output_dim)
-        side_vec = torch.zeros(output_dim)
-        out_gain = torch.zeros(output_dim)
-        for col, side in zip(WHEEL_ACTION_COLS, WHEEL_SIDE):
-            weight[0, col] = 1.0 / wheel_radius
-            weight[1, col] = side * wheel_half_track / wheel_radius
-            side_vec[col] = side
-            out_gain[col] = wheel_ff_gain / wheel_action_scale
-        comp = torch.tensor(
-            [
-                wheel_ff_max_speed,
-                wheel_ff_total_max_speed,
-                wheel_ff_kd,
-                wheel_ff_roll_torque,
-                wheel_ff_roll_damping,
-                wheel_ff_fade_speed,
-                wheel_ff_turn_torque,
-                wheel_ff_turn_wz_ref,
-            ],
-            dtype=torch.float32,
-        )
-        self.register_buffer("wheel_ff_weight", weight)
-        self.register_buffer("wheel_ff_side", side_vec)
-        self.register_buffer("wheel_ff_out_gain", out_gain)
-        self.register_buffer("wheel_ff_comp", comp)
 
     def wheel_feedforward(self, x: torch.Tensor) -> torch.Tensor:
         """Feed-forward actions (B, output_dim) from the raw flat actor vector."""
