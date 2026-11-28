@@ -19,6 +19,11 @@
   (wheels locked) trains from scratch, Phase 2 (still locked) warm-starts from
   it, and Phase 3 unlocks the wheels (the stage 2 runner cfg in the same file)
   and warm-starts from Phase 2.
+* Split-head ladder: ``xTerra-Mjlab-Velocity-HighSpeedSplitHead-Dhav1w-PhaseN``,
+  its own envs (``base_env_cfg_split_head.py``, ``phaseN_env_cfg_split_head.py``)
+  and actor (``split_head_rl_cfg.py``): a leg estimator, a leg head and a wheel
+  head, no encoders. Same stages as the split VPIES ladder; registered so
+  far: Phase 1 (wheels soft-locked, wheel motor off), from scratch.
 """
 
 from mjlab.tasks.registry import register_mjlab_task
@@ -50,6 +55,11 @@ from .split_vpies_rl_cfg import (
     dhav1w_split_vpies_softlock_ppo_runner_cfg,
     dhav1w_split_vpies_softlock_warm_ppo_runner_cfg,
     dhav1w_split_vpies_unlocked_ppo_runner_cfg,
+)
+from .phase1_env_cfg_split_head import dhav1w_phase1_split_head_env_cfg
+from .split_head_rl_cfg import (
+    Dhav1wSplitHeadRunner,
+    dhav1w_split_head_softlock_ppo_runner_cfg,
 )
 
 register_mjlab_task(
@@ -211,4 +221,15 @@ register_mjlab_task(
     play_env_cfg=dhav1w_phase3_split_vpies_env_cfg(play=True),
     rl_cfg=dhav1w_split_vpies_unlocked_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitVpiesRunner,
+)
+
+# Split-head ladder (base_env_cfg_split_head.py, phaseN_env_cfg_split_head.py,
+# split_head_rl_cfg.py). Phase 1: stage 1, wheels soft-locked (14 N m ->
+# U(1.0, 2.5) per env) with the wheel motor off; from scratch.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitHead-Dhav1w-Phase1",
+    env_cfg=dhav1w_phase1_split_head_env_cfg(),
+    play_env_cfg=dhav1w_phase1_split_head_env_cfg(play=True),
+    rl_cfg=dhav1w_split_head_softlock_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitHeadRunner,
 )

@@ -418,3 +418,41 @@ class constant_yaw_moment:
         torques[:, :, 2] = self._tz.unsqueeze(1)
         # forces=None: leave the push force alone, rewrite the torque only.
         self._asset.write_external_wrench_to_sim(None, torques, body_ids=self._body_ids)  # type: ignore[arg-type]
+
+
+def actuator_damping(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    damping: float,
+    asset_cfg: SceneEntityCfg,
+) -> None:
+    """Set the velocity gain (kd) of the actuators driving ``asset_cfg``'s
+    joints to ``damping`` [N m s/rad], per env. For python-side PD / DC-motor
+    actuators (``set_gains``); an actuator must drive only selected joints.
+
+    Not ``dr.pd_gains``: it indexes ``asset.actuators`` (one object per
+    actuator cfg) with ``asset_cfg.actuator_ids`` (one per MuJoCo actuator),
+    so it cannot pick one actuator group. The actuator cfg is untouched, so
+    ``deploy.yaml`` keeps its gains.
+    """
+    asset = env.scene[asset_cfg.name]
+    ids = asset_cfg.joint_ids
+    names = set(asset.joint_names) if isinstance(ids, slice) else {asset.joint_names[i] for i in ids}
+    if env_ids is None:
+        env_ids = torch.arange(env.num_envs, device=env.device)
+    found = False
+    for act in asset.actuators:
+        targets = set(act.target_names)
+        if not targets & names:
+            continue
+        if not targets <= names:
+            raise ValueError(
+                f"actuator_damping: actuator on {sorted(targets)} also drives joints "
+                f"outside {sorted(names)}"
+            )
+        if not hasattr(act, "set_gains"):
+            raise TypeError(f"actuator_damping: {type(act).__name__} has no set_gains")
+        act.set_gains(env_ids, kd=torch.full((len(env_ids), len(targets)), float(damping), device=env.device))
+        found = True
+    if not found:
+        raise ValueError(f"actuator_damping: no actuator drives {sorted(names)}")

@@ -8,7 +8,63 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Split head: base env cfg (labels, terrain, 25 s episodes, command modes)
+## Split head: Phase 1 env cfg (per-env wheel lock, wheel motor off)
+
+**What:**
+- `config/dhav1w/phase1_env_cfg_split_head.py` (new): a copy of
+  `phase1_env_cfg_split_vpies.py` (names `split_vpies` -> `split_head`) on
+  the split-head base, then changed:
+  - Wheel lock: still 14 N m to iteration 800, then the range moves to
+    U(1.0, 2.5) N m per env by 2800 (was 3 N m for every env), one draw
+    per env for its four wheels (`shared_random`). Play holds 1.75 N m.
+  - `wheel_motor_off` (new, startup): the wheel velocity loop's kd
+    0.5 -> 0 for the whole stage; run-time only, so `deploy.yaml` keeps 0.5.
+  - Standing 0.12 -> 0.08 (as the base), axis-only 0.30 -> 0.16 (12 % of
+    the non-standing envs; the base's command modes split the rest).
+  - `hurdles` keys removed from `_OBSTACLE_SPEED_CAPS` and
+    `_ROW_PROMOTE_CAPS`; docstrings updated.
+  - Kept: wheel friction U(0.3, 1.5), fall thresholds 0.06 / 0.15, every
+    ramp's iteration window, target 3.5 m/s, blocks 2.0 m/s.
+- `mdp/domain_randomization.py`: `actuator_damping(env, env_ids, damping,
+  asset_cfg)` sets kd of the actuators that drive the selected joints
+  (`set_gains`; errors if an actuator also drives other joints or none
+  matches). Not `dr.pd_gains`: it indexes `asset.actuators` (one per
+  actuator cfg) with per-MuJoCo-actuator ids, so it cannot pick one group.
+
+**Why:**
+- With target 0 the wheel motor added 0.5 N m per rad/s on top of the
+  lock whenever a stance wheel turned, so stage 1 resisted more than a
+  stage 2 wheel can push with.
+- A stage 2 stance wheel's push torque left after its motor curve
+  (14 (1 - w/45)), joint losses (0.2 + 0.034 w) and rolling resistance
+  (0.01 m x load) is ~2.2 N m at 32 rad/s, ~1.2 at 35, ~0.5 at 37 (all four
+  wheels down); the end range covers 32 -> 37 rad/s. Drawn per env since
+  the blind policy cannot know the budget. Braking stays ~14 N m in
+  stage 2; the symmetric lock under-trains it (accepted).
+- Low ground friction instead of the lock was rejected: it also cuts
+  lateral grip and scales with load, unlike a motor torque.
+
+**Checked (CPU), with all three tasks registered at the time:**
+- Phase 1 (64 envs) builds in 132 s; runner contract, layout and label
+  checks pass; wheel kd 0 at run time, legs kp 40 / kd 1, `deploy.yaml`
+  wheel damping 0.5; wheel frictionloss 14 N m, equal on an env's four
+  wheels; command modes ~46 / 28 / 17 / 8.5 %; one env step runs.
+- Phase 2 (same lock event, range 1.0-2.5): 64 distinct per-env values in
+  range, equal on the four wheels. Phase 1's ramp end itself is not
+  reached at step 0 (the ramp rewrites 14 N m before each draw).
+
+**Watch:**
+- `Curriculum/wheel_lock_ramp/lo` and `/hi` from iteration 800; the flat
+  cap and `wheel_contact_slip` while the lock ramps. If the flat cap
+  stalls well below 3.5 m/s, raise the lower end to 1.5 N m.
+- Stance wheel speed relative to the calf (a gait spinning its stance
+  wheels at the limit every stroke).
+- Fall thresholds are per episode: at 25 s the same per-second fall rate
+  gives ~2.5x the per-episode fraction (0.06 / 0.15 kept by choice).
+- `__init__.py` registers only `xTerra-Mjlab-Velocity-HighSpeedSplitHead-Dhav1w-Phase1`
+  so far; the Phase 2 / 3 env cfgs are not committed yet.
+
+## `b93f466` Split head: base env cfg (labels, terrain, 25 s episodes, command modes)
 
 **What:**
 - `config/dhav1w/base_env_cfg_split_head.py` (new): a copy of
