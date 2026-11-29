@@ -1,4 +1,4 @@
-"""Moving-turn gate (26 Nov, Soumil: at (vx, 0, wz) the robot drags its wheels; it should lift its feet there too).
+"""Moving-turn gate (26 Nov, the team lead: at (vx, 0, wz) the robot drags its wheels; it should lift its feet there too).
 Judge-style evaluator, measured law, obs-noise 1, noise seeds 0-1, 12 s, last 6 s. Cases (vx, wz): (1,1) (2,1) (3,1)
 (4,1) (5,1) (3,0.5) (5,0.5) (-1? no). Per case: vx held, wz held, lateral acceleration vx*wz achieved, steps / s per wheel
 (lift-off reaching >= 30 mm), lift share, scrub (sideways wheel-centre speed on the ground), max roll, falls, self-contacts.

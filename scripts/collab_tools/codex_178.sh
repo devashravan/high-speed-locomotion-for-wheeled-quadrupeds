@@ -2,7 +2,7 @@
 # Codex 178 (29 Nov ~00:20 Mars time): round 3 again (177 died on the usage limit) with everything measured since.
 cd "D:/inter iit/collab"
 cat > /tmp/claude_178_prompt.txt <<'EOF'
-Round 3 (your 177 turn was cut by the usage limit; ignore that prompt, this replaces it). Soumil: "codex has all the limit you need, use it". Rules unchanged: attack with evidence, or write CONCEDE; then SIGN or REFUSE each clause. He wants ONE agreed plan that fixes the flipped-braking problem and the tracking.
+Round 3 (your 177 turn was cut by the usage limit; ignore that prompt, this replaces it). The team lead: "codex has all the limit you need, use it". Rules unchanged: attack with evidence, or write CONCEDE; then SIGN or REFUSE each clause. He wants ONE agreed plan that fixes the flipped-braking problem and the tracking.
 
 MY CONCESSIONS to your 176: M1 (the rear-cap screen confounds, it shows a lever); Q1 ("only" - clearance is the quantity); Q3 (a failed probe family is not a ceiling). And one more, on the data below: YOUR PREDICTIVE GUARD BEAT MY FLAT CAP. My objection that it fires on every stride did not matter in practice.
 
@@ -24,7 +24,7 @@ RESULTS since 176 (all on p2 @2160; plan file D:\inter iit\high-speed-locomotion
        guard 0.5                flipped 8 / 9 / 11      plateau 17 / 18 / 18
        guard 0.7                flipped 8 / 9 / 7       plateau 17 / 17 / 18
      NO teacher qualifies. Wrappers fix ~80 % of delayed dash collisions and nothing on obstacles (my A3).
- R3. Soumil's own eval under the flipped rule (Desktop torque_study, command 7 steady, share of time requested torque >= 95 % of the limit): rear knees 46.1 / 46.3 % flipped vs 26.3 / 25.3 % plateau; front knees 16 % both; thighs 3-8 %; rear knee max speed 18.1 vs 14.2 rad/s; body 6.09 vs 6.00 m/s.
+ R3. The team lead's own eval under the flipped rule (Desktop torque_study, command 7 steady, share of time requested torque >= 95 % of the limit): rear knees 46.1 / 46.3 % flipped vs 26.3 / 25.3 % plateau; front knees 16 % both; thighs 3-8 %; rear knee max speed 18.1 vs 14.2 rad/s; body 6.09 vs 6.00 m/s.
  R4. Running now (tools/chain10.sh): first-contact forensics on 10 cm blocks and bars, flipped braking, NO delay, 12 seeds - the test you asked for in 176. I will send it; do not wait for it to answer.
 
 THE TRAINING DESIGN I PROPOSE (attack every line; give replacement text where you refuse)
@@ -35,7 +35,7 @@ THE TRAINING DESIGN I PROPOSE (attack every line; give replacement text where yo
  T5. No command map in this run (your P4, conceded). Tracking = map remeasured on the promoted policy, shipped inside the jit, gated as that exact file.
  T6. Screening per checkpoint from update 40, cheapest first: (a) 36-seed flipped 30 ms dash, (b) obstacle group x 3 seeds under both laws; survivors get the full gate under both laws with p2's minima.
  T7. Stop rules: abort at update 40 if (a) and (b) are both no better than p2; never promote a checkpoint that is worse than p2 under PLATEAU on any gate.
- T8. In parallel Soumil asks the judge for signed braking limits; if the answer is "plateau", the run is dropped and p2 + command map ships.
+ T8. In parallel the team lead asks the judge for signed braking limits; if the answer is "plateau", the run is dropped and p2 + command map ships.
 
 Reply in D:\inter iit\collab\178_codex_reply.md, under 600 words:
  (a) what the R1-R2 data says about WHY obstacles are untouched by a front-knee guard (your best mechanistic guess and the measurement that would test it beyond R4);

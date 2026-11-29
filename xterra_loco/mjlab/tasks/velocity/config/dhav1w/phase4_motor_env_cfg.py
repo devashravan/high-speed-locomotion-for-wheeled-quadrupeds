@@ -1,4 +1,4 @@
-"""dhav1w ``phase4_motor`` envs: Soumil's Track2 ``model_5500`` retrained on both leg motor laws,
+"""dhav1w ``phase4_motor`` envs: the team lead's Track2 ``model_5500`` retrained on both leg motor laws,
 second attempt (Claude + Codex, round 9, 23 Nov; ``D:/inter iit/own-fast/CODEX_ROUND9.md``).
 
 The first attempt (``phase4_deploy_env_cfg.py``) made every limb contact end the episode from update 0;

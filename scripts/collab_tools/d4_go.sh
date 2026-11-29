@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Objective D short trial (27 Nov, Soumil "okay lets go"; Codex 142): b1d_1076 learns a1e_919's actions for yaw
+# Objective D short trial (27 Nov, the team lead "okay lets go"; Codex 142): b1d_1076 learns a1e_919's actions for yaw
 # commands at forward commands <= 4.5 m/s; everything else keeps 1076's own actions (weight 4). BC + DAgger, no PPO.
 # Env = the one 1076 was trained in (ObjB1c: action delays 0 / 10 / 20 / 30 ms at 20 / 20 / 30 / 30 %).
 # Settings are pinned here (no inherited overrides). Runs on Mars. Usage: d4_go.sh [smoke]

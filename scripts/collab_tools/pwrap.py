@@ -1,10 +1,10 @@
-"""Posture wrapper (28 Nov, Soumil: posture on e6 first). A MEASUREMENT / teacher tool around any policy jit: no
+"""Posture wrapper (28 Nov, the team lead: posture on e6 first). A MEASUREMENT / teacher tool around any policy jit: no
 training, stateless. Everything except the wheel speed cap fades in with the forward command (newest command frame):
 0 below gate lo, full above gate hi.
   fh ft fc / rh rt rc   constant target offsets, rad, front / rear hip (+ = outward on both sides), thigh, calf
   fw rw                 wheel speed target offsets, rad/s
   wcap0,wcap1           wheel motoring torque faded to zero between these wheel speeds (rad/s): the wheel cannot be
-                        driven above wcap1 (Soumil: up to 40, not above). 0 = off. Not gated.
+                        driven above wcap1 (the team lead: up to 40, not above). 0 = off. Not gated.
   kpf, dead             pitch feedback on leg LENGTH from the projected gravity (mean of the history frames, x
                         component = sin(pitch), + = nose down): nose-up beyond `dead` extends the rear legs
                         (calf += kpf e, thigh -= kpf e / 2), nose-down beyond `dead` extends the front legs.
@@ -53,6 +53,20 @@ class PWrap(torch.nn.Module):
         self.register_buffer("cdef", cd)
         self.register_buffer("th0", t0)
         self.kv = 0.0
+        self.s1_on = False
+        self.s1_ua, self.s1_rl, self.s1_yt = 0.0, 0.0, 0.0
+        self.s1_kf, self.s1_rq = 0.0, 0.0
+        self.s1_x2 = 0.0
+        self.qg = 0.0
+        self.register_buffer("s1_rear4", torch.tensor([[0.0, 0.0, 1.0, 1.0]]))
+        self.register_buffer("s1_kf4", torch.zeros(1, 4))      # knee fold per leg (FL FR RL RR), rad
+        rm, wl, wr = torch.zeros(1, 16), torch.zeros(1, 16), torch.zeros(1, 16)
+        rm[0, 9] = rm[0, 10] = rm[0, 13] = rm[0, 14] = 1.0    # rear thigh / calf channels
+        wl[0, 3] = wl[0, 11] = 1.0                            # left wheels (FL, RL)
+        wr[0, 7] = wr[0, 15] = 1.0                            # right wheels (FR, RR)
+        self.register_buffer("s1_rmask", rm)
+        self.register_buffer("s1_wl", wl)
+        self.register_buffer("s1_wr", wr)
         self.pg_on = False
         self.pg_d, self.pg_w, self.pg_t, self.pg_v = 0.50, 0.15, 0.05, 2.0
         self.pg_k = 0.0
@@ -155,6 +169,76 @@ class PWrap(torch.nn.Module):
             qa2 = x[:, jp2:jp2 + 16] + self.cdef
             bent = ((self.th0 - qa2) / 0.1).clamp(0.0, 1.0)
             res = res + og * (self.tgain * dqa + self.kgain * dqa * bent) / 40.0 / self.s
+        if self.s1_on:
+            # SPEED PLAN STAGE 1 probes (29 Nov, rules from Codex 180). They act only on a straight sprint: newest
+            # command cx >= 5.5, |cy| < 0.05, |cw| < 0.1, mean wheel speed >= 34 rad/s; otherwise the base is untouched.
+            jv4 = h * 25 + 16 * (h - 1)
+            jp4 = h * 9 + 16 * (h - 1)
+            cy4 = x[:, 3 * (h - 1) + 1]
+            cw4 = x[:, 3 * (h - 1) + 2]
+            wm4 = (x[:, jv4 + 3] + x[:, jv4 + 7] + x[:, jv4 + 11] + x[:, jv4 + 15]) / (4.0 * 0.05)
+            sm = ((cx >= 5.5) & (cy4.abs() < 0.05) & (cw4.abs() < 0.1) & (wm4 >= 34.0)).to(res.dtype).unsqueeze(1)
+            if self.s1_ua > 0.0:
+                # 1a thigh swing un-braking: where the wheel is spinning up (unloaded), the knee is driving and the
+                # thigh is braking, move the thigh target s1_ua of the way toward zero PD torque (at most 0.03 rad)
+                u4 = x[:, jp4:jp4 + 16]
+                v4 = x[:, jv4:jv4 + 16] / 0.05
+                vp4 = x[:, jv4 - 16:jv4] / 0.05
+                tq4 = 40.0 * (res * self.s - u4) - v4
+                tt, vt = tq4[:, 1::4], v4[:, 1::4]
+                tk, vk = tq4[:, 2::4], v4[:, 2::4]
+                dw = v4[:, 3::4] - vp4[:, 3::4]
+                cond = ((dw > 0.5) & (tk * vk > 0.0) & (tt * vt < 0.0)).to(res.dtype)
+                d4 = (-self.s1_ua * tt / 40.0).clamp(-0.03, 0.03) * cond * sm
+                z4 = torch.zeros_like(d4)
+                res = res + torch.stack([z4, d4 / 0.25, z4, z4], dim=2).reshape(res.shape[0], 16)
+            if self.s1_rl > 0.0:
+                # 1b rear-leg timing: rear thigh / knee outputs = (1 - s1_rl) new + s1_rl previous action (~5 ms lag)
+                la4 = x[:, 41 * h + 16 * (h - 1):41 * h + 16 * (h - 1) + 16]
+                res = res + self.s1_rmask * (self.s1_rl * sm) * (la4 - res)
+            if self.s1_yt > 0.0:
+                # 1c wheel trim against weaving: mean yaw rate of the last three frames; slow the wheels on the side
+                # that is running ahead by up to 0.5 rad/s
+                wb4 = 3 * h
+                z3 = (x[:, wb4 + 3 * (h - 3) + 2] + x[:, wb4 + 3 * (h - 2) + 2] + x[:, wb4 + 3 * (h - 1) + 2]) / (3.0 * 0.25)
+                amt = (((z3.abs() - 0.05).clamp(min=0.0) * self.s1_yt).clamp(max=0.5) / 5.0).unsqueeze(1)
+                rgt = (z3 > 0.0).to(res.dtype).unsqueeze(1)
+                res = res - sm * amt * (rgt * self.s1_wr + (1.0 - rgt) * self.s1_wl)
+            if self.s1_kf > 0.0:
+                # 1f deeper knee fold in swing: while the thigh swings forward faster than 2 rad/s, the calf target
+                # is s1_kf rad more folded; it is released as the thigh slows before touchdown
+                v5 = x[:, jv4:jv4 + 16] / 0.05
+                sw5 = (v5[:, 1::4] < -2.0).to(res.dtype) * sm
+                z5 = torch.zeros_like(sw5)
+                res = res - torch.stack([z5, z5, sw5 * self.s1_kf4 / 0.25, z5], dim=2).reshape(res.shape[0], 16)
+            if self.s1_rq > 0.0:
+                # 1e rear calf rotation before touchdown: rear leg unloaded (wheel not slowing) and its knee extending
+                # faster than 4 rad/s = the reach just before landing; knee target + s1_rq rad, thigh - 0.48 s1_rq
+                # (sagittal Jacobian at thigh 0.85, knee -1.65: the axle's fore-aft position is unchanged)
+                v6 = x[:, jv4:jv4 + 16] / 0.05
+                vp6 = x[:, jv4 - 16:jv4] / 0.05
+                lt6 = ((v6[:, 2::4] > 4.0) & ((v6[:, 3::4] - vp6[:, 3::4]) > 0.0)).to(res.dtype) * sm * self.s1_rear4
+                z6 = torch.zeros_like(lt6)
+                res = res + torch.stack([z6, lt6 * (-0.48 * self.s1_rq / 0.25), lt6 * (self.s1_rq / 0.25), z6],
+                                        dim=2).reshape(res.shape[0], 16)
+            if self.s1_x2 > 0.0:
+                # x2 thigh track (29 Nov, Codex 181): in the forward swing of a REAR leg the knee does positive work
+                # (20-24 W) while the same leg's thigh absorbs. Where the thigh swings forward faster than 2 rad/s,
+                # the wheel is spinning up (unloaded: + 0.5 rad/s in one 20 ms step) and the knee makes more than
+                # 10 W: thigh target - min(0.03, 3 / (40 |v_thigh|)) rad (up to 3 W more thigh power), knee target
+                # - min(0.15, 3 / P_knee) * T_knee / 40 rad (up to 3 W less knee power). s1_x2 multiplies both.
+                u7 = x[:, jp4:jp4 + 16]
+                v7 = x[:, jv4:jv4 + 16] / 0.05
+                vp7 = x[:, jv4 - 16:jv4] / 0.05
+                tq7 = 40.0 * (res * self.s - u7) - v7
+                vt7, tk7, vk7 = v7[:, 1::4], tq7[:, 2::4], v7[:, 2::4]
+                pk7 = tk7 * vk7
+                on7 = ((vt7 < -2.0) & ((v7[:, 3::4] - vp7[:, 3::4]) > 0.5) & (pk7 > 10.0)).to(res.dtype)
+                on7 = on7 * sm * self.s1_rear4
+                dt7 = -(3.0 * self.s1_x2 / (40.0 * vt7.abs().clamp(min=2.0))).clamp(max=0.03 * self.s1_x2) * on7
+                dk7 = -(3.0 * self.s1_x2 / pk7.clamp(min=10.0)).clamp(max=0.15 * self.s1_x2) * tk7 / 40.0 * on7
+                z7 = torch.zeros_like(dt7)
+                res = res + torch.stack([z7, dt7 / 0.25, dk7 / 0.25, z7], dim=2).reshape(res.shape[0], 16)
         if self.kc_on:
             # knee target LEAD cap (28 Nov night, flipped braking curve; Claude / Codex 175). With kp 40 a stance knee
             # torque of 35-39 N m means the calf target sits ~0.9 rad beyond the knee; at lift-off the load goes and
@@ -194,6 +278,16 @@ class PWrap(torch.nn.Module):
             whi = (hi * gg / 0.5 + dq) / self.s
             wheel = 1.0 - self.pos
             res = wheel * torch.min(res, whi) + (1.0 - wheel) * res
+        if self.qg > 0.0:
+            # SHAKE GATE (29 Nov, Codex 183; stage 3 students and teachers lose 10 cm blocks: the front wheel reaches
+            # the same-side rear wheel). Q = largest |roll rate| + |pitch rate| (rad/s) over the stored frames. The
+            # WHOLE correction (every offset above) fades out from Q = qg to Q = 1.25 qg, so on a quiet flat sprint
+            # the wrapper acts and after a hit the output is the base policy's own for at least the history length.
+            wbq = 3 * h
+            av = x[:, wbq:wbq + 3 * h] / 0.25
+            qq = torch.amax(av[:, 0::3].abs() + av[:, 1::3].abs(), dim=1)
+            gq = ((1.25 * self.qg - qq) / (0.25 * self.qg)).clamp(0.0, 1.0).unsqueeze(1)
+            res = a + gq * (res - a)
         return res
 
 
@@ -269,6 +363,23 @@ if __name__ == "__main__":
     t0[0, 2] = t0[0, 6] = float(kv.get("thf", -1.20))
     t0[0, 10] = t0[0, 14] = float(kv.get("thr", -1.35))
     m.th0 = t0
+    # speed plan stage 1: ua = thigh swing un-braking fraction (0.1 = 10 % toward zero torque), rl = rear-leg lag
+    # fraction (0.2 ~ 5 ms), yt = wheel trim gain against yaw rate (2 = Codex's rule)
+    m.s1_ua, m.s1_rl, m.s1_yt = f("ua"), f("rl"), f("yt")
+    assert 0.0 <= m.s1_ua <= 0.5 and 0.0 <= m.s1_rl <= 0.6 and 0.0 <= m.s1_yt <= 10.0
+    # kf = deeper knee fold in swing (rad), rq = rear knee target shift before touchdown (rad; thigh compensated)
+    # kff / kfr = the fold for the front / rear legs only (default: kf on all four)
+    kff, kfr = float(kv.get("kff", f("kf"))), float(kv.get("kfr", f("kf")))
+    assert 0.0 <= kff <= 0.25 and 0.0 <= kfr <= 0.25
+    m.s1_kf4 = torch.tensor([[kff, kff, kfr, kfr]])
+    m.s1_kf, m.s1_rq = max(kff, kfr), f("rq")
+    assert 0.0 <= m.s1_rq <= 0.1
+    m.qg = f("qg")                       # qg = shake gate threshold (rad/s, |roll rate| + |pitch rate|; 0 = off)
+    assert 0.0 <= m.qg <= 20.0
+    m.s1_x2 = f("x2")                    # x2 = rear thigh / knee power shift in forward swing (1 = Codex's rule)
+    assert 0.0 <= m.s1_x2 <= 4.0
+    m.s1_on = ((m.s1_ua > 0.0) or (m.s1_rl > 0.0) or (m.s1_yt > 0.0) or (m.s1_kf > 0.0) or (m.s1_rq > 0.0)
+               or (m.s1_x2 > 0.0))
     # fkc / rkc = cap (rad) on how far the calf target may lead the observed knee angle, front / rear (0 = off)
     if f("fkc") > 0.0 or f("rkc") > 0.0:
         kc, km = torch.zeros(1, 16), torch.zeros(1, 16)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Mars: the overnight watcher of one long run (24 Nov). For every label in the list (waits for model_N_jit.pt):
-#   1. TensorBoard block means of the signals Soumil watches (tools/tb_blocks.py): speed exam, mean terrain level,
+#   1. TensorBoard block means of the signals the team lead watches (tools/tb_blocks.py): speed exam, mean terrain level,
 #      fall fraction, terrain speed caps, gait template stats;
 #   2. tools/night_eval.sh cases (100 m, sideways 10 kg y7 / corner no hold, 10 cm step), at most 4 processes;
 #   3. the measured-law PS suite (32 cases, 4 processes), after step 2 (never both at once: at most 4 evaluators).

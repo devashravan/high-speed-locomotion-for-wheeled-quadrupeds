@@ -1,6 +1,6 @@
 """One line per posture-wrapper variant of a psearch batch (speed/ps_<batch>.txt): mean peak of 12 seeds at 0 / 30 ms,
 wheel gaps, falls, then the dash posture (launch dip, running pitch + = nose down, front / rear wheel vs hip, same-side
-spacing median / p5, tracks, hips) and from Soumil's eval at command 7 the time share >= 95 % of the limit for wheel /
+spacing median / p5, tracks, hips) and from the team lead's eval at command 7 the time share >= 95 % of the limit for wheel /
 knee / thigh and the wheel speed maximum. Usage: ps_table.py <ps_batch.txt> [...]"""
 import re
 import sys

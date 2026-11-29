@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# W1b (25 Nov, Soumil's go): full resume from s0w1 model_594, 200 updates, Step 0 recipe (sprint anchor off, stand BC and
+# W1b (25 Nov, the team lead's go): full resume from s0w1 model_594, 200 updates, Step 0 recipe (sprint anchor off, stand BC and
 # obstacle anchor at 2e-6, PPO LR 3e-5), task Arm21T2B = T2 command lane + overspeed cost on every moving sample, weight 2.0.
 cd $HOME/claude_stab
 CK=$(ls -d logs/him_rsl_rl/mjlab/dhav1w/highspeed/*_s0w1 | tail -1)/model_594.pt

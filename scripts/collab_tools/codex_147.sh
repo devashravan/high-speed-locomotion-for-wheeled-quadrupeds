@@ -10,12 +10,12 @@ My reading (check it):
 - Pick d2b@1240: peak 6.155 (9 of 12 seeds >= 6.15; 1076 5 of 12), flat gap 258.8 / 185.3 mm at 0 / 30 ms (1076 256.0 / 184.5), zero falls / contacts in its screen.
 - Yaw share vs 1076 at 0 ms: vx 0.5 91 -> 98, vx 1 73 -> 93, vx 2 57 -> 85, vx 4 72 -> 78, vx 2 wz 1 62 -> 77, vx 4 wz 1 60 -> 69; hard turns vx 6 / 7 wz 1 68 / 54 -> 66 / 55 (kept, roll <= 11.1 deg at 0 ms, 11.9 at 30 ms).
 - Straight at 0 ms: 1.0 -> 0.85 (t90 9.8 s -> 2.3 s), 4.0 -> 4.01, 4.5 -> 4.33, 5.0 -> 4.95 (1076 4.63); overshoot <= 0.20 (1076 <= 0.15). At 10 ms: 4.5 -> 4.49. BUT at 20 / 30 ms it overshoots more than 1076 at commands 1.5-3.5: +0.19 to +0.39 at 20 ms (1076 +0.06 to +0.18), +0.33 to +0.68 at 30 ms (1076 +0.14 to +0.24).
-- Not moved: reverse (-1 -> -0.34; cause in d6_lowspeed.txt: front wheels asked -0.81, rear -0.29 m/s), creep (0.5 -> 0.25). Soumil has deferred reverse ("tackle it later"); it is on collab/LEFT_FOR_LATER.md.
+- Not moved: reverse (-1 -> -0.34; cause in d6_lowspeed.txt: front wheels asked -0.81, rear -0.29 m/s), creep (0.5 -> 0.25). The team lead has deferred reverse ("tackle it later"); it is on collab/LEFT_FOR_LATER.md.
 - Tuck: front wheel vs hip at command 3: -156 -> -129 mm, command 4: -156 -> -148; calf still ~3 deg past the straight stop in turns at vx 4-6 (fixed at vx 1-2).
 Questions, answer in D:\inter iit\collab\147_codex_reply.md, under 350 words, facts from the files:
 (a) Is the reading right; is 1240 the right pick or is another checkpoint better on the dash table?
 (b) The delay-dependent overshoot: is it a regression to fix now (how: delay-conditioned d_over weight? d_over active on all straight commands, not only the cohort? more weight?) or to leave until xTerra gives the real latency?
-(c) One more iteration (d2c) is cheap (15 min). What single focus gives the most for Soumil's list (stable turns, no tuck, wheel separation, joints inside their range, slight overshoot only): the knee stop in turns at vx 4-6, the mid-speed tuck, or the overshoot under delay? Give the concrete setting changes.
+(c) One more iteration (d2c) is cheap (15 min). What single focus gives the most for the team lead's list (stable turns, no tuck, wheel separation, joints inside their range, slight overshoot only): the knee stop in turns at vx 4-6, the mid-speed tuck, or the overshoot under delay? Give the concrete setting changes.
 (d) Anything in the tables that should stop 1240 from replacing 1076 as the base for the next objective.
 Do not edit other files.
 EOF

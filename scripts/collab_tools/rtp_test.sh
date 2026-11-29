@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rear-thigh push test (26 Nov, Soumil "Yes, test the push"): H1 @925 (6.06 m/s, compliant line) wrapped with rtp.py,
+# Rear-thigh push test (26 Nov, the team lead "Yes, test the push"): H1 @925 (6.06 m/s, compliant line) wrapped with rtp.py,
 # push 0 (clamp only, control) / 2 / 4 / 6 / 8 N m while the rear thigh retracts in a straight sprint. No training.
 # -> speed/rtp.txt: 100 m dash cap 7 (6 seeds) + gait audit; joint power audit at 7.0; requested-torque table at 7.0.
 cd $HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; C=$PWD/ckpt; OUT=speed/rtp.txt

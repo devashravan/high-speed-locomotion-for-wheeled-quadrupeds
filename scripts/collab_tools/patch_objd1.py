@@ -1,4 +1,4 @@
-"""Objective D short trial (27 Nov, Soumil "okay lets go"; Codex 142): give b1d_1076 its parent's (a1e_919) turning
+"""Objective D short trial (27 Nov, the team lead "okay lets go"; Codex 142): give b1d_1076 its parent's (a1e_919) turning
 back. BC + DAgger only, no PPO. Idempotent patch; apply after patch_objb1 / b1b / b1c (and the others in the chain).
 
 rl/relabel_bc.py  + TurnBCPPO(RelabelBCPPO)

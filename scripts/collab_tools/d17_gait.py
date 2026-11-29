@@ -1,4 +1,4 @@
-"""Does it lift its feet? Measured from the CONTACT FORCES, not from geometry (Soumil 28 Nov: my "it already lifts its
+"""Does it lift its feet? Measured from the CONTACT FORCES, not from geometry (the team lead 28 Nov: my "it already lifts its
 feet above 5.5 m/s" was challenged). Judge-style evaluator with the wheel log on (XT_EVAL_WHEEL_LOG=1: per policy step
 the ground force on each wheel), measured law, obs noise 1, --seed 0, noise seeds 0-1, 10 s per case, heading hold off.
 A wheel is "in the air" in a step when its vertical ground force is below 10 N (robot weight 224 N, 56 N per wheel).

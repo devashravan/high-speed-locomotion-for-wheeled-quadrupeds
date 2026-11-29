@@ -1,0 +1,45 @@
+egj_cm2_nz0_measured          18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_cm2_nz1_measured          17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,0,FAIL,left the track
+egj_cm2_nz2_measured          18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_cm2_nz3_measured          17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,0,FAIL,self-collision
+egj_cm2_nz4_measured          18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_cm2_nz5_measured          17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,2,FAIL,self-collision; left the track
+egj_cg50_nz0_measured         17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,1,FAIL,fell (base_contact) at 71.5 m
+egj_cg50_nz1_measured         18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_cg50_nz2_measured         18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_cg50_nz3_measured         18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_cg50_nz4_measured         18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_cg50_nz5_measured         18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_cg70_nz0_measured         17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,1,FAIL,self-collision
+egj_cg70_nz1_measured         17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,1,FAIL,self-collision
+egj_cg70_nz2_measured         18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_cg70_nz3_measured         17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,0,FAIL,left the track
+egj_cg70_nz4_measured         17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,0,FAIL,self-collision
+egj_cg70_nz5_measured         18/18  (E 18/18)  all114: 18/18
+                             fails: 
+EGJ_DONE 22:49

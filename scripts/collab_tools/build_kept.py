@@ -1,4 +1,4 @@
-"""Build the clean 'kept changes' tree for branch own-fast (25 Nov, Soumil: only final kept changes pushed).
+"""Build the clean 'kept changes' tree for branch own-fast (25 Nov, the team lead: only final kept changes pushed).
 Source = own-fast working tree; target = a git worktree at own-fast HEAD. Copies the W2A import closure (Arm20g lineage
 + W2A), writes a trimmed phase4_arm21_env_cfg.py (W2A only), a trimmed dhav1w/__init__.py (registrations of kept
 modules only) and CHANGES.md = HEAD version + the 25 Nov W2A section.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Plan M short trial (27 Nov, Soumil "Run the trial"; Codex 138): b1d_1076 student, BC + DAgger only, no PPO.
-#   labels: unloaded -> frozen 1076; loaded (>= 5 kg, straight command) -> Arpit 8800 with its forward command capped
-#   at 3.0 in every history frame; first 10 ticks of every episode = 1076, ramp to Arpit by tick 25; loss 2 : 1.
+# Plan M short trial (27 Nov, the team lead "Run the trial"; Codex 138): b1d_1076 student, BC + DAgger only, no PPO.
+#   labels: unloaded -> frozen 1076; loaded (>= 5 kg, straight command) -> teammate B 8800 with its forward command capped
+#   at 3.0 in every history frame; first 10 ticks of every episode = 1076, ramp to teammate B by tick 25; loss 2 : 1.
 #   exposure: flat 36 %, bars 20 %, obstacles / rough 15 % each, uneven 14 %; on bars / uneven 60 % loaded with 10 kg at
 #   the 9 PS positions (equal weights); flat launch payloads as in the parent; rough dashes U(1, 7), 30 % exactly 7.0;
 #   delays = the parent's mix (0 / 10 / 20 / 30 ms at 20 / 20 / 30 / 30 %).

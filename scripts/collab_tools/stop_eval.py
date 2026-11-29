@@ -1,4 +1,4 @@
-"""Joint-stop margin check (26 Nov, Soumil "Yes, check stops"). The only derating xTerra described: a joint at its
+"""Joint-stop margin check (26 Nov, the team lead "Yes, check stops"). The only derating xTerra described: a joint at its
 LIMIT has its kp reduced until it is back in the normal zone (judge, 10 / 17-18 Nov). This measures how close each
 candidate rides its joint stops, and what happens when the evaluator applies that derating (--derate-margin 0.05,
 kp x 0.3 inside 0.05 rad of a stop).

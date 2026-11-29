@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Soumil 27 Nov: "leave the queue, switch back to mars". Cancel MY Slurm job on ub (10426 only), make Mars the active
+# The team lead 27 Nov: "leave the queue, switch back to mars". Cancel MY Slurm job on ub (10426 only), make Mars the active
 # machine again, push the current tools to Mars and show what is running there.
 cd "D:/inter iit/collab/tools"
 XT_HOST=ub bash mars_cmd.sh 'scancel 10426; sleep 2; echo "jobs of this account on ub: $(squeue -h -u $(id -un) | wc -l)"; squeue -u $(id -un)'

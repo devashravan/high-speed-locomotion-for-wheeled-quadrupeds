@@ -1,4 +1,4 @@
-"""Run rith eval_scenario_dhav1w.py unchanged, but record every physics substep (Objective C corner check).
+"""Run teammate A's eval_scenario_dhav1w.py unchanged, but record every physics substep (Objective C corner check).
 Usage (from ~/claude_stab/rith): substep_eval.py <the evaluator's own arguments, incl. --out DIR>
 Wraps rt.actuator.clip (requested torque tau_des, allowed lo / hi at that joint speed, applied tau, joint speed) and
 mujoco.mj_step (time and the 16 policy-joint positions BEFORE the step, i.e. the state the torque was computed on).

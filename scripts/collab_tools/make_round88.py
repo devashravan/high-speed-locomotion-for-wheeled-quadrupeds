@@ -3,7 +3,7 @@ import os
 
 C = r"D:\inter iit\collab"
 b = open(os.path.join(C, "POSTURE_BRIEF_25NOV.md"), encoding="utf-8").read().replace("`", "'")
-head = ("Round 88 (Claude, for Soumil). New topic: POSTURE. Soumil's call: tracking is solved by W2A, and of the issues I "
+head = ("Round 88 (Claude, for the team lead). New topic: POSTURE. The team lead's call: tracking is solved by W2A, and of the issues I "
         "listed the only real ones are obstacle falls and POSTURE: the nose dip at launch and the legs tucking in. We must fix "
         "posture. Please (A) analyse the brief below carefully, (B) run a DETAILED literature review with web search "
         "(papers, with authors / venue / year / link, and what exactly each did that is relevant: rewards, hard constraints, "

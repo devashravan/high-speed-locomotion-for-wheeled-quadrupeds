@@ -14,11 +14,11 @@ Battery scores with logging on = without it (e6 86 / 87 / 83, 1528 87 / 85 / 85)
  3 pushes at max  e6 5.8 / 22.2 / 8.1, 0.26 %                        1528 93.0 / 18.6 / 3.2, 22.6 %
  mixed course     e6 10.3 / 15.7 / 3.5, 1.2 %                        1528 91.0 / 12.7 / 2.2, 12.1 %
 e6 breaks the 35 % rule in 3 of 93 scored runs on every seed (delay 20, delay 30, kp x 1.2); 1528 in 82-85 of 93 (wheels) but its legs stay inside in those three. Your "<= 1 % at >= 98.5 % and burst <= 20 ms" is met by neither policy in any sprint. Paired COT e6 / 1528 = 0.99 overall (dash 1.00-1.01, delay / gain 1.03, payload 0.97, obstacles 0.97-0.98).
-So the new fact for Soumil: e6's compliance holds at 0-10 ms delay only; the thigh share roughly triples from 0 to 30 ms for BOTH policies (e6 14 -> 43.5, 1528 10 -> 33) and e6 starts ~10 points higher because of its trims.
+So the new fact for the team lead: e6's compliance holds at 0-10 ms delay only; the thigh share roughly triples from 0 to 30 ms for BOTH policies (e6 14 -> 43.5, 1528 10 -> 33) and e6 starts ~10 points higher because of its trims.
 Questions, under 300 words in D:\inter iit\collab\165_codex_reply.md:
  1. Why does the thigh's time near the limit grow so strongly with delay (one mechanism you would bet on, and the cheapest check from data we can log)?
  2. Does this change your recommendation "offer e6 first, 1528 as fallback"? State it as a rule on the robot's measured delay if that is the right form.
- 3. No training today (Soumil: "Freeze and verify"). Is there one more verification you consider necessary before hand-over, or is the package table complete?
+ 3. No training today (the team lead: "Freeze and verify"). Is there one more verification you consider necessary before hand-over, or is the package table complete?
 Do not edit other files.
 EOF
 node "C:/Users/acer/.claude/plugins/cache/openai-codex/codex/1.0.6/scripts/codex-companion.mjs" task --write --resume-last \

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local: Objective D.6 trial run d6a (28 Nov, Soumil "Yes, go"; plan agreed with Codex 150 / 151).
+# Local: Objective D.6 trial run d6a (28 Nov, the team lead "Yes, go"; plan agreed with Codex 150 / 151).
 # From the base d2g @1528, D2 task, every d2g setting and every hold kept; 10 warm-up + 150 actor updates, LR 2e-5.
 # Added, only on D-cohort turn rows commanded >= 5 m/s with |wz| >= 0.3 (these rows carry no BC hold):
 #   d_scrub (loaded wheels sliding sideways beyond the dash's own 0.08 m/s), d_dwell (a wheel that stays loaded longer

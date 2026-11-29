@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Objective C reanalysis (27 Nov, Soumil "reanalyse", no training):
+# Objective C reanalysis (27 Nov, the team lead "reanalyse", no training):
 #  1. what probe c1p1_1185 (trained on c0 + cFL bars only) does on all 9 PS COMs x uneven / bars, delays, flat peak
 #     (c1_screen.sh, label p1185)
-#  2. other policies with the corner load: Arpit 8800 (cap-4 package) cFL bars at 1 / 2 / 3 m/s + standing;
-#     Rith Robust3 if a package is on Mars: cFL / c0 bars at max + standing
-#  3. re-centring: COM-vs-footprint offset standing / running for 1076, 1185, Arpit (corner_tq.py) and the
+#  2. other policies with the corner load: teammate B 8800 (cap-4 package) cFL bars at 1 / 2 / 3 m/s + standing;
+#     teammate A's Robust3 if a package is on Mars: cFL / c0 bars at max + standing
+#  3. re-centring: COM-vs-footprint offset standing / running for 1076, 1185, teammate B (corner_tq.py) and the
 #     kinematic room for a 7 cm footprint shift (recentre_check.py)
 set -u
 H=$HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; C=$H/ckpt; cd $H
@@ -52,7 +52,7 @@ cd $H/rith
   $PY $H/tools/corner_tq.py $C/pkg_b1d_1076_c70/model_jit.pt "$H/speed/corner_b1d_1076/S__*" 2>&1 | grep -v "^\[" | grep "stand\|STEADY"
   $PY $H/tools/corner_tq.py $P1185 "$H/speed/corner_c1p1_1185/S__*" "$H/speed/c1p_2026-11-27_14-20-03_c1p1_1185/P__c*__bars__s0" 2>&1 | grep -v "^\[" | grep " at \|STEADY"
   if [ -f $A ]; then
-    echo "################ Arpit 8800 (cap-4 package)"
+    echo "################ teammate B 8800 (cap-4 package)"
     $PY $H/tools/corner_tq.py $A "$H/speed/corner_arpit/S__*" "$H/speed/corner_arpit/V__*" "$H/speed/corner_arpit/W__*" 2>&1 | grep -v "^\[" | grep " at \|STEADY\|LAST\|plateau\|tau_lim"
   fi
   if [ -n "$R" ] && [ -d $H/speed/corner_robust3 ]; then

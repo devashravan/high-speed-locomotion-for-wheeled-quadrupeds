@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Objective B1 (27 Nov, Soumil "Build the fine-tune"; Codex 115 option A): PPO fine-tune of a1e_919 with a fixed
+# Objective B1 (27 Nov, the team lead "Build the fine-tune"; Codex 115 option A): PPO fine-tune of a1e_919 with a fixed
 # whole-episode delay on all 16 actuator targets (0 / 10 / 20 / 30 ms at 20 / 20 / 30 / 30 % of the envs).
 # Env = Arm21S1 settings of the Objective A runs (sprint cohort U(5.0, 7.2) on half the eligible flat envs, yaw lane on
 # 40 % of flat tiles). Joint PPO, LR 1e-5 fixed, critic warm-up 10 updates, NO BC anchor (XT_Y_BC 0; the anchor file is

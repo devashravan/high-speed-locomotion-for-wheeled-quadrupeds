@@ -1,4 +1,4 @@
-"""One-off (26 Nov, ChatGPT Round 101 TQ1, Soumil "Yes, start TQ1"): torque-projected BC + DAgger of YS3-620 onto itself.
+"""One-off (26 Nov, ChatGPT Round 101 TQ1, the team lead "Yes, start TQ1"): torque-projected BC + DAgger of YS3-620 onto itself.
 Appends TorqueProjBCPPO to rl/relabel_bc.py, arm21tq1_runner_cfg to phase4_arm21s_env_cfg.py, registers Phase4-Arm21TQ1
 (env = Arm21Y0, YS3's training env). Idempotent."""
 ROOT = r"D:\inter iit\own-fast\xterra_loco\mjlab"
@@ -10,7 +10,7 @@ if "class TorqueProjBCPPO" not in s:
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# TQ1 (26 Nov, Soumil's 95 % torque rule, ChatGPT Round 101): torque-projected distillation of YS3-620 onto itself.
+# TQ1 (26 Nov, the team lead's 95 % torque rule, ChatGPT Round 101): torque-projected distillation of YS3-620 onto itself.
 # Label = the frozen YS3-620 action mean projected so the PD torque it requests, predicted from the newest observation
 # frame (q_rel, omega = joint_vel_rel / 0.05), stays inside the signed torque-speed envelope shrunk by a margin:
 #   legs (kp 40, kd 1, scales 0.125 / 0.25 / 0.25): judge's measured dyno curve (motoring: min(38.71, 53.34 - 0.9759 w

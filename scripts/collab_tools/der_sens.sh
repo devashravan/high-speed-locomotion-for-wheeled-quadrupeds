@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Derating sensitivity (27 Nov, Soumil: "is the knee fix even worth it?"). No training.
+# Derating sensitivity (27 Nov, the team lead: "is the knee fix even worth it?"). No training.
 # Policies at cap 7: raw YS3-620, w0 (wheel fix only), w0c87 (wheel fix + mildest calf cap).
 # Cases: dash empty / 10 kg, uneven 8 cm, bars 10 cm, mixed course, 3 alternating 250 N pushes at max speed; 6 seeds.
 # Settings: no derating; band 0.05 rad with kp x 0.3 (our proxy), x 0.1, x 0.0; band 0.10 rad with kp x 0.1.

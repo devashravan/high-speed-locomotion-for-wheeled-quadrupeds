@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local: Objective D2 run d2g (28 Nov 01:10, Soumil "Yes, train it") = d2f's knee + tuck settings plus the braking fix.
+# Local: Objective D2 run d2g (28 Nov 01:10, the team lead "Yes, train it") = d2f's knee + tuck settings plus the braking fix.
 # Why (tools/d13_fall.txt): a command step from a 6 m/s sprint straight into reverse makes every policy brake at
 # 9-12 m/s2 and pitch 9-24 deg nose-down (1076 up to 17.8 deg); d2f @1350 / @1399 go over.
 # From d2f @1399 (holds unchanged: b1d_1076 on straight sprint and at zero command); 10 warm-up + 120 actor updates,

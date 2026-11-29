@@ -127,7 +127,7 @@ class yaw_rate_bias(ManagerTermBase):
 def loaded_pitch_rate(env, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
     """Codex round 35: |body-frame pitch rate| [rad/s] on episodes that carry a payload (``env._xt_loaded``,
     set by the payload events), 0 elsewhere; no speed gate. Loaded sweep 23 Nov: with 10 kg 7 cm forward,
-    Stab2-250 peaks 30-36 deg nose-down (a 30.6 deg dip at the launch) where rith's Robust3 peaks 13-15 deg;
+    Stab2-250 peaks 30-36 deg nose-down (a 30.6 deg dip at the launch) where teammate A's Robust3 peaks 13-15 deg;
     Robust3 pays -0.6 |pitch rate| inside its gated body-motion term."""
     w = env.scene[asset_cfg.name].data.root_link_ang_vel_b[:, 1].abs()
     loaded = getattr(env, "_xt_loaded", None)

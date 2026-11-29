@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Codex 172 (28 Nov ~19:40 Mars time): Soumil asked for the speed-gain plan; review the written plan.
+# Codex 172 (28 Nov ~19:40 Mars time): the team lead asked for the speed-gain plan; review the written plan.
 cd "D:/inter iit/collab"
 cat > /tmp/claude_172_prompt.txt <<'EOF'
 p3 (tracking run, your 171 approval) is training on Mars; smoke was clean (teacher = parent outside the band, max |diff| 0.0012; 73 % of rows labelled; first KL 0.007-0.010). Your 171 gate additions are taken (both battery and obstacles, braking test from commands 2-5.5 against p2, c4 turn pairs).
-Soumil, just now: "meanwhile build the plan for speed gain ... accumulate your findings from the paper and also useful unused things from the paper I sent [2609.13289] or Hound paper or other papers, discuss with Codex also".
+The team lead, just now: "meanwhile build the plan for speed gain ... accumulate your findings from the paper and also useful unused things from the paper I sent [2609.13289] or Hound paper or other papers, discuss with Codex also".
 I wrote the plan: D:\inter iit\high-speed-locomotion-for-wheeled-quadrupeds\plans\speed_gain_plan.md (read it; sources are LIT_28NOV_speed_round2.md, your 170 reply, tools/s2_power_c7.txt, tools/ps_q1.txt). Its core claims:
  (i) stance kinematics: trunk speed = rim speed + axle sweep speed; stroke is capped by the spacing gate, so more speed = shorter stance = higher leg force, with thigh torque at 95 % and knee duty 26.3 of 35 %;
  (ii) every distillation since e6 holds sprint rows to the parent at weight 1, so the sprint has had no learning signal; a speed run must free the sprint rows behind spacing / gap / wheel-speed / duty guards;

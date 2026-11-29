@@ -1,0 +1,11 @@
+egj_s3t_1_nz3_measured        16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,0,FAIL,fell (base_contact) at 18.5 m
+      E,mixed,0,FAIL,self-collision
+egj_s3t_1_nz4_measured        16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,1,FAIL,fell (base_contact) at 26.8 m
+      E,mixed,0,FAIL,self-collision
+egj_s3t_1_nz5_measured        18/18  (E 18/18)  all114: 18/18
+                             fails: 
+EGJ_DONE 14:22

@@ -285,7 +285,7 @@ def _a15_payload(env, env_ids, asset_cfg):
     del lv
 
 
-LINE_GAIN, LINE_LOOKAHEAD, LINE_WZ_MAX = 2.0, 2.0, 1.0   # rith scripts/eval_scenario_dhav1w.py defaults (team eval: line)
+LINE_GAIN, LINE_LOOKAHEAD, LINE_WZ_MAX = 2.0, 2.0, 1.0   # teammate A's scripts/eval_scenario_dhav1w.py defaults (team eval: line)
 
 
 def line_hold_wz(yaw, dy, heading_ref=0.0):

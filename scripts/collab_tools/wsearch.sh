@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Wrapper search (28 Nov night, NO TRAINING): the base d2g @1528 + gov95.py variants, scored on the 12-seed dash at
-# 0 / 30 ms (peak, held, wheel gaps), the dash posture, and Soumil's eval at commands 6 / 7 (request shares, wheel speed).
+# 0 / 30 ms (peak, held, wheel gaps), the dash posture, and the team lead's eval at commands 6 / 7 (request shares, wheel speed).
 # One evaluator batch at a time (waits), XT_JOBS dash workers (default 14; use 8 while a training run is on the GPU).
 # Usage: wsearch.sh <batch> <label>:<margin>:<mode>:<fade>:<guard>:<offsets>:<gate> [...]
 #   margin  0.06 = requests projected to 94 % of the limit          mode   wheels | all | none

@@ -1,4 +1,4 @@
-"""Run rith eval_scenario_dhav1w.py unchanged, but record what the policy network receives and returns at every policy
+"""Run teammate A's eval_scenario_dhav1w.py unchanged, but record what the policy network receives and returns at every policy
 tick (plan M checks: can six frames tell a payload; does a rebuilt 12-frame history equal the evaluator's).
 Usage (from ~/claude_stab/rith): rec_eval.py <the evaluator's own arguments, incl. --out DIR>
 Writes DIR/policy_io.npz: X [T, 360 or 720] network input, A [T, 16] network output."""

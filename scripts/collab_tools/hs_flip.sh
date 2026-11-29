@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local (28 Nov night; Soumil: "show me the new torque_study plots according to this new rule"): Soumil's eval
+# Local (28 Nov night; the team lead: "show me the new torque_study plots according to this new rule"): the team lead's eval
 # (collab/evalhs copy on Mars) with the leg BRAKING limit flipped = the motoring curve (XT_LEG_BRAKE=mirror, opt-in
 # switch added to evalhs/scripts/_actuator.py by tools/patch_brake.py: both the simulated torque clip and the limit
 # envelope drawn in the torque-speed plots use it). p2 @2160 at commands 2-7, flipped and plateau side by side.

@@ -1,5 +1,5 @@
 """One line per wrapper variant from a wsearch batch: dash peak / held at 0 and 30 ms, wheel-centre gaps, dash posture
-(tracks, fore-aft), and from Soumil's eval at commands 6 / 7 the worst-leg share of requested torque >= 95 % per joint
+(tracks, fore-aft), and from the team lead's eval at commands 6 / 7 the worst-leg share of requested torque >= 95 % per joint
 type, the longest >= 98 % run and the wheel speed maximum. Usage: ws_table.py <ws_batch.txt> <ws_batch_over95.txt>"""
 import re
 import sys

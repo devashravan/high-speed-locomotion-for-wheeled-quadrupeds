@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # After the Plan M trial: student-only evaluator screen of the first and the last saved checkpoint against b1d_1076
-# (the unloaded reference) and Arpit at 3 m/s (the loaded reference). 45 cases per policy, seeds 0-2 (flat unloaded 0-5),
-# obs noise, 0 ms, 100 m, command = the package maximum (7.0 ours, 3.0 Arpit) unless named:
+# (the unloaded reference) and teammate B at 3 m/s (the loaded reference). 45 cases per policy, seeds 0-2 (flat unloaded 0-5),
+# obs noise, 0 ms, 100 m, command = the package maximum (7.0 ours, 3.0 teammate B) unless named:
 #   unloaded: flat (6, peak + posture), flat at command 4.0 (3), bars 10 cm (3), uneven 6 cm (3)
 #   10 kg centred c0 / front-centre x+7 / front-left cFL  x  flat / bars / uneven (27);  c0 on bars at command 4.0 (3)
 # Usage: m1_watch.sh <run>   Out: speed/m1_<run>.txt
@@ -35,7 +35,7 @@ screen() {  # <label> <jit>
     run $L $J "F__none__flat4__s$s" --seed $s --noise-seed $s --cmd-vel 4.0 0 0
     run $L $J "N__none__bars__s$s" --seed $s --noise-seed $s --cmd-vel max 0 0 $(ter bars)
     run $L $J "N__none__uneven__s$s" --seed $s --noise-seed $s --cmd-vel max 0 0 $(ter uneven)
-    # Codex 139: loaded runs at a matched 3.0 command too (Arpit-c3's "max" is 3.0, ours 7.0)
+    # Codex 139: loaded runs at a matched 3.0 command too (teammate B-c3's "max" is 3.0, ours 7.0)
     for p in c0 x+7 cFL; do run $L $J "P__${p}__bars3__s$s" --seed $s --noise-seed $s --cmd-vel 3.0 0 0 $(ter bars) $(pay $p); done
     for t in flat bars uneven; do for p in c0 x+7 cFL; do
       run $L $J "P__${p}__${t}__s$s" --seed $s --noise-seed $s --cmd-vel max 0 0 $(ter $t) $(pay $p)

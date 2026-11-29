@@ -2,7 +2,7 @@
 # Codex 157 (28 Nov ~05:45): d6b verdict, wheel price list, and the pre-launch review of run e1. astra high.
 cd "D:/inter iit/collab"
 cat > /tmp/claude_157_prompt.txt <<'EOF'
-Soumil answered "shortlist and then work, keep taking Codex's advice" (I read that as the go for the 155 / 156 plan). Three things.
+The team lead answered "shortlist and then work, keep taking Codex's advice" (I read that as the go for the 155 / 156 plan). Three things.
 
 A. d6b (yaw) screened by your 154 rules, tools/night_d6b_gait.txt: worst-wheel scrub (6,+-0.5) 0.53 / 0.50 -> 0.41 / 0.41, (7,+-0.5) 0.44 -> 0.31, but yaw 0.32 -> 0.29 and 0.27 -> 0.22, (5,+-0.5) speed 4.27 / 4.33 -> 3.98, straight 5: 4.85 -> 4.68, inner rear at wz 1 still never lifts. Fails the continuation rule -> D.6 parked, base stays 1528 (LEFT_FOR_LATER.md).
 

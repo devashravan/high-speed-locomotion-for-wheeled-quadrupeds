@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Codex 162 (28 Nov ~09:55 Mars time): final candidate ranking for Soumil's wake-up; what to say, what to do next.
+# Codex 162 (28 Nov ~09:55 Mars time): final candidate ranking for the team lead's wake-up; what to say, what to do next.
 cd "D:/inter iit/collab"
 cat > /tmp/claude_162_prompt.txt <<'EOF'
 Results since 161 (NIGHT_LOG_28NOV.md sections 11-13; tools/d12s_e6_2000.txt, d12s_d2g_1528.txt, d12_e8_2099.txt, d12_e9_2248.txt, d5_full_e6.txt, d5_full_e2.txt, ey_e8.txt, ey_cap.txt, ey_e9.txt, night_es_e8.txt, night_es_e9.txt):
@@ -9,7 +9,7 @@ Results since 161 (NIGHT_LOG_28NOV.md sections 11-13; tools/d12s_e6_2000.txt, d1
  4. e8 @2099: dash 6.038 / 6.093, gaps 268.4 / 202.8, clean at both checkpoints; battery 87 / 85 / 84, obstacles 49 of 54, but obstacle wheel gap min 164.5 (base 169.1), 8 below 180. e9 @2248: dash 6.032 / 6.108, gaps 267.0 / 184.5; battery 84 / 86 / 84, obstacles 47 of 54, self-contact 3 / 0 / 3, obstacle gap 163.9. e7 (wheel bound only on flat rows): 6.005 / 6.057, dropped.
  So across the trimmed students obstacles are 47-49 of 54 (base 50-51) whatever I do with the masks, and only e6 @2000 keeps the obstacle wheel gap above the base (176.6).
  5. Training now: e10 = the plain compliant student (wheel bound only, NO trims, from 1528, 150 updates) to see what the wheel rule costs with the base's posture untouched (expected ~5.9 / 6.1).
-My intended message to Soumil: base 1528 stays; two packaged options inside the 95 % / 35 % rule and the 40 rad/s cap - e6 @2000 (6.03 / 6.11; costs: ~4 obstacle passes in 108 and more self-contacts on the mixed course, sprint-turn yaw 0.26 vs 0.32, rear track 326 vs 333, 25 kg margin, thigh RMS +9 %) and e2 @1687 (5.93 / 6.07, obstacles 49 of 54 on 3 seeds, sprint-turn yaw 0.23); the 98.5 % part unmet by all; > 6.2 inside the limits not reached; yaw D.6 parked.
+My intended message to the team lead: base 1528 stays; two packaged options inside the 95 % / 35 % rule and the 40 rad/s cap - e6 @2000 (6.03 / 6.11; costs: ~4 obstacle passes in 108 and more self-contacts on the mixed course, sprint-turn yaw 0.26 vs 0.32, rear track 326 vs 333, 25 kg margin, thigh RMS +9 %) and e2 @1687 (5.93 / 6.07, obstacles 49 of 54 on 3 seeds, sprint-turn yaw 0.23); the 98.5 % part unmet by all; > 6.2 inside the limits not reached; yaw D.6 parked.
 Questions, under 350 words in D:\inter iit\collab\162_codex_reply.md:
  1. Is that ranking and wording right? Anything overstated or missing?
  2. If e10 lands at ~5.9 / 6.1 with base-level obstacles and yaw, should IT be the first recommendation (cleanest trade), with e6 as the faster option?

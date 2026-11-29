@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mars: Step 0 + W1 (25 Nov, Soumil's go). Full resume from Arm20g model_395, 200 updates, PPO LR 3e-5, with the pull-back
+# Mars: Step 0 + W1 (25 Nov, the team lead's go). Full resume from Arm20g model_395, 200 updates, PPO LR 3e-5, with the pull-back
 # passes weakened: sprint anchor off, standing imitation and obstacle anchor at 2e-6 (from 1e-5). Stage diagnostic on.
 #   s0w1   = Arm21T2  (T1 overspeed penalty + 2.5-5 m/s hold lane)
 #   s0ctl  = Arm21T2C (same lane, no overspeed term) -> separates the recipe effect from the reward

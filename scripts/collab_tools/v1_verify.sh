@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local (28 Nov): verify the chosen package e6 @2000 against the old base 1528 on Mars with Soumil's eval over launch /
+# Local (28 Nov): verify the chosen package e6 @2000 against the old base 1528 on Mars with the team lead's eval over launch /
 # uneven / stairs / 10 kg payload (mars_v1_verify.sh), compare the laptop zip's jit hash with the Mars package, and copy
 # the plots to Desktop\torque_study\v1_<label>_<condition>\. Output: tools/v1_verify.txt
 cd "D:/inter iit/collab/tools"

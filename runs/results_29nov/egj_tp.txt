@@ -1,0 +1,27 @@
+egj_g90k5_nz0_measured        14/18  (E 14/18)  all114: 14/18
+                             fails: E:bars_10cm, E:blocks_10cm
+      E,bars_10cm,0,FAIL,self-collision
+      E,bars_10cm,1,FAIL,self-collision
+      E,bars_10cm,2,FAIL,self-collision
+      E,blocks_10cm,1,FAIL,left the track
+egj_g90k5_nz1_measured        17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,0,FAIL,left the track
+egj_g90k5_nz2_measured        18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_g50_nz0_measured          17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,1,FAIL,fell (base_contact) at 71.5 m
+egj_g50_nz1_measured          18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_g50_nz2_measured          18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_g70_nz0_measured          17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,1,FAIL,self-collision
+egj_g70_nz1_measured          17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,1,FAIL,self-collision
+egj_g70_nz2_measured          18/18  (E 18/18)  all114: 18/18
+                             fails: 
+EGJ_DONE 21:33

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Mars side (28 Nov): posture wrapper search on e6 @2000, NO TRAINING. For each variant "<label>@<pwrap spec>":
 # build ckpt/pkg_ps_<label> with tools/pwrap.py, then 12-seed dashes at 0 / 30 ms (peak, gaps), the dash posture
-# (tools/posture_audit.py) and Soumil's eval at command 7 (limit shares, wheel speed max). One batch at a time.
+# (tools/posture_audit.py) and the team lead's eval at command 7 (limit shares, wheel speed max). One batch at a time.
 # Usage: psearch.sh <batch> <label>@<spec> [...]      ("id@" = e6 unchanged)     Out: speed/ps_<batch>.txt
 set -u
 H=$HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; cd $H

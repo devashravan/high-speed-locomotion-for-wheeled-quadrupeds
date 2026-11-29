@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# P1 (25 Nov, Soumil go, ChatGPT Round 88): build the hip-correction teachers on W2A @469 (cap 6.0 package) and run the
+# P1 (25 Nov, the team lead go, ChatGPT Round 88): build the hip-correction teachers on W2A @469 (cap 6.0 package) and run the
 # posture sweep. -> speed/p1_gate.txt
 cd $HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; LOG=speed/p1_gate.txt; S=ckpt/pkg_w2a_469_c60
 mk() {  # label kf df kr dr

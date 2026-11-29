@@ -1,4 +1,4 @@
-"""One-off (26 Nov, Soumil: torque >= 95 % of the limit ideally 0 % of the time, <= 25 % acceptable; speed must go UP to
+"""One-off (26 Nov, the team lead: torque >= 95 % of the limit ideally 0 % of the time, <= 25 % acceptable; speed must go UP to
 6.5): TQS = constrained PPO on the R3D0b Robust3 clone with (a) the judge's measured leg curve in the simulator for every
 env (MeasuredLegActuator, exact nominal motor), (b) requested-torque costs (ChatGPT Round 101 normalised form), on top of
 the R3D1 env (sprint lane, velocity reward, flight ceiling, impacts, posture). Registers Phase4-Arm21TQS. Idempotent."""
@@ -10,7 +10,7 @@ if "arm21tqs_env_cfg" not in s:
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# TQS (26 Nov): requested-torque usage per joint at the policy step (Soumil's 95 % rule; ChatGPT Round 101 form).
+# TQS (26 Nov): requested-torque usage per joint at the policy step (the team lead's 95 % rule; ChatGPT Round 101 form).
 # tau_req = kp (q* - q) + kd (w* - w) (legs, kp 40 kd 1), kd (w* - w) (wheels, kd 0.5), from the entity's joint targets.
 # Signed limits at the current w: legs = judge's measured curve (knee x2 torque / 2 speed, braking at the plateau),
 # wheels = DC line (sat 14, v_nl 45). u = tau / hi (tau >= 0) or tau / lo (tau < 0); a drive request where the limit has
@@ -83,7 +83,7 @@ def _tq_term(key):
 
 
 def arm21tqs_env_cfg(play=False):
-    """TQS: R3D1 env + measured leg law on every env + requested-torque costs; no wheel-speed cost (Soumil: no omega
+    """TQS: R3D1 env + measured leg law on every env + requested-torque costs; no wheel-speed cost (the team lead: no omega
     derating)."""
     import dataclasses
 

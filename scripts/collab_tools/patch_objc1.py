@@ -70,7 +70,7 @@ _C1_SPEED_EDGES = tuple(map(float, _c1_setting("SPEED_BAND_STARTS", "3,5,7").spl
 _C1_LEGS = ("FL", "FR", "RL", "RR")
 _C1_CONTACTS = tuple(f"c1_own_hip_{leg.lower()}" for leg in _C1_LEGS)
 _C1_RECOMPUTE_FIELDS = ("body_mass", "body_ipos", "body_inertia", "body_iquat")
-# Corner trials (27 Nov, Soumil "Run both trials"; Codex 131 / 132), both load-gated, off unless the weight is > 0:
+# Corner trials (27 Nov, the team lead "Run both trials"; Codex 131 / 132), both load-gated, off unless the weight is > 0:
 #   A support: cost ((T - s_min) / T)^2, s_min = the lowest of the four wheels' share of the last 1 s with ground
 #     contact (any substep |F| > SUPPORT_FORCE_N), T = SUPPORT_TARGET
 #   B margin: sum over legs of ((M - d) / M)^2 for d = distance of the hip to its OUTWARD stop and of the knee to its

@@ -1,0 +1,15 @@
+egj_m1_2460_nz3_measured      14/18  (E 14/18)  all114: 14/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,0,FAIL,left the track
+      E,blocks_10cm,2,FAIL,self-collision
+      E,mixed,0,FAIL,self-collision
+      E,mixed,2,FAIL,left the track
+egj_m1_2460_nz4_measured      15/18  (E 15/18)  all114: 15/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,0,FAIL,ended: stuck; left the track
+      E,mixed,0,FAIL,self-collision
+      E,mixed,2,FAIL,self-collision
+egj_m1_2460_nz5_measured      17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,1,FAIL,fell (base_contact) at 16.6 m
+EGJ_DONE 19:38

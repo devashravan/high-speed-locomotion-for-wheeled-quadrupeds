@@ -1,10 +1,10 @@
-"""CleanScratch-1 (25 Nov, Soumil + ChatGPT rounds 35-47): a fresh policy trained on today's PS task from random weights.
+"""CleanScratch-1 (25 Nov, the team lead + ChatGPT rounds 35-47): a fresh policy trained on today's PS task from random weights.
 
 The contract is ``plans/CLEAN_SCRATCH_PLAN_FINAL.md`` (two independent plans, reconciled). In short:
 
 * Why: 20d @370 carries ~24k updates of shifting objectives; its 12 deg launch dip and narrow flying trot are inherited
   and penalties, launch imitation, soups and a spacing-only arm all failed to change them without costing obstacle
-  wheel spacing. Soumil: from scratch; tracking first (low speed, yaw, turning at speed, no overshoot); a 9 m/s
+  wheel spacing. The team lead: from scratch; tracking first (low speed, yaw, turning at speed, no overshoot); a 9 m/s
   ceiling; wheels never closer than @370; robot-robot contact ends the episode; the terrain level rises WITH the speed
   caps to the top row; train on the shapes the judge uses.
 * Base: ``_meas_env_cfg(False, "stab2")`` (measured leg law in every env, 50 Hz, delayed actuators, deploy gains and
@@ -83,7 +83,7 @@ FLAT_GATE = {"p_err": 0.10, "p_fall": 0.05, "p_con": 0.05, "d_err": 0.25, "d_fal
 HAZ_GATE = {"p_err": 0.25, "p_fall": 0.10, "p_con": 0.05, "d_err": 0.40, "d_fall": 0.25, "d_con": 0.20, "cnt": 20000.0,
             "eps": 100.0}
 EXAM_WINDOWS, COOLDOWN_STEPS = 2, 480
-# ---- terrain keeps pace with speed (Soumil 25 Nov)
+# ---- terrain keeps pace with speed (the team lead 25 Nov)
 ROW_FULL_CAP, ROW_SLACK, FLAT_LEAD = 6.0, 1, 1.5
 ROW_COVER_BACK, ROW_COVER_MIN = 2, 0.75
 ROW_EXAM_SHARE, LONG_DASH_SHARE = 0.40, 0.15              # of a hazard robot's episodes

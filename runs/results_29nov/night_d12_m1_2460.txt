@@ -1,0 +1,11 @@
+== m1_2460
+m1_2460_nz0_measured          83/93  (A 4/4 B 11/11 C 7/7 D 20/23 E 17/18 F 10/10 G 11/11 H 3/9)  all114: 103/114
+                             fails: D:max_left, D:max_right, E:blocks_10cm, H:stack_bars, H:stack_uneven
+selfcol min clearance +0.1 mm, cases with self-contact 1/18
+m1_2460_nz1_measured          83/93  (A 4/4 B 11/11 C 7/7 D 19/23 E 18/18 F 10/10 G 11/11 H 3/9)  all114: 103/114
+                             fails: D:max_left, D:max_right, D:max_three, H:stack_bars, H:stack_uneven
+selfcol min clearance +1.9 mm, cases with self-contact 0/18
+m1_2460_nz2_measured          85/93  (A 4/4 B 11/11 C 7/7 D 21/23 E 18/18 F 10/10 G 11/11 H 3/9)  all114: 105/114
+                             fails: D:max_right, H:stack_bars, H:stack_uneven
+selfcol min clearance +11.5 mm, cases with self-contact 0/18
+    over all 54 (case, seed) runs: min 175.7  5th lowest 185.9  median 210.9  below 180 mm: 1

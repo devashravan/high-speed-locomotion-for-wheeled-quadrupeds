@@ -1,0 +1,29 @@
+base /home/mars/claude_stab/ckpt/pkg_clone_w40
+saved /home/mars/claude_stab/ckpt/pkg_ps_clonew40/model_jit.pt {'gate': '5:6'}
+runs 72, failed to read 0; policies ['ps_clonew40']
+
+######## F: hard floors, 100 m dash at the package maximum, per noise seed
+delay  0 ms ps_clonew40 | peak mean 6.5270 min 6.5006 max 6.5575; seeds >= 6.15: 36/36 | held 6.152 | 100 m 17.47 s | wheel gap min 295.7 mm (per seed 310 302 317 313 316 314 313 321 316 316 312 314 317 309 309 312 319 309 316 296 311 313 320 321 300 316 307 320 309 306 314 309 313 324 316 306) | finished 36/36 | fell/self/body 0/0/0
+             per-seed peak: 6.534 6.512 6.527 6.509 6.540 6.526 6.525 6.517 6.528 6.527 6.530 6.536 6.531 6.519 6.502 6.533 6.519 6.527 6.526 6.505 6.536 6.524 6.557 6.539 6.532 6.540 6.536 6.527 6.518 6.526 6.536 6.501 6.535 6.536 6.532 6.524
+delay 30 ms ps_clonew40 | peak mean 6.6342 min 6.5806 max 6.7144; seeds >= 6.15: 36/36 | held 6.266 | 100 m 17.15 s | wheel gap min 184.4 mm (per seed 193 186 192 196 196 193 199 189 186 185 195 193 188 197 187 193 193 194 196 193 193 195 191 193 188 196 192 195 194 193 193 184 195 190 197 195) | finished 36/36 | fell/self/body 0/0/0
+             per-seed peak: 6.601 6.585 6.636 6.660 6.644 6.595 6.687 6.651 6.643 6.639 6.632 6.594 6.603 6.641 6.581 6.612 6.635 6.644 6.673 6.667 6.671 6.714 6.647 6.609 6.622 6.671 6.605 6.624 6.632 6.614 6.663 6.652 6.631 6.618 6.629 6.607
+D1_MEAS_DONE
+worst-seed / extreme columns (27 Nov, Codex 137): dipW = worst seed's launch dip; dip2 = largest nose-down pitch after
+the launch (worst seed); roll = largest |roll| while running (worst seed); hstd = base height std (mm); Fworst = the
+more-behind front wheel, 5th percentile (worst seed); trmin = narrower axle track p5; hipin = most-inward hip p5 (deg)
+case               label                  |  n fell | vx   | dip deg | pitch | height | Fwheel Rwheel mm | fore-aft med/p5 | trackF trackR | hipF  hipR deg | gap mm || dipW  dip2  roll  hstd | Fworst trmin hipin
+
+F__lat0            ps_clonew40            | 36   0  | 6.24 |    4.1  |  +0.1 | 0.490  |    +39   -104    |   389 /   325   |   335    346  |  -5.5  -4.2   |  309.1 ||   4.8   2.7   5.3     5 |   -177   319 -10.0
+POSTURE_DONE
+== ps_clonew40  (ps_clonew40/joint_stats/summary.csv)
+            vx  7.0 (body 6.28) calf   applied>=95  28.5 %  on-limit  29.0 %  REQUESTED>=95  42.0 %  u_req p99  3.81  >=98% longest  100 ms, in runs>40ms 31.0 %  DUTY>=95  31.9 %  DUTY>=98.5  31.3 %  burst   80 ms  tau rms  24.8  |dq|max  11.7
+            vx  7.0 (body 6.28) hip    applied>=95   0.0 %  on-limit   0.0 %  REQUESTED>=95   0.0 %  u_req p99  0.39  >=98% longest    0 ms, in runs>40ms  0.0 %  DUTY>=95   0.0 %  DUTY>=98.5   0.0 %  burst    0 ms  tau rms   7.0  |dq|max   4.0
+            vx  7.0 (body 6.28) thigh  applied>=95  36.0 %  on-limit  30.5 %  REQUESTED>=95  39.0 %  u_req p99  1.72  >=98% longest   80 ms, in runs>40ms 26.0 %  DUTY>=95  34.2 %  DUTY>=98.5  30.4 %  burst   60 ms  tau rms  31.5  |dq|max  15.1
+            vx  7.0 (body 6.28) wheel  applied>=95  16.0 %  on-limit  15.5 %  REQUESTED>=95  16.0 %  u_req p99  1.30  >=98% longest   60 ms, in runs>40ms  4.5 %  DUTY>=95  12.3 %  DUTY>=98.5  11.0 %  burst   40 ms  tau rms   7.7  |dq|max  37.3
+== ps_clonew40  (ps_clonew40/joint_stats/transient/summary.csv)
+  transient vx  7.0 (body 3.82) calf   applied>=95  21.0 %  on-limit  22.0 %  REQUESTED>=95  30.5 %  u_req p99  3.67  >=98% longest  100 ms, in runs>40ms 23.5 %  DUTY>=95  23.1 %  DUTY>=98.5  22.8 %  burst   80 ms  tau rms  23.2  |dq|max  11.7
+  transient vx  7.0 (body 3.82) hip    applied>=95   0.0 %  on-limit   0.0 %  REQUESTED>=95   0.0 %  u_req p99  0.38  >=98% longest    0 ms, in runs>40ms  0.0 %  DUTY>=95   0.0 %  DUTY>=98.5   0.0 %  burst    0 ms  tau rms   7.3  |dq|max   3.4
+  transient vx  7.0 (body 3.82) thigh  applied>=95  17.0 %  on-limit  15.0 %  REQUESTED>=95  19.5 %  u_req p99  1.55  >=98% longest   80 ms, in runs>40ms 14.0 %  DUTY>=95  15.5 %  DUTY>=98.5  13.1 %  burst   60 ms  tau rms  24.5  |dq|max  14.4
+  transient vx  7.0 (body 3.82) wheel  applied>=95  18.5 %  on-limit  18.5 %  REQUESTED>=95  20.5 %  u_req p99  1.34  >=98% longest  100 ms, in runs>40ms 17.0 %  DUTY>=95  16.2 %  DUTY>=98.5  14.7 %  burst   80 ms  tau rms   7.7  |dq|max  37.1
+801 MB free
+PS_DONE 16:45

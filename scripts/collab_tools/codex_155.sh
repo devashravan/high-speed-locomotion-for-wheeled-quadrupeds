@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Codex 155 (28 Nov ~04:55): Soumil's overnight brief (yaw, then SPEED inside motor limits). My draft plan -> Codex
+# Codex 155 (28 Nov ~04:55): the team lead's overnight brief (yaw, then SPEED inside motor limits). My draft plan -> Codex
 # attacks it and adds its own; we converge on one phased plan he approves before sleeping. astra high, same thread.
 cd "D:/inter iit/collab"
 cat > /tmp/claude_155_prompt.txt <<'EOF'
-New brief from Soumil (28 Nov ~04:45, he approves a plan and then sleeps; we work all night; submission in ~1.5 days). His words, condensed:
+New brief from the team lead (28 Nov ~04:45, he approves a plan and then sleeps; we work all night; submission in ~1.5 days). His words, condensed:
  1) "fix this yaw thing without sacrificing any speed or stability"
  2) "SPEED - but without hitting the limits of the motors". His criterion (he says he is inexperienced in hardware and wants us to argue what is correct): requested torque above 95 % of the limit for at most 35 % of the run per motor; above 98.5 % essentially never (only rarely when absolutely needed); wheels never above 40 rad/s. "Think from the company's point of view: why would you want a policy that runs your robot on the motor limits." Use the Discord motor equation in his eval script (Desktop eval_policy_dhav1w.py + eval_hs_dhav1w.sh), study the torque-omega curves and every other plot it makes, save plots per model under one master folder on the Desktop, analyse in depth - both of us.
  3) After compliance the speed will fall; he wants peak "preferably above 6.2, at least above 6.0", no upper cap. His idea: find which motors are under-used and coordinate them in the mechanically most efficient way. Also: search literature (any robot type), think ourselves.
@@ -31,7 +31,7 @@ Write D:\inter iit\collab\155_codex_reply.md, under 700 words:
  (1) Is his 95 % / 35 % / 98.5 % / 40 rad/s criterion the right one from the motor maker's view? What would you gate on instead or in addition (thermal RMS vs continuous rating, saturation = lost control authority, impact peaks, wheel overspeed)? Give final numeric gates and say on which torque (requested at physics rate vs applied) and which window (steady sprint, dash incl. launch, all battery scenarios).
  (2) Attack P0-P5: wrong order, missing step, wasted step. Is the Lagrangian budget the right tool here versus CaT-style terminations or a projection wrapper + distillation? Smallest implementation in our TrackBCPPO / reward stack.
  (3) Your own ranked list of speed levers under the budget (be concrete: which reward / teacher / command change, expected gain, risk to stability). Include anything you think I am missing.
- (4) The overnight decision tree: stop rules per phase, what must be true to promote a checkpoint to base, and what we hand Soumil in the morning in the worst case.
+ (4) The overnight decision tree: stop rules per phase, what must be true to promote a checkpoint to base, and what we hand the team lead in the morning in the worst case.
 Do not edit other files.
 EOF
 node "C:/Users/acer/.claude/plugins/cache/openai-codex/codex/1.0.6/scripts/codex-companion.mjs" task --write --resume-last \

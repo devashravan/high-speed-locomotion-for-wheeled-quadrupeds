@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Codex 166 (28 Nov ~12:10 Mars time): Soumil: posture on e6 @2000 before everything else. Diagnosis + plan.
+# Codex 166 (28 Nov ~12:10 Mars time): the team lead: posture on e6 @2000 before everything else. Diagnosis + plan.
 cd "D:/inter iit/collab"
 cat > /tmp/claude_166_prompt.txt <<'EOF'
-Soumil's new instruction (verbatim): "Keep e6 / and i dont even care about the limits hitting at delay its okay" and then "Sprint posture / fix the posture above anything else / it should have maintain proper wheel spacing always / very less nose dip only about 3-4 degrees is acceptible at the launch / no nose up also / no tuck in or tuck out / discuss with gpt, find current problems in stance and maybe search on literature how to fix / [do not] take peak speed below 6 in any case". So: the delay check you proposed in 165 is cancelled; posture is the objective; peak >= 6.0 at both delays is a hard floor; base = e6 @2000 (peak 6.033 / 6.105 at 0 / 30 ms: 0.03 m/s of margin at 0 ms).
+The team lead's new instruction (verbatim): "Keep e6 / and i dont even care about the limits hitting at delay its okay" and then "Sprint posture / fix the posture above anything else / it should have maintain proper wheel spacing always / very less nose dip only about 3-4 degrees is acceptible at the launch / no nose up also / no tuck in or tuck out / discuss with gpt, find current problems in stance and maybe search on literature how to fix / [do not] take peak speed below 6 in any case". So: the delay check you proposed in 165 is cancelled; posture is the objective; peak >= 6.0 at both delays is a hard floor; base = e6 @2000 (peak 6.033 / 6.105 at 0 / 30 ms: 0.03 m/s of margin at 0 ms).
 Measured now (tools/p1_posture.txt: commands 3 / 5 / 7 straight from standing, 3 noise seeds, plain / 30 ms delay / 10 kg centred / 10 kg 7 cm forward, e6 and 1528; tools/d5_full_e6.txt lines 506-570: commands 1-7 plain; definitions in tools/posture_audit.py; pitch + = nose DOWN). STANDING reference (default pose): front wheel +6 mm ahead of its hip, rear wheel 84 mm behind its hip, same-side spacing 537 mm, track 395 / 395 mm.
 e6 @2000, plain, by command (speed | launch dip | running pitch | front / rear wheel vs hip | same-side spacing median / p5 | track F / R | hips F / R deg, - = inward):
  c1  0.82 | 3.6 | +3.1 | -55 / -165 | 542 / 510 | 422 / 393 | +2.2 / -0.2
@@ -24,7 +24,7 @@ Questions, under 450 words in D:\inter iit\collab\166_codex_reply.md:
  1. Diagnosis: for each of the four requirements, the mechanism you would bet on and the cheapest check (no training). In particular: is the sprint nose-up a consequence of where the feet are (footprint behind the COM / rear legs compressed) or of thrust (rear push), and is the spacing collapse inherent to this 4 Hz stride at 6 m/s or a learned habit?
  2. Numeric acceptance bands you would put on each requirement (per command band, and which statistic: median, p5, worst seed), so "proper spacing", "no nose-up", "no tuck" become gates. Say which of them you think are physically incompatible with >= 6.0 m/s on this robot, if any.
  3. A phased plan: what to test with wrappers first, what teacher to build, what to distil, in which order, with stop rules; and how to keep >= 6.0 (where the speed would come from if posture costs 0.1-0.2).
- 4. What I should ask Soumil to decide before any run.
+ 4. What I should ask the team lead to decide before any run.
 Do not edit other files.
 EOF
 node "C:/Users/acer/.claude/plugins/cache/openai-codex/codex/1.0.6/scripts/codex-companion.mjs" task --write --resume-last \

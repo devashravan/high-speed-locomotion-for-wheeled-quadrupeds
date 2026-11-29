@@ -1,4 +1,4 @@
-"""Arm 20h-R (24 Nov night, ChatGPT round 32; Soumil: "if results are promising, improve on this one instead of dropping
+"""Arm 20h-R (24 Nov night, ChatGPT round 32; the team lead: "if results are promising, improve on this one instead of dropping
 it"): targeted late-obstacle repair of Arm 20h, resumed from 20h @380.
 
 20h @380 kept the launch gains (dip 9.8 / 8.7 deg, 100 m 17.58 / 17.49 s, official /93 76) but noisy E fell 18 -> 13 / 18:

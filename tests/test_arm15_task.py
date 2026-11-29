@@ -56,7 +56,7 @@ def test_start_levels_from_environment(monkeypatch):
 
 def test_line_hold_matches_the_evaluator():
     """ChatGPT round 7 (a): the uneven cohort gets the team eval's line hold: wz += clip(2.0 * wrap(ref - atan2(dy, 2.0)
-    - yaw), -1, 1) (rith scripts/eval_scenario_dhav1w.py, heading_gain 2.0, lookahead 2.0, heading_wz_max 1.0)."""
+    - yaw), -1, 1) (teammate A's scripts/eval_scenario_dhav1w.py, heading_gain 2.0, lookahead 2.0, heading_wz_max 1.0)."""
     import math
     from xterra_loco.mjlab.tasks.velocity.config.dhav1w import phase4_arm15_env_cfg as a15
     yaw = torch.tensor([0.0, 0.0, 0.2, 0.0, 3.0])

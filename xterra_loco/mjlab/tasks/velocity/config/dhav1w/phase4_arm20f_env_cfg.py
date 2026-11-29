@@ -1,4 +1,4 @@
-"""Arm 20f (24 Nov evening, ChatGPT rounds 25-26): closed-loop launch imitation of Rith's Robust3.
+"""Arm 20f (24 Nov evening, ChatGPT rounds 25-26): closed-loop launch imitation of teammate A's Robust3.
 
 Every policy of our own lineage dips the nose 12-13 deg in the launch (arm 10 to 20d); Robust3 dips ~5 deg and reaches
 4 m/s ~0.45 s sooner. Evaluator handover test (collab/tools/handover_exam.sh): Robust3 driving the first 2.5 s after the

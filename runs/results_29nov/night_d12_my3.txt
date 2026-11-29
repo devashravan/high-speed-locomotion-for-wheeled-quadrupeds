@@ -1,0 +1,11 @@
+== my3
+my3_nz0_measured              84/93  (A 4/4 B 11/11 C 7/7 D 20/23 E 17/18 F 10/10 G 11/11 H 4/9)  all114: 104/114
+                             fails: D:max_left, D:max_right, E:mixed, H:stack_bars, H:stack_uneven
+selfcol min clearance -19.1 mm, cases with self-contact 1/18
+my3_nz1_measured              80/93  (A 4/4 B 11/11 C 7/7 D 17/23 E 16/18 F 10/10 G 11/11 H 4/9)  all114: 100/114
+                             fails: D:max_left, D:max_right, D:max_three, E:mixed, H:stack_bars, H:stack_uneven
+selfcol min clearance -15.5 mm, cases with self-contact 2/18
+my3_nz2_measured              84/93  (A 4/4 B 11/11 C 7/7 D 21/23 E 17/18 F 10/10 G 11/11 H 3/9)  all114: 103/114
+                             fails: D:max_left, D:max_right, E:mixed, H:stack_bars, H:stack_uneven
+selfcol min clearance +1.8 mm, cases with self-contact 1/18
+    over all 54 (case, seed) runs: min 159.6  5th lowest 172.7  median 209.3  below 180 mm: 11

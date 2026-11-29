@@ -1,4 +1,4 @@
-"""Objective D step 1 (27 Nov, Soumil "lets work on D"; Codex 141): measurement only, no training.
+"""Objective D step 1 (27 Nov, the team lead "lets work on D"; Codex 141): measurement only, no training.
 Judge-style evaluator (rith/scripts/eval_scenario_dhav1w.py), measured leg law, obs noise 1, --seed 0, noise seeds 0-2
 (floors: 0-11). Cases per policy, results in <out>/<label>/<case>__s<n>/ (the layout posture_audit.py reads):
   Y  yaw with forward motion   (vx, 0, wz): vx 0 / 0.5 / 1 / 2 / 4 / 6 / 7 x wz +-0.5, and (0, 0, +-1); 10 s, heading hold

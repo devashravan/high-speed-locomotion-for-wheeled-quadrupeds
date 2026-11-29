@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # TQ1 checkpoint watcher (26 Nov): per checkpoint of run <name>: 100 m dash cap 7 (6 seeds, judge evaluator, measured
-# legs) + gait audit, REQUESTED-torque compliance in Soumil's eval (measured legs, vx 5 / 6 / 7), and every 20 updates
+# legs) + gait audit, REQUESTED-torque compliance in the team lead's eval (measured legs, vx 5 / 6 / 7), and every 20 updates
 # the turn-in-place gate. -> speed/tq1_<name>.txt
 RN=$1
 H=$HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; C=$H/ckpt; LOG=$H/speed/tq1_$RN.txt; touch $LOG

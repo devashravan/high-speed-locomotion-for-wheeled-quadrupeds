@@ -1,5 +1,5 @@
-"""Objective D2 (27 Nov, Soumil "Build it and keep running"; Codex 144 P2 + 145): reward training of b1d_1076 for
-Soumil's Objective D list - speed tracking over the whole range (reverse, creep, mid speed, slight overshoot only),
+"""Objective D2 (27 Nov, the team lead "Build it and keep running"; Codex 144 P2 + 145): reward training of b1d_1076 for
+the team lead's Objective D list - speed tracking over the whole range (reverse, creep, mid speed, slight overshoot only),
 stable turns (yaw first at high speed), no joint past its range in turns, less mid-speed tuck - with command-gated
 holds that protect the sprint. Idempotent patch; apply after the B / C / M / D1 patches.
 
@@ -59,7 +59,7 @@ D2_OVER_BAND = (1.5, 4.5)
 D2_CALF_M, D2_CALF_STRAIGHT, D2_CALF_FOLD = float(os.environ.get("XT_D2_CALF_M", 0.10)), -0.860, -2.800
 D2_X_NOM, D2_X_BACK, D2_X_SCALE = 0.229, float(os.environ.get("XT_D2_X_BACK", 0.10)), 0.05
 D2_BAND = tuple(float(v) for v in os.environ.get("XT_D2_BAND", "2.0,4.5").split(","))
-# d2e (Soumil 27 Nov 23:20: fix only the knee stop in turns at 4-6 m/s and the tuck at 4 m/s):
+# d2e (the team lead 27 Nov 23:20: fix only the knee stop in turns at 4-6 m/s and the tuck at 4 m/s):
 D2_BAND_TURNS = os.environ.get("XT_D2_BAND_TURNS", "0") == "1"      # tuck / track terms also while turning
 D2_TURN_VX = tuple(float(v) for v in os.environ.get("XT_D2_TURN_VX", "0.3,4.5").split(","))   # kind-5 forward range
 # d2f (d10_knee.txt: the rear knees ride the straight stop in plain STRAIGHT running at 4-5 m/s, wheel on the ground,
@@ -67,7 +67,7 @@ D2_TURN_VX = tuple(float(v) for v in os.environ.get("XT_D2_TURN_VX", "0.3,4.5").
 # (Codex 148) on the predicted angle q + D2_CALF_PRED * max(qdot, 0) so the approach is charged before the crossing
 D2_CALF_ALL = os.environ.get("XT_D2_CALF_ALL", "0") == "1"
 D2_CALF_PRED = float(os.environ.get("XT_D2_CALF_PRED", 0.0))
-# d6a (28 Nov, Objective D.6, Soumil "Yes, go"; Codex 150 / 151; tools/d17_gait.txt: in turns commanded at 5-7 m/s the
+# d6a (28 Nov, Objective D.6, the team lead "Yes, go"; Codex 150 / 151; tools/d17_gait.txt: in turns commanded at 5-7 m/s the
 # trot is kept but the loaded wheels slide sideways at 0.2-0.5 m/s (straight dash 0.06-0.11), and at wz 1 the inner
 # rear wheel never lifts). On the D-cohort turn rows commanded >= D6_VX with |wz| >= 0.3, unloaded robot:
 #   d_scrub  -W sum_wheels w_i min(max(|v_lat,i| - 0.08, 0) / 0.20, 3), w_i = clip(F_z,i / mg, 0, 1) on touching wheels,
@@ -384,8 +384,8 @@ def _d2_term(key):
     return f
 
 
-# ---- Objective E1 (28 Nov, Soumil's overnight brief; Codex 155 / 156): motor-limit BUDGET + sprint speed ----
-# Soumil's rule: requested torque >= 95 % of the torque-speed limit for at most 35 % of the time per motor, >= 98.5 %
+# ---- Objective E1 (28 Nov, the team lead's overnight brief; Codex 155 / 156): motor-limit BUDGET + sprint speed ----
+# The team lead's rule: requested torque >= 95 % of the torque-speed limit for at most 35 % of the time per motor, >= 98.5 %
 # essentially never, wheels <= 40 rad/s. Per PHYSICS substep (hook on env.sim.step, same envelope as _tq_usage: legs =
 # the judge's dyno law, wheels = the DC line) each motor's requested / available torque u is compared with 0.95 and
 # 0.985; per policy step c95, c985 [n, 16] = share of that step's substeps above the threshold.

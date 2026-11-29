@@ -1,4 +1,4 @@
-"""In-place yaw diagnostic (26 Nov, Soumil: at (0, 0, wz) the robot should stay on the spot and turn by LIFTING and
+"""In-place yaw diagnostic (26 Nov, the team lead: at (0, 0, wz) the robot should stay on the spot and turn by LIFTING and
 PLACING its legs, not by scrubbing loaded wheels sideways). Judge-style evaluator, measured law, obs-noise 1,
 command (0, 0, +-1) for 10 s (no heading hold), friction default and 1.5, noise seeds 0-1.
 Per run, last 6 s: yaw rate held, body drift (horizontal distance travelled from t-6 s, and mean |v_xy|), per wheel

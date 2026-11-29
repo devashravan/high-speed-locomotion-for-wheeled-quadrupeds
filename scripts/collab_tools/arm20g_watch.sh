@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mars: arm 20g gates (ChatGPT round 28; Soumil's wheel-spacing rule). From 20d @370, 75 updates, labels 375..444.
+# Mars: arm 20g gates (ChatGPT round 28; the team lead's wheel-spacing rule). From 20d @370, 75 updates, labels 375..444.
 # Every checkpoint: training stats, actor drift vs @370, stance_gate.sh (official + 10 noisy dashes, 1 s and 3 s stands;
 # group E noise-free + obstacle wheel-centre min), base-frame spacing of the official dash (wheel_spacing.py), and the HARD
 # spacing verdict vs the parent: flat official gap_min >= 251, noisy mean >= 245 (worst trial reported), E obstacle min

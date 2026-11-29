@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Objective B1b run (Soumil 27 Nov "Yes, build it"; Codex 117 / 118): from b1a_958, first leg-leg contact on flat ends
+# Objective B1b run (the team lead 27 Nov "Yes, build it"; Codex 117 / 118): from b1a_958, first leg-leg contact on flat ends
 # the episode (-2 per event), 70 updates (10 critic warm-up + 60 actor), 4096 envs, then the checkpoint tests.
 cd $HOME/claude_stab
 pgrep -f "eval_scenario|train.py --task" > /dev/null && { echo "something is already running, not starting"; exit 1; }

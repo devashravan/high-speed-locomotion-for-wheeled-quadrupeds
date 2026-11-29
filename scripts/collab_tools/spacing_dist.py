@@ -1,4 +1,4 @@
-"""Paired noisy group-E wheel-spacing gate (ChatGPT round 29; Soumil's "never closer than the parent" rule).
+"""Paired noisy group-E wheel-spacing gate (ChatGPT round 29; the team lead's "never closer than the parent" rule).
 For each policy label: per E case (terrain x terrain seed, 18), the minimum same-side wheel-centre distance (FK, mm) over
 the three noise seeds; then the median of the 18 case minima, the mean of the 3 lowest case minima, the global minimum,
 falls and self-contacts over all 54 runs. Verdict vs the parent: median and lowest-3 mean must be >= parent; global min

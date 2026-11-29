@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Objective B step 1a (27 Nov, Soumil "lets build B on this best one"; plan = 113_codex_reply.md section 4):
-# base a1e_919 (cap 6 and cap 7) and both recovery teachers (Umang a10_200, Arpit 8800 cap 6), flat 100 m dash at max
+# Objective B step 1a (27 Nov, the team lead "lets build B on this best one"; plan = 113_codex_reply.md section 4):
+# base a1e_919 (cap 6 and cap 7) and both recovery teachers (teammate C a10_200, teammate B 8800 cap 6), flat 100 m dash at max
 # command, actuator latency 0 / 30 ms, with no push and with the PS push (250 N x 0.1 s, 3 alternating sides), 6 seeds.
 # No training. 10 evaluator processes at a time. -> speed/b1_delay.txt, raw runs speed/b1_delay/
 cd $HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; C=$PWD/ckpt; RITH=$PWD/rith; OUT=speed/b1_delay.txt

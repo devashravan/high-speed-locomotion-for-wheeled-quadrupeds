@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 95 % torque rule on the judge's MEASURED leg curve (26 Nov, Soumil "Yes, use measured"); wheels on the deploy.yaml line.
-#  (1) Soumil's eval (measured legs) raw: YS3-620, clone @718, Robust3 x0.85, Umang model_200 -> over95 table
+# 95 % torque rule on the judge's MEASURED leg curve (26 Nov, the team lead "Yes, use measured"); wheels on the deploy.yaml line.
+#  (1) the team lead's eval (measured legs) raw: YS3-620, clone @718, Robust3 x0.85, teammate C model_200 -> over95 table
 #  (2) governor with measured legs: 100 m dash cap 7 (6 seeds, judge evaluator) + gait audit, and the over95 table
 cd $HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; C=$PWD/ckpt; OUT=speed/gov95m.txt
 rm -rf evalhs/scripts; tar xzf evalhs.tgz -C evalhs

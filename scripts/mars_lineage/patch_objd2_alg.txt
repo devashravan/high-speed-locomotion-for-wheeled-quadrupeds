@@ -48,7 +48,7 @@ class TrackBCPPO(JointBCPPO):
         self._e_alpha_t = g("XT_D2_E_WPROJ_T", str(self._e_alpha))
         self._e_fade_t = g("XT_D2_E_WFADE_T", str(self._e_fade))
         self._e_last = (0.0, 0.0)
-        # P1 (28 Nov, posture; Soumil "Yes, train"): XT_D2_P_JIT = a TEACHER TorchScript (tools/pwrap.py wrapper of
+        # P1 (28 Nov, posture; the team lead "Yes, train"): XT_D2_P_JIT = a TEACHER TorchScript (tools/pwrap.py wrapper of
         # the start policy, e.g. ckpt/pkg_ps_em3w). Rows commanded forward > XT_D2_P_CX (default 5.0 = where the
         # wrapper's command gate opens) take the teacher's action as the label for all 16 outputs with weight
         # XT_D2_P_W, on every terrain / payload: the teacher is a function of the actor observation only (no

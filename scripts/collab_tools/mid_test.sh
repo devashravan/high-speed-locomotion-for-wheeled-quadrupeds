@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Soumil 27 Nov: "yes add 830 and 840". After the best-pick gates finish: the watcher's dash + stop check (cap 7, 6 seeds,
+# The team lead 27 Nov: "yes add 830 and 840". After the best-pick gates finish: the watcher's dash + stop check (cap 7, 6 seeds,
 # derating off / STRONG) on a1d_830 and a1d_840. -> speed/a1_mid.txt
 H=$HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; C=$H/ckpt; LOG=$H/speed/a1_mid.txt; cd $H
 : > $LOG

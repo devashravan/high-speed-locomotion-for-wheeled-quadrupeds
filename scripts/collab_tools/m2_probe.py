@@ -1,11 +1,11 @@
 """Plan M step 1 checks c + d, from recordings made by rec_eval.py. Usage: m2_probe.py <speed/m2rec dir>
-(c) 12-frame rebuild parity: from Arpit's recorded 720-input sequence, form what a 6-frame observer sees (the newest 6
+(c) 12-frame rebuild parity: from teammate B's recorded 720-input sequence, form what a 6-frame observer sees (the newest 6
     frames of every term), push it tick by tick through the same rebuild as R3SprintBCPPO._r3_labels (at a reset: the 6
     frames, older half = the oldest frame; then shift in the newest frame) and compare with the recorded 720 input.
 (d) Can six frames tell a payload? Logistic regression on b1d_1076's recorded 360-dim inputs (standardised), loaded
     (10 kg at c0 / x+7 / x-7 / cFL) vs unloaded, trained on seeds 0-1 and tested on seed 2, accuracy by time since the
     start and by ground; rough-unloaded false-alarm rate reported separately.
-(e) Label gap: at 1076's own states, mean |Arpit(obs12, forward command capped at 3) - 1076's action| per joint group."""
+(e) Label gap: at 1076's own states, mean |teammate B(obs12, forward command capped at 3) - 1076's action| per joint group."""
 import glob
 import os
 import sys
@@ -46,7 +46,7 @@ def rebuild(x6):
     return torch.cat(out, 0)
 
 
-print("######## (c) 12-frame rebuild parity on Arpit's own runs")
+print("######## (c) 12-frame rebuild parity on teammate B's own runs")
 for p in sorted(glob.glob(f"{root}/arpit_c3/*/policy_io.npz"))[:6]:
     X = torch.from_numpy(np.load(p)["X"])
     if X.shape[1] != 720:
@@ -98,7 +98,7 @@ if runs:
         m = (gte == g) & (tte >= 1.0)
         print(f"   ground {g:7s} (t >= 1 s): loaded recall {np.mean(pred[m & (yte == 1)]):.3f}, unloaded false alarm {np.mean(pred[m & (yte == 0)]):.3f}")
 
-print("######## (e) label gap at 1076's states: Arpit(obs12, vx <= 3) vs 1076's own action")
+print("######## (e) label gap at 1076's states: teammate B(obs12, vx <= 3) vs 1076's own action")
 arp = torch.jit.load(f"{H}/ckpt/pkg_arpit_c4/model_jit.pt", map_location="cpu").eval()
 for g, l, s, X in runs:
     if s != 0:

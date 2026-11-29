@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local (29 Nov; Soumil's answers: roll back tg-teacher-wip - done - and on own-fast "Docs + final package + code").
+# Local (29 Nov; the team lead's answers: roll back tg-teacher-wip - done - and on own-fast "Docs + final package + code").
 # In the worktree D:\inter iit\own-fast (branch own-fast, tracks origin/own-fast):
 #   - append the 27-29 Nov section to CHANGES.md (once)
 #   - plans/: teacher_student_approaches.md, speed_gain_plan.md, braking_tracking_fix_plan.md

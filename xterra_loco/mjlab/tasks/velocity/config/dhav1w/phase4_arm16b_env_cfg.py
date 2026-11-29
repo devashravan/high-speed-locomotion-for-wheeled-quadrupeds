@@ -2,7 +2,7 @@
 
 Twice, loaded training (15b @298, arm 16 @275) ate the few millimetres of same-side wheel margin the policy had on 10 cm
 obstacles: bars / steps then fail on every seed by FL|RL or FR|RR wheel brushes (0.5-10 mm). The evaluator fails a run on ANY
-robot-robot contact (rith scripts/_contacts.py: every physics step; wheel geom margin 0), so the contact threshold g_c = 0.
+robot-robot contact (teammate A's scripts/_contacts.py: every physics step; wheel geom margin 0), so the contact threshold g_c = 0.
 Training only penalised actual contact (limb_contact), which never fires at +3-6 mm, so nothing protected the margin.
 
 Cost per side s in {left, right}: clip((G_SAFE - g_s) / 0.01, 0, 3)^2, G_SAFE = g_c + 5 mm, weight -0.5 w_v, every env, every

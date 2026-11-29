@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ChatGPT Round 103 cheap tests (26 Nov, Soumil "Yes, start both"), CPU only. -> speed/cheap_tests.txt
+# ChatGPT Round 103 cheap tests (26 Nov, the team lead "Yes, start both"), CPU only. -> speed/cheap_tests.txt
 #  (1) Wheel no-load sensitivity: EVAL-ONLY package copies whose deploy.yaml wheel velocity_limit (DC no-load speed) is
 #      42 / 48 / 50 instead of 45 (stall 14 N m and the +-45 rad/s wheel target clip unchanged). Policies: clone @718,
 #      wheel-projected TQWA @750, push-distilled RTPD @960. 100 m dash cap 7 (6 seeds) + requested-torque table at 7.0.

@@ -80,7 +80,7 @@ phase window rather than a collision predictor, and it reads joint angles that a
 - **S5. Tracking.** Remeasure the command correction on the promoted policy and ship it inside the policy file; gate
   that exact file (within 0.1 m/s at commands 2-5.5, both turn directions at command 4, braking transitions, both
   laws). Train it into the weights only if a full gate cycle is left.
-- **S6. If no teacher qualifies:** Soumil gets the table of teachers against gates and the choice between (i) p2 with
+- **S6. If no teacher qualifies:** The team lead gets the table of teachers against gates and the choice between (i) p2 with
   the command correction, valid for plateau braking, flipped-curve risk stated, and (ii) a reward-only training run
   under the mixed law with clearance and knee-overspeed terms, lower odds.
 - **S7. Ask the judge now:** the braking torque limit at 20 and 25 rad/s motor speed, with sign, and whether the
@@ -129,9 +129,9 @@ Wrappers take the delayed collisions from 16 to 3 of 36 at essentially no cost, 
 | guard 0.7 | 8 / 9 / 7 | 17 / 17 / 18 |
 
 **No teacher qualifies.** The wrappers fix about 80 % of the delayed dash collisions and nothing on obstacles, which
-is the risk named in section 5. Clause S6 applies: the choice goes to Soumil.
+is the risk named in section 5. Clause S6 applies: the choice goes to the team lead.
 
-**Soumil's eval under the flipped rule** (Desktop\torque_study\p2_2160_flipped and p2_2160_plateau; command 7, steady
+**The team lead's eval under the flipped rule** (Desktop\torque_study\p2_2160_flipped and p2_2160_plateau; command 7, steady
 4 s; share of time the requested torque is at 95 % or more of the limit): rear knees 46.1 / 46.3 % flipped against
 26.3 / 25.3 % plateau (rule: 35 %), front knees 16 % either way, thighs 3-8 %; rear knee speed up to 18.1 rad/s
 against 14.2; body speed 6.09 against 6.00.
@@ -185,7 +185,7 @@ from `d5_run_p3.sh` (130 iterations, guard teacher, both stance terms, contact t
 position error at the moment a loaded knee is suddenly unloaded, which the controller gains (which may not be changed)
 create, and which the policy can only avoid by loading the knees less on obstacles.
 
-**The question for the judge** (Soumil to send): "For the leg actuators, when a joint is driven faster than its
+**The question for the judge** (the team lead to send): "For the leg actuators, when a joint is driven faster than its
 no-load speed (24.3 rad/s at the motor, 12.2 rad/s at the knee) by an external load, how much torque opposing the
 motion can the actuator give? Flipping the motoring curve gives exactly zero there. Please give the braking torque
 limit at 20 and 25 rad/s motor speed, and say whether the scoring simulation uses the flipped curve or full braking

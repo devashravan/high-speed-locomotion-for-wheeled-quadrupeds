@@ -3,7 +3,7 @@
 Why (CHANGES.md, 24 Nov day): every fine-tune of Stab2-250 lost its 6 m/s sprint, the matched control included, and arm 8
 (this lane, from Stab2-250) did too (100 m 18.08 -> 19.58 s by update ~150). Stab2-250 falls with 10 kg at whole-robot
 (+7, 0, +14) cm on 10 cm uneven at EVERY speed tried (4.0, 4.5, 5.0, 6.0 m/s; slow nose-down divergence over ~0.8 s),
-while Rith's Robust3 stays up at 6.0, so the case is passable. Changes from arm 8:
+while teammate A's Robust3 stays up at 6.0, so the case is passable. Changes from arm 8:
 
 1. ``anchor_mask``: a per-step term (never terminates) that flags unloaded pure flat sprinters for
    ``EstimatorPPO``'s masked anchor (own Adam, pulls only those states toward the start policy).

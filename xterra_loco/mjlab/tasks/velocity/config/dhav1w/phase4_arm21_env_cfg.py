@@ -1,4 +1,4 @@
-"""Arm 21 (25 Nov night; Soumil's priorities speed / launch / leg tuck, ChatGPT Rounds 66-68): single-change fine-tunes
+"""Arm 21 (25 Nov night; the team lead's priorities speed / launch / leg tuck, ChatGPT Rounds 66-68): single-change fine-tunes
 of Arm20g @395. Each task is the Arm20g task with ONE added reward term; the matched control is Arm20g itself.
 
 Arm21L - launch transition (ChatGPT Round 68). Diagnostic (collab/tools/launch_wheelforce_trace.py, evaluator with
@@ -9,7 +9,7 @@ Arm21L - launch transition (ChatGPT Round 68). Diagnostic (collab/tools/launch_w
       r = -W_L clip((V_T - vx_f) / V_N, 0, 1),  vx_f = 40 ms EMA of the forward base speed
   so the plateau at 3.1 m/s costs -0.45 per second and nothing above 4 m/s: an earlier switch to leg propulsion pays.
 
-Arm21S - load-weighted stance footprint (ChatGPT Round 66; Soumil's force idea). Only wheels that CARRY load are
+Arm21S - load-weighted stance footprint (ChatGPT Round 66; the team lead's force idea). Only wheels that CARRY load are
   charged for being drawn in under the body; a lifted (swing) wheel is free. Wheel centres in the base frame against
   the nominal stand (x +0.229 / -0.308, |y| 0.1976); inward displacement e (+ = inward); per wheel
       p = clip((e - deadband) / 0.040, 0, 2)^2,  deadband 60 mm fore-aft, 25 mm lateral
@@ -134,7 +134,7 @@ def front_load_cost(s_f, g):
 
 
 def _a21_front(env):
-    """Branch F: excessive front-load share during the launch plateau (Soumil's force idea, ChatGPT Round 70)."""
+    """Branch F: excessive front-load share during the launch plateau (the team lead's force idea, ChatGPT Round 70)."""
     n = env.num_envs
     fz = env.scene["wheels_ground_contact"].data.force.view(n, -1, 3)[:, :, 2].abs()        # FL, FR, RL, RR
     ax = torch.stack((fz[:, 0] + fz[:, 1], fz[:, 2] + fz[:, 3]), 1)

@@ -1,0 +1,110 @@
+egj_mz_1_nz0_measured         11/18  (E 11/18)  all114: 11/18
+                             fails: E:bars_10cm, E:blocks_10cm, E:mixed
+      E,bars_10cm,0,FAIL,left the track
+      E,bars_10cm,1,FAIL,left the track
+      E,bars_10cm,2,FAIL,left the track
+      E,blocks_10cm,1,FAIL,fell (base_contact) at 78.1 m; self-collision
+      E,blocks_10cm,2,FAIL,fell (pitch) at 91.4 m
+      E,mixed,1,FAIL,self-collision
+      E,mixed,2,FAIL,self-collision
+egj_mz_1_nz1_measured         14/18  (E 14/18)  all114: 14/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,0,FAIL,left the track
+      E,mixed,0,FAIL,self-collision
+      E,mixed,1,FAIL,self-collision
+      E,mixed,2,FAIL,self-collision
+egj_mz_1_nz2_measured         16/18  (E 16/18)  all114: 16/18
+                             fails: E:mixed, E:uneven_8cm
+      E,uneven_8cm,2,FAIL,self-collision
+      E,mixed,0,FAIL,self-collision
+egj_mq_1_nz0_measured         16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,0,FAIL,self-collision; left the track
+      E,mixed,2,FAIL,fell (pitch) at 72.5 m; self-collision
+egj_mq_1_nz1_measured         16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,1,FAIL,fell (base_contact) at 45.4 m
+      E,blocks_10cm,2,FAIL,fell (base_contact) at 11.3 m
+egj_mq_1_nz2_measured         12/18  (E 12/18)  all114: 12/18
+                             fails: E:bars_10cm, E:blocks_10cm
+      E,bars_10cm,0,FAIL,self-collision
+      E,bars_10cm,1,FAIL,self-collision
+      E,bars_10cm,2,FAIL,self-collision
+      E,blocks_10cm,0,FAIL,fell (base_contact) at 7.5 m
+      E,blocks_10cm,1,FAIL,fell (base_contact) at 77.5 m
+      E,blocks_10cm,2,FAIL,left the track
+egj_mq_2_nz0_measured         12/18  (E 12/18)  all114: 12/18
+                             fails: E:blocks_10cm, E:mixed, E:step_10cm
+      E,blocks_10cm,2,FAIL,fell (base_contact) at 79.7 m
+      E,step_10cm,0,FAIL,fell (base_contact) at 15.9 m
+      E,step_10cm,1,FAIL,fell (base_contact) at 15.9 m
+      E,step_10cm,2,FAIL,fell (base_contact) at 15.9 m
+      E,mixed,0,FAIL,fell (base_contact) at 67.2 m; self-collision
+      E,mixed,2,FAIL,self-collision
+egj_mq_2_nz1_measured         12/18  (E 12/18)  all114: 12/18
+                             fails: E:mixed, E:step_10cm
+      E,step_10cm,0,FAIL,fell (base_contact) at 60.0 m
+      E,step_10cm,1,FAIL,fell (base_contact) at 60.0 m
+      E,step_10cm,2,FAIL,fell (base_contact) at 60.0 m
+      E,mixed,0,FAIL,self-collision
+      E,mixed,1,FAIL,self-collision
+      E,mixed,2,FAIL,self-collision
+egj_mq_2_nz2_measured         15/18  (E 15/18)  all114: 15/18
+                             fails: E:blocks_10cm, E:mixed, E:uneven_8cm
+      E,uneven_8cm,1,FAIL,fell (pitch) at 93.7 m
+      E,blocks_10cm,1,FAIL,left the track
+      E,mixed,1,FAIL,self-collision
+egj_mq_3_nz0_measured         15/18  (E 15/18)  all114: 15/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,1,FAIL,fell (base_contact) at 78.1 m; self-collision
+      E,blocks_10cm,2,FAIL,fell (pitch) at 91.4 m
+      E,mixed,2,FAIL,self-collision
+egj_mq_3_nz1_measured         15/18  (E 15/18)  all114: 15/18
+                             fails: E:mixed
+      E,mixed,0,FAIL,self-collision
+      E,mixed,1,FAIL,self-collision
+      E,mixed,2,FAIL,self-collision
+egj_mq_3_nz2_measured         15/18  (E 15/18)  all114: 15/18
+                             fails: E:blocks_10cm, E:mixed, E:uneven_8cm
+      E,uneven_8cm,2,FAIL,self-collision
+      E,blocks_10cm,0,FAIL,fell (base_contact) at 70.2 m
+      E,mixed,0,FAIL,self-collision
+egj_mq_4_nz0_measured         11/18  (E 11/18)  all114: 11/18
+                             fails: E:bars_10cm, E:blocks_10cm, E:mixed
+      E,bars_10cm,0,FAIL,left the track
+      E,bars_10cm,1,FAIL,left the track
+      E,bars_10cm,2,FAIL,left the track
+      E,blocks_10cm,1,FAIL,fell (base_contact) at 78.1 m; self-collision
+      E,blocks_10cm,2,FAIL,fell (pitch) at 91.4 m
+      E,mixed,1,FAIL,self-collision
+      E,mixed,2,FAIL,self-collision
+egj_mq_4_nz1_measured         14/18  (E 14/18)  all114: 14/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,0,FAIL,left the track
+      E,mixed,0,FAIL,self-collision
+      E,mixed,1,FAIL,self-collision
+      E,mixed,2,FAIL,self-collision
+egj_mq_4_nz2_measured         16/18  (E 16/18)  all114: 16/18
+                             fails: E:mixed, E:uneven_8cm
+      E,uneven_8cm,2,FAIL,self-collision
+      E,mixed,0,FAIL,self-collision
+egj_mq_5_nz0_measured         11/18  (E 11/18)  all114: 11/18
+                             fails: E:bars_10cm, E:blocks_10cm, E:mixed
+      E,bars_10cm,0,FAIL,left the track
+      E,bars_10cm,1,FAIL,left the track
+      E,bars_10cm,2,FAIL,left the track
+      E,blocks_10cm,1,FAIL,fell (base_contact) at 78.1 m; self-collision
+      E,blocks_10cm,2,FAIL,fell (pitch) at 91.4 m
+      E,mixed,1,FAIL,self-collision
+      E,mixed,2,FAIL,self-collision
+egj_mq_5_nz1_measured         14/18  (E 14/18)  all114: 14/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,0,FAIL,left the track
+      E,mixed,0,FAIL,self-collision
+      E,mixed,1,FAIL,self-collision
+      E,mixed,2,FAIL,self-collision
+egj_mq_5_nz2_measured         16/18  (E 16/18)  all114: 16/18
+                             fails: E:mixed, E:uneven_8cm
+      E,uneven_8cm,2,FAIL,self-collision
+      E,mixed,0,FAIL,self-collision
+EGJ_DONE 18:15

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local: POSTURE run p2 (28 Nov, Soumil "Yes, train"): distil the mid / low speed posture teacher m3 into the working
+# Local: POSTURE run p2 (28 Nov, the team lead "Yes, train"): distil the mid / low speed posture teacher m3 into the working
 # base p1 @2080. Teacher = tools/pwrap.py wrappers on p1 @2080 (Mars ckpt/pkg_ps_m3):
 #   below command 4 (in 0.5 -> 1, out 3.5 -> 4.5): front calf +0.10, front thigh -0.05, front hips out 0.03 rad
 #   commands 3.5 -> 5.5 (in 3.5 -> 4, out 5 -> 5.5): hips out front 0.04 / rear 0.02 rad

@@ -1,0 +1,24 @@
+== c60_blocks  command max, delay 0 ms, braking law plateau: 12 runs, 2 with a robot-robot contact; mean max speed 4.464; rear knee max speed 16.1 rad/s; min same-side axle distance 156 mm (mean of runs 193)
+   seed  0: first contact at 5.577 s, FR_wheel - RR_wheel, trunk speed 3.14 m/s
+   seed  9: first contact at 4.134 s, FR_wheel - RR_wheel, trunk speed 2.57 m/s
+   mean over 2 runs, 10 ms bins from -120 ms to the contact (colliding side):
+   axle distance, colliding side m   0.680  0.659  0.618  0.562  0.503  0.447  0.395  0.346  0.297  0.255  0.225  0.192
+   axle distance, other side m       0.376  0.367  0.372  0.389  0.420  0.460  0.506  0.553  0.595  0.628  0.650  0.662
+   REAR knee angle rad              -0.903 -0.945 -1.013 -1.105 -1.215 -1.332 -1.449 -1.567 -1.682 -1.780 -1.848 -1.873
+   REAR knee speed rad/s              -2.1   -6.0   -7.8  -10.3  -11.5  -11.8  -11.7  -11.7  -11.0   -8.4   -5.1    0.1
+   REAR knee target lead rad        -0.530 -0.684 -0.780 -0.849 -0.820 -0.767 -0.616 -0.449 -0.172  0.082  0.433  0.746
+   REAR knee torque N m              -19.1  -15.8  -14.1  -11.5   -7.7   -5.4   -5.6   -4.4    4.3   11.7   22.4   29.7
+   REAR knee limit low N m           -71.5  -47.0  -41.4  -22.8   -8.6   -5.4   -5.6   -6.2  -15.1  -44.9  -69.3  -77.4
+   REAR knee limit high N m           77.4   77.4   77.4   77.4   77.4   77.4   77.4   77.4   77.4   77.4   77.4   77.4
+   REAR thigh angle rad              0.879  0.908  0.939  0.968  0.999  1.026  1.049  1.065  1.071  1.062  1.039  1.002
+   REAR thigh speed rad/s            2.531  3.248  2.829  3.099  2.928  2.540  2.006  1.188 -0.101 -1.619 -3.118 -3.959
+   REAR wheel load N                  59.6   10.1    0.0    0.0    0.0    0.0    0.0    0.0    0.0    0.0    0.0    0.0
+   FRONT knee angle rad             -1.780 -1.784 -1.791 -1.750 -1.661 -1.542 -1.399 -1.237 -1.067 -0.924 -0.842 -0.808
+   FRONT knee speed rad/s              1.9   -1.7    1.3    6.6   10.8   13.1   15.5   16.7   16.8   11.1    5.6    1.2
+   FRONT knee target lead rad        0.948  1.089  1.201  1.252  1.150  0.991  0.728  0.411 -0.030 -0.422 -0.757 -1.016
+   FRONT knee torque N m              35.3   45.3   46.8   35.9   18.2   16.0    8.6   -4.2  -19.5  -27.9  -35.9  -41.8
+   FRONT knee limit low N m          -77.4  -77.4  -77.4  -77.4  -77.4  -77.4  -77.4  -77.4  -77.4  -77.4  -77.4  -77.4
+   FRONT knee limit high N m          60.4   77.4   77.4   56.4   27.1   19.1   11.4    3.6    0.0   19.9   52.1   75.8
+   FRONT thigh angle rad             0.688  0.768  0.894  1.028  1.126  1.175  1.184  1.165  1.140  1.116  1.107  1.144
+   FRONT thigh speed rad/s             4.4   10.9   13.8   12.2    7.2    2.7   -0.8   -2.4   -2.6   -2.1    1.2    5.8
+   FRONT wheel load N                  362    316    257    179    119    106    110    106     42     16    143     74

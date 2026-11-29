@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local (29 Nov; Soumil: "update my git repo and make an updated changes.md", then "push to git everything").
+# Local (29 Nov; the team lead: "update my git repo and make an updated changes.md", then "push to git everything").
 # Branch tg-teacher-wip -> origin (new remote branch, no upstream yet). About 2.1 GB of untracked files; GitHub refuses
 # one push over 2 GB, so: four commits, pushed one by one. Tracked files that are deleted in the working tree (37 old
 # run files) are NOT staged: they stay in the repo. Log: tools/git_push.txt

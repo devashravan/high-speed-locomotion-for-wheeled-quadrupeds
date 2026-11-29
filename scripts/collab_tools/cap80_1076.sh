@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 125 (27 Nov, Soumil "don't hard limit at 6"): does b1d_1076 run faster if the declared forward limit is raised?
+# 125 (27 Nov, the team lead "don't hard limit at 6"): does b1d_1076 run faster if the declared forward limit is raised?
 # Eval-only copies of pkg_b1d_1076_c70 with deploy.yaml lin_vel_x max 7.5 / 8.0 (nothing else changed), plus c70,
 # flat 100 m dash, s0_eval seeds, peak per seed -> speed/cap80_1076.txt
 cd $HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; C=$PWD/ckpt; LOG=speed/cap80_1076.txt; : > $LOG

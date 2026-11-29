@@ -1,4 +1,4 @@
-"""Objective D step 1c (27 Nov, Soumil: "check undershoot and overshoot over the whole sweep vx -1 to +7"; turns
+"""Objective D step 1c (27 Nov, the team lead: "check undershoot and overshoot over the whole sweep vx -1 to +7"; turns
 must be stable: no tuck, wheel separation kept, no joint beyond its range; at high vx + yaw 1 it must stay stable).
 Judge-style evaluator, measured law, obs noise 1, --seed 0, noise seeds 0-2. New runs go to <out>/<label>/<case>__s<n>
 (the layout of d1_meas.py, so posture_audit.py reads them and the turn runs of d1_meas are analysed here too).

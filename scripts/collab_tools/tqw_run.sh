@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TQW Stage A (26 Nov, ChatGPT Round 102, Soumil "Yes, step 2"): wheel-only projected BC + DAgger of the R3D0b clone
+# TQW Stage A (26 Nov, ChatGPT Round 102, the team lead "Yes, step 2"): wheel-only projected BC + DAgger of the R3D0b clone
 # @718 onto itself. Legs = teacher; wheels = teacher wheel actions projected to <= 90 % of the DC line at the current
 # wheel speed; wheel loss x2. Env = Arm21TQS (sprint lane U(6.3, 7.0), measured legs on every env). beta 1.0 x10,
 # 0.5 x10, 0 x20; LR 1e-5; no PPO. Usage: tqw_run.sh <iterations> <num_envs> <run>

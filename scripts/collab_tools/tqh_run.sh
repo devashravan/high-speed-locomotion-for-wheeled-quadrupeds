@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TQW-H0 / H1 (26 Nov, ChatGPT Round 102 Stage B, Soumil's plan steps 3-4): coordinated sprint PPO from the TQW Stage A
+# TQW-H0 / H1 (26 Nov, ChatGPT Round 102 Stage B, the team lead's plan steps 3-4): coordinated sprint PPO from the TQW Stage A
 # checkpoint (wheel fix inside the network). Substep requested-torque tracking: adaptive per-joint occupancy (target
 # 30 %), sustained cost (>= 98 % for > 40 ms), leg-extension cost; old shoulder / run / wheel-request costs off;
 # violation costs x1; sprint U(6.5, 7.2); flight ceiling 0.47; LR 1e-5; std 0.12 frozen; BC anchor 0.2 to the Stage A

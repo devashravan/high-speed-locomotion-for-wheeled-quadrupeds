@@ -1,5 +1,5 @@
 """Mars: compiled-model parity between the training env (mjlab, Arm17-NoMargin, 1 env, nominal) and the evaluator's scene
-model (rith eval_scenario_dhav1w load path: the robot MJCF the evaluator writes into its track scene).
+model (teammate A's eval_scenario_dhav1w load path: the robot MJCF the evaluator writes into its track scene).
 Usage: model_parity.py <evaluator scene xml>
 Prints differences in: solver options (timestep, integrator, cone, impratio, iterations, tolerance, noslip), per-dof
 armature / damping / frictionloss, per-joint range and stiffness, per-body mass / inertia / ipos, per-geom friction /

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TQS4 (26 Nov, Soumil: held speed 6.3+, torque >= 95 % of the limit roughly <= 35 % of the time, and never AT / very near
+# TQS4 (26 Nov, the team lead: held speed 6.3+, torque >= 95 % of the limit roughly <= 35 % of the time, and never AT / very near
 # the limit for long). Resume from tqs2 @800 (6.57 m/s held). Torque costs x2 (between TQS and TQS2/3), light requested
 # wheel-target cost above 42 rad/s, NEW sustained cost: consecutive policy steps at >= 98 % of the limit beyond 2 (40 ms).
 cd $HOME/claude_stab

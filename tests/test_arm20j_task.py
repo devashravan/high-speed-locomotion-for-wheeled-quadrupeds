@@ -1,5 +1,5 @@
-"""Arm 20j (24 Nov night, Soumil: "do it, but ask GPT too"): attribution run for the flat-sprint wheel-spacing guards.
-20d @370 was trained before Soumil's spacing rule. Arm 20h added two things at once (Robust3 launch BC + flat-sprint
+"""Arm 20j (24 Nov night, the team lead: "do it, but ask GPT too"): attribution run for the flat-sprint wheel-spacing guards.
+20d @370 was trained before the team lead's spacing rule. Arm 20h added two things at once (Robust3 launch BC + flat-sprint
 spacing guards) and lost step spacing (paired 54-run set: lowest-3 mean 150.8 vs 178.9 mm). 20j keeps everything of
 20h EXCEPT the launch BC: fore-aft band (0.5 w_v) and 0.28 m min gap (1.0 w_v) on unloaded flat sprints, standing BC,
 onset-based sprint anchor, obstacle / payload anchor toward @370 with per-category logging. From 20d @370, 50 updates,

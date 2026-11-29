@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mars side (28 Nov): motor-limit shares of packaged policies with Soumil's eval where they were never measured:
+# Mars side (28 Nov): motor-limit shares of packaged policies with the team lead's eval where they were never measured:
 # launch from rest (first 2.5 s), uneven ground, stairs, 10 kg payload on flat and on uneven ground. Legs on the
 # judge's dyno curve, wheels on the deploy line, no observation noise, no delay (this eval has no pushes).
 # Usage: v1_verify.sh label=jit [label=jit ...]   -> speed/hs_measured/v1_<label>_<condition>/, table on stdout

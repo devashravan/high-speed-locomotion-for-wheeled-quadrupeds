@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Arm21SX speed curriculum sprint expert (26 Nov, Soumil "Yes, from YS3 init"). Init YS3-620, plain PPO (no BC), mostly
+# Arm21SX speed curriculum sprint expert (26 Nov, the team lead "Yes, from YS3 init"). Init YS3-620, plain PPO (no BC), mostly
 # flat, cohort + flat dashes U(max(5.5, hi - 0.7), hi) with hi 6.2 -> 7.5 by fleet tracking, airtime reward, stance /
 # rear duty / hip / flight limits, std 0.2 learnable. Usage: sx_run.sh <iterations> <num_envs> <run>
 cd $HOME/claude_stab

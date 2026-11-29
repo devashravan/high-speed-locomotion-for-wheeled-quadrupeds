@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # YS3 wheel test (26 Nov, before ChatGPT Round 104): no training. YS3-620 at cap 7.0 raw vs the same wheel treatments
 # the clone got in TQW0: w40 fixed 40 rad/s target cap, p95 / p90 state-dependent wheel torque projection (legs untouched).
-# -> speed/ys3_w0.txt: 100 m dash cap 7 (6 seeds, peak / held), requested torque per joint at 5 / 6 / 7 (Soumil's eval),
+# -> speed/ys3_w0.txt: 100 m dash cap 7 (6 seeds, peak / held), requested torque per joint at 5 / 6 / 7 (the team lead's eval),
 # joint power audit at 6.0.
 cd $HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; C=$PWD/ckpt; OUT=speed/ys3_w0.txt
 B=$C/pkg_ys3_c70

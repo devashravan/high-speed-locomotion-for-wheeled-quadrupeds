@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cap-6.5 batteries (25 Nov, Soumil): W3A @528 first, then Arm20g @395 for comparison; deploy.yaml lin_vel_x max 6.5
+# Cap-6.5 batteries (25 Nov, the team lead): W3A @528 first, then Arm20g @395 for comparison; deploy.yaml lin_vel_x max 6.5
 # (packages pkg_capup_*_c65), measured /93 x 3 noise seeds + self-collision + push audit vs W2A cap 6.0. -> speed/cap65_gate.txt
 cd $HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; LOG=speed/cap65_gate.txt; touch $LOG
 for N in w3a a395; do

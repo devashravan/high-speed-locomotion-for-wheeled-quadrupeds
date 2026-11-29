@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mars: ChatGPT round 25 launch-handover test. Main policy (default 20d @370) stands 1 s and cruises; Rith Robust3 drives
+# Mars: ChatGPT round 25 launch-handover test. Main policy (default 20d @370) stands 1 s and cruises; teammate A's Robust3 drives
 # the launch from command onset, fading out over 0.5 s to the handover time. Variants: C control (no handover), H1 1.5 s,
 # H2 2.0 s, H3 2.5 s, H4 2.0 s legs only. Per variant: official 100 m dash + 10 noisy (obs-noise 1, noise seeds 0-9),
 # measured law; summary = stance_gate.py (dip, launch thigh, t3 / t4, time, cruise, flight, gaps) + falls / self-contacts.

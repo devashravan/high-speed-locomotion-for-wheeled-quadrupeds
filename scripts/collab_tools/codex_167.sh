@@ -2,7 +2,7 @@
 # Codex 167 (28 Nov ~12:50 Mars time): posture wrapper search on e6 found a teacher (g4); review + distillation design.
 cd "D:/inter iit/collab"
 cat > /tmp/claude_167_prompt.txt <<'EOF'
-Soumil answered: wheels may use up to 40 rad/s (not above); the 6.0 floor = mean peak of 12 seeds at NO delay ("forget the delay"); up to 2 deg nose-up is fine; unloaded first. He said "Yes, start" to the no-training steps.
+The team lead answered: wheels may use up to 40 rad/s (not above); the 6.0 floor = mean peak of 12 seeds at NO delay ("forget the delay"); up to 2 deg nose-up is fine; unloaded first. He said "Yes, start" to the no-training steps.
 Done (NIGHT_LOG_28NOV.md section 19; tools/pwrap.py = the wrapper; tools/ps_b1.txt ... ps_b7.txt; tools/s1_stride.txt):
  Stride phase, e6 at command 7: front wheel vs hip at touchdown / mid-stance / lift-off / furthest back in swing = +72 / -30 / -119 / -189 mm, rear -25 / -132 / -211 / -280 (standing +6 / -84). Leg length at mid-stance front 381 / rear 333 mm: the 48 mm difference over the hip distance IS the 6.2 deg nose-up (1528: 32 mm, 4.1 deg; 919: 51 mm, 6.6 deg) - your rear-support-height bet was right. The tightest spacing is the instant of rear touchdown while the same-side front wheel is at its furthest-back point; the 70 mm flick after lift-off is inertia (thigh target already 0.39 rad ahead; knee whips -1.42 -> -1.05 while its target is -2.04). Extra knee damping there (kv 2 / 4) did nothing for spacing and cost 0.06 m/s.
  Wrapper results on e6, 12-seed dash, mean peak 0 / 30 ms | pitch (+ = nose down) | dip | spacing median / p5 | gap 0 / 30 | tracks:

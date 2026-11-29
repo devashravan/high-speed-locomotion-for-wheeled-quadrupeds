@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Full deliverable gate (26 Nov, Soumil "Yes, run the gates"): same steps as ys_final.sh, reference = YS3-620 instead of
+# Full deliverable gate (26 Nov, the team lead "Yes, run the gates"): same steps as ys_final.sh, reference = YS3-620 instead of
 # W3B, label used as given (it carries the cap). Usage: gate_final.sh <label> <jit>  -> speed/gate_final_<label>.txt
 set -u
 H=$HOME/claude_stab; S=$H/speed; PY=$HOME/venvs/dhav/bin/python; cd $H

@@ -1,4 +1,4 @@
-"""Mars side (28 Nov, Soumil: which motors are under-used in the sprint?). Straight runs from standing at command 7
+"""Mars side (28 Nov, the team lead: which motors are under-used in the sprint?). Straight runs from standing at command 7
 (10 s, measured leg law, sensor noise on, noise seeds 0-2, wheel contact forces logged); last 6 s; per policy:
  A. per motor type and axle (mean of the two legs): speed range, torque peak / RMS, UTILISATION = |torque| / the limit
     at that speed (judge's dyno curve for hip / thigh, the same through the 2:1 gear for the knee, the 14 N m / 45 rad/s

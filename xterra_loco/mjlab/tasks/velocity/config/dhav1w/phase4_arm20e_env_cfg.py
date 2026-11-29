@@ -1,6 +1,6 @@
 """Arm 20e (24 Nov evening, ChatGPT round 24): fix the launch nose dip first, then the launch and cruise leg tuck.
 
-Soumil, watching the 20d @370 videos: "the starting nose dive, the robot fixes it by tucking its legs in". On the evaluator
+The team lead, watching the 20d @370 videos: "the starting nose dive, the robot fixes it by tucking its legs in". On the evaluator
 (collab/tools/launch_timeline.py) the nose dips to +12 deg 0.8-1.3 s after the command (pitch = asin(-R[2,0]), + = nose
 down) while the front thighs swing back to +0.54 rad past default; vx stalls at ~3.0 m/s through the dip; 67-93 % of the
 front-thigh samples above +0.40 rad lie in the first 2.5 s. Cruise: front thigh p95 +0.40, same-side wheel gap 251-259 mm.

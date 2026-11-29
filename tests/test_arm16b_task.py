@@ -1,5 +1,5 @@
 """Arm 16b (24 Nov, ChatGPT rounds 10 / 10b): same-side front-rear wheel clearance margin. The evaluator fails a run on ANY
-robot-robot contact (rith _contacts.py, every physics step, geom margin 0), and loaded training twice ate the few mm of wheel
+robot-robot contact (teammate A's _contacts.py, every physics step, geom margin 0), and loaded training twice ate the few mm of wheel
 margin on 10 cm obstacles. Cost per side: clip((0.005 - g) / 0.01, 0, 3)^2, g = signed wheel-surface clearance from a
 cylinder approximation validated against mj_geomDistance (<= 0.7 mm error near contact; conservative at rim-edge offsets)."""
 import math

@@ -8,7 +8,7 @@ crosses the same holes. No candidate ever trained full load over deep holes (the
 
 From 16b @349 (best official 77/93; wheel margin kept): the uneven cohort (4 %, its own column) runs the evaluator-like course
 (20 m run-up, 1 m ramp onto a 10 cm deck, crowns up to 10 cm, rows of potholes) with pothole DEPTH as the curriculum axis
-3 / 5 / 7 / 10 cm (each hole 50-100 % of the level depth, like rith _track_builder), plus one pothole row across the path
+3 / 5 / 7 / 10 cm (each hole 50-100 % of the level depth, like teammate A's _track_builder), plus one pothole row across the path
 within the first 5 m. Full 10 kg always: 75 % forward-high (+7, 0, +14) cm, 25 % centred (0, 0, +14) cm. Commands 50 %
 U(3, 6), 25 % exactly 4.0, 25 % exactly 6.0, eval line hold, no stand phase. Levels: 70 % current, 20 % full depth, 10 %
 previous; promotion on forward-high current-level episodes only (85 % of 200 and 80 % of the last 50 at 6.0). Success = 50 m,

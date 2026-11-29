@@ -1,4 +1,4 @@
-"""W3B diagnostics for ChatGPT Round 91 (26 Nov, Soumil's three remaining failures). Judge-style evaluator, measured law,
+"""W3B diagnostics for ChatGPT Round 91 (26 Nov, the team lead's three remaining failures). Judge-style evaluator, measured law,
 obs-noise 1, noise seeds 0-2, W3B @587 with deploy caps 6.0 / 6.5 / 7.0.
   A) 100 m dash at max command per cap: held / peak speed, 100 m time, launch dip.
   B) wheel speed: per run max |wheel joint velocity| and share of time above 40 / 45 rad/s, with what the robot was doing

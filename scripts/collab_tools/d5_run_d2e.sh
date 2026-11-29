@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local: Objective D2 run d2e (27 Nov 23:20, Soumil: "only fix these" = the knee past its straight stop in turns at
+# Local: Objective D2 run d2e (27 Nov 23:20, the team lead: "only fix these" = the knee past its straight stop in turns at
 # 4-6 m/s and the front wheels tucked behind the hip at 4 m/s; everything else goes to LEFT_FOR_LATER.md).
 # From d2b @1240 (the D candidate; holds unchanged: b1d_1076 on sprint / standstill). 10 warm-up + 150 actor updates,
 # LR 2e-5 (as d2b). Changes against d2b:

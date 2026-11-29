@@ -3,7 +3,7 @@
 # so the requested wheel torque stays within alpha x the wheel's torque-speed line (gov95.py "wheels" mode, from the
 # newest observation frame; legs untouched):
 #   w98 = alpha 0.98, w94 = alpha 0.94, w94f = alpha 0.94 + motoring torque faded out between 39.0 and 39.8 rad/s
-# 12-seed dashes at 0 / 30 ms (peak, gaps) + Soumil's eval at commands 5 / 6 / 7 (request shares, wheel speed).
+# 12-seed dashes at 0 / 30 ms (peak, gaps) + the team lead's eval at commands 5 / 6 / 7 (request shares, wheel speed).
 # Waits for other evaluator batches. -> tools/p2_wheels.txt, tools/p2_wheels_over95.txt, Desktop\torque_study\<label>\
 cd "D:/inter iit/collab/tools"
 scp -q -i ~/.ssh/mars_claude -o BatchMode=yes gov95.py mars@10.61.0.192:claude_stab/tools/ || exit 1

@@ -2,7 +2,7 @@
 Usage: fall_diag.py <case dir with timeseries.npz> [<case dir> ...]
 Per 0.1 s: pitch (deg, + = nose down), pitch rate (deg/s), vx, front thigh / calf torque use = |tau| / available torque on the
 judge's measured curve at that joint speed (thigh: min(38.71, 53.34 - 0.9759 w - 0.04997 w^2); knee: 2 x that curve at w / 2,
-the knee's 2:1 gearing as implemented in rith scripts/_actuator.py), front calf angle (rad), leg saturation flag, total GRF.
+the knee's 2:1 gearing as implemented in teammate A's scripts/_actuator.py), front calf angle (rad), leg saturation flag, total GRF.
 Joint order (deploy.yaml): FL hip/thigh/calf/wheel, FR ..., RL ..., RR ...
 If the front legs are at ~100 % before the pitch diverges, more pitch penalty cannot help (ChatGPT)."""
 import json

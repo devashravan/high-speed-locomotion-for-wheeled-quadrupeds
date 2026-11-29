@@ -470,7 +470,7 @@ the commanded displacement (`promote_ratio_by_terrain`), commands capped at 1.0 
 
 Runner: rsl-rl's `check_nan` ended the first Stage 3 run at iteration 5853 on a NaN in
 the critic group (a physics blow-up in one env). The runner now wraps `env.step` with
-`obs_guard.guard_step` (from the umang branch): non-finite obs are replaced (NaN → 0,
+`obs_guard.guard_step` (from teammate C's branch): non-finite obs are replaced (NaN → 0,
 inf → ±100), the count is logged as `Metrics/nonfinite_obs_envs`, the term is named,
 and the env's `bad_root_state` termination resets that robot.
 
@@ -1350,7 +1350,7 @@ Watch: `Episode_Termination/out_of_bounds` (the former drive-offs), `fell_over` 
 
 ---
 
-## 22-23 Nov: speed on Soumil's lineage, then stability (Phase4-Deploy / M / MPen / Fast / Stab tasks)
+## 22-23 Nov: speed on the team lead's lineage, then stability (Phase4-Deploy / M / MPen / Fast / Stab tasks)
 
 Done by Claude and Codex together; every design and every result below was argued in the discussion files
 `D:/inter iit/collab/NN_claude_*.md` / `CODEX_ROUND*.md` (rounds 7-33) and logged in
@@ -1359,9 +1359,9 @@ Done by Claude and Codex together; every design and every result below was argue
 observations were never changed (team rule); the only edit to a packaged `deploy.yaml` is
 `twist_command.lin_vel_x`'s upper bound (9.0 -> 6.0).
 
-**Lineage.** Track2 `model_5500` (Soumil) -> Codex's Entry 59 -> critic warm-up checkpoint 119 -> Phase4-FastV65
+**Lineage.** Track2 `model_5500` (the team lead) -> Codex's Entry 59 -> critic warm-up checkpoint 119 -> Phase4-FastV65
 (`own2`) -> Phase4-Stab2. Phase4-Deploy / DeploySpeed started directly from Track2 5500; Phase4-M / MPen were
-smoke-tested only; separate speed trials used Soumil's checkpoint soup (13500 + 14799 + 17000).
+smoke-tested only; separate speed trials used the team lead's checkpoint soup (13500 + 14799 + 17000).
 
 ### Two motor laws (read this first)
 
@@ -1374,9 +1374,9 @@ Every number is given for two leg-motor models, because they differ a lot:
 | 12 rad/s | 14.8 N.m | ~34 N.m |
 | torque reaches zero at | 19.03 rad/s | 24.3 rad/s |
 
-Measured curve as implemented (rith `scripts/_actuator.py`): tau = min(38.71, 53.34 - 0.9759 w - 0.04997 w^2),
+Measured curve as implemented (teammate A's `scripts/_actuator.py`): tau = min(38.71, 53.34 - 0.9759 w - 0.04997 w^2),
 knee x2 torque at half speed, braking side held at the plateau (the judge's graph marks the negative side
-"assumed"). The real motor is about twice as strong at running speeds, so every policy is faster on it. Soumil
+"assumed"). The real motor is about twice as strong at running speeds, so every policy is faster on it. The team lead
 reports (23 Nov, Discord) that the new eval uses the measured curve only: the **measured** columns are the ones that
 count; the battery below can only run the linear law.
 
@@ -1397,7 +1397,7 @@ Reproduce the battery on the current package, from the main repo:
 - **Battery**: the 46-scenario `scripts/custom_eval_dhav1w.py` of the main repo (`--suite full --vmax <cap>`); our
   totals count runs with no fall, no trunk contact and no self-contact (the evaluator's own gate has separate
   criteria). `battery.sh` runs it on Mars in 42 s (~10 min on the laptop). Linear law only.
-- **PS-faithful suite** (`ps_suite.sh` + `ps_suite_summary.py`, rith `eval_scenario_dhav1w.py`, 32 cases): flat
+- **PS-faithful suite** (`ps_suite.sh` + `ps_suite_summary.py`, teammate A's `eval_scenario_dhav1w.py`, 32 cases): flat
   100 m on both laws plus a linear-law friction 0.5 case; 10 kg on top at all 9 whole-robot COM targets
   (+-7 / +-7 / +14 cm; `--com-shift` moves the WHOLE robot's COM, so the box sits ~0.46 m above the robot COM);
   10 cm uneven and 10 cm blocks (5 seeds each); blocks at 0.6x speed; 250 N x 0.1 s shoves, with and without
@@ -1503,7 +1503,7 @@ and 20/20 forward at 6.0); the policy holds ~5.8 m/s at either cap, so cap 6.0 w
   error 0.222 / 0.323 / 0.532), while on the MEASURED curve the exam still passed 39/40 / 37/40 / 39/40 (error
   0.113 / 0.078 / 0.229). Checkpoint 100: battery 46/46, suite 4 FAIL, seed expansion 11 FAIL of 65 (linear law
   at 6.0).
-  Re-judged on the MEASURED curve at 6.0 (after Soumil reported that the new eval uses it; suite FAIL of 32 +
+  Re-judged on the MEASURED curve at 6.0 (after the team lead reported that the new eval uses it; suite FAIL of 32 +
   seed-expansion FAIL of 65): Stab2-250 4 + 14 = 18, Stab6-50 3 + 10 = 13, Stab6-100 1 + 12 = 13, Stab6-150
   4 + 21 = 25; measured 100 m 17.84 / 17.82 / 17.82 / 18.52 s. On held-out seeds 100-119 (both laws, 120 runs,
   never used for selection) Stab6-100 failed 41 vs Stab2-250's 39: blocks 4 vs 7 of 40, uneven 1 vs 0 of 40,
@@ -1559,7 +1559,7 @@ and 20/20 forward at 6.0); the policy holds ~5.8 m/s at either cap, so cap 6.0 w
   not (12-14 deg with or without a ramp). New failure: with 10 kg 7 cm forward and a 1 s ramp Stab2-250 falls
   on 3 of 3 seeds. It rolls to 2.8 m/s while the command rises, then starts its standing-start launch move and
   tips (`tools/launch_trace.py`). A human driver easing the stick forward would do exactly this.
-- **Phase4-Polish** (Codex round 37, chosen by Soumil; `config/dhav1w/phase4_polish_env_cfg.py`,
+- **Phase4-Polish** (Codex round 37, chosen by the team lead; `config/dhav1w/phase4_polish_env_cfg.py`,
   `mdp/polish_rewards.py`, launch profiles in `mdp/commands.py`): Stab2-250 on the FastV65 speed env for 75
   updates (25 critic-only, 50 live, fixed PPO and estimator rate 1e-5), with
   1. **launch profiles**: dashes split 50 / 25 / 25 into the usual stepped command, a 1 s ramp from standing,
@@ -1629,7 +1629,7 @@ and 20/20 forward at 6.0); the policy holds ~5.8 m/s at either cap, so cap 6.0 w
   | | x +7 cm | 5 | 9 | 8 | 10 | 10 | 10 | 10 |
   | bumps only (`--pothole-depth 0`) | centred | 0 | | | 0 | | | 2 |
   | | x +7 cm | 1 | | | 9 | | | 10 |
-  | rith's Robust3-1000, with potholes | centred | 8 | 4 | 0 | 1 | 1 | 1 | 1 |
+  | teammate A's Robust3-1000, with potholes | centred | 8 | 4 | 0 | 1 | 1 | 1 | 1 |
   | | x +7 cm | 7 | 7 | 4 | 1 | 4 | 5 | 5 |
   | Robust3-1000, bumps only | centred | 0 | | | 0 | | | 0 |
   | | x +7 cm | 0 | | | 0 | | | 2 |
@@ -1692,7 +1692,7 @@ and 20/20 forward at 6.0); the policy holds ~5.8 m/s at either cap, so cap 6.0 w
 
 ## 23-24 Nov: gait, launch and the measured-law fine-tunes (Phase4-Meas / Gait / Launch tasks)
 
-Soumil's ask (23 Nov evening): fix the gait (he does not trust the teammate's flying trot on hardware), fix the
+The team lead's ask (23 Nov evening): fix the gait (he does not trust the teammate's flying trot on hardware), fix the
 launch (the dog bends down a lot at the start and is slow to reach speed), fix as much of the loaded stability
 as possible; train on the judge's measured motor curve; work it out with Codex (rounds 40-45 in
 `D:/inter iit/collab/`). Everything below starts from the deliverable Stab2-250 (`runs/stab2_250_cap6`).
@@ -1706,7 +1706,7 @@ Nothing in this section is promoted yet: Stab2-250 is still the checkpoint to se
   own number; every threshold we use for the rest is ours.
 - Leg motors: the official linear law gives a thigh 13.1 N.m at 12.8 rad/s; the measured dyno curve
   `min(38.71, 53.34 - 0.9759 w - 0.04997 w^2)` gives 32.7 N.m there and reaches zero at 24.3 rad/s (knee: twice
-  the torque, half the speed). Soumil: the new evaluation uses the measured curve only.
+  the torque, half the speed). The team lead: the new evaluation uses the measured curve only.
 - Equation model `analysis/speed_limit/vmax_math.py --leg-curve ...` (main repo): level-trunk trot limit 7.24 m/s
   on the linear law, 8.73 on the measured curve (8.67 if braking uses the flipped curve), 7.95 with 10 kg on top
   (6.65 linear). The rig search gave 7.4-7.7 (linear) and 8.48 (measured). These are ceilings of the model, not
@@ -1715,7 +1715,7 @@ Nothing in this section is promoted yet: Stab2-250 is still the checkpoint to se
   strides per second (298 ms), each wheel 125 ms on the ground, 24 ms with no wheel down per exchange, the wheel
   landing 16 cm ahead of the hip and leaving 11 cm behind (27 cm stroke), about 0.9 robot weights per wheel.
   At 6.5 m/s it needs 35 ms of flight, at 7.0 m/s 50 ms; with 10 kg it still fits (29 ms at 6.0).
-  This is the target gait Soumil chose ("long-stroke, short-flight trot").
+  This is the target gait the team lead chose ("long-stroke, short-flight trot").
 
 ### What Stab2-250 actually does (training sim, measured law, `scripts/gait_train_probe.py`)
 
@@ -1924,7 +1924,7 @@ control's (18.00 at 100, 18.58 at 174).
 (the easiest env; both lost the sprint), Fast env 0.08-0.13, the PS-style Stab2 env 0.42-0.58 on the laptop run
 that produced Stab2-250 (about 0.5 around update 250) and 0.43-0.51 on Mars.
 
-**7. Evaluation with the team's sweep (branch `deva-split-arch`, `scripts/eval_scenario_dhav1w.sh`).** Soumil
+**7. Evaluation with the team's sweep (branch `deva-split-arch`, `scripts/eval_scenario_dhav1w.sh`).** The team lead
 asked for this script. It is the same simulator as the evaluator used above, without the measured motor curve
 (it runs the official linear leg law only), plus a problem-statement sweep in eight groups with a pass / fail
 rule (`scripts/_sweep_summary.py`: no fall, no self-collision, run finished, pushes survived AND tracking back
@@ -2155,7 +2155,7 @@ a break, starting no later than about 3.4 s after the push ends.
   before calling the cause "yaw"; the official count stays as the sweep prints it.
 - No push made it fall, at 0, 3 or 6 m/s.
 
-### 5. Where this leaves the work (nothing below is started; Soumil decides)
+### 5. Where this leaves the work (nothing below is started; the team lead decides)
 
 - **(Overtaken by section 6: label 75 is not safe under a high sideways load.)** A better deliverable may already exist: the control's label 75 (50 live updates on the measured law): 58
   of 70 against 47, 100 m 17.92 s against 17.84 s. Its qualification was running when Mars stopped answering:
@@ -2243,7 +2243,7 @@ its rewards are.
    deployed: the team evaluator builds a fixed observation list. GPT's clock-free contact-template reward (worth 40x our earlier
    stride terms) changed nothing in 750 updates.
 4. **Our own deliverable is already a flying trot with 45 % air time** and peaks near 3 body weights per wheel (gait classifier,
-   training sim, 6 m/s): closer to Rith's 54-66 % than we assumed. Every candidate tonight has the same gait.
+   training sim, 6 m/s): closer to teammate A's 54-66 % than we assumed. Every candidate tonight has the same gait.
 5. **Why every training run slows the robot down, found tonight:** (a) ending episodes on self-contact makes speed lethal, because
    the same-side wheels pass within millimetres at 6 m/s; (b) per-terrain caps lower the REWARD target while the robot still SEES the
    full command, so a blind policy learns that "6.0" often means "go slowly" (live check: 20 of 32 dashing robots paid up to 4.5 m/s
@@ -2260,8 +2260,8 @@ its rewards are.
    disk is 95 % full (12 GB free).
 10. Rounds with GPT tonight: 56-67 in `D:/inter iit/collab`. Nothing committed.
 
-Soumil, 05:00, before sleeping (gist): why only trot; try other, faster gaits (pace, gallop, ...); air time yes, but not
-Rith's ~70 %; physically deployable; ask GPT for the literature with the full context of its phases 6-9; and train so that the
+The team lead, 05:00, before sleeping (gist): why only trot; try other, faster gaits (pace, gallop, ...); air time yes, but not
+teammate A's ~70 %; physically deployable; ask GPT for the literature with the full context of its phases 6-9; and train so that the
 fall fraction falls, the speed exam keeps moving and the mean terrain level rises, at high speed on all terrains.
 Worked with GPT through the Codex CLI: round 56 (gpt-6.2-astra high, the 5-hour window was 12 minutes from its reset; it ran
 out of budget mid-round), finished by a fresh gpt-6.2-sol high round from its scratch work; round 57 (sol high). Files:
@@ -2276,11 +2276,11 @@ out of budget mid-round), finished by a fresh gpt-6.2-sol high round from its sc
 | pace | both loaded wheels of one side on one line | a high or side-shifted COM has to cross that line every beat: worst with the PS load |
 | bound / half-bound | Cheetah 2 bounded to 6.4 m/s (then lost roll stability), duty ~0.30 | half-bound tried first: the rear pair pushes together, the fronts land staggered (spreads the braking impulse) |
 | transverse / rotary gallop | needs spine flexion for stride length | not without a trajectory search of its own |
-| pronk | ~60-70 % airborne | out (Soumil's air-time limit) |
+| pronk | ~60-70 % airborne | out (the team lead's air-time limit) |
 | rolling + stepping | wheeled ANYmal 4 m/s, Swiss-Mile 5 m/s | what we already do below the 3.07 m/s wheel wall |
 
 Air-time / load band GPT proposes for hardware: 10-30 % airborne, 3-4 strides per second, typical peak per wheel 1-1.5 body
-weights, repeated peaks below 2 (Rith's Robust3: 54-66 % airborne, ~3 body weights). The half-bound template below is 12.5 %
+weights, repeated peaks below 2 (teammate A's Robust3: 54-66 % airborne, ~3 body weights). The half-bound template below is 12.5 %
 airborne, the flying-trot template 25 %; at equal load sharing either gives ~1.05 body weights per wheel.
 
 How to make a policy take a gait without changing what the robot sees: the published methods (Siekmann et al. 2021 periodic
@@ -2361,7 +2361,7 @@ contact template; training sim, flat, all robots commanded 6 m/s):
 | speed held | 5.54 m/s | 5.26 | 4.45 |
 
 Two things to say plainly. (1) Our deliverable Stab2-250 is itself a flying trot with 45 % air time and peaks near three body
-weights: closer to Rith's 54-66 % than we had assumed, and outside GPT's 10-30 % / under-2-BW hardware band. (2) The half-bound
+weights: closer to teammate A's 54-66 % than we had assumed, and outside GPT's 10-30 % / under-2-BW hardware band. (2) The half-bound
 reward did not make a half-bound: its score never moved. The run grounded the gait (45 -> 33 % airborne, lower peaks) while
 it slowed down, so that part may be speed, not gait.
 
@@ -2544,7 +2544,7 @@ potholes, so a heightfield is an approximation either way.
 
 ## 24 Nov, day (13:00-): the GPUs were idle from ~10:00; arm 9 with an anchor that keeps the sprint
 
-**My mistake first.** At ~09:45 I stopped arm 8 and left both GPUs idle until Soumil woke up, against his instruction to keep
+**My mistake first.** At ~09:45 I stopped arm 8 and left both GPUs idle until the team lead woke up, against his instruction to keep
 working until he stopped me. Nothing blocked training: Mars had 12 GB of disk free (a run writes 45-90 MB, a gate ~60 MB) and
 the 04:19 out-of-memory crash was caused by my own evaluators, not by training. Arm 8 was resumed from 150 at 13:08 as a
 placeholder and replaced by arm 9 at ~13:23.
@@ -2556,7 +2556,7 @@ law, no heading hold, seeds 0-4; PASS = finished, no fall, no self-contact, neve
 
 | policy, command | C: falls / other failures of 5 | F: falls / other failures of 5 |
 |---|---|---|
-| Rith's Robust3, 6.0 | 0 / 5 (lane drift 0.28-0.45, 3 tiny self-contacts) | 1 / 4 (lane drift 0.12-0.45, self-contacts) |
+| Teammate A's Robust3, 6.0 | 0 / 5 (lane drift 0.28-0.45, 3 tiny self-contacts) | 1 / 4 (lane drift 0.12-0.45, self-contacts) |
 | Stab2-250, 4.0 | 1 / 4 (lane drift) | **5** / 0 (25.6-29.4 m) |
 | Stab2-250, 4.5 | 1 / 4 (lane drift) | **5** / 0 (25.5-26.0 m) |
 | Stab2-250, 6.0 (round 66 gate) | 3 / 2 | **5** / 0 (24-26 m) |
@@ -2564,7 +2564,7 @@ law, no heading hold, seeds 0-4; PASS = finished, no fall, no self-contact, neve
 Stab2-250 falls with the forward-high load at every command tried, at the same place (5-9 m into the rough). The trace
 (4.0, seed 0): pitch 1-3 deg until x = 21.5 m, then 8, 13, 15, 19, 27, 37, 49, 66 deg between x = 22.0 and 25.5 m while vx
 drops 3.6 -> 0.6 m/s: a slow nose-down divergence over ~0.8 s that the policy never counters; slowing down does not help.
-Rith's policy stays up at 6.0 (1 fall in 10), so the case is physically passable. (The lane-drift failures come from
+Teammate A's policy stays up at 6.0 (1 fall in 10), so the case is physically passable. (The lane-drift failures come from
 running without heading hold; whether the judge uses heading hold on this case is not known.)
 
 ### Arm 9 (`config/dhav1w/phase4_arm9_env_cfg.py`, test `tests/test_arm9_task.py`, 8 tests; GPT round 68 reviewed it)
@@ -2608,7 +2608,7 @@ fine-tuning does not visit; knowledge-retention methods mitigate it: our sprint 
 | arm 10 | Stab2-250 | GPT round 69: fast practice on all terrains, exam from 4.25, launch cost | 17.58 s, dip 12.5 deg, 5 m/s at 2.56 s, terrain 3.3 -> 11.4; exam stuck at 4.25 (overshoot); falls 5.1 -> 8.0 %; stopped |
 | arm 11 | arm 10 @150 | exam starts at 5.5, above the overshoot band | first run with all three curves moving: exam 5.75 -> 6.25 -> 6.50, terrain 3.2 -> 8.7, falls 5.8-7.3 %, 100 m 17.60 |
 | arm 11b | arm 11 @150 | same recipe, continued | terrain to 16.2 but falls 8.7 %, launch dip 14.8 deg; ended |
-| arm 12 | arm 11 @150 | no slopes (Soumil), rows restored, exam 6.5 -> 7.5, flat practice above 6.5 | falls 4.9-6.7 %, terrain 11.2 -> 18.4, exam 6.75; forward-high 5.5 m/s launch tips except at @100 |
+| arm 12 | arm 11 @150 | no slopes (the team lead), rows restored, exam 6.5 -> 7.5, flat practice above 6.5 | falls 4.9-6.7 %, terrain 11.2 -> 18.4, exam 6.75; forward-high 5.5 m/s launch tips except at @100 |
 | arm 12c / 12d | arm 12 @250 / @100 | GPT round 76 self-slowing payload terms | both worse (falls 8.3-8.8 %, dip 13.6-14.5 deg) |
 | arm 13 | arm 12 @50 | agreed Claude + ChatGPT: push recovery at top speed (eval group D) | running |
 | S1 (laptop) | arm 12 @50 | ChatGPT: speed incentive above 6.0 m/s, flat only | running |
@@ -2616,7 +2616,7 @@ fine-tuning does not visit; knowledge-retention methods mitigate it: our sprint 
 Gate logs: `collab/live/gates/arm{10,11,11b,12,12c,12d,13}_gate.txt`, `collab/runs/s1_gate.txt`.
 
 ### The team eval on the PS envelope: 93 cases, measured law only
-Soumil: drop the payload cases above 10 kg (group C m15 / m20 / m25, 21 runs) from the team's 114-run sweep, giving 93 cases
+The team lead: drop the payload cases above 10 kg (group C m15 / m20 / m25, 21 runs) from the team's 114-run sweep, giving 93 cases
 (`collab/tools/sweep93.py`). xTerra confirmed the judge uses the measured dyno curve, so the linear law is no longer swept.
 
 | policy | /93 | D (pushes at top speed) | E (10 cm step / blocks / mixed) | H (stacked) |
@@ -2641,12 +2641,12 @@ above 6.5 m/s for 250 updates and its cruise did not change.
 Mean signed speed error over 4-8 s at commands 4.0 / 4.25 / 4.5 / 5.0 / 5.5: Stab2-250 +0.63 / +0.77 / +0.87 / +0.84 / +0.52 m/s,
 arm 10 @150 +0.73 / +0.82 / +0.90 / +0.89 / +0.55. The gait has no steady state between the wheels' 3 m/s and the trot's ~5 m/s.
 
-### Payload at Soumil's speeds (`collab/tools/payspeed.sh`, 10 kg on 10 cm uneven, heading hold off)
+### Payload at the team lead's speeds (`collab/tools/payspeed.sh`, 10 kg on 10 cm uneven, heading hold off)
 Stab2-250 falls with the forward-high load (+7, 0, +14 cm) at 4.0 and 4.5 m/s as well (nose-down divergence ~5 m into the
-rough). Arm 11 @150: centred, 0 falls at 5.0 m/s (lane drift only); forward-high, 5 of 5 falls at 4.5 / 5.0 / 5.5. Rith's Robust3
+rough). Arm 11 @150: centred, 0 falls at 5.0 m/s (lane drift only); forward-high, 5 of 5 falls at 4.5 / 5.0 / 5.5. Teammate A's Robust3
 stays up at 6.0 (1 fall in 10), so the case is passable.
 
-### How decisions are made now (Soumil, 15:40: "you 2 are working independently ... argue and decide")
+### How decisions are made now (the team lead, 15:40: "you 2 are working independently ... argue and decide")
 Codex ran out of quota (5-hour 100 %, weekly 99 % until 29 Nov), so the GPT side is ChatGPT GPT-6.2 at thinking effort High in the
 browser (chat "RL locomotion planning").
 - Round 1: Claude's five-point position. ChatGPT disagreed on priority (push recovery before speed: at 7.5 m/s the kinetic
@@ -2672,7 +2672,7 @@ Pass: cruise >= 6.35 m/s on two consecutive labels. Watcher: `collab/tools/s1_wa
 
 ### My mistakes this afternoon
 - I stopped work at ~09:45 and left both GPUs idle.
-- Arm 9 ignored Soumil's brief (exam pinned, one lane).
+- Arm 9 ignored the team lead's brief (exam pinned, one lane).
 - I synced a changed `arm8_gate.py` without updating the watcher flag (one gate lost, then rerun).
 - A watcher I copied from a script GPT had rewritten exited at once, so arm 12d ran 400 updates ungated (gated afterwards).
 - I read ChatGPT's page with a text tool that missed its answer.
@@ -2703,7 +2703,7 @@ level 0 (~25 %): 77 % of its failures were lane exits, 1 % were falls. Straight 
 team eval drives with one.
 
 ### Arm 15b: the eval's line hold for the uneven cohort
-wz += clip(2.0 x wrap(heading_ref - atan2(dy, 2.0) - yaw), -1, 1), the same gains as rith `eval_scenario_dhav1w.py`.
+wz += clip(2.0 x wrap(heading_ref - atan2(dy, 2.0) - yaw), -1, 1), the same gains as teammate A's `eval_scenario_dhav1w.py`.
 Lane exits dropped to 0 at once; the cohort climbed to level 2 (full load, 3 cm, 3-4 m/s, 83-94 % success).
 My mistake: I resumed at launch level 2 instead of the 4 arm 15 had reached (levels live in env memory, now passed by
 `A15_START_LAUNCH` / `A15_START_UNEVEN`), so ~50 updates relearned the launch levels.
@@ -2729,7 +2729,7 @@ Gates every 25 updates (`collab/tools/arm15c_watch.sh`): forward-high <= 5/10 fa
 exposure to fast loaded bumps, curriculum alone is not enough, and the next step changes the objective (load-conditioned speed
 or front-leg support).
 What to read in the result: entering fast and surviving = a sturdier gait; entering slower and surviving = the robot learned
-to slow down under load by itself (what Soumil asked for); entering fast and still falling = curriculum is not enough.
+to slow down under load by itself (what the team lead asked for); entering fast and still falling = curriculum is not enough.
 
 ### Literature for this section
 - Bengio et al., "Curriculum Learning", ICML 2009: order the examples from easy to hard.
@@ -2753,7 +2753,7 @@ to slow down under load by itself (what Soumil asked for); entering fast and sti
 
 ### Why the 10 cm obstacle cases fail by "self-collision"
 The front and rear wheel on the same side touch, by 0.5-10 mm, while the legs work over bars, steps or blocks. The evaluator
-counts any robot-robot contact at any physics step as a failure (rith `_contacts.py`; geom margin 0). Its reported
+counts any robot-robot contact at any physics step as a failure (teammate A's `_contacts.py`; geom margin 0). Its reported
 `min_clearance` is only sampled every 16th physics step, which is why a run can show +1 mm clearance and still fail.
 Training only penalised an actual contact, so nothing protected the few millimetres of margin.
 Arm 16b adds a cost that starts 5 mm before contact. It uses a cylinder-to-cylinder clearance estimate, checked against
@@ -2778,7 +2778,7 @@ The same applies to the team eval: it runs noise-free, so neighbouring checkpoin
 New rule (ChatGPT round 12): two tracks.
 - The official noise-free /93 decides what we ship.
 - Development decisions use `collab/tools/dist_gate.sh`. It runs with sensor noise over fixed, paired seed sets, with the
-  terrain seed separated from the noise seed (new `--noise-seed` in our copy of the rith evaluator; the default behaviour is
+  terrain seed separated from the noise seed (new `--noise-seed` in our copy of teammate A's evaluator; the default behaviour is
   unchanged). It reports every case separately: falls, mean / p90 / max, standing drift. That is 10 seeds for screening and
   50 for a final check; zero falls out of 10 still allows up to ~26 % failures.
 Training is frozen until the candidates (arm 12 @50, 15b @250, 16b, 17, 16) are re-scored this way.
@@ -2969,7 +2969,7 @@ little improvement and slows the launch; a step command alone does not explain
 the nose-dive. The launch-only battery is 75 / 68 / 72 (one seed E 11/18 with
 3 self-contacts).
 
-**Selected combined teacher (Soumil):** front hip gain 0.25, rear hip gain 0.5,
+**Selected combined teacher (the team lead):** front hip gain 0.25, rear hip gain 0.5,
 launch pitch gain 0.7 + front-forward correction. Combined teacher battery:
 71 / 70 / 72 = 71.0, self-contact 1/54. The gains are selected from the
 no-training screen, not additional RL reward weights.
@@ -3113,7 +3113,7 @@ as evidence of a genuine recovery gain without a common-threshold audit.
 
 ## 26 Nov, day to night: stepping turn (YS3), the sprint donor, the 95 % torque rule, and back to YS3
 
-All numbers: judge-style evaluator (rith `eval_scenario_dhav1w.py`), the judge's measured leg curve, obs noise 1,
+All numbers: judge-style evaluator (teammate A's `eval_scenario_dhav1w.py`), the judge's measured leg curve, obs noise 1,
 6 noise seeds for dashes, 3 for batteries, unless stated. "Peak" = the trunk's instantaneous max vx, which is what
 the leaderboard ranks; "held" = steady speed. All code below is uncommitted (own-fast `phase4_arm21s_env_cfg.py`,
 `phase4_arm21y_env_cfg.py`, `rl/relabel_bc.py`, `__init__.py`; tools in `D:\inter iit\collab\tools`).
@@ -3121,7 +3121,7 @@ the leaderboard ranks; "held" = steady speed. All code below is uncommitted (own
 ### 1. W3B @587 and YS3 @620: turn in place by stepping (Phase4-Arm21YS)
 
 - W3B @587 = W3A with the rear-only posture step (round 89 follow-up). It is YS3's parent.
-- Soumil wants (0, 0, wz) turned on the spot by lifting and placing the legs, not by skid-steering.
+- The team lead wants (0, 0, wz) turned on the spot by lifting and placing the legs, not by skid-steering.
 - RL (Y0 / Y1B / Y2C: PPO + joint BC from W3B with step rewards) never produced 30 mm steps.
 - Worked: scripted teacher "A3" on top of W3B (W3B told yaw x1.3 and vx / vy = -1 x its own velocity estimate;
   diagonal trot in place, T 0.4 s, 60 mm lift, stance sweep k 1.5, attitude feedback, wheel targets 0; engages
@@ -3145,17 +3145,17 @@ YS3 gaps: inner rear wheel does not step at ±0.5; scrub 0.12 m/s (target 0.05-0
 - SX (speed curriculum + airtime reward from YS3, Phase4-Arm21SX): 17.88 -> 18.31 s by 725, nose dip 5.7 -> 8.3
   deg, airtime paid by micro-hops; stopped at 750. With S-RL0-3 and S2, every PPO run from YS3 tops out at
   ~5.9-6.0 held: the YS3 gait family's ceiling.
-- Soumil switched the sprint donor to Robust3 (teammate) actions x0.85 (ChatGPT Round 99: clone -> constrained
+- The team lead switched the sprint donor to Robust3 (teammate) actions x0.85 (ChatGPT Round 99: clone -> constrained
   PPO -> merge). `R3SprintBCPPO` rebuilds Robust3's 12-frame history from the 6-frame obs. Clone R3D0b @718
   (init YS3-620, Robust3 labels on straight commands, YS3 labels on turns): peak 7.06, held 6.65, 16.40 s.
 - R3D1 (flight ceiling) did not lower flight (53-54 %).
 
-### 3. The 95 % torque rule (Soumil, 26 Nov)
+### 3. The 95 % torque rule (the team lead, 26 Nov)
 
 - xTerra's PoC said motors are derated near the limit; threshold and behaviour unspecified. The PS lead's
   working rule: requested torque <= 95 % of the torque-speed limit at every omega, wheels included, no omega
   derating; later relaxed to ">= 95 % for about <= 35 % of the time per joint, never long at the limit", 6.3+.
-- Eval: Soumil's `eval_policy_dhav1w.py` (copy in collab/evalhs) with REQUESTED torque per physics substep,
+- Eval: the team lead's `eval_policy_dhav1w.py` (copy in collab/evalhs) with REQUESTED torque per physics substep,
   worst joint per group, steady 4 s at fixed commands, longest run at >= 98 %.
 - Source check of xTerra's own material: no torque-shutdown rule anywhere. README "Know the robot": wheels
   cannot exceed 40 rad/s (45 = no-load intercept, operator spec), "Leg limits rarely bind". Judge on Discord:
@@ -3189,7 +3189,7 @@ Peaks (100 m at cap 7, `peak_stops.py`): clone 7.06, RTPD 6.52, TQWA 6.51, TQF 6
 | all-wheel flight | ~5 % | 58 % | 60 % |
 | 2.5 m/s command held | 2.51 | 2.16 | 2.17 |
 
-At cap 6.0 both sprint models are worse (65-70/93, self-contact 3-8/18). Soumil: the flying trot is "not at
+At cap 6.0 both sprint models are worse (65-70/93, self-contact 3-8/18). The team lead: the flying trot is "not at
 all convincing". Non-flying models peak 5.8-6.25 (Stab2-250 6.25, W2A 6.22, Arm20g 6.20, W3A 6.13, YS3 cap-7 6.08).
 
 ### 5. Joint-stop check (judge's derating simulated) and YS3's limits
@@ -3215,7 +3215,7 @@ YS3 at cap 7 (`ys3_w0.sh`, no training):
   first version said "310 of ~430 W", which was a summing error.)
 - YS3 battery fails every seed: 250 N pushes at max speed (D 13-14/23), 30 ms latency, stacked cases (H 1-2/9).
 
-### 6. Plan (ChatGPT Round 104, `collab/gpt_round104*.md`; step 1 approved by Soumil)
+### 6. Plan (ChatGPT Round 104, `collab/gpt_round104*.md`; step 1 approved by the team lead)
 
 Y4 line from YS3-620: A) wheels: 90 % projection + actual-speed fade near 40 rad/s, distilled; B) calf
 straight-stop margin 0.08-0.12 rad with thigh compensation and a swing-speed guard; C) combined BC + short PPO
@@ -3226,7 +3226,7 @@ W1 (90 % + fade from 39.0), W2 (fade from 38.5), W3 (85 %), and calf caps K1 / K
 
 ## 27 - 29 Nov: objectives B-D, motor limits, posture (p2 @2160 = the final policy), tracking, the braking curve
 
-All numbers: judge-style evaluator (rith `eval_scenario_dhav1w.py`), the judge's measured leg curve with braking at
+All numbers: judge-style evaluator (teammate A's `eval_scenario_dhav1w.py`), the judge's measured leg curve with braking at
 the 38.71 N m plateau, obs noise 1, 12 noise seeds for dashes, 3 for batteries, unless stated. "Peak" = mean over the
 seeds of the trunk's max vx in a 100 m dash at the top command, no control delay. Wheel distances are axle to axle on
 the same side (the wheels touch at 172 mm). Day-by-day logs: `D:\inter iit\collab\NIGHT_LOG_28NOV.md` and
@@ -3249,7 +3249,7 @@ Bases by objective: a1e @919 (objective B start) -> b1d @1076 (delay) -> d2b @12
 | p1 @2080 | e6 @2000 | sprint posture: front legs shorter, pitch feedback on the rear legs | 6.046 | -1.8 | 86 / 86 / 86 | 169.8 mm |
 | **p2 @2160** | p1 @2080 | posture at commands 1-5: front calf, thigh and hip offsets | **6.051** | -1.8 | **87 / 86 / 87** | **180.9 mm** |
 
-Motor rules (Soumil, 26-28 Nov): requested torque at 95 % or more of the limit for at most 35 % of a run, per
+Motor rules (the team lead, 26-28 Nov): requested torque at 95 % or more of the limit for at most 35 % of a run, per
 motor; wheels at most 40 rad/s; never change gains or actuator values; a child is rejected if any wheel distance is
 below its parent's.
 
@@ -3319,7 +3319,7 @@ spin about 3.0 + calf rotation about 0.7 + leg sweep about 2.5. The evaluator's 
 of 0.116 x load (26 N for the 224 N robot), measured saturated through every stance; it uses up the wheels' traction
 (about 25 N). Each knee makes about 70 W swinging the leg back and 6-14 W in stance. Unused ideas from the
 literature (adaptive command scheduling of arXiv 2609.13289; Hound's pre-contact penalty, diagonal-pair reward and
-tracking-weight ramp) are in the plan. Parked by Soumil on 28 Nov.
+tracking-weight ramp) are in the plan. Parked by the team lead on 28 Nov.
 
 ### 7. Known issues of the final package
 
@@ -3328,3 +3328,63 @@ tracking-weight ramp) are in the plan. Parked by Soumil on 28 Nov.
 - Top speed about 6.05 m/s peak, 5.96 held.
 - The two stack cases of the battery fail on every seed, as for every parent.
 - Reverse tracking and payload speed were deferred (`D:\inter iit\collab\LEFT_FOR_LATER.md`).
+
+
+## 29 Nov (day and night): speed stage 3, the clone line re-screened, the merged network m1
+
+All numbers: team evaluator on the Mars box, measured leg curve, plateau braking unless stated, sensor noise on,
+peak = mean over noise seeds of the per-run maximum forward speed, at 0 / 30 ms action delay.
+Record with every table: `plans/speed_final_plan.md`. Result files: `runs/results_29nov/`. Packages: `runs/README_29nov.md`.
+
+**Speed stage 3 (copy a hand-made sprint teacher into p2 @2160; trainer block `scripts/collab_tools/patch_objd2_alg.txt`,
+launcher `d5_go.sh`, Slurm payload `slurm_payload.sh`).** Lever found without training: a deeper rear-knee fold while
+the rear thigh swings forward. Four runs, each 110 updates:
+
+| run | teacher on p2 (rear fold 0.12 rad +) | best checkpoint | peak 0 / 30 ms | flat wheel distance | pitch | obstacles |
+|---|---|---|---|---|---|---|
+| p2 @2160 | - | - | 6.049 / 6.025 | 283.2 / 197.5 | -1.8 | 105 of 108 |
+| s3a | front knee -0.025 | 2240 | 6.097 / 6.170 | 290.5 / 202.7 | -2.1 | 104 of 108 |
+| s3b | rear knee +0.02 | 2260 | 6.165 / 6.146 | 277.9 / 194.9 | -2.2 | 103 of 108 |
+| s3c | front knee -0.025, rear knee +0.01 | 2260 | 6.110 / 6.144 | 288.7 / 195.4 | -1.9 | 104 of 108 |
+| s3d (from s3b @2260) | rear thigh back 0.01, rear knee +0.02, front knee -0.025 | 2270 | 6.139 / 6.101 | 287.0 / 201.7 | -2.0 | 52 of 54 |
+
+Findings: the students copy constant offsets at about 0.87 and the rear-knee fold at about 0.6; widening the wheel
+distance costs the speed that the fold buys; a 54-run obstacle score cannot rank these models (42 against 53 for
+neighbouring weight blends). Weight blends of these fine-tunes behave like output blends (`mars_soup.py`).
+
+**The 26 Nov clone line, re-screened** (the team lead: "this phase has so many high speed checkpoints, instead of
+rejecting why dont we improve on them"). It had been dropped under the "never above 95 % of the torque limit" reading
+counted per policy step. Under the rule as it stands (at most 35 % of the time, counted at the physics rate, wheels
+at most 40 rad/s) the trained network tqwa @750 passes both motor rules at 6.505 / 6.558 (36 seeds 6.504 / 6.560).
+Its defects: launch dip 4.1 deg, hips 5 deg in, narrow tracks, push group and obstacles (battery 76 / 76 / 73).
+
+**Hand-over wrapper** (`mars_mixwrap.py`): out = p2 + g (donor - p2), g = forward command 5 -> 6 and straight
+command. Reproduces the donor's sprint (6.505) and keeps p2 elsewhere: battery 84 / 80 / 84. Gates on wheel speed or
+on trunk shake do not work (the gaits stay mixed, or the switch comes after the contact).
+
+**Run m1** (p2 @2160 trained 300 updates to copy the wrapper with the donor's hips 0.03 rad out, labels on every row
+commanded above 5): one trained network.
+
+| | peak 0 / 30 ms (36 seeds) | flat wheel distance | wheel max | time at limit w / k / t | battery x 3 | obstacles | push group |
+|---|---|---|---|---|---|---|---|
+| p2 @2160 | 6.049 / 6.025 | 283.2 / 197.5 | 39.7 | 17.8 / 26.3 / 3.3 | 87 / 86 / 87 | 18 / 17 / 18 | 23 / 23 / 23 |
+| m1 @2340 | 6.561 / 6.463 | 296.5 / 184.5 | 37.6 | 6.2 / 31.9 / 34.2 | 83 / 79 / 81 | 17 / 15 / 14 | 18 / 17 / 20 |
+| m1 @2460 | 6.523 / 6.472 | 294.4 / 198.4 | 37.4 | 5.6 / 31.4 / 32.9 | 83 / 83 / 85 | 17 / 18 / 18 | 20 / 19 / 21 |
+
+Open on m1 @2460: top-speed side pushes (max_left, max_right, max_three), launch dip 4.4 deg (5.2 with 10 kg, 9.6
+with 10 kg forward), command 7 with 10 kg only 4.44 m/s. Low and mid speed equal p2.
+
+**Flipped braking** (organiser, 29 Nov: "torque speed curve will be used in the evaluation, for the braking you can
+just flip the motoring curve"; our reading: braking limit = motoring curve). p2, s3b @2260 and s3c @2260 pass 29 / 29
+/ 26 of 54 obstacle runs and touch wheels in 16 / 15 / 11 of 36 delayed dashes; tqwa @750 has 0 contacts at no delay
+and 32 of 36 at 30 ms. Training under this law is not done.
+
+**Training-code fact:** falls end the episode on every terrain; the self-contact termination is flat-tile only unless
+`XT_B_TERM_ALL=1` (option now passed through `d5_go.sh`; not used in any run above).
+
+**Next (agreed plan, not trained):** m2a from m1 @2460 with the self-contact termination on every tile, hold weights
+raised on ordinary rows, launch correction if its bench test passes; m2b = push episodes at top speed.
+
+The trainer code that ran on the GPU box is the tree in `xterra_loco/` plus the blocks in
+`scripts/collab_tools/patch_objd2.py` / `patch_objd2_alg.txt`, which the launcher applies before every run; the
+blocks in `xterra_loco/` itself are the 28 Nov state.

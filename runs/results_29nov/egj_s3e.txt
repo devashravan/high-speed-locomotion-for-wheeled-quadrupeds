@@ -1,0 +1,113 @@
+egj_s3d_2270_nz0_measured     18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_s3d_2270_nz1_measured     17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,2,FAIL,self-collision
+egj_s3d_2270_nz2_measured     17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,1,FAIL,self-collision
+egj_s3d_2280_nz0_measured     18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_s3d_2280_nz1_measured     17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,1,FAIL,self-collision
+egj_s3d_2280_nz2_measured     17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,1,FAIL,self-collision
+egj_s3d_2290_nz0_measured     18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_s3d_2290_nz1_measured     18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_s3d_2290_nz2_measured     15/18  (E 15/18)  all114: 15/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,0,FAIL,left the track
+      E,blocks_10cm,2,FAIL,left the track
+      E,mixed,1,FAIL,self-collision
+egj_s3d_2300_nz0_measured     17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,1,FAIL,left the track
+egj_s3d_2300_nz1_measured     17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,1,FAIL,self-collision
+egj_s3d_2300_nz2_measured     18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_s3d_2310_nz0_measured     17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,2,FAIL,self-collision
+egj_s3d_2310_nz1_measured     17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,2,FAIL,fell (base_contact) at 68.8 m
+egj_s3d_2310_nz2_measured     15/18  (E 15/18)  all114: 15/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,0,FAIL,fell (base_contact) at 67.8 m
+      E,mixed,0,FAIL,self-collision
+      E,mixed,2,FAIL,self-collision
+egj_s3d_2320_nz0_measured     16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,1,FAIL,left the track
+      E,blocks_10cm,2,FAIL,self-collision
+egj_s3d_2320_nz1_measured     18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_s3d_2320_nz2_measured     17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,1,FAIL,self-collision
+egj_s3d_2330_nz0_measured     17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,1,FAIL,left the track
+egj_s3d_2330_nz1_measured     11/18  (E 11/18)  all114: 11/18
+                             fails: E:blocks_10cm, E:mixed, E:step_10cm
+      E,blocks_10cm,0,FAIL,self-collision
+      E,blocks_10cm,1,FAIL,fell (pitch) at 38.5 m
+      E,step_10cm,0,FAIL,self-collision
+      E,step_10cm,1,FAIL,self-collision
+      E,step_10cm,2,FAIL,self-collision
+      E,mixed,0,FAIL,fell (base_contact) at 18.2 m
+      E,mixed,1,FAIL,left the track
+egj_s3d_2330_nz2_measured     16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,1,FAIL,fell (base_contact) at 62.4 m
+      E,mixed,1,FAIL,self-collision
+egj_s3d_2340_nz0_measured     17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,0,FAIL,self-collision
+egj_s3d_2340_nz1_measured     17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,0,FAIL,self-collision
+egj_s3d_2340_nz2_measured     17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,0,FAIL,fell (base_contact) at 93.7 m
+egj_s3d_2350_nz0_measured     16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,2,FAIL,fell (base_contact) at 43.6 m
+      E,mixed,1,FAIL,self-collision
+egj_s3d_2350_nz1_measured     16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,1,FAIL,fell (base_contact) at 98.0 m
+      E,mixed,2,FAIL,self-collision
+egj_s3d_2350_nz2_measured     16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,0,FAIL,fell (base_contact) at 22.8 m
+      E,blocks_10cm,1,FAIL,fell (base_contact) at 91.8 m
+egj_s3d_2360_nz0_measured     16/18  (E 16/18)  all114: 16/18
+                             fails: E:mixed
+      E,mixed,0,FAIL,self-collision
+      E,mixed,1,FAIL,self-collision
+egj_s3d_2360_nz1_measured     15/18  (E 15/18)  all114: 15/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,0,FAIL,ended: stuck
+      E,blocks_10cm,1,FAIL,fell (base_contact) at 71.6 m
+      E,mixed,1,FAIL,self-collision
+egj_s3d_2360_nz2_measured     16/18  (E 16/18)  all114: 16/18
+                             fails: E:mixed
+      E,mixed,0,FAIL,self-collision
+      E,mixed,1,FAIL,self-collision
+egj_s3d_2369_nz0_measured     16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,2,FAIL,fell (base_contact) at 59.8 m
+      E,mixed,0,FAIL,self-collision
+egj_s3d_2369_nz1_measured     17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,2,FAIL,fell (base_contact) at 25.6 m
+egj_s3d_2369_nz2_measured     18/18  (E 18/18)  all114: 18/18
+                             fails: 
+EGJ_DONE 16:37

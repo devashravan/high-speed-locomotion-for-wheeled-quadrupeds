@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TQS5 (26 Nov, Soumil: 6.3+ held, >= 95 % roughly <= 35 % of the time, no long stretches at the limit).
+# TQS5 (26 Nov, the team lead: 6.3+ held, >= 95 % roughly <= 35 % of the time, no long stretches at the limit).
 # Wheel-cap test on tqs4 @850: cap 40 rad/s puts every joint near the ~35 % line (wheel 22 %, thigh 17-29 %, calf 34-38 %)
 # but held speed 6.38 -> 6.05 (policy never trained with capped wheels). So train WITH the cap: wheel targets clipped to
 # +-40 rad/s in the training action path (deploy.yaml untouched), requested-target cost above 40 (weight 1.0) so the raw

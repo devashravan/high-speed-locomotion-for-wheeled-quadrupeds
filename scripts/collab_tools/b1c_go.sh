@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Objective B1c run (Soumil 27 Nov "Yes, rerun"; Codex 119): B1b + BC hold to b1a_958 on the 0 ms episodes only
+# Objective B1c run (the team lead 27 Nov "Yes, rerun"; Codex 119): B1b + BC hold to b1a_958 on the 0 ms episodes only
 # (XT_B_BC_LAGMAX 0, Codex), lambda 50 (smoke at lambda 5: BC / PPO gradient ratio only 0.02-0.04 at 0.01 rmse), from
 # b1a_958, 70 updates (10 critic warm-up + 60 actor), 4096 envs, then the checkpoint tests.
 cd $HOME/claude_stab

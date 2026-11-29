@@ -1,0 +1,1 @@
+== t1_blocks  command max, delay 0 ms, braking law plateau: 12 runs, 0 with a robot-robot contact; mean max speed 4.512; rear knee max speed 16.3 rad/s; min same-side axle distance 173 mm (mean of runs 196)

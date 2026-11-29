@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Y4 step 1 (ChatGPT Round 104, Soumil "Yes, start step 1"): no-training wrappers on YS3-620 at cap 7.0.
+# Y4 step 1 (ChatGPT Round 104, the team lead "Yes, start step 1"): no-training wrappers on YS3-620 at cap 7.0.
 #   W0 90 % wheel projection | W1 W0 + speed fade from 39.0 | W2 fade from 38.5 | W3 85 % projection
 #   K1 / K2 / K3 calf target <= -0.94 / -0.98 / -1.02 on raw YS3 (mode none) and on W1
 # Evals: 100 m dash cap 7 (s0_eval, 6 seeds), stop_eval (dash empty / 10 kg / turn x derating off / on, 6 seeds),
-# requested torque per joint at cmd 6 / 7 (Soumil's eval). -> speed/y4_step1.txt
+# requested torque per joint at cmd 6 / 7 (the team lead's eval). -> speed/y4_step1.txt
 cd $HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; C=$PWD/ckpt; OUT=speed/y4_step1.txt
 B=$C/pkg_ys3_c70
 mk() {  # mk <label> <margin> <mode> <fade f0> <calf qmax>

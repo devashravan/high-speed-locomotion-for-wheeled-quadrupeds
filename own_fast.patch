@@ -4,7 +4,7 @@ index 0000000..1c3a5ea
 --- /dev/null
 +++ b/docs/phase4_deploy_runs.md
 @@ -0,0 +1,59 @@
-+# Phase4-Deploy / Phase4-DeploySpeed: Soumil's model on both leg motor laws (Mars runbook)
++# Phase4-Deploy / Phase4-DeploySpeed: the team lead's model on both leg motor laws (Mars runbook)
 +
 +Plan agreed by Claude and Codex on 23 Nov (`D:\inter iit\collab\07_claude_own_model_proposal.md`, Codex round 8 and its review `CODEX_REVIEW_OWN.md`). Two arms from Track2 `model_5500`, same donor, seed and batch; only S (fast commands) differs.
 +
@@ -428,7 +428,7 @@ index 0000000..005b98d
 +
 +
 +def test_phase4_deploy_latches_every_forbidden_pair():
-+    """Soumil's Phase4-Deploy: legs vs trunk, all six leg pairs, legs and trunk on the ground are
++    """The team lead's Phase4-Deploy: legs vs trunk, all six leg pairs, legs and trunk on the ground are
 +    latched any-contact terminations; the wheels' ground sensor is untouched."""
 +    cfg = dhav1w_phase4_deploy_speed_env_cfg()
 +    sensors = {sensor.name: sensor for sensor in cfg.scene.sensors}

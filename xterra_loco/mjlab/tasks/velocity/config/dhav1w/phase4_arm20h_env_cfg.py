@@ -1,4 +1,4 @@
-"""Arm 20h (24 Nov night, ChatGPT round 30; Soumil: "launch it"): short-window launch imitation of Rith's Robust3 with
+"""Arm 20h (24 Nov night, ChatGPT round 30; the team lead: "launch it"): short-window launch imitation of teammate A's Robust3 with
 flat-only wheel-spacing guards and full obstacle / payload anchoring, from 20d @370 (the last policy with noisy E 18/18).
 
 Evaluator handover S12 (Robust3 drives to 1.2 s after the command, then 20d @370): nose dip 6.4 / 5.0 deg (official /

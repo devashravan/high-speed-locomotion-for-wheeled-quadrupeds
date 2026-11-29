@@ -1,4 +1,4 @@
-"""One-off (26 Nov): R3D sprint-donor distillation (Soumil "Yes, switch"). Appends R3SprintBCPPO to rl/relabel_bc.py,
+"""One-off (26 Nov): R3D sprint-donor distillation (the team lead "Yes, switch"). Appends R3SprintBCPPO to rl/relabel_bc.py,
 adds arm21r3d_runner_cfg to phase4_arm21s_env_cfg.py and registers Phase4-Arm21R3D. Idempotent."""
 ROOT = r"D:\inter iit\own-fast\xterra_loco\mjlab"
 
@@ -9,8 +9,8 @@ if "class R3SprintBCPPO" not in s:
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# R3D (26 Nov, Soumil "Yes, switch", ChatGPT Round 99): sprint-donor distillation. Every PPO run from YS3 stayed in
-# YS3's gait family (~5.9-6.0 m/s). Robust3 (Rith, 12-frame history, same 60-dim frame and deploy contract) holds
+# R3D (26 Nov, the team lead "Yes, switch", ChatGPT Round 99): sprint-donor distillation. Every PPO run from YS3 stayed in
+# YS3's gait family (~5.9-6.0 m/s). Robust3 (teammate A, 12-frame history, same 60-dim frame and deploy contract) holds
 # 7.0 m/s with its actions x 0.85, wider same-side wheel gaps than YS3, ~50 % all-wheel flight.
 # Labels: the frozen YS3-620 actor mean everywhere (PostureBCPPO with XT_W3A_K = 0: no posture layer); under the sprint
 # gate G (newest command vx >= XT_R3_VON, |vy| < 0.1, |wz| < 0.2; XT_R3_BAND > 0 = linear ramp over [VON - BAND, VON])

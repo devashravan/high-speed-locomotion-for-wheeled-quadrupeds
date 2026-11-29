@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Plan M step 1 (Mars, NO training, 16 evaluator jobs). Out: speed/m2/<label>/<case>__s<seed>/, speed/m2_checks.txt
-#  A1 Arpit@3 (pkg_arpit_c3) on fresh seeds 10-12: 10 kg at the 9 PS COMs on bars 10 cm and uneven 6 cm; and on FLAT s0-2
-#  A2 Arpit@3 front corners + 10 / 20 ms delay on bars and uneven, s0-2;  A2b loaded pushes (10 kg c0 and cFL, 250 N)
-#  A3 the team battery groups C and H for Arpit@3 (measured law, deva_sweep.sh)
-#  E  light payloads 2 / 4 / 6 / 8 kg at c0, x+7, cFL on bars: b1d_1076 at max and Arpit@3, s0-2
+#  A1 teammate B@3 (pkg_arpit_c3) on fresh seeds 10-12: 10 kg at the 9 PS COMs on bars 10 cm and uneven 6 cm; and on FLAT s0-2
+#  A2 teammate B@3 front corners + 10 / 20 ms delay on bars and uneven, s0-2;  A2b loaded pushes (10 kg c0 and cFL, 250 N)
+#  A3 the team battery groups C and H for teammate B@3 (measured law, deva_sweep.sh)
+#  E  light payloads 2 / 4 / 6 / 8 kg at c0, x+7, cFL on bars: b1d_1076 at max and teammate B@3, s0-2
 #  D  recordings of the policy inputs (rec_eval.py): b1d_1076 flat / bars / uneven x none / c0 / x+7 / x-7 / cFL, s0-2;
-#     Arpit@3 a few loaded runs (rebuild parity)  -> speed/m2rec, analysed by m2_probe.py
-#  F  posture audit (upgraded, per case, worst seed) for Arpit@3 and 1076
+#     teammate B@3 a few loaded runs (rebuild parity)  -> speed/m2rec, analysed by m2_probe.py
+#  F  posture audit (upgraded, per case, worst seed) for teammate B@3 and 1076
 set -u
 H=$HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; C=$H/ckpt; cd $H
 O=$H/speed/m2; R=$H/speed/m2rec; OUT=$H/speed/m2_checks.txt; : > $OUT
@@ -65,13 +65,13 @@ run $R rec arpit_c3 "flat__none__s0" --seed 0 --noise-seed 0 --distance 40
 wait
 echo "######## A1 / A2 / E results (ow_sum)" >> $OUT
 $PY -W ignore tools/ow_sum.py $O 2>&1 | cut -c1-118 >> $OUT
-echo "######## F posture (Arpit@3 and 1076 in the E sweep)" >> $OUT
+echo "######## F posture (teammate B@3 and 1076 in the E sweep)" >> $OUT
 $PY -W ignore tools/posture_audit.py $O >> $OUT 2>&1
 echo "######## c / d / e probes" >> $OUT
 $PY -W ignore tools/m2_probe.py $R >> $OUT 2>&1
 find $O -name timeseries.npz -path "*A1*" -delete; find $R -name timeseries.npz -delete
-# A3 battery groups C and H for Arpit@3
-echo "######## A3 battery C, H (Arpit@3, measured law)" >> $OUT
+# A3 battery groups C and H for teammate B@3
+echo "######## A3 battery C, H (teammate B@3, measured law)" >> $OUT
 rm -rf speed/deva_sweep/arpit_c3_measured
 LAW=measured bash tools/deva_sweep.sh arpit_c3 $A 16 C,H
 $PY tools/sweep93.py speed/deva_sweep arpit_c3_measured >> $OUT 2>&1

@@ -41,7 +41,7 @@ How it was made: p1 @2080 trained 70 actor updates to copy a posture "teacher" =
   commands 3.5 to 5.5: hips outward, front 0.04 / rear 0.02 rad
 Teacher output is the target on every row commanded between 0.5 and 5.5 m/s (all terrains); sprint rows and standing
 held to p1. Run p2, tools/d5_run_p2.sh.
-Soumil's posture requirements: wheel spacing always, launch nose dip <= 3-4 deg, no nose-up (2 deg allowed), no tuck
+The team lead's posture requirements: wheel spacing always, launch nose dip <= 3-4 deg, no nose-up (2 deg allowed), no tuck
 in / out, mean peak of 12 seeds at no delay >= 6.0, wheels <= 40 rad/s.
 
 Measured (team evaluator, measured leg curve, sensor noise on; pitch + = nose down):

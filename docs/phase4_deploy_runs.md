@@ -1,4 +1,4 @@
-# Phase4-Deploy / Phase4-DeploySpeed: Soumil's model on both leg motor laws (Mars runbook)
+# Phase4-Deploy / Phase4-DeploySpeed: the team lead's model on both leg motor laws (Mars runbook)
 
 Plan agreed by Claude and Codex on 23 Nov (`D:\inter iit\collab\07_claude_own_model_proposal.md`, Codex round 8 and its review `CODEX_REVIEW_OWN.md`). Two arms from Track2 `model_5500`, same donor, seed and batch; only S (fast commands) differs.
 

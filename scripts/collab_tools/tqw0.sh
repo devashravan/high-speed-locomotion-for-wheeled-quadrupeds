@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# TQW0 (26 Nov, ChatGPT Round 102 step 1, Soumil "Yes, start step 1"): wheel-target treatments, no training.
+# TQW0 (26 Nov, ChatGPT Round 102 step 1, the team lead "Yes, start step 1"): wheel-target treatments, no training.
 # Policies: TQS2 @800 (6.57 m/s) and clone @718 (6.65). Variants: W0 raw, W1 fixed 40 rad/s cap, W2 state-dependent
 # wheel torque projection at 95 %, W3 at 90 % (wheels only; legs untouched).
-# Outputs -> speed/tqw0.txt: 100 m dash cap 7 (6 seeds) + gait audit; Soumil's eval requested-torque table at 6 / 7
+# Outputs -> speed/tqw0.txt: 100 m dash cap 7 (6 seeds) + gait audit; the team lead's eval requested-torque table at 6 / 7
 # (all 16 joints, long stretches); joint power audit at 7.0 (wheel / leg driving and braking power).
 cd $HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; C=$PWD/ckpt; OUT=speed/tqw0.txt
 rm -rf evalhs/scripts; tar xzf evalhs.tgz -C evalhs; cp over95_table.py evalhs/

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local (29 Nov; Soumil: "Yes, push it"): commit the final package runs/all_obj (+ zip) = p2 @2160 as trained, and the
+# Local (29 Nov; the team lead: "Yes, push it"): commit the final package runs/all_obj (+ zip) = p2 @2160 as trained, and the
 # CHANGES.md correction (command correction dropped), then push tg-teacher-wip. Deleted-but-tracked files stay.
 cd "D:/inter iit/high-speed-locomotion-for-wheeled-quadrupeds"
 LOG="D:/inter iit/collab/tools/git_push.txt"

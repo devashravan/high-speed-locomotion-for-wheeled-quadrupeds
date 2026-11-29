@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Wheel-target cap test (26 Nov): TQS4 @850 with wheel targets clipped to +-42 and +-40 rad/s (wrapper, no training):
-# 100 m dash cap 7 (6 seeds) + gait audit + requested-torque / long-run table in Soumil's eval (measured legs).
+# 100 m dash cap 7 (6 seeds) + gait audit + requested-torque / long-run table in the team lead's eval (measured legs).
 cd $HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; C=$PWD/ckpt; OUT=speed/wclip.txt
 B=$C/pkg_tqs4_850_c70
 for V in 42 40; do

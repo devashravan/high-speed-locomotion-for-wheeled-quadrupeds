@@ -1,4 +1,4 @@
-"""Objective B2 (27 Nov night, Soumil: push recovery with no sideways drift and high speed; targets roll <= 8 deg,
+"""Objective B2 (27 Nov night, the team lead: push recovery with no sideways drift and high speed; targets roll <= 8 deg,
 side shift <= 0.30 m, vx dip <= 0.35 m/s, settle <= 1.0 s). Idempotent; apply after patch_objb1/1b/1c.
 
 arm21b2_env_cfg = arm21b1c_env_cfg (fixed per-episode lag 0/10/20/30 ms, first leg-leg contact ends the episode,

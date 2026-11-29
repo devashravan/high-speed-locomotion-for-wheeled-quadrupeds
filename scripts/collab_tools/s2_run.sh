@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Arm21S2 dedicated sprint expert (26 Nov, ChatGPT Round 98, Soumil's go). Init YS3-620, no BC, flat only, sprint
+# Arm21S2 dedicated sprint expert (26 Nov, ChatGPT Round 98, the team lead's go). Init YS3-620, no BC, flat only, sprint
 # U(6.5, 6.8), std 0.12 frozen, monotonic velocity reward, constraints. Usage: s2_run.sh <iterations> <num_envs> <run>
 cd $HOME/claude_stab
 IT=$1; NE=$2; RN=$3

@@ -1,10 +1,10 @@
-"""Posture wrapper (28 Nov, Soumil: posture on e6 first). A MEASUREMENT / teacher tool around any policy jit: no
+"""Posture wrapper (28 Nov, the team lead: posture on e6 first). A MEASUREMENT / teacher tool around any policy jit: no
 training, stateless. Everything except the wheel speed cap fades in with the forward command (newest command frame):
 0 below gate lo, full above gate hi.
   fh ft fc / rh rt rc   constant target offsets, rad, front / rear hip (+ = outward on both sides), thigh, calf
   fw rw                 wheel speed target offsets, rad/s
   wcap0,wcap1           wheel motoring torque faded to zero between these wheel speeds (rad/s): the wheel cannot be
-                        driven above wcap1 (Soumil: up to 40, not above). 0 = off. Not gated.
+                        driven above wcap1 (the team lead: up to 40, not above). 0 = off. Not gated.
   kpf, dead             pitch feedback on leg LENGTH from the projected gravity (mean of the history frames, x
                         component = sin(pitch), + = nose down): nose-up beyond `dead` extends the rear legs
                         (calf += kpf e, thigh -= kpf e / 2), nose-down beyond `dead` extends the front legs.

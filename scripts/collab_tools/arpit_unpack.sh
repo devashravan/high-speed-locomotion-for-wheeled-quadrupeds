@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Inspect Arpit's model, copy it into runs/arpit_8800 and to Mars as ckpt/pkg_arpit_8800.
+# Inspect teammate B's model, copy it into runs/arpit_8800 and to Mars as ckpt/pkg_arpit_8800.
 S="C:/Users/acer/Desktop/arpit_eval"
 R="D:/inter iit/high-speed-locomotion-for-wheeled-quadrupeds/runs/arpit_8800"
 K="-i $HOME/.ssh/mars_claude -o BatchMode=yes"
@@ -9,7 +9,7 @@ cp "$S/agent.yaml" "$S/deploy.yaml" "$S/env.yaml" "$R/params/"
 # a TorchScript archive is itself a zip: if the listing shows .../data.pkl it IS the jit file
 if unzip -l "$S/model_8800_jit.pt.zip" | grep -q "data.pkl"; then cp "$S/model_8800_jit.pt.zip" "$R/model_jit.pt"; else (cd "$R" && unzip -o -q "$S/model_8800_jit.pt.zip" && mv model_8800_jit.pt model_jit.pt); fi
 ls -la "$R"
-echo "--- deploy.yaml diff (arpit <  > ys3_620_c70)"
+echo "--- deploy.yaml diff (teammate B <  > ys3_620_c70)"
 diff "$R/params/deploy.yaml" "D:/inter iit/high-speed-locomotion-for-wheeled-quadrupeds/runs/ys3_620_c70/params/deploy.yaml"
 echo "--- agent.yaml (head)"
 grep -n -E "experiment_name|run_name|class_name|history|hidden_dims|max_iterations" "$R/params/agent.yaml"

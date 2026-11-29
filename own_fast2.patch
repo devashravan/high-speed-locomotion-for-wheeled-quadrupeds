@@ -51,7 +51,7 @@ index f10e050..6ac7288 100644
          runner_cls=Dhav1wVelocityRunner,
      )
 +
-+# Phase4-M / Phase4-MPen (+ speed stages V65 / V70 / V75): second attempt on Soumil's Track2 model_5500,
++# Phase4-M / Phase4-MPen (+ speed stages V65 / V70 / V75): second attempt on the team lead's Track2 model_5500,
 +# both leg motor laws; MPen turns limb contacts into a per-step penalty. Claude + Codex, round 9, 23 Nov.
 +from .phase4_motor_env_cfg import phase4_motor_tasks  # noqa: E402
 +
@@ -69,7 +69,7 @@ index 0000000..84d5e2d
 --- /dev/null
 +++ b/xterra_loco/mjlab/tasks/velocity/config/dhav1w/phase4_motor_env_cfg.py
 @@ -0,0 +1,117 @@
-+"""dhav1w ``phase4_motor`` envs: Soumil's Track2 ``model_5500`` retrained on both leg motor laws,
++"""dhav1w ``phase4_motor`` envs: the team lead's Track2 ``model_5500`` retrained on both leg motor laws,
 +second attempt (Claude + Codex, round 9, 23 Nov; ``D:/inter iit/own-fast/CODEX_ROUND9.md``).
 +
 +The first attempt (``phase4_deploy_env_cfg.py``) made every limb contact end the episode from update 0;

@@ -1,4 +1,4 @@
-Candidate (24 Nov night), NOT the deliverable unless Soumil picks it: a weight blend of two policies of the same network.
+Candidate (24 Nov night), NOT the deliverable unless the team lead picks it: a weight blend of two policies of the same network.
 
 model_blend20_jit.pt = 0.8 x Stab2-250 (runs/stab2_250_cap6/model_250_jit.pt) + 0.2 x Night56 checkpoint 500
   (Mars ~/claude_stab/logs/him_rsl_rl/mjlab/dhav1w/highspeed/2026-11-24_05-33-00_night56/model_500_jit.pt; task Phase4-Night56,

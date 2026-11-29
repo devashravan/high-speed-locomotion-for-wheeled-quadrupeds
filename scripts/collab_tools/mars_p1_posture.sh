@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mars side (28 Nov, Soumil: posture first): stance / pitch numbers of the given policies where they were not yet
+# Mars side (28 Nov, the team lead: posture first): stance / pitch numbers of the given policies where they were not yet
 # measured: launch and running posture at commands 3 / 5 / 7 (straight, from standing, 10 s) plain, with 30 ms action
 # delay, with 10 kg centred and with 10 kg 7 cm forward; noise seeds 0-2, measured leg law, sensor noise on.
 # Plus the standing reference of the same numbers. Table by tools/posture_audit.py.

@@ -6,7 +6,7 @@ case "${1:-}" in
   "")    run=c1;      iterations=${XT_C1_UPDATES:-50}; envs=${XT_C1_ENVS:-4096} ;;
   smoke) run=c1smoke; iterations=${XT_C1_SMOKE_UPDATES:-2}; envs=${XT_C1_SMOKE_ENVS:-256} ;;
   probe|probesmoke|trialA|trialB|trialsmoke)
-    # Probe P1 (Soumil 27 Nov "Run the probe"; Codex 129): ONLY loaded bars - 10 kg c0 / cFL half each, rows 17-18
+    # Probe P1 (the team lead 27 Nov "Run the probe"; Codex 129): ONLY loaded bars - 10 kg c0 / cFL half each, rows 17-18
     # (10 cm), 0 ms, command exactly 7.0; no BC hold (no unloaded flat samples). Disposable, not a candidate.
     export XT_C1_OBSTACLES_SHARE=0.001 XT_C1_FLAT_SHARE=0.001 XT_C1_RANDOM_ROUGH_SHARE=0.001 XT_C1_UNEVEN_SHARE=0.001
     export XT_C1_BARS_SHARE=0.996 XT_C1_HARD_FRAC=1.0 XT_C1_HARD_ROWS=17,18 XT_C1_LOAD_FRAC=1.0
@@ -17,7 +17,7 @@ case "${1:-}" in
     export XT_C1_BAR_LOW_M=0.02 XT_C1_BAR_HIGH_M=0.10 XT_C1_BAR_TOP_M=0.12 XT_C1_BAR_RISE_ROW=17 XT_C1_BAR_TOP_ROW=19
     export XT_C1_LR=1e-5 XT_C1_CONTACT_COST=100
     export XT_C1_W_SUPPORT=0 XT_C1_W_MARGIN=0 XT_C1_INIT_RUN=b1d
-    # Corner trials (Soumil 27 Nov "Run both trials"; Codex 131 / 132): the probe setup, from probe c1p1 @1185,
+    # Corner trials (the team lead 27 Nov "Run both trials"; Codex 131 / 132): the probe setup, from probe c1p1 @1185,
     # A = RR-support cost only, B = FL joint-stop margin cost only, both on cFL episodes only
     case "$1" in
       trialA|trialB|trialsmoke)

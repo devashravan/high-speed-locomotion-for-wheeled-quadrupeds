@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Higher declared caps (25 Nov, Soumil): W3A @528, W2A @469 and Arm20g @395 with deploy.yaml lin_vel_x max 6.5 and 7.0
+# Higher declared caps (25 Nov, the team lead): W3A @528, W2A @469 and Arm20g @395 with deploy.yaml lin_vel_x max 6.5 and 7.0
 # (nothing else changed); 100 m dash at max command, measured law, 6 noise seeds (launch_eval) -> speed/cap_up.txt
 cd $HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; LOG=speed/cap_up.txt; : > $LOG
 A=""

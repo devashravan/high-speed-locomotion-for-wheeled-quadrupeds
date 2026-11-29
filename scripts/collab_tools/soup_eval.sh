@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mars: full gate set for a soup policy (Soumil 24 Nov night: "does a soup of the 81/93 model and the better-launch model
+# Mars: full gate set for a soup policy (the team lead 24 Nov night: "does a soup of the 81/93 model and the better-launch model
 # keep both?"). stance_gate.sh (official + 10 noisy dashes at 1 s and 3 s stands, dip / launch thigh / speed / flat gap;
 # group E noise-free + obstacle wheel-centre min), noisy E (obs-noise 1, single noise realisation, parent 18/18), official
 # /93. Usage: soup_eval.sh <tag> <jit (relative to ~/claude_stab)>  -> log speed/soup_<tag>.txt

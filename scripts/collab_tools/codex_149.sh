@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 cd "D:/inter iit/collab"
 cat > /tmp/claude_149_prompt.txt <<'EOF'
-State (28 Nov ~02:45): Objective D is closed with a new base, d2g @1528 (Soumil: "Yes, use 1528"; table in OBJECTIVE_D_REPORT.md, leftovers in LEFT_FOR_LATER.md; code tools/patch_objd2.py, runs d2a-d2g via tools/d5_run_*.sh). Before the speed phase Soumil added two sub-objectives, in his words:
+State (28 Nov ~02:45): Objective D is closed with a new base, d2g @1528 (the team lead: "Yes, use 1528"; table in OBJECTIVE_D_REPORT.md, leftovers in LEFT_FOR_LATER.md; code tools/patch_objd2.py, runs d2a-d2g via tools/d5_run_*.sh). Before the speed phase the team lead added two sub-objectives, in his words:
 D.5 "fix the wheels gap and tuck ins - even in 100m dash etc its wheels are closer than wanted"
 D.6 "yaw i still dont like it - it just tries to force its way to form a circle. please let it chill, like in normal dash it moves in chill way, pleasing to eyes, lift feet put foot on ground, take proper strides - thats how it should yaw. i am not saying exact proper only stepping like in 0 0 1 case but it should perform its normal gait only while trying to turn that it follows in straight path"
 Baseline of d2g @1528 from tools/d5_full_d2g.txt (check it):

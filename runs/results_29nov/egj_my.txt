@@ -1,0 +1,15 @@
+egj_my_1_nz0_measured         18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_my_1_nz1_measured         18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_my_1_nz2_measured         17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,2,FAIL,fell (base_contact) at 34.2 m
+egj_my_5_nz0_measured         18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_my_5_nz1_measured         17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,0,FAIL,fell (base_contact) at 97.2 m
+egj_my_5_nz2_measured         18/18  (E 18/18)  all114: 18/18
+                             fails: 
+EGJ_DONE 17:35

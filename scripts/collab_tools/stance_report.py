@@ -1,4 +1,4 @@
-"""Stance / posture report for deployability (Soumil, 24 Nov: "legs tucking in too much, not physically deployable";
+"""Stance / posture report for deployability (the team lead, 24 Nov: "legs tucking in too much, not physically deployable";
 launch looks splayed). Per run (evaluator timeseries): thigh and calf angles vs the deploy.yaml default pose (front / rear,
 p5..p95 and extremes), same-side front-rear wheel-centre distance (FK, min / p5 / median), body height, and the same in the
 first 2 s after command onset (launch). Usage: stance_report.py <case dir> [...]"""

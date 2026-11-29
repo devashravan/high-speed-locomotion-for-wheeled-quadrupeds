@@ -1,4 +1,4 @@
-"""Score the team sweep (deva eval_scenario_dhav1w.sh, 114 runs) without the payload cases above 10 kg (Soumil 24 Nov: the PS
+"""Score the team sweep (teammate D's eval_scenario_dhav1w.sh, 114 runs) without the payload cases above 10 kg (the team lead 24 Nov: the PS
 envelope is up to 10 kg): drop group C m15_*, m20_*, m25_* (21 runs) -> 93 runs.
 Usage: sweep93.py <deva_sweep dir> [label ...]   (default: every label with a summary.csv)
 Prints pass / total per label overall and per group, plus the failing case names."""

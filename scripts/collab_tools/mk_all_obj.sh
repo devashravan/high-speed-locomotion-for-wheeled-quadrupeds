@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local (29 Nov; Soumil: "lets abandon command correction, build new zip file"): the final package = p2 @2160 exactly as
+# Local (29 Nov; the team lead: "lets abandon command correction, build new zip file"): the final package = p2 @2160 exactly as
 # trained. The earlier all_obj (with the command correction) is deleted first.  -> repo runs/all_obj/, runs/all_obj.zip
 R="/d/inter iit/high-speed-locomotion-for-wheeled-quadrupeds/runs"
 S="$R/p2_2160_c70"; D="$R/all_obj"

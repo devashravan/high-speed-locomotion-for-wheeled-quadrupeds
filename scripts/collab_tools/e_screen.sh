@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Local: screen checkpoints of an Objective E run on Mars against the base: 12-seed dashes at 0 / 30 ms (peak, held,
-# wheel gaps, falls / self-contacts), dash posture, and Soumil's eval at commands 6 / 7 with the physics-rate duty
+# wheel gaps, falls / self-contacts), dash posture, and the team lead's eval at commands 6 / 7 with the physics-rate duty
 # (time share >= 95 % / >= 98.5 %, longest burst, torque RMS, wheel speed max). One evaluator batch at a time.
 # Usage: [XT_JOBS=8] e_screen.sh <run> <ckpt> [<ckpt> ...]      -> tools/es_<run>.txt (+ es_<run>_over95.txt), plots on
 # the Desktop under torque_study\<run>_<ckpt>

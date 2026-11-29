@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 27 Nov, Soumil "Yes, delete them": remove the raw run folders made on the 26-27 Nov evening / night. Summary tables
+# 27 Nov, the team lead "Yes, delete them": remove the raw run folders made on the 26-27 Nov evening / night. Summary tables
 # (speed/*.txt) stay; per-battery summary.md / csv and per-eval joint_stats/summary.csv are copied to speed/summaries/
 # first. Kept: stops, yaw_cand, ys3_w0, ys3_w0_ja, s0_sweep, every older folder, all packages in ckpt/.
 set -u

@@ -1,4 +1,4 @@
-"""Phase4-Polish terms (Codex rounds 36-37, 23 Nov; chosen by Soumil).
+"""Phase4-Polish terms (Codex rounds 36-37, 23 Nov; chosen by the team lead).
 
 xTerra's review meet ranks a deployability gate before speed: no sudden motion when a command arrives, no
 nosedive under hard acceleration, command tracking without yawing. The rubric audit of Stab2-250

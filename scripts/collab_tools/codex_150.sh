@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Codex brief 150 (28 Nov): independent plan for D.5 and D.6 on gpt-6.2-astra high (Soumil's instruction).
+# Codex brief 150 (28 Nov): independent plan for D.5 and D.6 on gpt-6.2-astra high (the team lead's instruction).
 cd "D:/inter iit/collab"
 cat > /tmp/claude_150_prompt.txt <<'EOF'
 You are back after two days. Read first: LEFT_FOR_LATER.md (top + "D.5 / D.6"), OBJECTIVE_D_REPORT.md (table for d2g @1528), tools/d17_gait.txt (NEW, contact-force gait table), tools/d5_full_d2g.txt lines 506-560 (posture rows), tools/patch_objd2.py (the D2 training task: TrackBCPPO = PPO + command-gated BC holds), mars_src_d2/tasks/velocity/config/dhav1w/phase4_arm21y_env_cfg.py (step bonus / scrub cost machinery), tools/hip_wrap.py (no-training hip teacher).
 
 Situation: submission in 2 days. Base policy = d2g @1528 (peak 6.148 / 6.171 m/s at 0 / 30 ms, noisy battery 87 / 85 / 85 of 93). Hard rules: peak >= 6.15; wheels never closer than the parent (dash min same-side wheel-centre distance 262.0 mm, obstacle 169.1); no kp/kd change; one policy (360 obs -> 16 actions); posture not worse; facts only. One Mars GPU: a 4096-env update = 5 s, 160 updates = 15 min; the evaluator screens take 10-25 min each.
 
-Soumil's two sub-objectives before the speed phase, his words:
+The team lead's two sub-objectives before the speed phase, his words:
 D.5 "fix the wheels gap and tuck ins - even in 100m dash its wheels are closer than wanted"
 D.6 "yaw i still dont like it - it just tries to force its way to form a circle. let it chill, like in normal dash it moves in chill way, lift feet put foot on ground, take proper strides - thats how it should yaw. not exact proper only stepping like in 0 0 1 case, but it should perform its normal gait while trying to turn, the one it follows in straight path"
 

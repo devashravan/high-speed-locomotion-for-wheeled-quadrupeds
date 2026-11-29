@@ -1,4 +1,4 @@
-"""Objective B1 (27 Nov, Soumil "Build the fine-tune"; Codex 115 option A): PPO fine-tune of a1e_919 with a FIXED
+"""Objective B1 (27 Nov, the team lead "Build the fine-tune"; Codex 115 option A): PPO fine-tune of a1e_919 with a FIXED
 whole-episode actuator delay on all 16 targets. Idempotent patch of the training repo.
 
 Adds to tasks/velocity/config/dhav1w/phase4_arm21s_env_cfg.py:

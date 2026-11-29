@@ -5,7 +5,7 @@ For every run <sweep>/<label>/<group>/<name>_s<seed>/duty.npz, per motor type (w
   1s    = the >= 95 % share in the worst 1-second window (window starts on policy ticks; "observed" if run < 1 s),
   burst = longest continuous time >= 98.5 %,
   w>40  = share of the run with the wheel faster than 40 rad/s (any wheel, worst), wheel speed max.
-Printed per label: per group the WORST run, then every run that breaks Soumil's rule (run95 > 35 % on any motor or
+Printed per label: per group the WORST run, then every run that breaks the team lead's rule (run95 > 35 % on any motor or
 w>40 > 0), the 93 scored runs and the 21 heavy-payload runs (group C m15_ / m20_ / m25_) apart.
 Usage: duty_table.py <deva_sweep dir> <label> [<label> ...]      (detail per run: <sweep>/<label>/duty_runs.txt)"""
 import csv

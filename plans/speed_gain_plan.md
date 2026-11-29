@@ -1,7 +1,7 @@
 # Speed gain plan on top of p2 @2160 (28 Nov 2026, evening)
 
 Status: **plan only.** Nothing here is trained. Measurements and wrapper probes need no training; every training step
-waits for Soumil's go. Codex's review is in section 7.
+waits for the team lead's go. Codex's review is in section 7.
 
 ## 1. Where the sprint stands
 
@@ -50,12 +50,12 @@ What this leaves as real levers:
 | L1. Stop losing speed at touchdown | front wheels brake on balance; if the tyre patch lands moving forward over the ground it scrubs speed every stride | our measurement (approximate); Hound's pre-contact term; Karssen 2015 (snippet only) |
 | L2. Give the sprint a learning signal again | every distillation since e6 holds sprint rows to the parent at weight 1, so the sprint cannot improve by design; at command 7 the robot is 1 m/s short | our launchers; 2609.13289; Hound |
 | L3. Spread the stance load evenly | thigh and knee peaks decide the limit; uneven legs waste allowance | Hound diagonal-pair reward (6.0 -> 6.5 in their ablation); thermal p-norm paper |
-| L4. Shorter stance with moderate airtime | the only way to more sweep speed at fixed stroke; Soumil allows about 45 % airtime | teammate's Robust3: 7.55 m/s at 54-66 % airtime but 3x weight impacts |
+| L4. Shorter stance with moderate airtime | the only way to more sweep speed at fixed stroke; the team lead allows about 45 % airtime | teammate's Robust3: 7.55 m/s at 54-66 % airtime but 3x weight impacts |
 | L5. Change cadence / duty deliberately | PPO settled on one cadence; the best sprint gaits in two papers are found by a sweep | Cassie dash 2508.03070; Alqaham 2303.04861 |
 
 ## 3. What the papers offer, and what we have not used
 
-### 3.1 Soumil's paper, arXiv 2609.13289 (13.2 m/s treadmill; companion 2609.13290)
+### 3.1 The team lead's paper, arXiv 2609.13289 (13.2 m/s treadmill; companion 2609.13290)
 
 | Ingredient | Used by us? | Use here |
 |---|---|---|

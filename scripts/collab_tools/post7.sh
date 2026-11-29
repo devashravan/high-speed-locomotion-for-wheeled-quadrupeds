@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Mars (CPU only), after queue 7:
 #  1. the deva-split-arch sweep on the MEASURED leg law for Stab2-250 (proxy: same sweep script and summary, run
-#     from the rith evaluator tree; tools/deva_sweep.sh LAW=measured);
+#     from teammate A's evaluator tree; tools/deva_sweep.sh LAW=measured);
 #  2. the critic warm-up test: MeasFastF25 against MeasFastF100 at EQUAL live updates (1, 6, 11, 26, 50): measured
 #     100 m (seed 0) and the tracking table. Both runs: estimator LR 0, 50 live updates, save every 5.
 # Log: ~/claude_stab/speed/f25_f100.txt ; sweep summary: speed/deva_sweep/stab2_250_measured/summary.md

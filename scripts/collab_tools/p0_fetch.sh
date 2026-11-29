@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local: copy the eval plots + tables of the named audit labels from Mars into Desktop\torque_study\<model>\ (Soumil's
+# Local: copy the eval plots + tables of the named audit labels from Mars into Desktop\torque_study\<model>\ (the team lead's
 # master folder: one sub-folder per model) and write the limit table. Usage: p0_fetch.sh <label> [...]  (labels as on
 # Mars under speed/hs_measured, e.g. p0_d2g_1528; the leading "p0_" is dropped in the folder name)
 cd "D:/inter iit/collab/tools"

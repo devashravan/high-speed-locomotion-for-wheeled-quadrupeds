@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TQS (26 Nov, Soumil: >= 95 % torque ideally 0 % of the time, <= 25 % ok; speed up to 6.5): constrained PPO on the
+# TQS (26 Nov, the team lead: >= 95 % torque ideally 0 % of the time, <= 25 % ok; speed up to 6.5): constrained PPO on the
 # R3D0b clone @718 (init + BC anchor lambda 0.2) with the judge's measured leg curve in the simulator (every env, exact
 # nominal motor) and requested-torque costs (mean / worst shoulder from 0.85, mean / worst violation above 0.95 of the
 # signed limit). R3D1 env otherwise: sprint U(6.8, 7.5), velocity reward, flight ceiling 0.47 (file), short stance,

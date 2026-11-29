@@ -1,0 +1,19 @@
+egj_rc2_nz3_measured          17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,2,FAIL,left the track
+egj_rc2_nz4_measured          17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,0,FAIL,fell (base_contact) at 74.2 m
+egj_rc2_nz5_measured          17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,1,FAIL,fell (base_contact) at 26.8 m
+egj_F_nz3_measured            16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,1,FAIL,self-collision
+      E,mixed,2,FAIL,self-collision
+egj_F_nz4_measured            18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_F_nz5_measured            17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,2,FAIL,self-collision; left the track
+EGJ_DONE 04:32

@@ -1,8 +1,8 @@
-"""Plan M short trial (27 Nov, Soumil "Run the trial"; Codex 137 / 138): one network = b1d_1076 when unloaded,
-Arpit-at-3-m/s when it carries a payload. BC + DAgger, no PPO. Idempotent patch; apply after patch_objc1 / objc2.
+"""Plan M short trial (27 Nov, the team lead "Run the trial"; Codex 137 / 138): one network = b1d_1076 when unloaded,
+teammate B-at-3-m/s when it carries a payload. BC + DAgger, no PPO. Idempotent patch; apply after patch_objc1 / objc2.
 
 rl/relabel_bc.py  + MergeBCPPO(RelabelBCPPO)
-    student = the resumed policy (1076). Frozen teachers: T0 = XT_W2A_TEACHER (1076 checkpoint), T1 = XT_M_JIT (Arpit's
+    student = the resumed policy (1076). Frozen teachers: T0 = XT_W2A_TEACHER (1076 checkpoint), T1 = XT_M_JIT (teammate B's
     TorchScript, 720 inputs) fed a 12-frame history rebuilt per env from the newest frames exactly as R3SprintBCPPO
     (verified against the evaluator: error 0), with the forward command of EVERY frame clamped to [-0.5, XT_M_CAP].
     Label = T0 + w (T1 - T0), w = gate x ramp: gate = the env says "payload >= XT_M_KG kg" (extras["m_loaded"]) AND the
@@ -154,7 +154,7 @@ class MergeBCPPO(RelabelBCPPO):
 
 ENV = '''
 
-# ===================== Plan M (27 Nov): load-gated merge of 1076 and Arpit-at-3, no PPO =====================
+# ===================== Plan M (27 Nov): load-gated merge of 1076 and teammate B-at-3, no PPO =====================
 M_KG = float(os.environ.get("XT_M_KG", 5.0))
 
 
@@ -210,7 +210,7 @@ register_mjlab_task(
 '''
 
 ALG_HEAD, ALG_END = "# ===== Plan M MergeBC (27 Nov, Codex 137 / 138) =====", "# ===== end Plan M MergeBC ====="
-ENV_HEAD = "# ===================== Plan M (27 Nov): load-gated merge of 1076 and Arpit-at-3, no PPO ====================="
+ENV_HEAD = "# ===================== Plan M (27 Nov): load-gated merge of 1076 and teammate B-at-3, no PPO ====================="
 ENV_END = "# ===================== end Plan M ====================="
 assert ALG_HEAD in ALG and ALG_END in ALG and ENV_HEAD in ENV and ENV_END in ENV
 targets = (

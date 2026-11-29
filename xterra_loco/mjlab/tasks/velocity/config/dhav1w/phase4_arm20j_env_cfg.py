@@ -1,6 +1,6 @@
-"""Arm 20j (24 Nov night, Soumil: "do it, but ask GPT too"): attribution run for the flat-sprint wheel-spacing guards.
+"""Arm 20j (24 Nov night, the team lead: "do it, but ask GPT too"): attribution run for the flat-sprint wheel-spacing guards.
 
-20d @370 was trained before Soumil's spacing rule and is the reference every later model is judged against. Arm 20h
+20d @370 was trained before the team lead's spacing rule and is the reference every later model is judged against. Arm 20h
 changed two things at once - the Robust3 launch imitation and the flat-sprint spacing guards - and lost step spacing
 (paired 54-run noisy E set at @384: lowest-3 mean 150.8 mm against the parent's 178.9, self-contacts 12 against 1).
 20j keeps everything of 20h except the launch imitation, so any obstacle change here comes from the spacing guards and

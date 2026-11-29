@@ -1,4 +1,4 @@
-"""Joint headroom audit (26 Nov, Soumil: "verify my claim that thighs are not used up to their potential; find other
+"""Joint headroom audit (26 Nov, the team lead: "verify my claim that thighs are not used up to their potential; find other
 under-used parts"). Runs the judge-style evaluator (measured leg curve, obs noise 1, line hold) at fixed forward
 commands, then over the steady part (last 6 s) reports per joint (FL..RR x hip / thigh / calf / wheel):
   usage u = applied torque / limit in its direction at that speed (legs: judge's dyno curve, braking at the plateau;

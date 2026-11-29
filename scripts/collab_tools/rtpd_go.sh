@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RTPD (26 Nov, Soumil "Yes, distil the push"): BC + DAgger of H1 @925 + 6 N m rear-thigh push onto H1 @925.
+# RTPD (26 Nov, the team lead "Yes, distil the push"): BC + DAgger of H1 @925 + 6 N m rear-thigh push onto H1 @925.
 # Env Arm21TQS (sprint U(6.3, 7.0), measured legs). beta 1.0 x10, 0.5 x10, 0 x20; LR 1e-5; no PPO.
 # Usage: rtpd_go.sh <iterations> <num_envs> <run>
 cd $HOME/claude_stab

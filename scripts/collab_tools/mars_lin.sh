@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mars side (29 Nov): the team's official eval script with the default LINEAR leg law (LAW=linear, deva tree, no noise
+# Mars side (29 Nov): the team's official eval script with the default LINEAR leg law (LAW=linear, teammate D's tree, no noise
 # options) for the given packages. Usage: lin.sh <label>=<package dir name> [...]   Out: speed/lin_<label>.txt
 set -u
 H=$HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; cd $H

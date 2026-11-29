@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mars: videos of the main scenarios for Soumil (24 Nov), policy 16b @349 (official 77/93). Team-sweep case arguments,
+# Mars: videos of the main scenarios for the team lead (24 Nov), policy 16b @349 (official 77/93). Team-sweep case arguments,
 # measured motor law, the case's own seed. Output: ~/claude_stab/speed/videos/<name>/video.mp4 + videos/summary.txt
 set -u
 H=$HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; J=${1:-$H/ckpt/pkg_a16b_349_cap6/model_349_jit.pt}

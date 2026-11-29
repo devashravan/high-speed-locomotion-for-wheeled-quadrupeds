@@ -1,6 +1,6 @@
 """Arm 20f validation (ChatGPT round 25: "validate the teacher observation and action conversion against its existing
 evaluator before collecting BC targets"). Builds the Arm20d training env plus the 12-frame "teacher" observation group and
-lets a policy DRIVE it: mode teacher = Rith Robust3 on obs["teacher"], mode student = our policy on obs["actor"].
+lets a policy DRIVE it: mode teacher = teammate A's Robust3 on obs["teacher"], mode student = our policy on obs["actor"].
 For unloaded fast flat sprints whose command onset happens during the rollout, prints the launch nose-dip peak (deg,
 + = nose down, first 2.5 s after onset), the time from onset to vx >= 3 / 4 m/s, and falls. Robust3's evaluator launch:
 dip 5-7 deg, t4 1.2-1.4 s; 20d @370: dip 11-12 deg, t4 1.7-1.9 s.

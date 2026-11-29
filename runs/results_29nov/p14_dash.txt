@@ -1,0 +1,1 @@
+label        | peak 0 / 30   | gap 0 / 30    | falls 0 / 30  | dip  pitch | F / R wheel | spacing med/p5 | tracks F R | hips F R    | duty w / k / t   | wheel max

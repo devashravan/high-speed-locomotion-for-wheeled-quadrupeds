@@ -187,7 +187,7 @@ for _suffix, _env_fn, _rl_fn in (
         runner_cls=Dhav1wVelocityRunner,
     )
 
-# Phase4-M / Phase4-MPen (+ speed stages V65 / V70 / V75): second attempt on Soumil's Track2 model_5500,
+# Phase4-M / Phase4-MPen (+ speed stages V65 / V70 / V75): second attempt on the team lead's Track2 model_5500,
 # both leg motor laws; MPen turns limb contacts into a per-step penalty. Claude + Codex, round 9, 23 Nov.
 from .phase4_motor_env_cfg import phase4_motor_tasks  # noqa: E402
 
@@ -200,7 +200,7 @@ for _suffix, _env_fn, _rl_fn in phase4_motor_tasks():
         runner_cls=Dhav1wVelocityRunner,
     )
 
-# Phase4-Fast (+ V65 / V70 / V75): the overnight speed recipe on Soumil's lineage (MPen + Codex's audit
+# Phase4-Fast (+ V65 / V70 / V75): the overnight speed recipe on the team lead's lineage (MPen + Codex's audit
 # fixes + motor operating region + touchdown rim match). Claude + Codex, 23 Nov.
 from .phase4_fast_env_cfg import phase4_fast_tasks  # noqa: E402
 

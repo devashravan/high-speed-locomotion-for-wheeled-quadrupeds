@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Objective B1 trial (Soumil 27 Nov "Build the fine-tune"; Codex 115 / 116): 40 updates (10 critic warm-up + 30 actor),
+# Objective B1 trial (the team lead 27 Nov "Build the fine-tune"; Codex 115 / 116): 40 updates (10 critic warm-up + 30 actor),
 # 4096 envs, then the checkpoint tests. One job at a time.
 cd $HOME/claude_stab
 pgrep -f "eval_scenario|train.py --task" > /dev/null && { echo "something is already running, not starting"; exit 1; }

@@ -48,10 +48,10 @@ class TurnTeacher(torch.nn.Module):
                  vmax: float = 0.5, ir: float = 1.0, mv: float = 0.0, mvel: float = 4.0, hm: float = 0.05,
                  km: float = 1.0, wcm: float = 1.0, mv0: float = 3.0, vxm: float = 1.0):
         super().__init__()
-        # Soumil 26 Nov: full steps up to |vx| = mv0 (3.0), step + slide fading linearly to pure sliding at mv (4.5):
+        # The team lead 26 Nov: full steps up to |vx| = mv0 (3.0), step + slide fading linearly to pure sliding at mv (4.5):
         # lift and yaw sweep x clip((mv - |vx|) / (mv - mv0), 0, 1). vxm: W3B's forward command multiplier in moving turns.
         self.mv0, self.vxm = mv0, vxm
-        # moving turns (26 Nov, Soumil): commands (vx, 0, wz) with 0.1 < |vx| < mv and |wz| > 0.3: same trot pattern
+        # moving turns (26 Nov, the team lead): commands (vx, 0, wz) with 0.1 < |vx| < mv and |wz| > 0.3: same trot pattern
         # (lift hm, yaw sweep km) on top of W3B driving its real vx (wheels untouched), W3B's yaw x wcm, its vy command
         # replaced by -kv * its own lateral velocity; engages once the trunk is below mvel. mv = 0 disables.
         self.mv, self.mvel, self.hm, self.km, self.wcm = mv, mvel, hm, km, wcm

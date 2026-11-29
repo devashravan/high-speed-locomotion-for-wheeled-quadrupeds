@@ -1,0 +1,13 @@
+== p2_2160  (from the stop command)
+  cmd 2.0 -> 0: v at stop 1.92, t<1 m/s 0.22 s, t still 1.04 s, distance 0.48 m, peak decel 0.51 g, |pitch| peak 4.5 deg, falls 0, self 0 (n=2)
+  cmd 3.0 -> 0: v at stop 2.72, t<1 m/s 0.32 s, t still 1.27 s, distance 0.80 m, peak decel 0.72 g, |pitch| peak 4.5 deg, falls 0, self 0 (n=2)
+  cmd 4.0 -> 0: v at stop 3.33, t<1 m/s 0.45 s, t still 1.33 s, distance 1.15 m, peak decel 0.72 g, |pitch| peak 4.4 deg, falls 0, self 0 (n=2)
+  cmd 5.0 -> 0: v at stop 4.81, t<1 m/s 0.71 s, t still 1.48 s, distance 2.16 m, peak decel 0.81 g, |pitch| peak 6.3 deg, falls 0, self 0 (n=2)
+  cmd 5.5 -> 0: v at stop 5.43, t<1 m/s 0.77 s, t still 1.52 s, distance 2.63 m, peak decel 0.86 g, |pitch| peak 4.4 deg, falls 0, self 0 (n=2)
+== s3a_2240  (from the stop command)
+  cmd 2.0 -> 0: v at stop 1.93, t<1 m/s 0.21 s, t still 1.02 s, distance 0.48 m, peak decel 0.53 g, |pitch| peak 4.5 deg, falls 0, self 0 (n=2)
+  cmd 3.0 -> 0: v at stop 2.73, t<1 m/s 0.32 s, t still 1.26 s, distance 0.81 m, peak decel 0.74 g, |pitch| peak 4.6 deg, falls 0, self 0 (n=2)
+  cmd 4.0 -> 0: v at stop 3.33, t<1 m/s 0.45 s, t still 1.33 s, distance 1.15 m, peak decel 0.74 g, |pitch| peak 4.4 deg, falls 0, self 0 (n=2)
+  cmd 5.0 -> 0: v at stop 4.75, t<1 m/s 0.68 s, t still 1.47 s, distance 2.12 m, peak decel 0.85 g, |pitch| peak 4.4 deg, falls 0, self 0 (n=2)
+  cmd 5.5 -> 0: v at stop 5.37, t<1 m/s 0.78 s, t still 1.52 s, distance 2.62 m, peak decel 0.84 g, |pitch| peak 4.5 deg, falls 0, self 0 (n=2)
+BK_DONE

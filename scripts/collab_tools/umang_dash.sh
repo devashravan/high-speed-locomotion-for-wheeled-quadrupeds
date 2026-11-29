@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Quick check of Umang's model_200 (history 50, deploy cap 5.9): 100 m standing dash at commands 6.0 and 6.5,
+# Quick check of teammate C's model_200 (history 50, deploy cap 5.9): 100 m standing dash at commands 6.0 and 6.5,
 # judge-style evaluator (measured leg curve, obs noise 1, seed 0, line hold).
 cd $HOME/claude_stab/rith
 P=$HOME/claude_stab/ckpt/pkg_umang200/model_200.pt

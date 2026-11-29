@@ -3,7 +3,7 @@
 # A-H, 114 runs, pass / fail by scripts/_sweep_summary.py).
 #   LAW=linear (default): the branch as cloned to ~/claude_stab/deva, unmodified. Its evaluator has the official
 #     linear leg law only. This is the number to report as "the team's eval script".
-#   LAW=measured: the SAME sweep script and summary, run from the rith evaluator tree (~/claude_stab/rith), which
+#   LAW=measured: the SAME sweep script and summary, run from teammate A's evaluator tree (~/claude_stab/rith), which
 #     is the same simulator plus `--leg-curve measured` (the judge's dyno curve). A proxy, labelled as such.
 # Usage: [LAW=measured] deva_sweep.sh <label> <policy_jit.pt> [jobs] [groups]
 # Out: ~/claude_stab/speed/deva_sweep/<label>[_measured]/summary.md

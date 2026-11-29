@@ -1,4 +1,4 @@
-"""Launch nose dip vs leg tuck timeline (Soumil, 24 Nov evening: "the robot seems to fix the starting nose dive by tucking
+"""Launch nose dip vs leg tuck timeline (the team lead, 24 Nov evening: "the robot seems to fix the starting nose dive by tucking
 its legs in"). Per evaluator run (timeseries.npz): from command onset, 0.1 s bins for the first 3 s, then cruise means.
 Columns: pitch (deg, as logged), body height, vx, front / rear thigh and calf angle relative to the deploy default pose
 (rad, mean of the two legs), same-side front-rear wheel-centre distance (mm, FK, min of left / right).

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# R3D sprint-donor distillation (26 Nov, Soumil "Yes, switch"): BC + DAgger onto YS3-620; labels YS3-620 everywhere,
+# R3D sprint-donor distillation (26 Nov, the team lead "Yes, switch"): BC + DAgger onto YS3-620; labels YS3-620 everywhere,
 # 0.85 x Robust3 under the sprint gate (cmd vx >= 6.25, straight). Env = Arm21S1 (YS3 env + flat sprint cohort
 # U(6.3, 7.2) on half the eligible flat envs, yaw lane on 40 % of flat tiles, no wheel clip).
 # Usage: r3d_run.sh <iterations> <num_envs> <run>

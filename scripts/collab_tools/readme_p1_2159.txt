@@ -4,7 +4,7 @@ How it was made: e6 @2000 trained for 150 updates to copy a posture "teacher" (e
 at sprint commands: front knees bent 0.18 rad more with the thigh 0.03 rad back, hips 0.02 rad outward, rear legs
 extended in proportion to nose-up with a tight cap, wheels allowed 1 rad/s more with the drive faded out below
 40 rad/s). Labels on every row commanded above 5 m/s on all terrains; every other row held to e6.
-Soumil's posture requirements: wheel spacing always, launch nose dip <= 3-4 deg, no nose-up (2 deg allowed), no tuck
+The team lead's posture requirements: wheel spacing always, launch nose dip <= 3-4 deg, no nose-up (2 deg allowed), no tuck
 in / out, mean peak of 12 seeds at no delay >= 6.0, wheels <= 40 rad/s.
 
 Measured vs e6 @2000 (team evaluator, measured leg curve, sensor noise on; 12-seed dashes; pitch + = nose down):

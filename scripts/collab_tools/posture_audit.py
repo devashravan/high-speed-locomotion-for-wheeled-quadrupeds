@@ -1,4 +1,4 @@
-"""Posture audit from saved evaluator runs (Soumil 27 Nov: payload robustness must not cost posture - nose dip, leg
+"""Posture audit from saved evaluator runs (the team lead 27 Nov: payload robustness must not cost posture - nose dip, leg
 tuck). Usage: posture_audit.py <root dir with <label>/<case>__s<seed>/timeseries.npz> [label filter substring ...]
 Per label x case (mean over seeds), in the xTerra rubric's terms:
   dip      launch nose dip: largest nose-down pitch (deg, + = nose down) in the first 3 s after the command starts

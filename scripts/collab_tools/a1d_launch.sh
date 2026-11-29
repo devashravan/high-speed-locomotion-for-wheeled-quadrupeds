@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Objective A1d (27 Nov, Soumil "start 300 update run of the control one"): same as a1c (normal weighting) but 300
+# Objective A1d (27 Nov, the team lead "start 300 update run of the control one"): same as a1c (normal weighting) but 300
 # updates: beta 1.0 x10, 0.5 x15, 0.25 x15, 0 x260; from YS3-620. Watcher tests every 40th update and the last one.
 cd $HOME/claude_stab
 nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader

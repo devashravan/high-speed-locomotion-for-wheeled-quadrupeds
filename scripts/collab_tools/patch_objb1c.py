@@ -1,4 +1,4 @@
-"""Objective B1c (27 Nov, Soumil "Yes, rerun"; Codex 115: "add a weak low-delay anchor if that slice regresses"):
+"""Objective B1c (27 Nov, the team lead "Yes, rerun"; Codex 115: "add a weak low-delay anchor if that slice regresses"):
 B1b + a BC hold on the LOW-DELAY episodes only. Idempotent; apply after patch_objb1.py and patch_objb1b.py.
 
 rl/joint_bc.py

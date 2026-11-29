@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Objective A1 (27 Nov, Soumil "Yes, train baseline"): BC + DAgger of YS3-620 + the sprint-gated knee wrapper s15
+# Objective A1 (27 Nov, the team lead "Yes, train baseline"): BC + DAgger of YS3-620 + the sprint-gated knee wrapper s15
 # (swing brake 0.05,0.15,0.30,0.02,15 N m; rear thigh +0.03 / rear calf -0.08; whole wrapper off below a 5.0 m/s forward
 # command, full above 6.0) onto YS3-620. Env = Arm21S1 (YS3's env + flat sprint cohort U(5.0, 7.2) on half the eligible
 # flat envs, yaw lane on 40 % of flat tiles). beta 1.0 x10, 0.5 x10, 0.25 x10, 0 x30; LR 1e-5; no PPO; save every 10.

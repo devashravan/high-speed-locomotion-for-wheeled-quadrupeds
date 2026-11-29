@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mars CPU: the same suite for every candidate (Soumil 24 Nov: "best model out of everything mine, fastest + stablest").
+# Mars CPU: the same suite for every candidate (the team lead 24 Nov: "best model out of everything mine, fastest + stablest").
 # Per candidate: standing 100 m at command V (measured law, heading hold, seed 0) + same-side wheel gap from that trace
 # (clearance_table.py); the 32-case PS suite (measured law, no heading hold); the 65-case extra seeds (ps_seeds.sh).
 # Usage: cand_eval.sh <list file: "name /abs/path/to/policy_jit.pt" per line> [V=6.0] [jobs=6]

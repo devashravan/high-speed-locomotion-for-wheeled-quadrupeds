@@ -1,4 +1,4 @@
-"""One-off (26 Nov): add Arm21SX (speed curriculum sprint expert, Soumil "Yes, from YS3 init") to phase4_arm21s_env_cfg.py.
+"""One-off (26 Nov): add Arm21SX (speed curriculum sprint expert, the team lead "Yes, from YS3 init") to phase4_arm21s_env_cfg.py.
 S1 / S2 behaviour unchanged by default (new knobs default to the old constants). Idempotent."""
 p = r"D:\inter iit\own-fast\xterra_loco\mjlab\tasks\velocity\config\dhav1w\phase4_arm21s_env_cfg.py"
 s = open(p, encoding="utf-8").read()
@@ -123,7 +123,7 @@ SX_W = {"air": float(os.environ.get("XT_SX_WAIR", 1.5)), "stance": float(os.envi
 
 
 def arm21sx_env_cfg(play=False):
-    """Arm21SX speed curriculum sprint expert (26 Nov, Soumil "Yes, from YS3 init"): Arm21S2 (mostly flat, monotonic
+    """Arm21SX speed curriculum sprint expert (26 Nov, the team lead "Yes, from YS3 init"): Arm21S2 (mostly flat, monotonic
     velocity reward 3 / (m/s), relaxed smoothness, legacy contact-pattern terms off, wheel gaps / self-contact / attitude
     kept) plus
       * a speed curriculum: the cohort and the flat unloaded dashes (standing starts) draw U(max(5.5, hi - 0.7), hi), hi from

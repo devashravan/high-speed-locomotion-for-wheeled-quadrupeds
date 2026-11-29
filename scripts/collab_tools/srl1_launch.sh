@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S-RL1 (26 Nov, Soumil: no 40 rad/s cap): Arm21S1 with the normal +-45 wheel clip, no request cost, actual wheel-speed
+# S-RL1 (26 Nov, the team lead: no 40 rad/s cap): Arm21S1 with the normal +-45 wheel clip, no request cost, actual wheel-speed
 # cost only above 45 rad/s. Everything else as S-RL0. 210 updates + checkpoint watcher.
 cd $HOME/claude_stab
 rm -rf logs/him_rsl_rl/mjlab/dhav1w/highspeed/*_srl0

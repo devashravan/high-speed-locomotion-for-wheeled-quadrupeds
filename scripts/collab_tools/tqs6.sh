@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TQS6 (26 Nov, Soumil: "thighs are barely used ... can't speed be extracted from thighs?"): TQS5 (wheel cap 40 in
+# TQS6 (26 Nov, the team lead: "thighs are barely used ... can't speed be extracted from thighs?"): TQS5 (wheel cap 40 in
 # training, request cost above 40, gentle torque costs, sustained cost) + reward on the REAR thighs' driving power during
 # their stance (XT_TQ_WRTD). Usage: tqs6.sh <init .pt>
 cd $HOME/claude_stab

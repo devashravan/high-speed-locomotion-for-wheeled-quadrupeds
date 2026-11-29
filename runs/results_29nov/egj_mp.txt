@@ -1,0 +1,104 @@
+egj_mp_1_nz0_measured         20/23  (D 20/23)  all114: 20/23
+                             fails: D:max_left, D:max_right
+      D,max_left,0,FAIL,push: not recovered
+      D,max_left,1,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+egj_mp_1_nz1_measured         17/23  (D 17/23)  all114: 17/23
+                             fails: D:max_left, D:max_right, D:max_three
+      D,max_left,0,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_right,1,FAIL,push: not recovered
+      D,max_right,2,FAIL,push: not recovered
+      D,max_three,0,FAIL,push: not recovered
+      D,max_three,1,FAIL,push: not recovered
+egj_mp_1_nz2_measured         21/23  (D 21/23)  all114: 21/23
+                             fails: D:max_left, D:max_right
+      D,max_left,1,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+egj_mp_2_nz0_measured         19/23  (D 19/23)  all114: 19/23
+                             fails: D:max_left, D:max_right
+      D,max_left,0,FAIL,push: not recovered
+      D,max_left,1,FAIL,push: not recovered
+      D,max_left,2,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+egj_mp_2_nz1_measured         19/23  (D 19/23)  all114: 19/23
+                             fails: D:max_left, D:max_right
+      D,max_left,0,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_right,1,FAIL,push: not recovered
+      D,max_right,2,FAIL,push: not recovered
+egj_mp_2_nz2_measured         20/23  (D 20/23)  all114: 20/23
+                             fails: D:max_left, D:max_right
+      D,max_left,2,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_right,1,FAIL,push: not recovered
+egj_mp_3_nz0_measured         19/23  (D 19/23)  all114: 19/23
+                             fails: D:max_left, D:max_right, D:max_three
+      D,max_left,0,FAIL,push: not recovered
+      D,max_left,1,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_three,2,FAIL,push: not recovered
+egj_mp_3_nz1_measured         18/23  (D 18/23)  all114: 18/23
+                             fails: D:max_left, D:max_right, D:max_three
+      D,max_left,0,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_right,1,FAIL,push: not recovered
+      D,max_right,2,FAIL,push: not recovered
+      D,max_three,1,FAIL,push: not recovered
+egj_mp_3_nz2_measured         20/23  (D 20/23)  all114: 20/23
+                             fails: D:max_left, D:max_right, D:max_three
+      D,max_left,1,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_three,2,FAIL,push: not recovered
+egj_mp_4_nz0_measured         20/23  (D 20/23)  all114: 20/23
+                             fails: D:max_left, D:max_right
+      D,max_left,0,FAIL,push: not recovered
+      D,max_left,1,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+egj_mp_4_nz1_measured         17/23  (D 17/23)  all114: 17/23
+                             fails: D:max_left, D:max_right, D:max_three
+      D,max_left,0,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_right,1,FAIL,push: not recovered
+      D,max_right,2,FAIL,push: not recovered
+      D,max_three,0,FAIL,push: not recovered
+      D,max_three,1,FAIL,push: not recovered
+egj_mp_4_nz2_measured         21/23  (D 21/23)  all114: 21/23
+                             fails: D:max_left, D:max_right
+      D,max_left,1,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+egj_mp_5_nz0_measured         19/23  (D 19/23)  all114: 19/23
+                             fails: D:max_left, D:max_right
+      D,max_left,0,FAIL,push: not recovered
+      D,max_left,1,FAIL,push: not recovered
+      D,max_left,2,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+egj_mp_5_nz1_measured         19/23  (D 19/23)  all114: 19/23
+                             fails: D:max_left, D:max_right
+      D,max_left,0,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_right,1,FAIL,push: not recovered
+      D,max_right,2,FAIL,push: not recovered
+egj_mp_5_nz2_measured         20/23  (D 20/23)  all114: 20/23
+                             fails: D:max_left, D:max_right
+      D,max_left,2,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_right,1,FAIL,push: not recovered
+egj_mp_6_nz0_measured         19/23  (D 19/23)  all114: 19/23
+                             fails: D:max_left, D:max_right, D:max_three
+      D,max_left,0,FAIL,push: not recovered
+      D,max_left,1,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_three,2,FAIL,push: not recovered
+egj_mp_6_nz1_measured         19/23  (D 19/23)  all114: 19/23
+                             fails: D:max_left, D:max_right
+      D,max_left,0,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_right,1,FAIL,push: not recovered
+      D,max_right,2,FAIL,push: not recovered
+egj_mp_6_nz2_measured         20/23  (D 20/23)  all114: 20/23
+                             fails: D:max_left, D:max_right
+      D,max_left,1,FAIL,push: not recovered
+      D,max_left,2,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+EGJ_DONE 19:29

@@ -89,7 +89,7 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
         # Replace non-finite values (NaN -> 0, inf -> +-100), log how many
         # envs were hit as Metrics/nonfinite_obs_envs and name the term; the
         # env's own bad_root_state termination resets the robot. Bit-identical
-        # when every obs is finite. (obs_guard.py is shared with the umang branch.)
+        # when every obs is finite. (obs_guard.py is shared with teammate C's branch.)
         from xterra_loco.mjlab.rl.obs_guard import guard_step, term_slices
 
         _om = getattr(self.env, "unwrapped", self.env).observation_manager

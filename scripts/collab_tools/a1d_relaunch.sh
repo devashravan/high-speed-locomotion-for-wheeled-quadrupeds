@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Relaunch after the out-of-memory kill (27 Nov 02:39): one job at a time.
 #  tmux claude_a1d : the 300-update run (GPU), THEN its checkpoint watcher (10 parallel evals, every 40th update + last)
-#  tmux claude_um  : Arpit's teacher test (10 parallel evals), starts now on the CPU
+#  tmux claude_um  : teammate B's teacher test (10 parallel evals), starts now on the CPU
 cd $HOME/claude_stab
 tmux kill-session -t claude_a1dw 2>/dev/null
 free -g | head -2

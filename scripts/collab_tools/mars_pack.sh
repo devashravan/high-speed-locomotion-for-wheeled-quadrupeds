@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mars side (29 Nov; Soumil: "i want everything pushed"): pack (1) the training code tree that produced e6 / p1 / p2
+# Mars side (29 Nov; the team lead: "i want everything pushed"): pack (1) the training code tree that produced e6 / p1 / p2
 # (the patched xterra_loco package, text files only) and (2) the run folders of the lineage with every checkpoint
 # still kept. Read-only on the tree; writes /tmp/claude_code.tgz and /tmp/claude_runs.tgz.
 set -u

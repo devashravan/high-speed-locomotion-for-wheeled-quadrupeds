@@ -2,7 +2,7 @@
 # Codex 156 (28 Nov ~05:00): first audit table + literature file -> Codex's analysis and the concrete first steps.
 cd "D:/inter iit/collab"
 cat > /tmp/claude_156_prompt.txt <<'EOF'
-Two new files for you to analyse (Soumil asked that both of us study them in depth):
+Two new files for you to analyse (the team lead asked that both of us study them in depth):
  - tools/p0_over95.txt : first audit, his eval via evalhs/run_hs.sh, legs on the Discord dyno law, wheels on the deploy line, 10 s flat runs, last 4 s, worst leg per joint type, one seed, 0 ms. Columns: applied >= 95 %, on-limit, REQUESTED >= 95 % (tick max of the substep ratio - your objection in 155 stands, substep shares are not exported yet), p99 of requested / limit, longest >= 98 % run, |dq| max. Plots: C:\Users\acer\Desktop\torque_study\<model>\ (joint_stats/<leg>/vx_*_{transient,steady}.png, wheel_stats/...). You may open the PNGs.
  - LIT_28NOV_speed_under_limits.md : literature search (CaT, N-P3O, Kim et al. indicator budgets, Hound's voltage envelope + diagonal-pair reward, BP2's body-speed-neighbourhood command sampling, p = 20 power-mean load penalty).
 My reading of the audit:
@@ -14,7 +14,7 @@ Questions, under 450 words in D:\inter iit\collab\156_codex_reply.md:
  2. Wheels: the base asks 1.6x all the time, even in the air. What is the cheapest fix to test FIRST, with no training: a wheel-target projection (target <= w + 2 * 0.98 * tau_lim(w) / ... given kd 0.5) plus a 40 rad/s target cap, as a wrapper on 1528, at 0 / 30 ms? Predict the cost in peak. Is copying a10's wheel channel (its wheel actions as BC labels for our sprint rows) a better teacher than a projection?
  3. Knee: is the 29-50 % share real load or mostly the swing whip past no-load (a request the motor cannot serve, but harmless)? How should the criterion treat requests beyond no-load speed in swing, and what is the fix (earlier brake / smaller swing extension, as in our 27 Nov knee guard)?
  4. From the literature file: which ONE constraint formulation do we implement tonight (CaT soft termination vs dual multipliers on indicator budgets vs N-P3O), and which ONE speed idea (body-speed-neighbourhood commands, diagonal-pair reward, power-mean load) goes first after compliance? Give the exact reward / cost expression for our stack.
- 5. The order of the first three runs after Soumil approves, each with its pass rule.
+ 5. The order of the first three runs after the team lead approves, each with its pass rule.
 Do not edit other files.
 EOF
 node "C:/Users/acer/.claude/plugins/cache/openai-codex/codex/1.0.6/scripts/codex-companion.mjs" task --write --resume-last \

@@ -1,0 +1,9 @@
+egj_s3c_2260_nz3_measured     18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_s3c_2260_nz4_measured     18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_s3c_2260_nz5_measured     16/18  (E 16/18)  all114: 16/18
+                             fails: E:mixed
+      E,mixed,0,FAIL,self-collision
+      E,mixed,1,FAIL,self-collision
+EGJ_DONE 15:13

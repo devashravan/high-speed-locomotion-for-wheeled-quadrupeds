@@ -1,0 +1,42 @@
+egj_F_nz0_measured            17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,0,FAIL,self-collision
+egj_F_nz1_measured            16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,2,FAIL,fell (base_contact) at 93.3 m
+      E,mixed,1,FAIL,self-collision
+egj_F_nz2_measured            17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,1,FAIL,self-collision
+egj_A_nz0_measured            17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,1,FAIL,ended: stuck
+egj_A_nz1_measured            16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,2,FAIL,self-collision
+      E,mixed,0,FAIL,self-collision
+egj_A_nz2_measured            18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_rc2_nz0_measured          17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,2,FAIL,self-collision
+egj_rc2_nz1_measured          18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_rc2_nz2_measured          18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_rc4_nz0_measured          10/18  (E 10/18)  all114: 10/18
+                             fails: E:blocks_10cm, E:mixed, E:step_10cm
+      E,blocks_10cm,0,FAIL,fell (base_contact) at 42.1 m
+      E,blocks_10cm,1,FAIL,left the track
+      E,step_10cm,0,FAIL,self-collision
+      E,step_10cm,1,FAIL,self-collision
+      E,step_10cm,2,FAIL,self-collision
+      E,mixed,0,FAIL,self-collision
+      E,mixed,1,FAIL,fell (base_contact) at 69.4 m
+      E,mixed,2,FAIL,self-collision
+egj_rc4_nz1_measured          17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,1,FAIL,self-collision
+egj_rc4_nz2_measured          18/18  (E 18/18)  all114: 18/18
+                             fails: 
+EGJ_DONE 04:23

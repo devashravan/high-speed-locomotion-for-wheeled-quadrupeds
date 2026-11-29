@@ -1,4 +1,4 @@
-"""Arm 20a (24 Nov, ChatGPT round 16): deployable stance with speed locked. Soumil on the 16b @349 videos: the launch squats
+"""Arm 20a (24 Nov, ChatGPT round 16): deployable stance with speed locked. The team lead on the 16b @349 videos: the launch squats
 into a wide low "spider" (body 0.304 m) and the front legs tuck under the body (front thigh +0.54 rad from default; the
 front wheel comes back toward the rear one). From 16b @349:
   A launch height  -0.25 w_v clip((0.40 - h) / 0.05, 0, 2)^2, unloaded flat sprints (cmd >= 5.5), first 2 s, while vx < 3

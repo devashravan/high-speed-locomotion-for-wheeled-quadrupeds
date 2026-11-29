@@ -1,0 +1,28 @@
+egj_qg4_nz0_measured          16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,0,FAIL,ended: stuck
+      E,blocks_10cm,1,FAIL,fell (base_contact) at 71.5 m
+egj_qg4_nz1_measured          17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,1,FAIL,fell (base_contact) at 78.0 m
+egj_qg4_nz2_measured          17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,0,FAIL,fell (base_contact) at 69.3 m
+egj_qg25_nz0_measured         17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,1,FAIL,self-collision
+egj_qg25_nz1_measured         18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_qg25_nz2_measured         16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,2,FAIL,fell (base_contact) at 12.0 m
+      E,mixed,0,FAIL,self-collision
+egj_b4_nz0_measured           18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_b4_nz1_measured           17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,0,FAIL,self-collision
+egj_b4_nz2_measured           17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,0,FAIL,self-collision
+EGJ_DONE 02:56

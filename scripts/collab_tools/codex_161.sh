@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Codex 161 (28 Nov ~08:35 Mars time): candidate table after the batteries; what to recommend to Soumil, what is missing.
+# Codex 161 (28 Nov ~08:35 Mars time): candidate table after the batteries; what to recommend to the team lead, what is missing.
 cd "D:/inter iit/collab"
 cat > /tmp/claude_161_prompt.txt <<'EOF'
 State since 160 (NIGHT_LOG_28NOV.md sections 7-11 has everything; tables tools/d12_*.txt, night_es_e*.txt, ws_w7.txt):
@@ -13,7 +13,7 @@ State since 160 (NIGHT_LOG_28NOV.md sections 7-11 has everything; tables tools/d
  - cap-only wrapper battery: 86 / 82 / 87 (obstacles 17 / 13 / 18): one seed swings 2-4 cases by itself.
  - Running: full D screen (tracking sweep at 4 delays, turns, posture) for e6 @2000 then e2 @1687; e7 = e6 with the wheel bound also limited to flat / unloaded rows.
 Questions, under 350 words in D:\inter iit\collab\161_codex_reply.md:
- 1. Recommendation for Soumil's wake-up: primary = e6 @2000 (meets > 6.0 at both delays, 35 % rule, 40 rad/s, gaps, battery within noise of the base) with e2 @1687 as the conservative alternative and 1528 as the unchanged base - or would you not put e6 first given seed 2 (83, obstacles 14, 3 self-contact cases) and the lost 25 kg margin? What single extra measurement would settle it (e.g. battery noise seeds 3-5 for e6 @2000 and 1528 together, ~25 min)?
+ 1. Recommendation for the team lead's wake-up: primary = e6 @2000 (meets > 6.0 at both delays, 35 % rule, 40 rad/s, gaps, battery within noise of the base) with e2 @1687 as the conservative alternative and 1528 as the unchanged base - or would you not put e6 first given seed 2 (83, obstacles 14, 3 self-contact cases) and the lost 25 kg margin? What single extra measurement would settle it (e.g. battery noise seeds 3-5 for e6 @2000 and 1528 together, ~25 min)?
  2. Anything in the D screen I must compare explicitly against 1528 before calling either a candidate (list the numbers)?
  3. The 98.5 % part of his rule is unmet by all (knee ~30 % of time at / over its limit). One sentence I can give him on what would be needed to change that (it is the knee push-off on the falling part of its curve).
  4. Is e7 (bound only on flat rows) worth finishing given that it gives up the limit rule on obstacles by design?

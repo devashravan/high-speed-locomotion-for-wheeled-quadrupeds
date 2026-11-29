@@ -1,0 +1,10 @@
+egj_tb5_nz0_measured          15/18  (E 15/18)  all114: 15/18
+                             fails: E:step_10cm
+      E,step_10cm,0,FAIL,self-collision
+      E,step_10cm,1,FAIL,self-collision
+      E,step_10cm,2,FAIL,self-collision
+egj_tb5_nz1_measured          18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_tb5_nz2_measured          18/18  (E 18/18)  all114: 18/18
+                             fails: 
+EGJ_DONE 14:14

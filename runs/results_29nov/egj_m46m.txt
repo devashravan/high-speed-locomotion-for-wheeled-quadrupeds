@@ -1,0 +1,47 @@
+egj_m1_2460_nz0_measured       6/18  (E 6/18)  all114: 6/18
+                             fails: E:bars_10cm, E:blocks_10cm, E:mixed, E:step_10cm, E:uneven_8cm
+      E,uneven_8cm,2,FAIL,self-collision
+      E,bars_10cm,0,FAIL,self-collision
+      E,bars_10cm,1,FAIL,self-collision
+      E,bars_10cm,2,FAIL,self-collision
+      E,blocks_10cm,0,FAIL,self-collision
+      E,blocks_10cm,1,FAIL,fell (roll) at 97.7 m; self-collision
+      E,blocks_10cm,2,FAIL,self-collision
+      E,step_10cm,0,FAIL,self-collision
+      E,step_10cm,1,FAIL,self-collision
+      E,step_10cm,2,FAIL,self-collision
+      E,mixed,0,FAIL,self-collision
+      E,mixed,1,FAIL,self-collision
+egj_m1_2460_nz1_measured       4/18  (E 4/18)  all114: 4/18
+                             fails: E:bars_10cm, E:blocks_10cm, E:mixed, E:step_10cm, E:uneven_8cm
+      E,uneven_8cm,0,FAIL,self-collision
+      E,uneven_8cm,1,FAIL,self-collision
+      E,uneven_8cm,2,FAIL,self-collision
+      E,bars_10cm,0,FAIL,self-collision
+      E,bars_10cm,1,FAIL,self-collision
+      E,bars_10cm,2,FAIL,self-collision
+      E,blocks_10cm,0,FAIL,self-collision
+      E,blocks_10cm,1,FAIL,self-collision
+      E,blocks_10cm,2,FAIL,self-collision
+      E,step_10cm,0,FAIL,self-collision; left the track
+      E,step_10cm,1,FAIL,self-collision; left the track
+      E,step_10cm,2,FAIL,self-collision; left the track
+      E,mixed,0,FAIL,self-collision; left the track
+      E,mixed,2,FAIL,left the track
+egj_m1_2460_nz2_measured       4/18  (E 4/18)  all114: 4/18
+                             fails: E:bars_10cm, E:blocks_10cm, E:mixed, E:step_10cm, E:uneven_4cm, E:uneven_8cm
+      E,uneven_4cm,1,FAIL,self-collision
+      E,uneven_8cm,2,FAIL,self-collision
+      E,bars_10cm,0,FAIL,self-collision
+      E,bars_10cm,1,FAIL,self-collision
+      E,bars_10cm,2,FAIL,self-collision
+      E,blocks_10cm,0,FAIL,self-collision
+      E,blocks_10cm,1,FAIL,fell (base_contact) at 64.9 m; self-collision
+      E,blocks_10cm,2,FAIL,self-collision
+      E,step_10cm,0,FAIL,self-collision
+      E,step_10cm,1,FAIL,self-collision
+      E,step_10cm,2,FAIL,self-collision
+      E,mixed,0,FAIL,self-collision
+      E,mixed,1,FAIL,self-collision
+      E,mixed,2,FAIL,self-collision
+EGJ_DONE 19:36

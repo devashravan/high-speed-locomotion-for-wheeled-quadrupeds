@@ -1,4 +1,4 @@
-"""Arm21S1 (26 Nov, ChatGPT Rounds 95-97, Soumil's go via "ask GPT first"): sprint-only PPO from YS3-620 with the joint BC
+"""Arm21S1 (26 Nov, ChatGPT Rounds 95-97, the team lead's go via "ask GPT first"): sprint-only PPO from YS3-620 with the joint BC
 holding YS3 everywhere else. Scripted speed teachers (stride +5-15 %, thigh push-off, early rear unloading) topped out at
 +0.05 m/s; the slip audit shows loaded wheels skidding at body speed >> 40 rad/s rim speed. RL must coordinate contact
 timing, propulsion and wheel motion.
@@ -28,7 +28,7 @@ from .phase4_arm21y_env_cfg import _lane_cfg, arm21y0_env_cfg, arm21y_runner_cfg
 S_FRAC = float(os.environ.get("XT_S_FRAC", 1.0))
 S_CMD = (float(os.environ.get("XT_S_VLO", 6.2)), float(os.environ.get("XT_S_VHI", 7.0)))
 S_HOLD, S_SETTLE = (10.0, 16.0), 1.5
-# S-RL1 (Soumil 26 Nov: no 40 rad/s cap; xTerra only said derating MAY start above ~40): XT_S_CLIP 0 = keep the normal
+# S-RL1 (the team lead 26 Nov: no 40 rad/s cap; xTerra only said derating MAY start above ~40): XT_S_CLIP 0 = keep the normal
 # +-45 clip; XT_S_WREQ 0 = no request cost; XT_S_WTH = actual wheel-speed cost threshold (45 = off in normal dashes)
 WHEEL_CLIP = float(os.environ.get("XT_S_CLIP", 40.0))
 W_TH = float(os.environ.get("XT_S_WTH", 39.0))
@@ -432,7 +432,7 @@ SX_W = {"air": float(os.environ.get("XT_SX_WAIR", 1.5)), "stance": float(os.envi
 
 
 def arm21sx_env_cfg(play=False):
-    """Arm21SX speed curriculum sprint expert (26 Nov, Soumil "Yes, from YS3 init"): Arm21S2 (mostly flat, monotonic
+    """Arm21SX speed curriculum sprint expert (26 Nov, the team lead "Yes, from YS3 init"): Arm21S2 (mostly flat, monotonic
     velocity reward 3 / (m/s), relaxed smoothness, legacy contact-pattern terms off, wheel gaps / self-contact / attitude
     kept) plus
       * a speed curriculum: the cohort and the flat unloaded dashes (standing starts) draw U(max(5.5, hi - 0.7), hi), hi from
@@ -540,7 +540,7 @@ def arm21tq1_runner_cfg():
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# TQS (26 Nov): requested-torque usage per joint at the policy step (Soumil's 95 % rule; ChatGPT Round 101 form).
+# TQS (26 Nov): requested-torque usage per joint at the policy step (the team lead's 95 % rule; ChatGPT Round 101 form).
 # tau_req = kp (q* - q) + kd (w* - w) (legs, kp 40 kd 1), kd (w* - w) (wheels, kd 0.5), from the entity's joint targets.
 # Signed limits at the current w: legs = judge's measured curve (knee x2 torque / 2 speed, braking at the plateau),
 # wheels = DC line (sat 14, v_nl 45). u = tau / hi (tau >= 0) or tau / lo (tau < 0); a drive request where the limit has
@@ -597,7 +597,7 @@ def _tq_update(env):
     e = torch.maximum(torch.maximum(tau - torch.where(hi > 0, 0.95 * hi, hi), torch.where(lo < 0, 0.95 * lo, lo) - tau),
                       torch.zeros_like(tau))
     vi = (e / st.stall).square()
-    # TQS4 (Soumil 26 Nov: "not at exactly the limit or very near to it for too long"): per joint, consecutive policy
+    # TQS4 (the team lead 26 Nov: "not at exactly the limit or very near to it for too long"): per joint, consecutive policy
     # steps at u >= RUN_U; cost ((run - RUN_FREE) / 3)^2 capped at 4, mean over joints and worst joint
     near = u >= RUN_U
     if getattr(st, "run", None) is None:
@@ -605,7 +605,7 @@ def _tq_update(env):
     st.run = torch.where(near, st.run + 1.0, torch.zeros_like(st.run))
     st.run[env.episode_length_buf <= 1] = 0.0
     rc = ((st.run - RUN_FREE) / 3.0).clamp(0.0, 2.0).square()
-    # TQS6 (Soumil: "thighs are barely used"): at 7 m/s the REAR thighs never reach their limit (tau rms 16.6 vs 29 N m
+    # TQS6 (the team lead: "thighs are barely used"): at 7 m/s the REAR thighs never reach their limit (tau rms 16.6 vs 29 N m
     # front) while the front legs and calves saturate. Reward the rear thighs' positive (driving) mechanical power while
     # their wheel touches the ground (substep contact), clipped at 150 W per leg, in units of 100 W.
     tau_c = torch.maximum(torch.minimum(tau, hi), lo)
@@ -636,7 +636,7 @@ def _tq_term(key):
 
 
 def arm21tqs_env_cfg(play=False):
-    """TQS: R3D1 env + measured leg law on every env + requested-torque costs; no wheel-speed cost (Soumil: no omega
+    """TQS: R3D1 env + measured leg law on every env + requested-torque costs; no wheel-speed cost (the team lead: no omega
     derating)."""
     import dataclasses
 
@@ -1417,7 +1417,7 @@ _C1_SPEED_EDGES = tuple(map(float, _c1_setting("SPEED_BAND_STARTS", "3,5,7").spl
 _C1_LEGS = ("FL", "FR", "RL", "RR")
 _C1_CONTACTS = tuple(f"c1_own_hip_{leg.lower()}" for leg in _C1_LEGS)
 _C1_RECOMPUTE_FIELDS = ("body_mass", "body_ipos", "body_inertia", "body_iquat")
-# Corner trials (27 Nov, Soumil "Run both trials"; Codex 131 / 132), both load-gated, off unless the weight is > 0:
+# Corner trials (27 Nov, the team lead "Run both trials"; Codex 131 / 132), both load-gated, off unless the weight is > 0:
 #   A support: cost ((T - s_min) / T)^2, s_min = the lowest of the four wheels' share of the last 1 s with ground
 #     contact (any substep |F| > SUPPORT_FORCE_N), T = SUPPORT_TARGET
 #   B margin: sum over legs of ((M - d) / M)^2 for d = distance of the hip to its OUTWARD stop and of the knee to its
@@ -1976,7 +1976,7 @@ class ObjC2Runner(ObjC1Runner):
 # ===================== end Objective C2 =====================
 
 
-# ===================== Plan M (27 Nov): load-gated merge of 1076 and Arpit-at-3, no PPO =====================
+# ===================== Plan M (27 Nov): load-gated merge of 1076 and teammate B-at-3, no PPO =====================
 M_KG = float(os.environ.get("XT_M_KG", 5.0))
 
 
@@ -2060,7 +2060,7 @@ D2_OVER_BAND = (1.5, 4.5)
 D2_CALF_M, D2_CALF_STRAIGHT, D2_CALF_FOLD = float(os.environ.get("XT_D2_CALF_M", 0.10)), -0.860, -2.800
 D2_X_NOM, D2_X_BACK, D2_X_SCALE = 0.229, float(os.environ.get("XT_D2_X_BACK", 0.10)), 0.05
 D2_BAND = tuple(float(v) for v in os.environ.get("XT_D2_BAND", "2.0,4.5").split(","))
-# d2e (Soumil 27 Nov 23:20: fix only the knee stop in turns at 4-6 m/s and the tuck at 4 m/s):
+# d2e (the team lead 27 Nov 23:20: fix only the knee stop in turns at 4-6 m/s and the tuck at 4 m/s):
 D2_BAND_TURNS = os.environ.get("XT_D2_BAND_TURNS", "0") == "1"      # tuck / track terms also while turning
 D2_TURN_VX = tuple(float(v) for v in os.environ.get("XT_D2_TURN_VX", "0.3,4.5").split(","))   # kind-5 forward range
 # d2f (d10_knee.txt: the rear knees ride the straight stop in plain STRAIGHT running at 4-5 m/s, wheel on the ground,
@@ -2068,7 +2068,7 @@ D2_TURN_VX = tuple(float(v) for v in os.environ.get("XT_D2_TURN_VX", "0.3,4.5").
 # (Codex 148) on the predicted angle q + D2_CALF_PRED * max(qdot, 0) so the approach is charged before the crossing
 D2_CALF_ALL = os.environ.get("XT_D2_CALF_ALL", "0") == "1"
 D2_CALF_PRED = float(os.environ.get("XT_D2_CALF_PRED", 0.0))
-# d6a (28 Nov, Objective D.6, Soumil "Yes, go"; Codex 150 / 151; tools/d17_gait.txt: in turns commanded at 5-7 m/s the
+# d6a (28 Nov, Objective D.6, the team lead "Yes, go"; Codex 150 / 151; tools/d17_gait.txt: in turns commanded at 5-7 m/s the
 # trot is kept but the loaded wheels slide sideways at 0.2-0.5 m/s (straight dash 0.06-0.11), and at wz 1 the inner
 # rear wheel never lifts). On the D-cohort turn rows commanded >= D6_VX with |wz| >= 0.3, unloaded robot:
 #   d_scrub  -W sum_wheels w_i min(max(|v_lat,i| - 0.08, 0) / 0.20, 3), w_i = clip(F_z,i / mg, 0, 1) on touching wheels,
@@ -2385,8 +2385,8 @@ def _d2_term(key):
     return f
 
 
-# ---- Objective E1 (28 Nov, Soumil's overnight brief; Codex 155 / 156): motor-limit BUDGET + sprint speed ----
-# Soumil's rule: requested torque >= 95 % of the torque-speed limit for at most 35 % of the time per motor, >= 98.5 %
+# ---- Objective E1 (28 Nov, the team lead's overnight brief; Codex 155 / 156): motor-limit BUDGET + sprint speed ----
+# The team lead's rule: requested torque >= 95 % of the torque-speed limit for at most 35 % of the time per motor, >= 98.5 %
 # essentially never, wheels <= 40 rad/s. Per PHYSICS substep (hook on env.sim.step, same envelope as _tq_usage: legs =
 # the judge's dyno law, wheels = the DC line) each motor's requested / available torque u is compared with 0.95 and
 # 0.985; per policy step c95, c985 [n, 16] = share of that step's substeps above the threshold.

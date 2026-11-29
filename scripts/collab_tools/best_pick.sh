@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Soumil 27 Nov: "choose the absolute best model of all these checkpoints, give battery score of that model too".
+# The team lead 27 Nov: "choose the absolute best model of all these checkpoints, give battery score of that model too".
 # Full gate (wheel gap, posture, launch, tracking, turn, transitions, battery seed 0) on a1e_919 then a1d_820, one after
 # the other (10 parallel evals each, nothing else running). -> speed/gate_final_<label>.txt, speed/best_pick.txt
 cd $HOME/claude_stab; C=$PWD/ckpt

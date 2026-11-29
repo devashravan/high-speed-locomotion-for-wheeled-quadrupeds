@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# W3A (25 Nov, Soumil: hips 0.5 + 0.25 + launch): posture distillation onto W2A @469 (full resume), 60 updates.
+# W3A (25 Nov, the team lead: hips 0.5 + 0.25 + launch): posture distillation onto W2A @469 (full resume), 60 updates.
 # Teacher = frozen W2A + hip layer (front k 0.25 / 0.08 rad, rear k 0.5 / 0.08) + launch layer (pitch kp 0.7, cap 6 deg,
 # 25 mm; front wheels forward), parity with the evaluator-tested combo wrapper 1e-7. beta 1.0 x10, 0.5 x10, 0.25 x10,
 # 0 x30; BC LR 1e-5, 3 epochs, minibatch 8192; no PPO.

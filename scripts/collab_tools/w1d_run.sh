@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# W1d (25 Nov, Soumil go): full resume from s0w1 model_594, 200 updates, Step 0 recipe (sprint anchor off, stand BC and
+# W1d (25 Nov, the team lead go): full resume from s0w1 model_594, 200 updates, Step 0 recipe (sprint anchor off, stand BC and
 # obstacle anchor at 2e-6, PPO LR 3e-5), task Arm21W1D = W1c with the underspeed side open above 5.5 (target cap 6.0).
 cd $HOME/claude_stab
 until grep -q "w1c exit" w1c.log 2>/dev/null; do sleep 30; done

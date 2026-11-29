@@ -1,4 +1,4 @@
-Candidate (24 Nov night), NOT the deliverable unless Soumil picks it: a weight blend of two policies of the same network.
+Candidate (24 Nov night), NOT the deliverable unless the team lead picks it: a weight blend of two policies of the same network.
 
 model_blend35_jit.pt = 0.65 x Stab2-250 (runs/stab2_250_cap6/model_250_jit.pt) + 0.35 x Night56Dash10 checkpoint 250
   (Mars ~/claude_stab/logs/him_rsl_rl/mjlab/dhav1w/highspeed/2026-11-24_08-09-55_night56dash10/model_250_jit.pt; task
@@ -16,7 +16,7 @@ Measured on Mars (24 Nov), against Stab2-250 under the same tools:
   standing 100 m, measured law, command 6.0: 18.02 s with heading hold, 17.96 s without (17.78-17.84)
   tracking (4-8 s mean, unloaded): 3.5 -> 3.45, 4.0 -> 4.50, 4.5 -> 5.34, 6.0 -> 5.98 (Stab2-250 3.66, 4.63, 5.37, 6.06)
   gait at 6 m/s (scripts/gait_train_probe.py): flying trot 99 % of windows, 44 % airborne, p99 peak per wheel 2.8-2.9 BW
-    (Stab2-250: 98 %, 45 %, 2.7-2.8): the same gait, not the moderate-air-time gait Soumil asked for.
+    (Stab2-250: 98 %, 45 %, 2.7-2.8): the same gait, not the moderate-air-time gait the team lead asked for.
 Pending when written: the 65-case extra-seed PS suite (collab/tools/ps_seeds.sh, measured), GPT round 65 review.
 Not done: real-robot anything; the linear-law PS suite for this blend.
 

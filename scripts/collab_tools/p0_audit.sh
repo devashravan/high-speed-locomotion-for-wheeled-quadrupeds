@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local: Phase 0 torque-limit audit on Mars with Soumil's eval (collab/evalhs copy; legs = the judge's Discord dyno law,
+# Local: Phase 0 torque-limit audit on Mars with the team lead's eval (collab/evalhs copy; legs = the judge's Discord dyno law,
 # wheels = the deploy.yaml line). One evaluator process per policy, 2 at a time, in tmux claude_hs (light enough to run
 # beside training). Usage: p0_audit.sh start | status | table
 cd "D:/inter iit/collab/tools"

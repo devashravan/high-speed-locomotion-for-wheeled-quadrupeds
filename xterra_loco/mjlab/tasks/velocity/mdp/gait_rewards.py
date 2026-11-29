@@ -1,5 +1,5 @@
 """Phase4-Gait terms: a long-stroke, short-flight diagonal trot, scored from the wheels' own contact events, and
-a standing-launch pitch term (Claude + Codex rounds 40-45, 23-24 Nov; chosen by Soumil).
+a standing-launch pitch term (Claude + Codex rounds 40-45, 23-24 Nov; chosen by the team lead).
 
 Target at 6.0 m/s on the measured leg curve (``analysis/speed_limit/gentle_gait.py``, the least-flight trot of the
 equation model): stride 298 ms (3.36 per second), 125 ms on the ground per wheel, 24 ms with no wheel down per

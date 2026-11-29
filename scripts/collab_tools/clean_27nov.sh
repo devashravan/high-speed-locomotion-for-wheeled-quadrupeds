@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 27 Nov ~03:45, Soumil "delete unnecessary files from mars": remove raw per-run test folders (time series) in
+# 27 Nov ~03:45, the team lead "delete unnecessary files from mars": remove raw per-run test folders (time series) in
 # ~/claude_stab/speed only. Result tables (speed/*.txt) stay; battery summary.md / csv and joint summaries are copied to
 # speed/summaries/ first. Kept: every checkpoint, every package in ckpt/, every training run folder, s0_sweep, stops,
 # yaw_cand, ys3_w0, um_push, and the battery folders of the references (ys3_620_c60, a1e_919_c70).

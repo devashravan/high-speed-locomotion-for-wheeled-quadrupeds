@@ -1,4 +1,4 @@
-"""Self-collisions and falls of a deva sweep, run by run (reads each run's metrics.json and timeseries.npz).
+"""Self-collisions and falls of a team sweep, run by run (reads each run's metrics.json and timeseries.npz).
 
     python sweep_contacts.py <sweep dir> [group ...]       e.g. speed/deva_sweep/stab2_250_measured E G H
     python sweep_contacts.py --dump <run dir>              raw "contacts" block of one run

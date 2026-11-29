@@ -1,11 +1,11 @@
-"""95 %-of-limit torque governor wrapper (26 Nov, Soumil: "the torque for a particular omega should only go up to 95 % of
+"""95 %-of-limit torque governor wrapper (26 Nov, the team lead: "the torque for a particular omega should only go up to 95 % of
 limit ... wheels too"). A MEASUREMENT tool, not yet a deliverable: it tells us how much speed / stability the rule costs.
 
 From the newest observation frame (joint_pos_rel, joint_vel_rel / 0.05) it predicts each joint's PD torque request
   position joints: tau = kp (s a - q_rel) - kd dq        wheels (velocity): tau = kd (s a - dq)
 and clamps the action so tau stays inside the DC-motor torque-speed limits (deploy.yaml actuator block, mjlab law)
 shrunk by MARGIN: hi' = hi - m |hi|, lo' = lo + m |lo|. Works for any history length (obs width / 60).
-Legs use the judge's measured dyno curve by default (26 Nov, Soumil "Yes, use measured"); "linear" = the deploy.yaml line.
+Legs use the judge's measured dyno curve by default (26 Nov, the team lead "Yes, use measured"); "linear" = the deploy.yaml line.
 Usage: gov95.py <in_jit> <out_jit> [margin=0.05] [measured|linear]"""
 import sys
 from typing import List
@@ -119,7 +119,7 @@ class Gov95(torch.nn.Module):
             res = wheel * capped + (1.0 - wheel) * res
         # 28 Nov: speed-gated wheel bound. The wheel bound (projection + fade) is released while the wheel turns slower
         # than free_w (a loaded wheel in stance is slowed by the ground to ~33-37 rad/s; in the air it runs up to ~40),
-        # blended over 2 rad/s below free_w. Idea: Soumil's rule allows >= 95 % for 35 % of the time - spend that
+        # blended over 2 rad/s below free_w. Idea: the team lead's rule allows >= 95 % for 35 % of the time - spend that
         # budget in stance, where the wheel torque moves the robot, and cap the airborne 65 %.
         if self.free_w > 0.0:
             rel = ((self.free_w - dq.abs()) / 2.0).clamp(0.0, 1.0)

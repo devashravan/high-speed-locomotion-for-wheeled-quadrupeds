@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Objective D2 (27 Nov, Soumil "Build it and keep running"; Codex 144 / 145 / 146): PPO fine-tune with the D cohort,
+# Objective D2 (27 Nov, the team lead "Build it and keep running"; Codex 144 / 145 / 146): PPO fine-tune with the D cohort,
 # the D rewards and command-gated holds (see tools/patch_objd2.py). Env = B1c (delays 0 / 10 / 20 / 30 ms).
 # 10 critic warm-up updates (actor frozen) + the rest actor updates, std frozen, checkpoints every 10; the hold target
 # is ALWAYS b1d_1076 (and a1e_919 on gentle turns), whatever checkpoint the run starts from.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mars (CPU): which ingredient of the deva sweep's "stacked worst case" (group H) makes the robot fall?
+# Mars (CPU): which ingredient of the team sweep's "stacked worst case" (group H) makes the robot fall?
 # H = 100 m at the forward limit + 10 kg with the COM shifted (0.07, 0.07, 0.14) + three 250 N pushes from
 # alternating sides + random friction 0.3-1.0 + 20 ms latency + observation noise and encoder bias, on flat,
 # 6 cm uneven ground and 10 cm bars. Here, measured leg law, 3 seeds each:

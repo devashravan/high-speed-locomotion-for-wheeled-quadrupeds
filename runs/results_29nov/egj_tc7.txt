@@ -1,0 +1,16 @@
+egj_tc7_nz0_measured          12/18  (E 12/18)  all114: 12/18
+                             fails: E:blocks_10cm, E:mixed, E:step_10cm
+      E,blocks_10cm,0,FAIL,ended: stuck
+      E,step_10cm,0,FAIL,self-collision
+      E,step_10cm,1,FAIL,self-collision
+      E,step_10cm,2,FAIL,self-collision
+      E,mixed,1,FAIL,fell (base_contact) at 74.2 m
+      E,mixed,2,FAIL,self-collision
+egj_tc7_nz1_measured          16/18  (E 16/18)  all114: 16/18
+                             fails: E:mixed
+      E,mixed,0,FAIL,fell (base_contact) at 74.2 m
+      E,mixed,1,FAIL,self-collision
+egj_tc7_nz2_measured          17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,1,FAIL,self-collision
+EGJ_DONE 15:46

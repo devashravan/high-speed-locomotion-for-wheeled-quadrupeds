@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# soup_chain.sh <tag> : Soumil's soup (13500+14799+17000) -> FastV65 (warm start, critic warm-up 50 updates,
+# soup_chain.sh <tag> : the team lead's soup (13500+14799+17000) -> FastV65 (warm start, critic warm-up 50 updates,
 # 300 updates) -> FastV70 (full resume, mixed finish, 300 updates). quick_speed after each stage.
 set -u
 TAG="$1"

@@ -1,6 +1,6 @@
-"""Arm21Y (26 Nov, Soumil + ChatGPT Round 92): turn in place by STEPPING, not by skid-steering.
+"""Arm21Y (26 Nov, the team lead + ChatGPT Round 92): turn in place by STEPPING, not by skid-steering.
 
-Soumil: for (0, 0, wz) the robot must stay on its spot and rotate by lifting and placing its legs; the current turn
+The team lead: for (0, 0, wz) the robot must stay on its spot and rotate by lifting and placing its legs; the current turn
 (W3B-587: loaded wheels scrubbed sideways at 0.16 m/s, 0.4 m/s drift in a circle, 10 deg roll at friction 1.5) could
 tip it on a high-friction floor. Wheel-lock test (26 Nov): W3B with zero wheel commands turns as fast with the same
 scrub, so the turn comes from the legs twisting the trunk over loaded wheels.

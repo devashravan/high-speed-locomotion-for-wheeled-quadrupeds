@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Obstacle wheel gap, paired (Soumil's wheels-never-closer rule): battery group E (18 obstacle / terrain cases) with
+# Obstacle wheel gap, paired (the team lead's wheels-never-closer rule): battery group E (18 obstacle / terrain cases) with
 # obs noise at noise seeds 0-2 for each named policy, then the same-side wheel-centre minimum (FK, wheel_gap.py) per
 # case and seed. One stance-gate run is too noisy to judge (b1d_1076 179.9, d2b@1240 170.3 on single runs).
 # Runs on Mars. Usage: d8_egap.sh <label>=<jit> [...]   Out: speed/d8_egap.txt

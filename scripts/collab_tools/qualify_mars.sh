@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Mars (CPU): the qualification of a challenger against Stab2-250 (gates of Codex round 54), one policy package
 # at the 6.0 forward limit:
-#   1. the full deva sweep (114 runs) on the measured law and on the linear law;
+#   1. the full team sweep (114 runs) on the measured law and on the linear law;
 #   2. tools/ps_suite.sh on the measured law (32 cases, no heading hold);
 #   3. the tracking table (16 cases, measured law);
 #   4. standing 100 m at command 6.0, measured law, yaw-only heading hold, seeds 0-2.

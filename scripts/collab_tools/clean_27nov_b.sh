@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 27 Nov night (Soumil: "if mars runs out of storage just clear it"): remove tonight's raw per-run test folders; tables
+# 27 Nov night (the team lead: "if mars runs out of storage just clear it"): remove tonight's raw per-run test folders; tables
 # (speed/*.txt), summaries, packages and training runs stay.
 cd $HOME/claude_stab/speed
 echo "before: $(df -h / | tail -1)"

@@ -1,0 +1,1 @@
+mixwrap p2_2160 + tqwa_750(gate=5:6,fh=0.03,rh=0.03), gate=5:6,st=0.2:0.6 [2026-11-29_soup_mz/model_1_jit.pt]

@@ -12,7 +12,7 @@ for V in "$@"; do
   for ns in ${XT_SEEDS:-0 1 2 3 4 5}; do
     [ "$(df -Pm / | awk 'NR==2 {print $4}')" -ge 600 ] || { echo "EGJ_FAIL disk low" >> $OUT; exit 1; }
     T=${L}_nz${ns}; D=speed/deva_sweep/${T}_measured; rm -rf $D
-    XARGS="--obs-noise 1 --noise-seed $ns --no-timeseries" LAW=measured bash tools/deva_sweep.sh $T $J 14 E
+    XARGS="--obs-noise 1 --noise-seed $ns --no-timeseries" LAW=measured bash tools/deva_sweep.sh $T $J 14 ${XT_GROUP:-E}
     $PY tools/sweep93.py speed/deva_sweep ${T}_measured >> $OUT 2>&1
     grep -i "FAIL" $D/summary.csv | cut -d, -f1-5 | sed "s/^/      /" >> $OUT
     rm -rf $D speed/deva_sweep_${T}_measured.log

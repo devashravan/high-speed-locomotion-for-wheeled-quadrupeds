@@ -1,4 +1,4 @@
-"""One-off (26 Nov, ChatGPT Round 102 Stage A, Soumil "Yes, step 2"): wheel-only projected BC. Appends WheelProjBCPPO to
+"""One-off (26 Nov, ChatGPT Round 102 Stage A, the team lead "Yes, step 2"): wheel-only projected BC. Appends WheelProjBCPPO to
 rl/relabel_bc.py (teacher = frozen clone @718 via XT_W3A_TEACHER; label legs = teacher legs, wheels = the teacher's wheel
 actions projected into the DC envelope x (1 - XT_TQ_WMARGIN) at the current wheel speed; loss = mean MSE legs +
 XT_TQ_WWHEEL x mean MSE wheels), adds arm21tqw_runner_cfg and registers Phase4-Arm21TQW (env = Arm21TQS: sprint lane,

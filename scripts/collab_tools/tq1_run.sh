@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TQ1 (26 Nov, Soumil "Yes, start TQ1", ChatGPT Round 101): torque-projected BC + DAgger of YS3-620 onto itself.
+# TQ1 (26 Nov, the team lead "Yes, start TQ1", ChatGPT Round 101): torque-projected BC + DAgger of YS3-620 onto itself.
 # Labels = YS3-620 actions projected into the 95 %-rule envelope with margin (legs: measured curve x 0.92; wheels: DC line
 # x 0.85). Env = Arm21Y0 (YS3's env, yaw lane on 40 % of flat tiles). beta 1.0 x10, 0.5 x10, 0.25 x10, 0 x30; LR 1e-5.
 # Usage: tq1_run.sh <iterations> <num_envs> <run>

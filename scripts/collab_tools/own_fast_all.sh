@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local (29 Nov; Soumil: "i want everything pushed" - the p2 checkpoints and its code must not live only on Mars).
+# Local (29 Nov; the team lead: "i want everything pushed" - the p2 checkpoints and its code must not live only on Mars).
 # Into the worktree D:\inter iit\own-fast (branch own-fast), then ONE commit pushed to origin/own-fast:
 #   1. the Mars training code tree (patched xterra_loco, text files) extracted OVER own-fast's xterra_loco
 #   2. runs/mars_lineage/<run dir>: the Mars run folders of d2b / d2f / d2g / e6 / p1 / p2 / p3 (kept checkpoints,

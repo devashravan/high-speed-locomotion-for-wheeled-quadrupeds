@@ -1,10 +1,10 @@
 """dhav1w ``phase4_gait``: teach Stab2-250 a long-stroke, short-flight trot and a level launch on the measured
-leg curve (Claude + Codex rounds 40-43, chosen by Soumil on 23 Nov; ``D:/inter iit/collab/CODEX_ROUND43.md``).
+leg curve (Claude + Codex rounds 40-43, chosen by the team lead on 23 Nov; ``D:/inter iit/collab/CODEX_ROUND43.md``).
 
 Why. Stab2-250 sprints 6.15 m/s on short, bouncing contacts with the axles under or behind the hips (65 ms
 stances in the training sim, 1.4 and up to 3.2 body weights per wheel, rear calves on their stops), and it dips
 13.6 deg nose-down when it launches; the teammate's Robust3 runs a flying trot (38 ms stances, 107 ms flights,
-3.8 body weights) that Soumil does not trust on hardware. On the judge's measured leg curve the
+3.8 body weights) that the team lead does not trust on hardware. On the judge's measured leg curve the
 equation model (``analysis/speed_limit/vmax_math.py``, ``gentle_gait.py``) says the trot limit is 8.5-8.7 m/s
 (7.2 on the old linear law) and that at 6.0 m/s a much gentler trot fits: 3.36 strides/s, 125 ms on the ground,
 24 ms with no wheel down, the wheel landing 16 cm ahead of the hip and leaving 11 cm behind (27 cm stroke), about

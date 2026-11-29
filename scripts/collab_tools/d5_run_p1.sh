@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local: POSTURE run p1 (28 Nov, Soumil "Yes, train"): distil the sprint-posture teacher em3w (tools/pwrap.py wrapper
+# Local: POSTURE run p1 (28 Nov, the team lead "Yes, train"): distil the sprint-posture teacher em3w (tools/pwrap.py wrapper
 # of e6 @2000: front knees -0.18 / front thigh +0.03 rad, hips out 0.02, capped pitch feedback on leg length, wheels
 # +1 rad/s with fade 38.8-39.8; gated by command 5 -> 6 and wheel speed 30 -> 36 rad/s) into e6 @2000.
 #   start = parent (hold target) = e6 @2000; teacher labels on every row commanded > 5 m/s (all 16 outputs, weight 1,

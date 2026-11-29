@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # package.sh <model_N.pt> <cap m/s> <out_dir> : morning deliverable of one checkpoint.
 # Copies model_N.pt + model_N_jit.pt + params/, then sets ONLY twist_command.lin_vel_x's upper bound in
-# the copied deploy.yaml to <cap> (byte-level, line endings kept; gains / actuators untouched: Soumil's
+# the copied deploy.yaml to <cap> (byte-level, line endings kept; gains / actuators untouched: the team lead's
 # rule), and prints the diff (must be one line) + sha256.
 set -eu
 PT="$1"; CAP="$2"; OUT="$3"

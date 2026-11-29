@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mars CPU (GPT round 78): the team eval (deva sweep, both laws) on every saved label of the given runs, one at a time, scored on
+# Mars CPU (GPT round 78): the team eval (team sweep, both laws) on every saved label of the given runs, one at a time, scored on
 # the 93 in-envelope cases (tools/sweep93.py). Waits for the tmux session in $WAIT (if any) first.
 # Usage: sweep_queue.sh <jobs> <run_suffix>:<label,label,...> [...]
 # Out: speed/deva_sweep/<suffix>_<label>[_measured]/ and one block per policy in speed/sweep93_gate.txt (mirrored to GPT)

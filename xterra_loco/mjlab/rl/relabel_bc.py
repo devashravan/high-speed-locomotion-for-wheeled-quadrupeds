@@ -1,4 +1,4 @@
-"""W2A (25 Nov, ChatGPT Round 86, Soumil's go): command-relabelled behaviour cloning with DAgger.
+"""W2A (25 Nov, ChatGPT Round 86, the team lead's go): command-relabelled behaviour cloning with DAgger.
 
 Teacher = a frozen copy of a donor actor (Arm20g @395) that sees the FORWARD COMMAND REMAPPED through the static
 calibration map f_inv (the inverse of @395's measured command -> speed curve, desired 4.0 -> internal 3.35 etc.).
@@ -551,8 +551,8 @@ class StepTurnBCPPO(PostureBCPPO):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# R3D (26 Nov, Soumil "Yes, switch", ChatGPT Round 99): sprint-donor distillation. Every PPO run from YS3 stayed in
-# YS3's gait family (~5.9-6.0 m/s). Robust3 (Rith, 12-frame history, same 60-dim frame and deploy contract) holds
+# R3D (26 Nov, the team lead "Yes, switch", ChatGPT Round 99): sprint-donor distillation. Every PPO run from YS3 stayed in
+# YS3's gait family (~5.9-6.0 m/s). Robust3 (teammate A, 12-frame history, same 60-dim frame and deploy contract) holds
 # 7.0 m/s with its actions x 0.85, wider same-side wheel gaps than YS3, ~50 % all-wheel flight.
 # Labels: the frozen YS3-620 actor mean everywhere (PostureBCPPO with XT_W3A_K = 0: no posture layer); under the sprint
 # gate G (newest command vx >= XT_R3_VON, |vy| < 0.1, |wz| < 0.2; XT_R3_BAND > 0 = linear ramp over [VON - BAND, VON])
@@ -677,7 +677,7 @@ class R3SprintBCPPO(PostureBCPPO):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# TQ1 (26 Nov, Soumil's 95 % torque rule, ChatGPT Round 101): torque-projected distillation of YS3-620 onto itself.
+# TQ1 (26 Nov, the team lead's 95 % torque rule, ChatGPT Round 101): torque-projected distillation of YS3-620 onto itself.
 # Label = the frozen YS3-620 action mean projected so the PD torque it requests, predicted from the newest observation
 # frame (q_rel, omega = joint_vel_rel / 0.05), stays inside the signed torque-speed envelope shrunk by a margin:
 #   legs (kp 40, kd 1, scales 0.125 / 0.25 / 0.25): judge's measured dyno curve (motoring: min(38.71, 53.34 - 0.9759 w

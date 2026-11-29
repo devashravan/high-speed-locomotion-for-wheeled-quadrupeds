@@ -1,4 +1,4 @@
-"""Objective A1b (27 Nov, Soumil "Yes, run it"): per-sample weight in KneeGuardBCPPO.update. Samples whose label the
+"""Objective A1b (27 Nov, the team lead "Yes, run it"): per-sample weight in KneeGuardBCPPO.update. Samples whose label the
 wrapper changed (brake or offsets active) get weight XT_KG_WCHG (default 1 = the A1 behaviour), the others weight 1;
 the loss is the weighted mean of [MSE over the 16 actions + XT_KG_WLEG x MSE over the thigh / calf columns].
 Idempotent. Usage: patch_obja1c.py <path to xterra_loco/mjlab>"""

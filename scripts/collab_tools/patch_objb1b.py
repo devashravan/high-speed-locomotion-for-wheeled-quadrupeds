@@ -1,4 +1,4 @@
-"""Objective B1b (27 Nov, Soumil "Yes, build it"; Codex 117): B1 + the episode ENDS on the first leg-leg contact.
+"""Objective B1b (27 Nov, the team lead "Yes, build it"; Codex 117): B1 + the episode ENDS on the first leg-leg contact.
 Idempotent patch of the training repo (apply after patch_objb1.py).
 
 Adds to phase4_arm21s_env_cfg.py:

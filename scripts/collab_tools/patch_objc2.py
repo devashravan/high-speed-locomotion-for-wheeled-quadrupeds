@@ -1,4 +1,4 @@
-"""Objective C replan step 2 (27 Nov, Soumil "Build step 2"; Codex 135): distil the front-shift wrapper into the
+"""Objective C replan step 2 (27 Nov, the team lead "Build step 2"; Codex 135): distil the front-shift wrapper into the
 network by BC + DAgger. No PPO. Idempotent patch; apply after patch_objb1 / b1b / b1c / b3 / objc1.
 
 rl/relabel_bc.py  + FrontShiftBCPPO(RelabelBCPPO)

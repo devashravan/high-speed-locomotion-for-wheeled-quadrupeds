@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local chain (29 Nov ~01:00; Soumil: "do the command correction and test that gate if safe"). NO training. PLATEAU
+# Local chain (29 Nov ~01:00; the team lead: "do the command correction and test that gate if safe"). NO training. PLATEAU
 # braking = the evaluator as given, unless a line says otherwise. Base p2 @2160.
 #   cm2  = command correction only (exists: ckpt/pkg_ps_cm2; full gate passed 28 Nov: 87 / 86 / 87, gap 180.9)
 #   cg50 = command correction + Codex's front-knee guard, cap 0.5       cg70 = the same with cap 0.7

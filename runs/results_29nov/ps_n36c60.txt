@@ -1,0 +1,29 @@
+base /home/mars/claude_stab/ckpt/pkg_s3c_2260_c70
+saved /home/mars/claude_stab/ckpt/pkg_ps_s/model_jit.pt {'gate': '5:6'}
+runs 72, failed to read 0; policies ['ps_s']
+
+######## F: hard floors, 100 m dash at the package maximum, per noise seed
+delay  0 ms ps_s       | peak mean 6.1101 min 6.0781 max 6.1414; seeds >= 6.15: 0/36 | held 6.036 | 100 m 17.89 s | wheel gap min 288.7 mm (per seed 300 296 289 291 294 293 293 297 293 293 293 295 292 296 295 297 294 295 295 294 296 292 294 291 291 298 297 296 293 294 294 294 290 294 290 297) | finished 36/36 | fell/self/body 0/0/0
+             per-seed peak: 6.116 6.122 6.122 6.128 6.094 6.106 6.115 6.112 6.141 6.078 6.096 6.105 6.100 6.088 6.131 6.135 6.110 6.106 6.106 6.093 6.108 6.114 6.120 6.128 6.123 6.103 6.104 6.130 6.109 6.089 6.101 6.085 6.104 6.105 6.124 6.111
+delay 30 ms ps_s       | peak mean 6.1444 min 6.1133 max 6.1717; seeds >= 6.15: 13/36 | held 6.038 | 100 m 17.59 s | wheel gap min 195.4 mm (per seed 225 228 223 211 229 225 199 226 225 215 222 221 222 217 227 221 218 224 227 209 228 203 211 222 219 225 208 213 221 216 202 215 232 233 195 214) | finished 36/36 | fell/self/body 0/0/0
+             per-seed peak: 6.133 6.153 6.140 6.151 6.156 6.128 6.138 6.157 6.137 6.160 6.126 6.137 6.138 6.129 6.145 6.123 6.166 6.140 6.172 6.134 6.145 6.150 6.137 6.145 6.154 6.134 6.151 6.167 6.146 6.146 6.113 6.154 6.149 6.135 6.152 6.155
+D1_MEAS_DONE
+worst-seed / extreme columns (27 Nov, Codex 137): dipW = worst seed's launch dip; dip2 = largest nose-down pitch after
+the launch (worst seed); roll = largest |roll| while running (worst seed); hstd = base height std (mm); Fworst = the
+more-behind front wheel, 5th percentile (worst seed); trmin = narrower axle track p5; hipin = most-inward hip p5 (deg)
+case               label                  |  n fell | vx   | dip deg | pitch | height | Fwheel Rwheel mm | fore-aft med/p5 | trackF trackR | hipF  hipR deg | gap mm || dipW  dip2  roll  hstd | Fworst trmin hipin
+
+F__lat0            ps_s                   | 36   0  | 6.01 |    3.3  |  -1.9 | 0.417  |    -36   -142    |   386 /   301   |   382    370  |  -1.1  -2.4   |  288.3 ||   3.4   0.5   4.6     3 |   -173   357  -7.1
+POSTURE_DONE
+== ps_s  (ps_s/joint_stats/summary.csv)
+            vx  7.0 (body 6.08) calf   applied>=95  24.5 %  on-limit  27.5 %  REQUESTED>=95  50.0 %  u_req p99 157.90  >=98% longest   60 ms, in runs>40ms 16.5 %  DUTY>=95  28.3 %  DUTY>=98.5  27.8 %  burst   40 ms  tau rms  26.3  |dq|max  13.8
+            vx  7.0 (body 6.08) hip    applied>=95   0.0 %  on-limit   0.0 %  REQUESTED>=95   0.0 %  u_req p99  0.27  >=98% longest    0 ms, in runs>40ms  0.0 %  DUTY>=95   0.0 %  DUTY>=98.5   0.0 %  burst    0 ms  tau rms   6.1  |dq|max   1.9
+            vx  7.0 (body 6.08) thigh  applied>=95  15.0 %  on-limit  13.0 %  REQUESTED>=95  15.5 %  u_req p99  1.07  >=98% longest   40 ms, in runs>40ms  0.0 %  DUTY>=95  11.5 %  DUTY>=98.5   8.2 %  burst   22 ms  tau rms  26.4  |dq|max  10.7
+            vx  7.0 (body 6.08) wheel  applied>=95  28.5 %  on-limit  45.0 %  REQUESTED>=95  41.0 %  u_req p99  1.15  >=98% longest   80 ms, in runs>40ms 26.5 %  DUTY>=95  23.1 %  DUTY>=98.5  13.0 %  burst   36 ms  tau rms   2.5  |dq|max  39.8
+== ps_s  (ps_s/joint_stats/transient/summary.csv)
+  transient vx  7.0 (body 3.98) calf   applied>=95  14.0 %  on-limit  16.0 %  REQUESTED>=95  27.5 %  u_req p99 18.74  >=98% longest   60 ms, in runs>40ms  3.0 %  DUTY>=95  13.1 %  DUTY>=98.5  12.7 %  burst   35 ms  tau rms  21.1  |dq|max  12.5
+  transient vx  7.0 (body 3.98) hip    applied>=95   0.0 %  on-limit   0.0 %  REQUESTED>=95   0.0 %  u_req p99  0.24  >=98% longest    0 ms, in runs>40ms  0.0 %  DUTY>=95   0.0 %  DUTY>=98.5   0.0 %  burst    0 ms  tau rms   5.3  |dq|max   1.8
+  transient vx  7.0 (body 3.98) thigh  applied>=95   3.0 %  on-limit   2.5 %  REQUESTED>=95   3.0 %  u_req p99  1.02  >=98% longest   20 ms, in runs>40ms  0.0 %  DUTY>=95   1.9 %  DUTY>=98.5   0.9 %  burst   10 ms  tau rms  18.0  |dq|max   9.8
+  transient vx  7.0 (body 3.98) wheel  applied>=95  38.0 %  on-limit  46.5 %  REQUESTED>=95  45.0 %  u_req p99  1.21  >=98% longest  520 ms, in runs>40ms 40.5 %  DUTY>=95  32.4 %  DUTY>=98.5  26.0 %  burst  236 ms  tau rms   3.4  |dq|max  39.5
+906 MB free
+PS_DONE 15:11

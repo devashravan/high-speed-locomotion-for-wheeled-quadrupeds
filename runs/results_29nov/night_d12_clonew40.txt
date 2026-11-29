@@ -1,0 +1,11 @@
+== clonew40
+clonew40_nz0_measured         76/93  (A 4/4 B 10/11 C 7/7 D 16/23 E 15/18 F 10/10 G 11/11 H 3/9)  all114: 97/114
+                             fails: B:random_cmds, D:half_left, D:half_right, D:max_left, D:max_right, E:mixed, H:stack_bars, H:stack_uneven
+selfcol min clearance -7.0 mm, cases with self-contact 3/18
+clonew40_nz1_measured         70/93  (A 4/4 B 10/11 C 7/7 D 17/23 E 8/18 F 10/10 G 11/11 H 3/9)  all114: 91/114
+                             fails: B:random_cmds, D:half_left, D:half_right, D:max_left, D:max_right, E:bars_10cm, E:blocks_10cm, E:mixed, E:step_10cm, H:stack_bars, H:stack_uneven
+selfcol min clearance -15.9 mm, cases with self-contact 7/18
+clonew40_nz2_measured         78/93  (A 4/4 B 11/11 C 7/7 D 15/23 E 17/18 F 10/10 G 11/11 H 3/9)  all114: 99/114
+                             fails: D:half_left, D:half_right, D:max_left, D:max_right, E:blocks_10cm, H:stack_bars, H:stack_uneven
+selfcol min clearance +5.9 mm, cases with self-contact 1/18
+    over all 54 (case, seed) runs: min 161.6  5th lowest 164.8  median 195.7  below 180 mm: 17

@@ -1,6 +1,6 @@
 """Arm 20a (24 Nov, ChatGPT round 16): deployable stance with the sprint speed locked.
 
-Soumil, watching the 16b @349 videos: "looks very bad, wtf is this stance". Measured on the evaluator 100 m dash
+The team lead, watching the 16b @349 videos: "looks very bad, wtf is this stance". Measured on the evaluator 100 m dash
 (collab/tools/stance_report.py): the launch squats into a wide low "spider" (body height 0.304 m against 0.47 m cruising;
 arm 12 @50 only 0.401 m), and while running the front thigh swings up to +0.54 rad past its default, which brings the front
 wheel back under the body toward the rear one (same-side wheel-centre distance 254 mm on flat, 160-180 mm on obstacles,

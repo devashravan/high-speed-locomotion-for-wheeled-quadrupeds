@@ -1,4 +1,4 @@
-"""Objective A1 (27 Nov, Soumil "Yes, train baseline"; Codex 110 option (a)): distil the sprint-gated knee wrapper
+"""Objective A1 (27 Nov, the team lead "Yes, train baseline"; Codex 110 option (a)): distil the sprint-gated knee wrapper
 "s15" into YS3-620 with BC + DAgger (no PPO).
 * rl/relabel_bc.py: knee_labels() = the batched equivalent of collab/tools/gov95.py mode 'none' with a knee guard
   (argv[8] m0,m1,m2,tp,B), leg-target offsets (argv[9] rear thigh, rear calf, front thigh, front calf) and the

@@ -1,4 +1,4 @@
-"""One-off (26 Nov, ChatGPT Round 103 TQFit, Soumil "Yes, start both"): multi-substep torque-matching wheel labels.
+"""One-off (26 Nov, ChatGPT Round 103 TQFit, the team lead "Yes, start both"): multi-substep torque-matching wheel labels.
 * env (phase4_arm21s_env_cfg.py): _envelope_scale reset event (every actuator's saturation_effort = nominal x XT_TQF_ENV,
   written in place so fused groups see it; added after the motor-law event); _tqf_term hook (installs a sim.step wrapper
   that, before each physics substep, records each wheel's speed w_k and the torque it gets under the scaled DC line

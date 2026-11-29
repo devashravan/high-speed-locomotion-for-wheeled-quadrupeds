@@ -25,7 +25,7 @@ Source logs: `D:\inter iit\collab\LEFT_FOR_LATER.md`, `NIGHT_LOG_28NOV.md`, `NIG
 | 4.1 | Stacked hard cases of the battery (bars or uneven ground plus other stress) | 3 of 9 pass | never fixed |
 | 4.2 | 10 cm blocks and the mixed course fail now and then | 3 of 108 runs | accepted |
 | 5 | Payload: front-heavy 10 kg on bars fails; launch dip about 7 deg with 10 kg forward | large on bars | objective parked |
-| 6 | Control delay: limits exceeded, wheels closer, speed overshoot | moderate | accepted by Soumil for limits |
+| 6 | Control delay: limits exceeded, wheels closer, speed overshoot | moderate | accepted by the team lead for limits |
 | 7.1 | Reverse gives about a third of the command | large | deferred |
 | 7.2 | Sideways commands are almost ignored | large | deferred |
 | 7.3 | Turning while driving gives part of the yaw asked and scrubs the tyres | moderate | objective parked |
@@ -106,7 +106,7 @@ rough ground). Obstacle cases above 10 cm were not tested.
 **4.5 Delay on rough ground [parent: b1d 1076].** 10 cm bars with no payload: 3 of 3 at no delay, 0 of 3
 at 10 and 20 ms delay. Uneven 6 cm: 3 / 2 / 0 of 3 at 0 / 10 / 20 ms. Not re-measured.
 
-**4.6 Stairs [parent: e6 2000 and d2g 1528].** Both stop on the 8 cm stairs of Soumil's eval. The judge
+**4.6 Stairs [parent: e6 2000 and d2g 1528].** Both stop on the 8 cm stairs of the team lead's eval. The judge
 said stairs are not tested.
 
 ## 5. Payload (Objective C, parked 27 Nov)
@@ -115,8 +115,8 @@ said stairs are not tested.
   front corners) fail every time. Uneven 6 cm: 17 of 27. Flat: 27 of 27.
 - **Payload plus delay on rough ground [parent: b1d 1076]:** fails.
 - **Launch dip with 10 kg placed forward and high:** about 7 deg (7.0 on the parent e6, 7.1 on the
-  child p3), against 3 deg unloaded. Soumil's 3 to 4 deg target was set for the unloaded robot first.
-- **Speed with 10 kg at the top command:** 5.37 m/s on e6, 5.54 on p3. Not a gate (Soumil).
+  child p3), against 3 deg unloaded. The team lead's 3 to 4 deg target was set for the unloaded robot first.
+- **Speed with 10 kg at the top command:** 5.37 m/s on e6, 5.54 on p3. Not a gate (the team lead).
 - **Heavy cases [parent: e6 2000]:** 15 of 21. With 10 kg 7 cm forward the wheels were above 40 rad/s
   for 12.7 % of the run.
 - The PS payload cases of the battery pass on p2 [p2].
@@ -126,7 +126,7 @@ said stairs are not tested.
 - **Wheel distance [p2]:** the dash minimum falls from 283.6 mm to 212.4 mm with 30 ms delay.
 - **Motor limits [parent: p1 2080]:** over the battery the 35 % rule was broken in 5 of 93 runs, all
   wheels: fast turns 35 to 37 %, wheel damping x 1.2 52 %, torque x 0.8 69 %. On e6, legs went over with
-  20 to 30 ms delay (thigh 38.5 / 43.5 %, knee 36.3 %) and with stiffness x 1.2. Soumil accepted limits
+  20 to 30 ms delay (thigh 38.5 / 43.5 %, knee 36.3 %) and with stiffness x 1.2. The team lead accepted limits
   being exceeded under delay. **The motor audit over the whole battery was never run on p2.**
 - **Pushes at 30 ms delay [parent: b1d 1076]:** roll 13.5 deg, side shift 0.89 m, self-contact in 6 of
   6. The judge's own push cases pass 23 of 23 on p2 [p2].
@@ -135,7 +135,7 @@ said stairs are not tested.
 
 **7.1 Reverse [parent: b1d 1076, d2b 1240].** A command of -1.0 gives about -0.35 to -0.39 m/s. Cause:
 front and rear wheels are asked for different speeds and work against each other; flat tiles never
-commanded reverse in training. Deferred by Soumil on 27 Nov, never revisited.
+commanded reverse in training. Deferred by the team lead on 27 Nov, never revisited.
 
 **7.2 Sideways [parent: e6 2000].** 0 to 4 % of a sideways command at standstill, 0 % at 3 m/s.
 
@@ -189,7 +189,7 @@ disqualifying"; launch dip is 3.0 to 3.4 deg unloaded.
 
 ## 11. Posture and stance leftovers [p2]
 
-- Sprint trunk 1.8 deg nose-up (Soumil's limit: 2 deg).
+- Sprint trunk 1.8 deg nose-up (the team lead's limit: 2 deg).
 - Front track 346 to 376 mm at commands 2 to 5, against 395 mm standing.
 - Sprint wheel spacing 380 / 295 mm (median / worst 5 %), against 537 mm standing.
 

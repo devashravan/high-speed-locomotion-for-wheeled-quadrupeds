@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Planning fact 3 (Mars, no training): posture of Arpit 8800 (cap-4 package), which crosses loaded bars, vs b1d_1076
+# Planning fact 3 (Mars, no training): posture of teammate B 8800 (cap-4 package), which crosses loaded bars, vs b1d_1076
 # and the student at the SAME command 4.0 m/s: flat unloaded, bars unloaded, bars 10 kg c0 / x+7, flat 10 kg x+7.
 set -u
 H=$HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; C=$H/ckpt; cd $H

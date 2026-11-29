@@ -232,7 +232,7 @@ def _stab2_env_cfg(play: bool) -> ManagerBasedRlEnvCfg:
 
 
 # ---------------------------------------------------------------- Stab3 (Codex rounds 22-23, 23 Nov)
-# Soumil: "the robot should go to the maximum training difficulty rows at highest of speeds". Codex r22
+# The team lead: "the robot should go to the maximum training difficulty rows at highest of speeds". Codex r22
 # design: own2's hazard targets never rose (obstacles 1.5 m/s all run) and Stab2's exam held them at
 # 2.5 because obstacles end 0.66 episodes per exposure vs 0.37 on flat. So DASHES get the full target on
 # every tile (``dash_full_target``) while ordinary envs keep Stab2's exam-driven caps; a quarter of the
@@ -405,7 +405,7 @@ def dhav1w_phase4_stab_env_cfg(play: bool = False, stage: int | None = None) -> 
 
 
 # ---------------------------------------------------------------- Stab5 (Codex round 29, 23 Nov 13:50)
-# Soumil: "terrain difficulty and speed cap both improving, falls on those terrains as low as possible,
+# The team lead: "terrain difficulty and speed cap both improving, falls on those terrains as low as possible,
 # check the plots". In Stab2 neither climbed: rows 9.65 -> 7.54 (uniform init + hard redraw, demotions
 # 0.5 vs promotions 0.27), cap 6.0 all run (exam error 1.40 m/s = transients + loaded / pushed robots),
 # hazard targets 2.5 / 4.5 all run. Stab5 = Stab2 + (a) everyone starts on row 0, no forced hard rows,
@@ -512,7 +512,7 @@ def phase4_stab6_tasks():
 
 # ---------------------------------------------------------------- Stab7 (Codex round 35, 23 Nov 16:00)
 # Loaded sweep on the evaluator (measured law, seeds 200-209): with 10 kg 7 cm forward (whole-robot COM, +14 cm)
-# on 10 cm bumps, Stab2-250 tips nose-down 9/10 at 4.5 m/s where rith's Robust3 tips 0/10 - a policy gap, not
+# on 10 cm bumps, Stab2-250 tips nose-down 9/10 at 4.5 m/s where teammate A's Robust3 tips 0/10 - a policy gap, not
 # physics. Both ride ~8-12 deg nose-down, but ours peaks 30-36 deg (a 30.6 deg dip at the launch, flat or bumps)
 # vs 13-15 deg. Stab7 = Stab2 (terrain, rows, full-severity payload mix: 50 % exact PS cases, uniform 10-12 kg
 # on half the rest) + Stab6's flat sprint rehearsal + STAB7_PITCH_W x |pitch rate| on loaded episodes + the

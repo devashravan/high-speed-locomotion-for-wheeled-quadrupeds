@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local chain (28 Nov night; Soumil: "have you taken care of this point?" = review meet "For braking, flip the existing
+# Local chain (28 Nov night; the team lead: "have you taken care of this point?" = review meet "For braking, flip the existing
 # curve for now"). Until now every run let the leg motors BRAKE at the 38.71 plateau at any speed. NO training.
 # Waits for post_step9.sh, then:
 #  1. patch MY evaluator's actuator model with the opt-in switch XT_LEG_BRAKE=mirror (tools/patch_brake.py)

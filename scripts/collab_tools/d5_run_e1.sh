@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local: Objective E run e1 (28 Nov night; Soumil's brief: speed INSIDE the motor limits; plan with Codex 155 / 156).
+# Local: Objective E run e1 (28 Nov night; the team lead's brief: speed INSIDE the motor limits; plan with Codex 155 / 156).
 # From the base d2g @1528, D2 task with d2g's settings and holds, 10 warm-up + 240 actor updates, LR 2e-5. New:
 #   motor-limit budget as dual multipliers on substep requests (95 % <= 30 % of the time, 98.5 % <= 0.5 %, per motor),
 #   wheel overspeed cost above 40 rad/s, on flat unloaded straight rows commanded >= 3 m/s        (XT_D2_E_*)

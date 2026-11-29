@@ -1,5 +1,5 @@
 """dhav1w ``phase4_polish``: one short polish of Stab2-250 on the FastV65 speed env (Codex round 37, chosen by
-Soumil on 23 Nov; ``D:/inter iit/collab/CODEX_ROUND37.md``, ``37_claude_ramp_results.md``).
+the team lead on 23 Nov; ``D:/inter iit/collab/CODEX_ROUND37.md``, ``37_claude_ramp_results.md``).
 
 Why. xTerra's review meet (``collab/XTERRA_REVIEW_MEET.md``) ranks a deployability gate before speed. The
 rubric audit of Stab2-250 (``collab/tools/deploy_audit.py``, measured leg law) found:

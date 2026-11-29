@@ -102,7 +102,7 @@ def test_wheel_ground_contact_does_not_terminate(env):
 
 
 def test_phase4_deploy_latches_every_forbidden_pair():
-    """Soumil's Phase4-Deploy: legs vs trunk, all six leg pairs, legs and trunk on the ground are
+    """The team lead's Phase4-Deploy: legs vs trunk, all six leg pairs, legs and trunk on the ground are
     latched any-contact terminations; the wheels' ground sensor is untouched."""
     cfg = dhav1w_phase4_deploy_speed_env_cfg()
     sensors = {sensor.name: sensor for sensor in cfg.scene.sensors}

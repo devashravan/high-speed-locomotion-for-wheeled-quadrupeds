@@ -1,4 +1,4 @@
-"""Wheel spacing vs the standing pose (Soumil, 24 Nov night: "keep the wheel spacing near the normal standing position,
+"""Wheel spacing vs the standing pose (the team lead, 24 Nov night: "keep the wheel spacing near the normal standing position,
 not too wide, not too close"). FK in the BASE frame (body attitude removed), per evaluator run:
   fore-aft  = same-side front-to-rear wheel-centre distance along base x (left and right),
   track     = left-to-right wheel-centre distance along base y (front pair and rear pair).

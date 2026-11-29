@@ -573,7 +573,7 @@ class EstimatorPPO(PPO):
                       if not n.startswith("estimator") and "std" not in n and "distribution" not in n]
             self._stand_params = params
             self.stand_optimizer = torch.optim.Adam(params, lr=float(stand_bc_learning_rate))
-        # Arm 20f (ChatGPT rounds 25-26): launch imitation of a frozen teacher (Rith's Robust3) on the student-visited
+        # Arm 20f (ChatGPT rounds 25-26): launch imitation of a frozen teacher (teammate A's Robust3) on the student-visited
         # states. The env writes the fade weight m(t) in extras[launch_bc_weight_key]; the teacher's target for each
         # stored transition is computed at act() time from a 12-frame history of the actor's own observation frames.
         self._launch_key = launch_bc_weight_key

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Objective B1d (Soumil 27 Nov: "do this for 40 more updates, see if it has worked, select best checkpoint"):
+# Objective B1d (the team lead 27 Nov: "do this for 40 more updates, see if it has worked, select best checkpoint"):
 # continue B1c from b1c_1027: same task, hold target still b1a_958 on the 0 ms episodes, lambda 100 (was 50),
 # 50 updates = 10 critic warm-up (a resume restarts the warm-up counter) + 40 actor, then the checkpoint tests.
 cd $HOME/claude_stab

@@ -7,7 +7,7 @@ base-frame fore-aft spacing (forward kinematics, base fixed; wheels touch below 
 per wheel FL FR RL RR (XT_EVAL_WHEEL_LOG runs only). On bars: index of the bar nearest the trunk (bar centres at world
 x = runup + 1 + 2k, 5 cm deep, 10 cm high), the trunk offset from it, each wheel's offset from its nearest bar now and
 1 s before (cm, full FK with the base pose), and vx when the trunk passed the first bar.
-Table gap column: min same-side 3-D gap of the run over the whole course (Soumil's rule: obstacle >= 182.5 mm)."""
+Table gap column: min same-side 3-D gap of the run over the whole course (the team lead's rule: obstacle >= 182.5 mm)."""
 import glob
 import json
 import math

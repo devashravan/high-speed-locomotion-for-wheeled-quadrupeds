@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Arm21Y (26 Nov, ChatGPT Round 92, Soumil's go): PPO + joint BC fine-tune of W3B-587 for a stepping turn in place.
+# Arm21Y (26 Nov, ChatGPT Round 92, the team lead's go): PPO + joint BC fine-tune of W3B-587 for a stepping turn in place.
 # Usage: y_run.sh <Y0|Y1A|Y1B> <iterations> <num_envs> <run_name>
 # Full resume from W3B-587 (actor, critic, optimizer); fixed LR 3e-5 forced after load; critic warm-up 10 updates.
 cd $HOME/claude_stab

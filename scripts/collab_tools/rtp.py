@@ -1,4 +1,4 @@
-"""Rear-thigh push wrapper (26 Nov, Soumil: "extract power from the thighs"; ChatGPT Round 102 item 7.1), a no-training
+"""Rear-thigh push wrapper (26 Nov, the team lead: "extract power from the thighs"; ChatGPT Round 102 item 7.1), a no-training
 speed test, NOT a deployable policy. Wraps a policy jit (TQ line, flying trot).
 
 Sign: planar wheel-centre x relative to the hip = -L1 sin(t1) - L2 sin(t1 + t2), so a RISING thigh angle moves the wheel

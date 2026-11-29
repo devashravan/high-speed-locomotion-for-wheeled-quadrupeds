@@ -1,0 +1,11 @@
+== tqwa750
+tqwa750_nz0_measured          76/93  (A 4/4 B 10/11 C 7/7 D 15/23 E 16/18 F 10/10 G 10/11 H 4/9)  all114: 97/114
+                             fails: B:random_cmds, D:half_left, D:half_right, D:max_left, D:max_three, D:turn_left_out, D:turn_right_out, E:mixed, G:latency_30ms, H:stack_bars, H:stack_uneven
+selfcol min clearance -7.9 mm, cases with self-contact 2/18
+tqwa750_nz1_measured          76/93  (A 4/4 B 11/11 C 7/7 D 13/23 E 17/18 F 10/10 G 11/11 H 3/9)  all114: 97/114
+                             fails: D:half_left, D:half_right, D:max_left, D:max_right, D:turn_left_out, D:turn_right_out, E:blocks_10cm, H:stack_bars, H:stack_uneven
+selfcol min clearance +6.3 mm, cases with self-contact 1/18
+tqwa750_nz2_measured          73/93  (A 4/4 B 11/11 C 7/7 D 14/23 E 13/18 F 10/10 G 11/11 H 3/9)  all114: 94/114
+                             fails: D:half_left, D:half_right, D:max_left, D:max_right, D:max_three, D:turn_left_out, D:turn_right_out, E:blocks_10cm, E:mixed, E:step_10cm, H:stack_bars, H:stack_uneve
+selfcol min clearance -15.7 mm, cases with self-contact 5/18
+    over all 54 (case, seed) runs: min 150.0  5th lowest 171.6  median 203.5  below 180 mm: 9

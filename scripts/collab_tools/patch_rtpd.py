@@ -1,4 +1,4 @@
-"""One-off (26 Nov, Soumil "Yes, distil the push"): RearThighPushBCPPO in rl/relabel_bc.py — BC + DAgger of the H1 @925
+"""One-off (26 Nov, the team lead "Yes, distil the push"): RearThighPushBCPPO in rl/relabel_bc.py — BC + DAgger of the H1 @925
 policy with the rtp.py rear-thigh push added to its labels (XT_RTP_DTAU N m while the rear thigh retracts faster than
 XT_RTP_WON rad/s in a straight sprint, PD request clamped to (1 - XT_RTP_MARGIN) of the measured curve). Loss = mean MSE
 over all 16 + XT_RTP_WTHIGH x mean MSE on the two rear-thigh columns. arm21rtpd_runner_cfg + Phase4-Arm21RTPD

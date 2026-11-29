@@ -1,6 +1,6 @@
 """Arm 20g (24 Nov night, ChatGPT rounds 27-28): keep the wheel spacing near the standing pose.
 
-Soumil: "don't bring the wheels closer together" (hard rule: no checkpoint below its parent's flat or obstacle wheel gap)
+The team lead: "don't bring the wheels closer together" (hard rule: no checkpoint below its parent's flat or obstacle wheel gap)
 and "keep the wheel spacing near the normal standing position, not too wide, not too close". Arm 20f's launch imitation
 cut the obstacle wheel-centre minimum 179.6 -> 154 mm (noisy E 18/18 -> 11/18) and is rejected.
 

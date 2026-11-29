@@ -1,0 +1,29 @@
+base /home/mars/claude_stab/ckpt/pkg_tqwa_750_c70
+saved /home/mars/claude_stab/ckpt/pkg_ps_tqwa750/model_jit.pt {'gate': '5:6'}
+runs 72, failed to read 0; policies ['ps_tqwa750']
+
+######## F: hard floors, 100 m dash at the package maximum, per noise seed
+delay  0 ms ps_tqwa750 | peak mean 6.5039 min 6.4775 max 6.5208; seeds >= 6.15: 36/36 | held 6.121 | 100 m 17.59 s | wheel gap min 294.9 mm (per seed 312 313 311 319 315 313 314 312 312 318 312 314 318 312 315 313 318 309 313 295 312 314 310 318 313 317 308 315 319 312 318 315 309 318 315 315) | finished 36/36 | fell/self/body 0/0/0
+             per-seed peak: 6.511 6.491 6.505 6.508 6.514 6.506 6.515 6.482 6.511 6.486 6.520 6.511 6.519 6.492 6.507 6.513 6.478 6.504 6.508 6.501 6.514 6.498 6.493 6.516 6.485 6.521 6.503 6.514 6.503 6.521 6.503 6.496 6.487 6.480 6.508 6.516
+delay 30 ms ps_tqwa750 | peak mean 6.5602 min 6.4576 max 6.6436; seeds >= 6.15: 36/36 | held 6.182 | 100 m 17.42 s | wheel gap min 176.0 mm (per seed 182 182 190 188 184 186 188 191 186 192 194 189 189 194 187 189 191 188 184 185 189 190 191 193 176 187 190 189 189 189 194 187 178 186 189 186) | finished 36/36 | fell/self/body 0/2/0
+             per-seed peak: 6.565 6.559 6.573 6.607 6.567 6.516 6.551 6.567 6.573 6.536 6.537 6.547 6.600 6.556 6.593 6.600 6.644 6.604 6.561 6.557 6.569 6.586 6.527 6.531 6.544 6.524 6.571 6.528 6.535 6.601 6.522 6.458 6.630 6.519 6.566 6.544
+D1_MEAS_DONE
+worst-seed / extreme columns (27 Nov, Codex 137): dipW = worst seed's launch dip; dip2 = largest nose-down pitch after
+the launch (worst seed); roll = largest |roll| while running (worst seed); hstd = base height std (mm); Fworst = the
+more-behind front wheel, 5th percentile (worst seed); trmin = narrower axle track p5; hipin = most-inward hip p5 (deg)
+case               label                  |  n fell | vx   | dip deg | pitch | height | Fwheel Rwheel mm | fore-aft med/p5 | trackF trackR | hipF  hipR deg | gap mm || dipW  dip2  roll  hstd | Fworst trmin hipin
+
+F__lat0            ps_tqwa750             | 36   0  | 6.21 |    4.1  |  +0.4 | 0.489  |    +39   -105    |   388 /   323   |   338    345  |  -5.2  -4.3   |  311.4 ||   5.1   3.2   5.1     5 |   -180   321  -9.9
+POSTURE_DONE
+== ps_tqwa750  (ps_tqwa750/joint_stats/summary.csv)
+            vx  7.0 (body 6.24) calf   applied>=95  29.0 %  on-limit  29.5 %  REQUESTED>=95  42.0 %  u_req p99  3.87  >=98% longest  100 ms, in runs>40ms 31.0 %  DUTY>=95  32.0 %  DUTY>=98.5  31.6 %  burst   80 ms  tau rms  24.9  |dq|max  11.7
+            vx  7.0 (body 6.24) hip    applied>=95   0.0 %  on-limit   0.0 %  REQUESTED>=95   0.0 %  u_req p99  0.39  >=98% longest    0 ms, in runs>40ms  0.0 %  DUTY>=95   0.0 %  DUTY>=98.5   0.0 %  burst    0 ms  tau rms   7.1  |dq|max   4.0
+            vx  7.0 (body 6.24) thigh  applied>=95  36.5 %  on-limit  32.0 %  REQUESTED>=95  39.5 %  u_req p99  1.72  >=98% longest   80 ms, in runs>40ms 25.0 %  DUTY>=95  34.5 %  DUTY>=98.5  31.1 %  burst   60 ms  tau rms  31.6  |dq|max  15.1
+            vx  7.0 (body 6.24) wheel  applied>=95   2.5 %  on-limit   6.0 %  REQUESTED>=95   5.5 %  u_req p99  1.00  >=98% longest   20 ms, in runs>40ms  0.0 %  DUTY>=95   2.3 %  DUTY>=98.5   0.7 %  burst   10 ms  tau rms   7.5  |dq|max  37.3
+== ps_tqwa750  (ps_tqwa750/joint_stats/transient/summary.csv)
+  transient vx  7.0 (body 3.67) calf   applied>=95  23.5 %  on-limit  23.5 %  REQUESTED>=95  32.0 %  u_req p99  3.86  >=98% longest  100 ms, in runs>40ms 25.0 %  DUTY>=95  23.0 %  DUTY>=98.5  22.7 %  burst   80 ms  tau rms  22.3  |dq|max  11.8
+  transient vx  7.0 (body 3.67) hip    applied>=95   0.0 %  on-limit   0.0 %  REQUESTED>=95   0.0 %  u_req p99  0.39  >=98% longest    0 ms, in runs>40ms  0.0 %  DUTY>=95   0.0 %  DUTY>=98.5   0.0 %  burst    0 ms  tau rms   7.4  |dq|max   3.4
+  transient vx  7.0 (body 3.67) thigh  applied>=95  16.0 %  on-limit  15.0 %  REQUESTED>=95  18.0 %  u_req p99  1.57  >=98% longest   60 ms, in runs>40ms 13.5 %  DUTY>=95  14.7 %  DUTY>=98.5  12.6 %  burst   60 ms  tau rms  23.8  |dq|max  14.6
+  transient vx  7.0 (body 3.67) wheel  applied>=95   5.0 %  on-limit   3.5 %  REQUESTED>=95   7.0 %  u_req p99  1.01  >=98% longest   20 ms, in runs>40ms  0.0 %  DUTY>=95   2.0 %  DUTY>=98.5   0.4 %  burst    8 ms  tau rms   7.2  |dq|max  36.9
+1069 MB free
+PS_DONE 18:24

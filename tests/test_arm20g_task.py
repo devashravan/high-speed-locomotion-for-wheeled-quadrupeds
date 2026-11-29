@@ -1,4 +1,4 @@
-"""Arm 20g (24 Nov night, ChatGPT rounds 27-28; Soumil: "keep the wheel spacing near the normal standing position, not too
+"""Arm 20g (24 Nov night, ChatGPT rounds 27-28; the team lead: "keep the wheel spacing near the normal standing position, not too
 wide, not too close"). Measured (collab/tools/wheel_spacing.py, base frame): default pose fore-aft 537 mm, track 395 mm;
 20d @370 running on flat: fore-aft median 537 (stride swing 258-785), track front 319 / rear 275; obstacles fore-aft
 median ~495, min 154-188. From 20d @370, launch imitation off, all anchors at 100 % plus a second masked anchor (own Adam)

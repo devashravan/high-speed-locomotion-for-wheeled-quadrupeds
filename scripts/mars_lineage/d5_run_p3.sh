@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local: TRACKING run p3 (28 Nov evening, Soumil "Yes, train tracking"): distil the tracking teacher cm2 into the
+# Local: TRACKING run p3 (28 Nov evening, the team lead "Yes, train tracking"): distil the tracking teacher cm2 into the
 # working base p2 @2160. Teacher = p2 @2160 fed command + bump(command) in every history frame (tools/pwrap.py cmap,
 # Mars ckpt/pkg_ps_cm2): cmap=1.5:0/2:0.10/2.5:0.22/3:0.57/3.5:0.63/4:0.49/4.5:0.31/5:0.12/5.5:0.10/6.2:0
 # Teacher numbers (3 seeds): speed at commands 2 / 2.5 / 3 / 3.5 / 4 / 4.5 / 5 / 5.5 = 2.02 / 2.55 / 2.97 / 3.49 / 4.00 /
