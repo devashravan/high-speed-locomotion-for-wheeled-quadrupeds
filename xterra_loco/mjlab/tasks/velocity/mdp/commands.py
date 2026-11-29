@@ -223,6 +223,22 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             self.num_envs, dtype=torch.bool, device=self.device
         )
         self.overcap_ref_xy = torch.zeros(self.num_envs, 2, device=self.device)
+        # TURN-PRIORITY lane (``rel_turn_envs``): a yaw command past the turn
+        # limit. The actor sees it; the rewards and the row exam score forward
+        # at ``max_turn_accel / |wz|`` (``reward_command``). Never certify.
+        self.is_turn_env = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        if float(getattr(cfg, "rel_turn_envs", 0.0)) > 0.0:
+            if getattr(cfg, "max_turn_accel", None) is None:
+                raise ValueError("XTerraVelocityCommand: rel_turn_envs needs max_turn_accel.")
+            if cfg.init_velocity_prob:
+                # Same desync: the lane rewrites vel_command_b after super().
+                raise ValueError(
+                    "XTerraVelocityCommand: rel_turn_envs and init_velocity_prob "
+                    "cannot both be enabled."
+                )
+            self.metrics["turn_wz_frac_sum"] = z()
+            self.metrics["turn_vx_frac_sum"] = z()
+            self.metrics["turn_n"] = z()
         self.is_axis_only_env = torch.zeros(
             self.num_envs, dtype=torch.bool, device=self.device
         )
@@ -378,6 +394,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
     def _resample_command(self, env_ids: torch.Tensor) -> None:
         self._resample_lanes(env_ids)
         self._apply_launch_lane(env_ids)
+        self._apply_turn_lane(env_ids)
         self._apply_speed_coupling(env_ids)
         self._apply_terrain_speed_caps(env_ids)
         self._set_overcap_reference(env_ids)
@@ -422,6 +439,39 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self.launch_phase[go] = 2
         self.launch_phase[rest] = 1
 
+    def _apply_turn_lane(self, env_ids: torch.Tensor) -> None:
+        """Turn-priority lane (``rel_turn_envs``), after the launch lane. Of
+        the moving envs whose |vx| leaves room above the turn limit
+        (``max_turn_accel / |vx| < wz cap``), ``rel_turn_envs`` get
+        ``|wz| ~ U[max_turn_accel / |vx|, wz cap]`` with a random sign; vx and
+        vy keep their draw. ``_apply_speed_coupling`` leaves their yaw alone
+        and ``reward_command`` scores forward at the speed that turn allows.
+        Standing, heading, world-frame, forward-only and every other lane's
+        envs are left out."""
+        self.is_turn_env[env_ids] = False
+        frac = float(getattr(self.cfg, "rel_turn_envs", 0.0))
+        if frac <= 0.0 or env_ids.numel() == 0:
+            return
+        wz_cap = self._axis_caps()[2][env_ids]
+        wz_lim = self._turn_rate_limit(self.vel_command_b[env_ids, 0])
+        sel = (torch.rand(env_ids.numel(), device=self.device) < frac) & (wz_lim < wz_cap)
+        sel &= self.launch_phase[env_ids] == 0
+        for flag in (
+            self.is_standing_env, self.is_heading_env, self.is_world_env, self.is_forward_env,
+            self.is_probe_env, self.is_lowspeed_env, self.is_sprint_env, self.is_atcap_env,
+            self.is_overcap_env, self.is_axis_only_env,
+        ):
+            sel &= ~flag[env_ids]
+        ids = env_ids[sel]
+        if ids.numel() == 0:
+            return
+        lo, hi = wz_lim[sel], wz_cap[sel]
+        wz = lo + torch.rand_like(lo) * (hi - lo)
+        wz = torch.where(torch.rand_like(wz) < 0.5, -wz, wz)
+        self.vel_command_b[ids, 2] = wz
+        self.vel_command_w[ids, 2] = wz
+        self.is_turn_env[ids] = True
+
     def _set_settle(self, env_ids: torch.Tensor) -> None:
         """Settle of the new segment: ``band_settle_s + |cmd_xy - v_xy| /
         band_settle_accel``, capped at ``band_settle_max_s`` (v_xy the base's
@@ -442,10 +492,22 @@ class XTerraVelocityCommand(UniformVelocityCommand):
     def reward_command(self) -> torch.Tensor:
         """``[N, 3]`` twist the velocity rewards score against: the command,
         with an over-cap env's xy replaced by its reference (the command
-        clipped to its column's cap). The command itself when the lane is off."""
-        if not bool(getattr(self.cfg, "overcap_terrains", None)):
+        clipped to its column's cap), and a turn-priority env's forward
+        replaced by ``sign(vx) min(|vx|, max_turn_accel / |wz|)`` (from the
+        current yaw command, so a per-step yaw cap is followed). The command
+        itself when both lanes are off."""
+        overcap = bool(getattr(self.cfg, "overcap_terrains", None))
+        turn = float(getattr(self.cfg, "rel_turn_envs", 0.0)) > 0.0
+        if not overcap and not turn:
             return self.vel_command_b
-        xy = torch.where(self.is_overcap_env.unsqueeze(1), self.overcap_ref_xy, self.vel_command_b[:, :2])
+        xy = self.vel_command_b[:, :2]
+        if overcap:
+            xy = torch.where(self.is_overcap_env.unsqueeze(1), self.overcap_ref_xy, xy)
+        if turn:
+            vx = xy[:, 0]
+            lim = float(self.cfg.max_turn_accel) / self.vel_command_b[:, 2].abs().clamp_min(1e-6)
+            vx_ref = torch.where(self.is_turn_env, torch.sign(vx) * torch.minimum(vx.abs(), lim), vx)
+            xy = torch.stack([vx_ref, xy[:, 1]], dim=1)
         return torch.cat([xy, self.vel_command_b[:, 2:]], dim=1)
 
     def _set_overcap_reference(self, env_ids: torch.Tensor) -> None:
@@ -481,7 +543,8 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         * ``lateral_fade_speed``: ``|vy| <= y_cap * (1 - (1 - min_frac) *
           clip(|vx| / fade_speed, 0, 1))``. Fixed-axis wheels cannot roll
           sideways, so lateral motion is stepped, which is slow.
-        * ``max_turn_accel``: ``|wz| <= max_turn_accel / |vx|``.
+        * ``max_turn_accel``: ``|wz| <= max_turn_accel / |vx|``, except
+          turn-priority envs (``rel_turn_envs``).
 
         Pure-turn / pure-sidestep envs have ``vx = 0`` and keep their full
         range. Applied to ``vel_command_w`` with the same limits, which is
@@ -502,7 +565,8 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             self.vel_command_b[env_ids, 1] = vy
             self.vel_command_w[env_ids, 1] = vy
         if wz_lim is not None:
-            wz = torch.clamp(self.vel_command_b[env_ids, 2], -wz_lim, wz_lim)
+            wz = self.vel_command_b[env_ids, 2]
+            wz = torch.where(self.is_turn_env[env_ids], wz, torch.clamp(wz, -wz_lim, wz_lim))
             self.vel_command_b[env_ids, 2] = wz
             self.vel_command_w[env_ids, 2] = wz
 
@@ -825,7 +889,18 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             self.metrics["launch_frac_sum"] += torch.where(due, v_xy[:, 0] / cmd_x, zero)
             self.metrics["launch_stall"] += (due & (v_xy[:, 0] < 0.3 * cmd_x)).float()
             self.metrics["launch_n"] += due.float()
-        off_cap = self.is_probe_env | self.is_sprint_env | self.is_overcap_env
+        if float(getattr(self.cfg, "rel_turn_envs", 0.0)) > 0.0:
+            # Turn-priority envs after the settle: measured / commanded yaw
+            # rate and v_x / the reference forward speed.
+            due = self.is_turn_env & (self.time_since_resample >= self.settle_s)
+            wz_cmd = self.vel_command_b[:, 2]
+            wz = self.robot.data.root_link_ang_vel_b[:, 2]
+            self.metrics["turn_wz_frac_sum"] += torch.where(due, wz / torch.where(wz_cmd.abs() < 1e-3, 1e-3, wz_cmd), zero)
+            vx_ref = self.reward_command[:, 0]
+            vx_ref = torch.where(vx_ref.abs() < 1e-3, torch.full_like(vx_ref, 1e-3), vx_ref)
+            self.metrics["turn_vx_frac_sum"] += torch.where(due, v_xy[:, 0] / vx_ref, zero)
+            self.metrics["turn_n"] += due.float()
+        off_cap = self.is_probe_env | self.is_sprint_env | self.is_overcap_env | self.is_turn_env
         certifies = ~off_cap & (self.time_since_resample >= self.settle_s)
         # ``band_*_seen`` ignores the settle; standing envs are excluded
         # explicitly because right after a reset their sampled command is
@@ -988,6 +1063,16 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     """Cap on the commanded centripetal acceleration ``|vx * wz|`` [m/s^2]:
     ``|wz| <= max_turn_accel / |vx|``, applied after every lane and, for
     heading envs, every step. None (default) leaves yaw uncoupled."""
+    rel_turn_envs: float = 0.0
+    """Chance per resample that a moving env with room above the turn limit
+    (``max_turn_accel / |vx|`` below the yaw cap) gets a TURN-PRIORITY
+    command: ``|wz|`` uniform from that limit to the yaw cap, random sign,
+    vx and vy as drawn. The actor sees it; the velocity rewards and the row
+    exam score forward at ``sign(vx) min(|vx|, max_turn_accel / |wz|)``, so
+    the best return turns at the commanded rate and gives up speed. Never
+    certifies. Needs ``max_turn_accel``. Logged: turn_wz_frac_sum / turn_n
+    (measured / commanded yaw rate), turn_vx_frac_sum / turn_n (v_x over the
+    reference). 0.0 disables."""
     lateral_fade_speed: float | None = None
     """``|vx|`` [m/s] at which the lateral cap has faded to
     ``lateral_fade_min_frac * lin_vel_y[1]`` (linear from the full cap at

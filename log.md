@@ -8,7 +8,62 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Split head: Phase 3 blocks after run 2026-11-29_21-29-53 (fall gate for 15 s episodes, lift on face contact)
+## Split head: Phase 3 turn-priority lane (yaw over speed past the turn limit)
+
+**What:**
+- `mdp/commands.py`: new `XTerraVelocityCommandCfg.rel_turn_envs`
+  (default 0, so other tasks are unchanged; needs `max_turn_accel`).
+  - Lane draw: each resample, a moving env whose |vx| leaves room above the
+    turn limit (`max_turn_accel / |vx|` below the yaw cap) joins the lane
+    with this chance. Its yaw is drawn uniform from that limit to the yaw
+    cap, with a random sign. vx and vy keep their draw.
+  - Left out: standing, heading, world-frame, forward-only, launch and
+    every other lane's envs.
+  - `_apply_speed_coupling` leaves lane envs' yaw unclamped.
+  - `reward_command` scores lane envs' forward at
+    `sign(vx) min(|vx|, max_turn_accel / |wz|)`, from the current yaw
+    command. Yaw is scored as commanded.
+  - Lane envs never certify a speed cap.
+  - Logged: `turn_wz_frac_sum`, `turn_vx_frac_sum`, `turn_n`.
+- `config/dhav1w/phase3_env_cfg_split_head.py`: `rel_turn_envs` 0.15,
+  training only.
+- No network, actor observation or deploy change: warm start works.
+
+**Checked (CPU):** the Phase 3 cfg (train and play) and the task registry
+load. A stub of the command class (20,000 envs, no env build) showed:
+- About 14 % of eligible envs in the lane, none of them heading envs.
+- Every lane command above 3 m/s^2, every other command at or below it.
+- The reference within 3 m/s^2: (5, 0, 1) and (6, 0, 1) scored as
+  (3, 0, 1); (5, 0, 0.5) unchanged.
+- `reward_command` equal to the command outside the lane.
+
+The metrics code and the env build were not run.
+
+**Why:**
+- Phase 1's `max_turn_accel` 3 m/s^2 clamps every yaw command to 3 / |vx|
+  (0.6 rad/s at 5 m/s, 0.5 at 6). A command like (5, 0, 1) was never
+  trained, so the policy kept vx and under-turned.
+- For deployment the operator needs yaw first, e.g. to steer around an
+  obstacle at speed. The evaluator sends the commands, so the policy itself
+  has to trade speed for yaw.
+- The lane shows those commands and scores the speed the turn allows.
+  - 3 m/s^2 is mu g at the lowest friction (0.3). The actor cannot see
+    friction, so a fixed worst-floor limit is what it can track. It is also
+    the limit on normal commands, so both map to the same target.
+  - The standing robot tips sideways at about 5.5 m/s^2 (CoM 0.35 m up,
+    wheels 0.198 m either side of the centreline).
+
+**Watch:**
+- `Metrics/twist/turn_wz_frac_sum / turn_n` and `turn_vx_frac_sum /
+  turn_n`, both towards 1.
+- Yaw tracking and speed on normal envs, which should not drop.
+- Gait terms in lane envs: `speed_gate` still reads the raw vx, so the
+  legs' share reads high (2.25 m/s at vx 5 against 0.25 for the 3 m/s
+  reference).
+- Phase 1's play cfg still sets `max_turn_accel`, so a play-mode command
+  can still have its yaw clamped at speed.
+
+## `0875d3d` Split head: Phase 3 blocks after run 2026-11-29_21-29-53 (fall gate for 15 s episodes, lift on face contact)
 
 **What (`config/dhav1w/phase3_env_cfg_split_head.py`):**
 - Fall gate on the speed caps: raise only below 7 % falls per episode,

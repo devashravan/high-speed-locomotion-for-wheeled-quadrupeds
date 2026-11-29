@@ -40,6 +40,15 @@ Commands
     legs get a share and the gait terms open, which obstacles need. Rows
     still promote from 1.2 m/s (Phase 1's ``row_promote_cap_by_column``),
     so obstacle height climbs apart from the speed.
+  - Turn-priority lane (``rel_turn_envs`` 0.15 per resample): Phase 1's
+    ``max_turn_accel`` 3 m/s^2 clamps every yaw command to 3 / |vx| (0.6
+    rad/s at 5 m/s), so a command like (5, 0, 1) was never trained and the
+    policy kept vx and under-turned. In the lane, a moving env with |vx|
+    above 2 m/s (3 / 1.5 rad/s) keeps a yaw from 3 / |vx| to 1.5 rad/s, and
+    forward is scored at min(|vx|, 3 / |wz|): (5, 0, 1) and (6, 0, 1) at
+    3 m/s and 1 rad/s. Yaw is scored as commanded. 3 m/s^2 is mu g at the
+    lowest friction (0.3); the standing robot tips sideways at about
+    5.5 m/s^2 (CoM 0.35 m up, wheels 0.198 m either side). Never certifies.
 Rewards (everything else as Phase 2)
   - Gait terms (``trot_gait``, ``wheel_air_time``, ``swing_clearance``) gated
     on the legs' share of the command, ||(max(|vx| - 2.75, 0), vy)||
@@ -109,7 +118,9 @@ Curriculum
 Watch: the flat cap past 5 m/s, stance rim speed against the axle (slip
 under 0.2 m/s), rear-knee saturation in swing, legs stepping below 2.75 m/s
 on flat, ``wheel_stall`` on blocks, yaw at cruise, ``Metrics/twist/launch_*``
-once the wheels drive, and ``self_collision`` terminations on blocks.
+once the wheels drive, ``self_collision`` terminations on blocks, and
+``Metrics/twist/turn_*`` (turn_wz_frac_sum / turn_n near 1, turn_vx_frac_sum
+/ turn_n near 1).
 """
 
 from mjlab.envs import ManagerBasedRlEnvCfg
@@ -145,6 +156,7 @@ _MIN_FALL_FRAC_DOWN = 0.19  # per 15 s episode; Phase 1-2: 0.30 per 25 s
 _FRICTION = (0.3, 1.2)  # wheel mu per episode (Phase 1-2: 0.3-1.5)
 _TRACK_K = 0.3  # as Phase 1-2
 _OBSTACLE_SPEED_CAPS = {"blocks": 4.5}  # m/s ceiling; Phase 1-2: 2.0
+_TURN_ENVS = 0.15  # turn-priority lane, chance per resample of an eligible env
 
 # ---- rewards ----
 _GAIT_TERMS = ("trot_gait", "wheel_air_time", "swing_clearance")
@@ -236,5 +248,7 @@ def dhav1w_phase3_split_head_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg
     friction.params = {**friction.params, "ranges": _FRICTION}
     # At-cap commands last the episode, so the judge sees steady running.
     twist.atcap_hold = True
+    # Yaw past the turn limit, forward scored at max_turn_accel / |wz|.
+    twist.rel_turn_envs = _TURN_ENVS
 
     return cfg
