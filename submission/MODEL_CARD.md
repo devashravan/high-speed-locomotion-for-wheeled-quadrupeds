@@ -134,6 +134,10 @@ distance from the command. Nominal stance height 0.44049 m.
 | ωz +0.50 | ωz +0.458 (err 0.042) | 0.432 | no |
 | ωz +1.00 | ωz +0.957 (err 0.043) | 0.446 | no |
 
+**This table is a mean, not the top speed.** Each row averages seconds 2.5–8 of an 8 s run
+from standing, so the fast rows still contain part of the acceleration. The top speed comes
+from the 100 m dash below: **6.19 m/s peak, 6.09 m/s held** at the 7 m/s command.
+
 Aggregate over 17 runs: `vx_err_rms` 0.266 m/s, `yaw_err_rms` 0.070 rad/s, `track_lin_exp`
 0.673, `alive_frac` 1.00, no falls. CoT for forward commands: 0.18 at 0.5 m/s, 0.26–0.44 at
 1–4 m/s, 0.62 at 5 m/s, 0.81–0.82 at 6–7 m/s. The 6 and 7 m/s rows are the mean of seconds
