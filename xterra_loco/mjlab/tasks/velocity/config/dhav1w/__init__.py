@@ -1034,3 +1034,14 @@ register_mjlab_task(
     rl_cfg=r3_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+# rl_ownfast stage r4s (30 Nov 2026): r3 env + sprint teacher (rear-knee fold, s3a spec) on flat unloaded sprint rows
+from .phase4_r3_env_cfg import r4s_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-R4s",
+    env_cfg=r3_env_cfg(),
+    play_env_cfg=r3_env_cfg(play=True),
+    rl_cfg=r4s_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)

@@ -115,3 +115,11 @@ def r3_runner_cfg():
     cfg.algorithm.class_name = "xterra_loco.mjlab.rl.r3_bc:R3BCPPO"
     cfg.run_name = "r3"
     return cfg
+
+
+def r4s_runner_cfg():
+    """Stage r4s: the r3 env with the sprint-teacher trainer (rl/r4_bc.py)."""
+    cfg = r3_runner_cfg()
+    cfg.algorithm.class_name = "xterra_loco.mjlab.rl.r4_bc:R4BCPPO"
+    cfg.run_name = "r4s"
+    return cfg
