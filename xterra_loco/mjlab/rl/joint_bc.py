@@ -233,6 +233,15 @@ class TrackBCPPO(JointBCPPO):
         assert self._e_roff is None or (len(self._e_roff) in (2, 4) and max(abs(v) for v in self._e_roff) <= 0.3), ro
         self._e_s0 = g("XT_D2_E_S0", "0")        # e3: ramp progress to start from when continuing a distilled student
         self._e_flat = os.environ.get("XT_D2_E_FLAT", "0") == "1"
+        # s3c (29 Nov): with XT_D2_S3_ALL=1 the teacher labels every STRAIGHT row of the band (flat, rough, loaded);
+        # only turning rows keep the parent. s3a / s3b showed the flat-only mask cannot be learnt: the actor does not
+        # observe "flat, unloaded", so it settled at the row share (teacher rows 60 % of the band, copy 0.59).
+        self._s3_all = os.environ.get("XT_D2_S3_ALL", "0") == "1"
+        # m2a (29 Nov night, the team lead "Yes, two stages"; Codex 190): with XT_D2_BAND_W >= 0 the rows of the band that are
+        # NOT teacher rows (rough tile, payload, steering command) no longer take the parent at weight 1; they take
+        # the TEACHER jit's own output at weight XT_D2_BAND_W (0 = free for PPO, so the contact termination on every
+        # tile can act there). Needed when the hold target (p2) is not the policy the run starts from (m1).
+        self._band_w = g("XT_D2_BAND_W", "-1")
         # e7: with XT_D2_E_FLAT_WHEEL=1 the wheel bound (label clamp + hinge) is also limited to flat, unloaded rows,
         # so on rough ground and under payload the target is the parent's own wheel command (limits there are
         # reported, not gated; the cap-only wrapper's battery showed the cap alone can cost obstacle cases).
@@ -335,6 +344,23 @@ class TrackBCPPO(JointBCPPO):
                 dd = (self._p_jit(a[~pm][:4096]).to(tgt.dtype) - tgt[~pm][:4096]).abs()
                 print(f"[INFO] TrackBCPPO: teacher vs parent on rows below the gate: max |diff| {float(dd.max()):.5f}, "
                       f"99.9 % {float(torch.quantile(dd.flatten(), 0.999)):.5f} action units ({int((~pm).sum())} rows)")
+            if self._e_flat:
+                # speed plan stage 3 (29 Nov, Codex 181): the teacher is a FLAT SPRINT teacher (as a wrapper it loses
+                # obstacle cases). Its labels apply only on straight rows on a flat tile with no payload; every other
+                # row of the high-command band keeps the parent as target, at weight 1.
+                flat = obs["xt_flat"].reshape(-1).bool()
+                if self._s3_all:
+                    flat = torch.ones_like(flat)
+                if self._band_w >= 0.0:
+                    if self._band_w > 0.0 and bool(pm.any()):
+                        tgt[pm] = self._p_jit(a[pm]).to(tgt.dtype)
+                    w = torch.where(pm, torch.full_like(w, self._band_w), w)
+                else:
+                    w = torch.where(pm, torch.ones_like(w), w)
+                cy3, cw3 = a[:, 3 * (hh - 1) + 1], a[:, 3 * (hh - 1) + 2]
+                sets = dict(sets)
+                sets["pband"] = pm
+                pm = pm & flat & (cy3.abs() < 0.05) & (cw3.abs() < 0.1)
             if bool(pm.any()):
                 sp = min(max((self._updates_done - self._actor_freeze + 1) / self._p_ramp, 0.0), 1.0)
                 tt = self._p_jit(a[pm]).to(tgt.dtype)
@@ -401,11 +427,10 @@ class TrackBCPPO(JointBCPPO):
         flat_on = self._e_flat and getattr(self, "_anchor_mask_buf", None) is not None
         if flat_on:                              # e5: per-transition "flat tile, unloaded" flag for _d2_target
             self.storage.observations["xt_flat"] = self._anchor_mask_buf.clone().float().unsqueeze(-1)
+        assert not (self._p_path and self._e_flat) or flat_on, "stage 3: the flat mask is missing (XT_D2_E_FLAT=1 needs the recorder)"
         out = super().update()
         if flat_on:
             out["e_flat_frac"] = float(self._anchor_mask_buf.float().mean())
-            if "xt_flat" in self.storage.observations.keys():
-                del self.storage.observations["xt_flat"]
         dev = torch.device(self.device)
         with torch.no_grad(), torch.random.fork_rng(devices=[dev] if dev.type == "cuda" else []):   # Codex 146
             obs_all = self.storage.observations.flatten(0, 1)
@@ -421,7 +446,45 @@ class TrackBCPPO(JointBCPPO):
                     out[f"d2_rmse_{k}_legs"] = float(d[s][:, list(LEGS)].square().mean().sqrt())
                     out[f"d2_rmse_{k}_wheels"] = float(d[s][:, list(WHEELS)].square().mean().sqrt())
             out["d2_bc_rows"] = float((w > 0).float().mean())
+            if "pteach" in sets and bool(sets["pteach"].any()):
+                # s3b (29 Nov, Codex 185): HOW MUCH of the teacher's correction has the student copied? On the teacher
+                # rows: copy = <student - parent, label - parent> / |label - parent|^2 on the rear knees (1 = all of
+                # it) and on the front knees; and the rear-knee label error split by the rear thigh speed (the fold
+                # switches at -2 rad/s: error only near the switch = the switch is the problem, error everywhere =
+                # the objective is).
+                pm2 = sets["pteach"]
+                ref2 = self._ref()
+                ref2(o, stochastic_output=True)
+                par = ref2.output_distribution_params[0].detach()
+                stu = d + tgt
+                for nm2, cols in (("rear_knee", [10, 14]), ("front_knee", [2, 6]), ("rear_thigh", [9, 13])):
+                    dt2, ds2 = (tgt - par)[pm2][:, cols], (stu - par)[pm2][:, cols]
+                    den = float((dt2 * dt2).sum())
+                    if den > 1e-8:
+                        out[f"s3_copy_{nm2}"] = float((ds2 * dt2).sum()) / den
+                hh2 = o["actor"].shape[-1] // ONE_STEP_WIDTH
+                jv2 = hh2 * 25 + 16 * (hh2 - 1)
+                vth = o["actor"][pm2][:, [jv2 + 9, jv2 + 13]] / 0.05
+                er2 = (stu - tgt)[pm2][:, [10, 14]]
+                for nm2, m2 in (("fast", vth < -3.0), ("mid", (vth >= -3.0) & (vth <= -1.0)), ("slow", vth > -1.0)):
+                    if bool(m2.any()):
+                        out[f"s3_rk_rmse_{nm2}"] = float(er2[m2].square().mean().sqrt())
+                # s3c: the same copy fraction on the straight band rows that are NOT teacher rows (rough tile or
+                # payload; label = parent). About the same value as on the teacher rows = the actor cannot tell the
+                # two kinds of row apart; near 0 = it can.
+                if "pband" in sets and self._p_jit is not None:
+                    ca2 = o["actor"]
+                    off2 = sets["pband"] & ~pm2 & (ca2[:, 3 * (hh2 - 1) + 1].abs() < 0.05) & (ca2[:, 3 * (hh2 - 1) + 2].abs() < 0.1)
+                    out["s3_frac_off"] = float(off2.float().mean())
+                    if bool(off2.any()):
+                        dt3 = (self._p_jit(ca2[off2]).to(par.dtype) - par[off2])[:, [10, 14]]
+                        ds3 = (stu - par)[off2][:, [10, 14]]
+                        den3 = float((dt3 * dt3).sum())
+                        if den3 > 1e-8:
+                            out["s3_copy_rear_knee_off"] = float((ds3 * dt3).sum()) / den3
             if self._e_alpha > 0.0:
                 out["e_wheel_excess_action"], out["e_wheel_over_bound_frac"] = self._e_last
+        if flat_on and "xt_flat" in self.storage.observations.keys():     # kept until after the diagnostics above
+            del self.storage.observations["xt_flat"]
         return out
 # ===== end Objective D2 TrackBC =====

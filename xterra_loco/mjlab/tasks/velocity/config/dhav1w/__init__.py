@@ -990,3 +990,14 @@ register_mjlab_task(
     rl_cfg=arm21d2_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+# rl_ownfast stage r1 (29 Nov 2026): p2 @2160 retrained under the flipped braking law; plans/rl_ownfast/06_agreed_plan_r1.md
+from .phase4_r1_env_cfg import r1_env_cfg, r1_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-R1",
+    env_cfg=r1_env_cfg(),
+    play_env_cfg=r1_env_cfg(play=True),
+    rl_cfg=r1_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
