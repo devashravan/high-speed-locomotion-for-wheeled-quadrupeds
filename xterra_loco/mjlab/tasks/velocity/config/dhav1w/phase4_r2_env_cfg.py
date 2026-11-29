@@ -77,7 +77,9 @@ def _r2_state(env):
     mag = c.abs().amax(dim=1)
     new_ep = env.episode_length_buf <= 1
     st["zt"] = torch.where(mag <= R2_GATE_IN, st["zt"] + dt, torch.where(mag >= R2_GATE_OUT, torch.zeros_like(mag), st["zt"]))
-    st["zt"][new_ep] = R2_GATE_T + R2_GATE_BLEND                         # an episode that spawns at zero is standing
+    # an episode that spawns at a zero command is standing (r2a2 fix: only those, not every new episode)
+    st["zt"] = torch.where(new_ep & (mag <= R2_GATE_IN), torch.full_like(mag, R2_GATE_T + R2_GATE_BLEND),
+                           torch.where(new_ep, torch.zeros_like(mag), st["zt"]))
     changed = (c - st["cmd_prev"]).abs().amax(dim=1) > 1e-4
     st["since_cmd"] = torch.where(changed | new_ep, torch.zeros_like(mag), st["since_cmd"] + dt)
     st["cmd_prev"] = c.clone()

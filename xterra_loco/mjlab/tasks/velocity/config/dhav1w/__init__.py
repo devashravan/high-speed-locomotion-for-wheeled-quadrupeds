@@ -1012,3 +1012,14 @@ register_mjlab_task(
     rl_cfg=r2a_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+# rl_ownfast stage r2a2 (30 Nov 2026): r2a + low-speed teacher, stance correction, stance-creep episodes; plan 10
+from .phase4_r2a2_env_cfg import r2a2_env_cfg, r2a2_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-R2a2",
+    env_cfg=r2a2_env_cfg(),
+    play_env_cfg=r2a2_env_cfg(play=True),
+    rl_cfg=r2a2_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)

@@ -73,7 +73,9 @@ class R1BCPPO(TrackBCPPO):
             p = f.to(row.device).float().view(-1, N_FEAT).clone()
             d = dones.to(row.device).bool().view(-1)
             p[d] = 0.0
-            p[d, 3] = 1.0                    # a fresh episode: no stop under way, standing label fully on
+            # r2a2 fix (Codex): the env wrote this feature before the reset, so it describes the OLD episode. Mark
+            # the row "loaded, not standing": no release, no stance label (the conservative class) until the next step.
+            p[d, 1] = 1.0
             self._r1_pending = p
         super().process_env_step(obs, rewards, dones, extras)
 
