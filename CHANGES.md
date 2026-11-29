@@ -3388,3 +3388,7 @@ raised on ordinary rows, launch correction if its bench test passes; m2b = push 
 The trainer code that ran on the GPU box is the tree in `xterra_loco/` plus the blocks in
 `scripts/collab_tools/patch_objd2.py` / `patch_objd2_alg.txt`, which the launcher applies before every run; the
 blocks in `xterra_loco/` itself are the 28 Nov state.
+
+**submission/ = s3d @2270 (30 Nov).** `final.pt` = `runs/s3d_2270/model_2270_jit.pt`, `final_weights.pt` = `model_2270.pt`,
+`deploy.yaml` (forward limit 7.0) and `agent.yaml` of the same run, `MODEL_CARD.md` in the format of the baseline card.
+`scripts/export_final.py` is the file of the main branch, unchanged; its `--check` passes (obs 360 -> action 16).
