@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import argparse
 
+import os as _os
+
 import numpy as np
 
 # Fallback table, mirroring xterra_loco/mjlab/assets/*/‌*_constants.py, used only
@@ -69,11 +71,19 @@ def add_actuator_args(parser: argparse.ArgumentParser) -> None:
              "else the flat effort cap. 'ideal' forces the flat cap, which is "
              "what runs before 2026-07-23 used -- pass it to reproduce them.")
     parser.add_argument(
-        "--leg-curve", choices=("linear", "measured"), default="linear",
-        help="Leg (hip / thigh / calf) torque-speed law. 'linear' (default): the DC "
-             "motor line above (dhav1w_constants, what mjlab trains with). 'measured': "
-             "the judge's dyno P50 curve (21 Nov) on the motoring side; braking keeps "
-             "the plateau torque (no braking data yet). --torque-scale scales it too.")
+        "--leg-curve", choices=("linear", "measured"), default="measured",
+        help="Leg (hip / thigh / calf) torque-speed law. 'measured' (default, the "
+             "organiser's evaluation law): the judge's dyno P50 curve (21 Nov) on the "
+             "motoring side. 'linear': the DC motor line of deploy.yaml / "
+             "dhav1w_constants. --torque-scale scales both.")
+    parser.add_argument(
+        "--leg-brake", choices=("mirror", "plateau"),
+        default=("plateau" if _os.environ.get("XT_LEG_BRAKE", "") == "plateau" else "mirror"),
+        help="Braking side of the measured leg curve. 'mirror' (default; organiser, "
+             "Discord 29 Nov: 'for the braking you can just flip the motoring curve'): "
+             "the braking limit equals the motoring curve at the same speed, so no "
+             "torque above the no-load speed. 'plateau': full plateau torque at any "
+             "speed (the old assumption). Env XT_LEG_BRAKE=plateau sets the default.")
     parser.add_argument(
         "--actuator-report", action="store_true",
         help="Print the resolved per-joint torque-speed parameters and exit "
@@ -116,6 +126,7 @@ class ActuatorModel:
         # Measured leg curve: replaces the line on hip / thigh / calf.
         self.measured = np.zeros(n, dtype=bool)
         self.gear = np.ones(n)
+        self.brake_mirror = getattr(args, "leg_brake", "plateau") == "mirror"
         if getattr(args, "leg_curve", "linear") == "measured":
             for i, jn in enumerate(self.names):
                 for key, g in _MEASURED_LEG_GEAR.items():
@@ -157,9 +168,13 @@ class ActuatorModel:
             with np.errstate(invalid="ignore", divide="ignore"):
                 scale = np.where(self._effort0[m] > 0, self.effort[m] / self._effort0[m], 1.0)
             drive = measured_leg_drive_limit(dq[m], self.gear[m]) * scale
-            brake = MEASURED_LEG_PLATEAU * self.gear[m] * scale
+            if self.brake_mirror:
+                # Braking (torque against the motion) = the motoring curve flipped.
+                brake = drive
+            else:
+                brake = MEASURED_LEG_PLATEAU * self.gear[m] * scale
             pos = dq[m] >= 0.0
-            # Motoring (torque along the motion) follows the curve; braking keeps the plateau.
+            # Motoring (torque along the motion) follows the curve.
             hi[m] = np.where(pos, drive, brake)
             lo[m] = np.where(pos, -brake, -drive)
         return lo, hi
@@ -201,7 +216,9 @@ class ActuatorModel:
         if "measured" in srcs:
             lines.append("         measured legs: judge's dyno P50 curve (21 Nov), motoring side "
                          "38.7 N.m to 9.9 rad/s, zero at 24.3 (knee x2 torque, /2 speed); "
-                         "braking at the plateau (no data). sat / v_nl above = plateau / no-load.")
+                         + ("braking = the motoring curve flipped (organiser's rule). "
+                            if self.brake_mirror else "braking at the plateau. ")
+                         + "sat / v_nl above = plateau / no-load.")
         if "fallback" in srcs:
             lines.append("         NOTE: this checkpoint's deploy.yaml predates the "
                          "'actuator' block; parameters came from the built-in table. "

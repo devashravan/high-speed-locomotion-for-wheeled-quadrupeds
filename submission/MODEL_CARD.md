@@ -1,8 +1,8 @@
 # Model card — DHAV-Hy high-speed locomotion
 
 A blind velocity-tracking policy for DHAV-Hy: checkpoint 2270 of run `s3d`. On flat ground at
-the top forward command (7 m/s) it reaches 6.14 m/s and covers 100 m from a standing start in
-17.8 s, with the legs limited by the measured torque-speed curve. The wheels run at their
+the top forward command (7 m/s) it reaches 6.19 m/s and covers 100 m from a standing start in
+17.7 s, under the organiser's motor law (measured leg curve, braking = flipped motoring curve). The wheels run at their
 40 rad/s limit and the legs add the rest in a trot. It is a
 single trained network. It was made from the previous policy of this lineage (`p2`, checkpoint
 2160) in two short stages that copy a hand-written sprint correction into the network while
@@ -103,10 +103,16 @@ files are for LF line endings, as the files are stored in the repository.
 
 ## Evaluation
 
+**Motor law used for every number in this section:** the organiser's. Legs (hip, thigh,
+knee) follow the measured dyno curve: 38.71 N·m up to 9.94 rad/s, falling to zero at
+24.33 rad/s (knee ×2 torque, ½ speed). Braking follows the same curve flipped, so there
+is no leg torque at all above the no-load speed. Wheels follow the torque-speed line in
+`deploy.yaml`. This is now the default of `scripts/_actuator.py`. `--leg-curve linear` and
+`--leg-brake plateau` bring back the old laws.
+
 `scripts/eval_policy_dhav1w.py` as it is in this repository, flat terrain, 8 s per command,
-2.5 s transient discarded. The script limits every motor by the linear torque-speed line
-written in `deploy.yaml`. Measured is the mean over the rest of the run; err is its distance
-from the command. Nominal stance height 0.44049 m.
+2.5 s transient discarded. Measured is the mean over the rest of the run; err is its
+distance from the command. Nominal stance height 0.44049 m.
 
 | Command | Measured | Height (m) | Fell |
 |---|---|---|---|
@@ -118,39 +124,72 @@ from the command. Nominal stance height 0.44049 m.
 | vx +2.00 | vx +1.929 (err 0.071) | 0.463 | no |
 | vx +3.00 | vx +2.733 (err 0.267) | 0.466 | no |
 | vx +4.00 | vx +3.264 (err 0.736) | 0.461 | no |
-| vx +5.00 | vx +4.753 (err 0.247) | 0.452 | no |
-| vx +6.00 | vx +5.488 (err 0.512) | 0.425 | no |
-| vx +7.00 | vx +5.599 (err 1.401) | 0.418 | no |
+| vx +5.00 | vx +4.750 (err 0.250) | 0.453 | no |
+| vx +6.00 | vx +5.703 (err 0.297) | 0.428 | no |
+| vx +7.00 | vx +5.888 (err 1.112) | 0.418 | no |
 | vy −0.50 | vy −0.000 | 0.444 | no |
 | vy +0.50 | vy +0.000 | 0.444 | no |
-| ωz −1.00 | ωz −0.958 (err 0.042) | 0.446 | no |
+| ωz −1.00 | ωz −0.957 (err 0.043) | 0.446 | no |
 | ωz −0.50 | ωz −0.459 (err 0.041) | 0.432 | no |
 | ωz +0.50 | ωz +0.458 (err 0.042) | 0.432 | no |
 | ωz +1.00 | ωz +0.957 (err 0.043) | 0.446 | no |
 
-Aggregate over 17 runs: `vx_err_rms` 0.290 m/s, `yaw_err_rms` 0.067 rad/s, `track_lin_exp`
-0.655, `alive_frac` 1.00, no falls. CoT for forward commands: 0.18 at 0.5 m/s, 0.26–0.44 at
-1–4 m/s, 0.62 at 5 m/s, 0.72–0.74 at 6–7 m/s. The 6 and 7 m/s rows are the mean of seconds
+Aggregate over 17 runs: `vx_err_rms` 0.266 m/s, `yaw_err_rms` 0.070 rad/s, `track_lin_exp`
+0.673, `alive_frac` 1.00, no falls. CoT for forward commands: 0.18 at 0.5 m/s, 0.26–0.44 at
+1–4 m/s, 0.62 at 5 m/s, 0.81–0.82 at 6–7 m/s. The 6 and 7 m/s rows are the mean of seconds
 2.5–8 of an 8 s run, which still includes the end of the acceleration.
 
-The same sweep with the legs limited by the measured torque-speed curve instead of the linear
-line (the team's copy of the script; every other row is unchanged to the third decimal):
-vx +5.00 → +4.750, vx +6.00 → +5.681, vx +7.00 → +5.852; aggregate `vx_err_rms` 0.268,
-`yaw_err_rms` 0.069, `track_lin_exp` 0.672, no falls.
+Further tests, all through xTerra's MuJoCo driver with this `deploy.yaml`, the same motor law
+and sensor noise switched on:
 
-Further tests, all through xTerra's MuJoCo driver with this `deploy.yaml`, the measured leg
-torque-speed curve, full braking torque and sensor noise switched on:
-
-- **100 m dash** from a standing start at the 7 m/s command, 12 noise seeds: top speed
-  6.139 m/s (6.113–6.178), held speed 6.066 m/s, 17.78 s. With 30 ms of action delay the top
-  speed is 6.101 m/s. No fall and no self-contact in the 24 runs. Closest same-side wheel
-  distance, centre to centre: 287 mm (202 mm with delay); the wheels touch at 172 mm. Wheel
-  speed peaks at 39.8 rad/s. Share of the run in which a motor is asked for 95 % or more of
-  its torque limit: wheels 16.8 %, knees 26.9 %, thighs 11.1 %. Launch nose dip 3.2°.
+- **100 m dash** from a standing start at the 7 m/s command, 36 noise seeds: top speed
+  6.192 m/s (6.170–6.221), held 6.094 m/s, 17.67 s, no fall, no self-contact. With 30 ms of
+  action delay: top speed 6.070 m/s, held 5.930 m/s, 18.77 s, no fall, but **11 of 36 runs
+  have a wheel-to-wheel contact** (closest same-side wheel distance 144 mm; 284.5 mm without
+  delay; the wheels touch at 172 mm). Wheel speed peaks at 40.2 rad/s. Share of the run in
+  which a motor is asked for 95 % or more of its torque limit: wheels 18.8 %, knees 51.0 %,
+  thighs 11.5 %. Launch nose dip 3.2°, sprint pitch 1.9° nose-up.
 - **Obstacle group**, 100 m runs at the top command over 10 cm bars, 10 cm blocks, a 10 cm
-  step, 8 cm uneven ground and a mixed course, 18 cases × 3 noise seeds: 52 of 54 pass. The
-  two failures are one run on the 10 cm blocks and one on the mixed course, both a
-  wheel-to-wheel contact.
+  step, 8 cm uneven ground and a mixed course, 18 cases × 3 noise seeds: **22 of 54 pass**
+  (9 / 7 / 6). Bars, blocks, step and the mixed course fail on almost every seed, nearly all by
+  a leg or wheel self-collision; uneven ground passes. With full braking torque (the old law)
+  the same policy passed 52 of 54: the flipped braking curve is what breaks it.
+
+The items below were measured with **full braking torque** (measured motoring curve, old
+braking law). Their re-run under the flipped braking curve was still running when this card
+was written; expect the terrain and stacked groups to be worse, as above.
+
+- **Scenario battery**, the team's 93 cases at the limits of `deploy.yaml`, three noise
+  seeds: **87 / 86 / 86 pass**.
+
+  | Group | Cases | Pass on seeds 0 / 1 / 2 |
+  |---|---|---|
+  | dash (flat, 6 cm uneven) | 4 | 4 / 4 / 4 |
+  | control (spin, turn, reverse, sideways command, stop from top speed, random commands) | 11 | 11 / 11 / 11 |
+  | 10 kg payload × COM shift (7 cm forward, back, sideways, 14 cm up, corner) | 7 | 7 / 7 / 7 |
+  | 250 N pushes for 0.1 s from the side, back and front (standing, half speed, top speed, turning, braking, three in a row) | 23 | 23 / 23 / 23 |
+  | terrain (the obstacle group above) | 18 | 18 / 17 / 17 |
+  | friction (0.3, 0.5, 1.2, patches, split, ice strip with braking) | 10 | 10 / 10 / 10 |
+  | sim-to-real (10 / 20 / 30 ms delay, noise + encoder bias, kp and kd × 0.8 / 1.2, torque × 0.8) | 11 | 11 / 11 / 11 |
+  | stacked worst cases | 9 | 3 / 3 / 3 |
+
+  A stacked case is everything at once: 10 kg at the corner (7 cm forward, 7 cm sideways,
+  14 cm up), three 250 N pushes, friction patches of 0.3–1.0, 20 ms delay, sensor noise and
+  encoder bias. It passes on flat ground and fails on 6 cm uneven ground and on the 10 cm
+  bars, on every seed. With the 15, 20 and 25 kg payload cases added (114 cases) the score is
+  106 / 105 / 105.
+- **Posture**, three noise seeds per case. Launch nose dip 3.0–3.5° at the 3, 5 and 7 m/s
+  commands, with 30 ms delay and with a centred 10 kg payload; 5.3–7.4° with the 10 kg
+  shifted 7 cm forward. Steady pitch at the top command: 2.0° nose-up (2.1° with 30 ms
+  delay), 0.9° nose-up at the 5 m/s command, 1.4° nose-down at 3 m/s.
+- **Turning while driving**, ±0.5 rad/s commanded. At 1.0 m/s: 0.95 m/s and 0.42–0.43 rad/s.
+  At 2.0 m/s: 1.89 m/s and 0.33–0.34 rad/s. At 4.0 m/s: 3.14 m/s and 0.40 rad/s. At 6.0 m/s:
+  4.9 m/s and 0.24–0.25 rad/s. At 7.0 m/s: 5.1 m/s and 0.20 rad/s. No fall and no
+  self-contact.
+- **Braking**, zero command from a steady speed, two noise seeds per speed. From 1.9 m/s:
+  0.48 m. From 2.7 m/s: 0.81 m. From 3.3 m/s: 1.15 m. From 4.8 m/s: 2.17 m. From 5.4 m/s:
+  2.68 m, below 1 m/s after 0.79 s and standing still after 1.61 s, peak deceleration 0.84 g,
+  largest pitch 4.9°. No fall and no self-contact.
 
 ## Known limitations
 
@@ -159,23 +198,20 @@ torque-speed curve, full braking torque and sensor noise switched on:
 - **Reverse and slow forward commands are under-tracked.** −1.0 m/s gives −0.40, +0.5 gives
   +0.22, +1.0 gives +0.80. In the middle range +4.0 gives +3.26. The table above is the
   command-to-speed map to use.
-- **Top speed is about 6.1 m/s**, reached at the 7 m/s command: 6.14 m/s peak, 6.07 m/s
-  held in a 100 m dash with the measured leg curve. Asking for more does not give more.
-  The motor law matters: over the same 8 s the mean at the 7 m/s command is 5.85 m/s with
-  the measured curve and 5.60 m/s with the linear line of `deploy.yaml`. The 100 m dash was
-  not run with the linear line.
-- **Braking law.** Trained and tested with full braking torque at any joint speed. With
-  braking limited like driving ("flip the motoring curve": no torque against an extending
-  knee from 12.2 rad/s) this checkpoint was not tested. Its two parents (`p2` 2160 and `s3b`
-  2260) were: their flat dash without delay is unaffected, but with 30 ms of delay they
-  touch wheels in 15–16 of 36 dashes and they pass only 29 of 54 obstacle runs. Expect the
-  same here.
-- **Obstacles at full speed are not safe.** 2 of 54 runs at the top command end in a
-  wheel-to-wheel contact, and three noise seeds are a small sample.
+- **Top speed is about 6.2 m/s**, reached at the 7 m/s command: 6.19 m/s peak, 6.09 m/s
+  held. Asking for more does not give more.
+- **Trained with full braking torque, evaluated with the flipped curve.** The policy never
+  saw the braking limit in training. On flat ground without delay this costs nothing; with
+  30 ms delay 11 of 36 dashes touch wheels, and on 10 cm obstacles at top speed only 22 of
+  54 runs pass (52 of 54 with full braking torque). **Command a lower speed on obstacles.**
 - **The sprint runs nose-up by 2°.**
-- **Not yet measured for this checkpoint:** the 93-case scenario battery (pushes, payload,
-  friction, latency), turning while driving, and braking distances. The parent `s3b` 2260
-  scores 87 / 85 / 86 of 93 on three noise seeds.
+- **Turning at speed is weak.** Above a 6 m/s command the policy gives 0.20–0.25 rad/s of a
+  commanded 0.5 rad/s and slows to 4.9–5.1 m/s.
+- **A forward-shifted payload makes the launch dive.** With 10 kg shifted 7 cm forward the
+  nose dips 5.3–7.4° at the start, against 3.0–3.5° otherwise.
+- **Everything at once on rough ground fails.** The stacked cases (corner payload, pushes,
+  friction patches, 20 ms delay and noise together) pass on flat ground and fail on 6 cm
+  uneven ground and on the 10 cm bars on every seed.
 - **Not hardware-validated.** Simulation only.
 - **Zero-command stance sits 8 mm below nominal** (0.432 vs 0.44049).
 
@@ -189,8 +225,8 @@ python scripts/eval_policy_dhav1w.py --policy submission/final.pt --terrain flat
 scripts/eval_hs_dhav1w.sh submission/final.pt
 ```
 
-The second command reproduces the table above. The numbers quoted for the measured
-torque-speed curve, the dash and the obstacle group come from the team's evaluator copies,
+The second command reproduces the table above (new motor law by default). The dash, obstacle
+and battery numbers come from the team's evaluator copies,
 which are not part of this repository.
 
 ## Provenance

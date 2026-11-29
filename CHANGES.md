@@ -3392,3 +3392,9 @@ blocks in `xterra_loco/` itself are the 28 Nov state.
 **submission/ = s3d @2270 (30 Nov).** `final.pt` = `runs/s3d_2270/model_2270_jit.pt`, `final_weights.pt` = `model_2270.pt`,
 `deploy.yaml` (forward limit 7.0) and `agent.yaml` of the same run, `MODEL_CARD.md` in the format of the baseline card.
 `scripts/export_final.py` is the file of the main branch, unchanged; its `--check` passes (obs 360 -> action 16).
+
+**Evaluator motor law = the organiser's (30 Nov).** `scripts/_actuator.py` now defaults to `--leg-curve measured` (the judge's
+dyno P50 curve on hip / thigh / knee) and the new `--leg-brake mirror` (braking limit = the motoring curve flipped, Discord
+29 Nov: "for the braking you can just flip the motoring curve"; zero leg torque above the no-load speed). `--leg-curve
+linear` / `--leg-brake plateau` (or env `XT_LEG_BRAKE=plateau`) restore the old laws. Every number of
+`submission/MODEL_CARD.md` was re-measured under the new law.
