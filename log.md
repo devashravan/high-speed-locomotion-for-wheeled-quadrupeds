@@ -8,7 +8,64 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Split head: Phase 3 retune after run 2026-11-29_18-50-13 (entropy 0, std cap 0.35, absolute speed bars, friction)
+## Split head: Phase 3 blocks after run 2026-11-29_21-29-53 (fall gate for 15 s episodes, lift on face contact)
+
+**What (`config/dhav1w/phase3_env_cfg_split_head.py`):**
+- Fall gate on the speed caps: raise only below 7 % falls per episode,
+  drop above 19 % (`max_fall_frac_up` / `min_fall_frac_down`; were Phase
+  1's 0.12 / 0.30). Fall terms are unchanged (`fell_over`, `base_contact`,
+  `self_collision`).
+- New reward `lift_limb_on_face_contact` +1.5 (`go2_parity_rewards.py`).
+  On a step where a wheel's terrain force is horizontal-dominant (> 10 N
+  and larger than the vertical part), it pays that axle's upward speed
+  relative to the trunk, up to 0.5 m/s.
+  - Inputs: `wheels_ground_contact`, whose netforce is in the global frame;
+    the axle sites in FL/FR/RL/RR order, matching the sensor's wheel rows.
+  - Stall bar: frac 1.0, clip (0.1, 6.5) m/s, so the bar equals the command.
+  - The riser set (`riser_lift`, `riser_push`, `pair_double_lift`,
+    `terrain_rise`) is not added.
+- The wobble penalties (`ang_vel_xy`, `lin_vel_z`, `flat_orientation`) are
+  unchanged.
+- No network change: warm start from a Phase 3 checkpoint works.
+
+**Checked (CPU):** the Phase 3 cfg (train and play) loads with these
+values; the new term's site order matches the sensor's wheel geoms. The env
+build was not checked.
+
+**Why (Phase 3 run 2026-11-29_21-29-53, iteration ~1438, side session's
+TensorBoard read):**
+- Blocks fell in ~21 % of episodes with the cap at 3.4-3.9 m/s.
+  - Phase 1's 12 / 30 % gate was set for 25 s episodes. At the same falls
+    per second, a fraction p over 25 s is 1 - (1 - p)^(15/25) over 15 s,
+    which gives 7.4 / 19.3 %.
+  - 21 % sat inside the old band, so the blocks cap neither rose nor
+    dropped. Under the new gate it drops until falls come down.
+- `leg_contact` -5 had no visible effect: `self_collision` 0.34 and
+  `fell_over` 0.18 per iteration, mostly block roll-overs.
+  - The actor is blind, so lifting a wheel when it meets a face is its only
+    way over a block. `swing_clearance` pays at most 5 cm of lift, while
+    blocks on rows 13-15 are about 7-13 cm.
+  - The stall bar follows the command so the term pays during a 3-4 m/s
+    hit, while the trunk is still moving. Both the default (0.15 m/s) and
+    the wff VPIES bar (0.7 x cmd clipped at 1.5) open only once the robot
+    is nearly stopped.
+- The riser set was tuned for slow climbing: it pays every airborne step,
+  which at speed would change the gait rather than react to a block.
+- Wobble was not raised: a roll-over starts from a catch the policy cannot
+  see coming, and stepping onto a block needs the pitch and vertical speed
+  those terms charge.
+
+**Watch:**
+- `Episode_Reward/lift_limb_on_face_contact` (large on flat or uneven
+  means farming); `Episode_Termination/self_collision`, `fell_over`.
+- Blocks cap and `fall_frac` after the gate change. Flat and uneven caps
+  also stop rising above 7 % falls.
+- The term sees only wheel contacts. In the model_1000 sweep (stage-1
+  wheels) roll-overs began with a hip, calf or trunk-corner catch. If
+  block falls don't drop, rerun the sweep with stage 2 wheels to see what
+  touches first.
+
+## `a090238` Split head: Phase 3 retune after run 2026-11-29_18-50-13 (entropy 0, std cap 0.35, absolute speed bars, friction)
 
 **What:**
 - `config/dhav1w/split_head_rl_cfg.py`: the stage 2 runner cfg

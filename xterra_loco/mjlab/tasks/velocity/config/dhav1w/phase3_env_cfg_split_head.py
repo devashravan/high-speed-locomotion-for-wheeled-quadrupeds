@@ -66,6 +66,18 @@ Rewards (everything else as Phase 2)
     ``self_collision`` termination fires before the 70 deg tilt, so these
     count as self-collisions. On flat, uneven, turns, pushes and mu 0.3 it
     had no self-contact (2.4 cm closest).
+  - ``lift_limb_on_face_contact`` +1.5 (go2 parity; the wff VPIES Phase 2
+    weight): on a step where a wheel's terrain force is horizontal-dominant
+    (> 10 N and above the vertical part: a block face or edge), its axle's
+    upward speed relative to the trunk, up to 0.5 m/s. The actor is blind, so
+    lifting on contact is its only way over a block it did not see. Stall bar
+    = the command (frac 1.0): the robot only has to be short of its command,
+    so it pays during a 3-4 m/s hit, before the trunk slows (the wff VPIES
+    bar, 0.7 x cmd clipped at 1.5 m/s, opens only once the robot is nearly
+    stuck). In run 2026-11-29_21-29-53 ``leg_contact`` -5 had no visible
+    effect on block roll-overs (self_collision 0.34, fell_over 0.18 per
+    iteration). Only wheel contacts are seen; a hip, calf or trunk catch is
+    not. Without riser_lift / riser_push / pair_double_lift / terrain_rise.
   - Kept from Phase 2: ``wheel_contact_slip`` -2, ``wheel_landing_impulse``
     -0.02 (braking only), ``wheel_landing_approach_slip`` -3 (on a rolling
     wheel they price landing with the rim speed not matched to the ground),
@@ -85,6 +97,12 @@ Curriculum
     with speed (12 % of 6 m/s is 0.72 m/s): in Phase 3 run
     2026-11-29_18-50-13 the flat cap reached 6.4 m/s while the robot ran
     ~5.4 (rel_err 0.16, between the 0.12 raise and 0.20 drop bars).
+  - Fall gate 7 % up / 19 % down per episode (Phase 1-2: 12 / 30 %, set for
+    25 s episodes). At the same falls per second a fraction p over 25 s is
+    1 - (1 - p)^(15/25) over 15 s, so Phase 1's gate held over to 15 s
+    episodes was looser. In run 2026-11-29_21-29-53 blocks fell in ~21 % of
+    episodes, inside the old 12-30 % band, so their cap neither rose nor
+    dropped.
   - At-cap lane commands are held to the episode's end (``atcap_hold``),
     so the judge sees steady running at the cap. Every other lane resamples
     as before, so speed changes on the move are still trained.
@@ -99,6 +117,7 @@ from mjlab.managers.reward_manager import RewardTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 
 from xterra_loco.mjlab.assets.dhav1w import DHAV1W_WHEEL_RADIUS
+from xterra_loco.mjlab.tasks.velocity.mdp import go2_parity_rewards as gpr
 from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
 from xterra_loco.mjlab.tasks.velocity.mdp.commands import XTerraVelocityCommandCfg
 
@@ -119,6 +138,8 @@ _TARGET = 6.5  # m/s flat ceiling (uneven too)
 _X_REVERSE = 1.0  # m/s, as Phase 1-2
 _MAX_ABS_ERR_UP = 0.35  # m/s, the base's (Phase 1-2: off)
 _MAX_ABS_ERR_DOWN = 0.50  # m/s, the base's (Phase 1-2: off)
+_MAX_FALL_FRAC_UP = 0.07  # per 15 s episode; Phase 1-2: 0.12 per 25 s
+_MIN_FALL_FRAC_DOWN = 0.19  # per 15 s episode; Phase 1-2: 0.30 per 25 s
 
 # ---- events ----
 _FRICTION = (0.3, 1.2)  # wheel mu per episode (Phase 1-2: 0.3-1.5)
@@ -130,6 +151,9 @@ _GAIT_TERMS = ("trot_gait", "wheel_air_time", "swing_clearance")
 _SWING_TERMS = ("wheel_air_time", "swing_clearance")
 _LEG_CONTACT_WEIGHT = -5.0  # base -1
 _WHEEL_STALL_WEIGHT = -0.5  # per stalled wheel per second
+_FACE_LIFT_WEIGHT = 1.5  # per m/s of axle lift on a face contact (wff VPIES Phase 2)
+_FACE_LIFT_STALL_FRAC = 1.0  # stall bar = clip(frac x ||cmd_xy||, min, max)
+_FACE_LIFT_STALL_BAR = (0.1, _TARGET)  # m/s
 _STALL = {
     "contact_force": 10.0,  # N, grounded
     "min_cmd": 0.3,  # m/s of |vx|
@@ -170,6 +194,20 @@ def dhav1w_phase3_split_head_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg
     cfg.rewards["wheel_stall"] = RewardTermCfg(func=xr.wheel_stall, weight=_WHEEL_STALL_WEIGHT, params=_stall_cfg())
     cfg.rewards["leg_contact"].weight = _LEG_CONTACT_WEIGHT
 
+    # ================= rewards: lift a wheel that hits a block face =================
+    cfg.rewards["lift_limb_on_face_contact"] = RewardTermCfg(
+        func=gpr.lift_limb_on_face_contact,
+        weight=_FACE_LIFT_WEIGHT,
+        params={
+            "sensor_name": "wheels_ground_contact",
+            "asset_cfg": SceneEntityCfg("robot", site_names=AXLE_SITES, preserve_order=True),
+            "command_name": "twist",
+            "projected_velocity_frac": _FACE_LIFT_STALL_FRAC,
+            "projected_velocity_min": _FACE_LIFT_STALL_BAR[0],
+            "projected_velocity_max": _FACE_LIFT_STALL_BAR[1],
+        },
+    )
+
     # ================= commands and curriculum =================
     twist = cfg.commands["twist"]
     assert isinstance(twist, XTerraVelocityCommandCfg)
@@ -190,6 +228,9 @@ def dhav1w_phase3_split_head_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg
     # Absolute bars: the relative test alone loosens with speed.
     speed.params["max_abs_err_up"] = _MAX_ABS_ERR_UP
     speed.params["max_abs_err_down"] = _MAX_ABS_ERR_DOWN
+    # Fall gate rescaled from 25 s to 15 s episodes.
+    speed.params["max_fall_frac_up"] = _MAX_FALL_FRAC_UP
+    speed.params["min_fall_frac_down"] = _MIN_FALL_FRAC_DOWN
     # Narrower friction range.
     friction = cfg.events["foot_friction"]
     friction.params = {**friction.params, "ranges": _FRICTION}
