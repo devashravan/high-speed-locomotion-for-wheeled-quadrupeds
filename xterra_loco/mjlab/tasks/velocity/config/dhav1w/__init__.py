@@ -742,3 +742,15 @@ register_mjlab_task(
     rl_cfg=arm21_runner_cfg("arm21v0r"),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+
+# Phase4-BRK (29 Nov, Rith + Claude): Stage 2 "recover braking reserve" on s3d @2270 (judges law, 5-30 ms delay, stop lane).
+from .phase4_brk_env_cfg import brk_env_cfg, brk_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-BRK",
+    env_cfg=brk_env_cfg(),
+    play_env_cfg=brk_env_cfg(play=True),
+    rl_cfg=brk_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
