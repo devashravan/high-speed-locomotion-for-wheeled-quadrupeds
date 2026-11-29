@@ -8,7 +8,58 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Split head: Phase 3 env cfg (wheels unlocked, donor model_1000, leg strikes on blocks)
+## Split head: Phase 3 retune after run 2026-11-29_18-50-13 (entropy 0, std cap 0.35, absolute speed bars, friction)
+
+**What:**
+- `config/dhav1w/split_head_rl_cfg.py`: the stage 2 runner cfg
+  (`dhav1w_split_head_unlocked_ppo_runner_cfg`) passes entropy 0 (was
+  0.002) and std cap 0.35 (was 0.5) to the split VPIES stage 2 cfg. The
+  split VPIES stage 2 and the stage 1 cfgs are unchanged.
+- `config/dhav1w/phase3_env_cfg_split_head.py`:
+  - The base's absolute bars on the speed caps are back
+    (`max_abs_err_up` 0.35, `max_abs_err_down` 0.50 m/s; Phase 1 set both
+    to None).
+  - Wheel friction 0.3-1.2 per episode (was 0.3-1.5). Play builds have no
+    friction event.
+- Same donor: Phase 2 run 2026-11-29_14-40-30 `model_1000.pt`; caps
+  restart at 0.5 m/s.
+
+**Checked (CPU):** the Phase 3 cfg (train and play), both RL cfgs and the
+task registry load with these values (std_range upper 0.35, entropy 0;
+split VPIES stage 2 still 0.002). The env build was not checked.
+
+**Why (Phase 3 run 2026-11-29_18-50-13, to iteration ~1186; forked session's
+analysis, checked against its TensorBoard dump and the code):**
+- Action std rose on every dim from the start, not only the wheels: wheels
+  0.22 -> 0.50 (at the cap from ~iteration 886), hips 0.36 -> 0.50 (front at
+  the cap by ~1100), thighs and calves 0.25-0.31 -> 0.35-0.43; entropy
+  2.8 -> 9.7. The learning rate stayed at 1e-3 (not the Phase 1 floor), so
+  only the cap held the std. With it rose `wheel_contact_slip` (-0.35 ->
+  -1.08, the largest penalty) and `self_collision`
+  terminations (0.04 -> 0.53, ~5x `fell_over`).
+- The flat cap reached 6.4 m/s while the robot ran ~5.4 (abs_err 0.97,
+  rel_err 0.16): with only the relative test, 0.16 sits between the 0.12
+  raise and 0.20 drop bars, and 12 % of 6 m/s is 0.72 m/s. The absolute
+  bars would have dropped it.
+- The estimator was left alone: the heads read it detached
+  (`rl/split_head.py`), so its loss weight does not touch PPO, and freezing
+  would only keep a wrong input steady. Its vx label, vx - R w_ground,
+  includes wheel slip, and its inputs have no wheel column
+  (`mse_vx_leg` 0.03 -> 0.52 as slip rose). A total-vx label would be
+  less observable still; wheel speeds as estimator inputs would change the
+  network (no warm start).
+
+**Watch:**
+- `Policy/std/dim_*` against the 0.35 cap (the donor's hips start at
+  ~0.36-0.38, so they are clamped from the start); `Loss/entropy`.
+- `Curriculum/speed_terrain_levels/abs_err/*` and the caps: drops when the
+  error passes 0.5 m/s.
+- `Episode_Reward/wheel_contact_slip`, `Loss/estimator/mse_vx_leg` with
+  less noise: if `mse_vx_leg` stays ~0.5, the label needs the wheel speeds.
+- `Episode_Termination/self_collision` vs `fell_over`; if it stays high,
+  rerun the contact sweep with stage 2 wheels.
+
+## `88dcf70` Split head: Phase 3 env cfg (wheels unlocked, donor model_1000, leg strikes on blocks)
 
 **What:**
 - `config/dhav1w/phase3_env_cfg_split_head.py` (new): stage 2 on the

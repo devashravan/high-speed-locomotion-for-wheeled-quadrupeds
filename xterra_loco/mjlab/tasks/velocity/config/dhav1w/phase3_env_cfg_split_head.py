@@ -7,12 +7,13 @@ Builds on :func:`.phase2_env_cfg_split_head.dhav1w_phase2_split_head_env_cfg`
 term, braking-only landing impulse, heading_hold -4 with max_err 1.0,
 payload and pushes at full from iteration 0, the launch lane,
 ``command_stall`` and the speed judge's growing settle). Train with
-:func:`.split_head_rl_cfg.dhav1w_split_head_unlocked_ppo_runner_cfg`,
-warm-started from Phase 2 run 2026-11-29_14-40-30, ``model_1000.pt`` (flat,
-clean MuJoCo with stage-1 wheels: no falls; 0.95 / 1.84 / 2.85 m/s at
-1 / 2 / 3 m/s commands, vx RMS error 0.05 m/s; slow to reach 3.5 m/s,
-above its trained caps. Later checkpoints lost speed: model_1500 stalled at
-0.2 m/s on a 3.5 m/s command).
+:func:`.split_head_rl_cfg.dhav1w_split_head_unlocked_ppo_runner_cfg`
+(entropy 0, std cap 0.35), warm-started from Phase 2 run
+2026-11-29_14-40-30, ``model_1000.pt`` (flat, clean MuJoCo with stage-1
+wheels: no falls; 0.95 / 1.84 / 2.85 m/s at 1 / 2 / 3 m/s commands, vx RMS
+error 0.05 m/s; slow to reach 3.5 m/s, above its trained caps. Later
+checkpoints lost speed: model_1500 stalled at 0.2 m/s on a 3.5 m/s
+command).
 
 The split (``rl/split_head.py``, ``split_head_rl_cfg.py``): the wheels
 take min(|vx|, 32 rad/s x R = 2.75 m/s) through the skid-steer feed-forward
@@ -24,6 +25,8 @@ Wheels
   - Phase 2's ``wheel_lock`` (frictionloss 1.0-2.5 N m) and
     ``wheel_motor_off`` (wheel kd 0) events are removed, play included. The
     robot model and the wheel motor are the hardware's.
+Events
+  - Wheel friction 0.3-1.2 per episode (Phase 1-2: 0.3-1.5).
 Simulation
   - 15 s episodes (base 25 s): tiles are 200 m, so a run from the centre
     reaches the tile edge after 100 m, ~15 s at 6.5 m/s.
@@ -76,7 +79,12 @@ Curriculum
     (Phase 2's ``start_cap_by_column`` is dropped), so the wheel head learns
     to roll before the legs rejoin above 2.75 m/s.
   - Speed caps judged as in Phase 2, after its growing settle (0.5 s +
-    speed step / 1.4 m/s^2, at most 3 s).
+    speed step / 1.4 m/s^2, at most 3 s), with the base's absolute bars
+    back (Phase 1 removed them): no raise unless the mean error is under
+    0.35 m/s, a drop whenever it is over 0.5 m/s. The relative test loosens
+    with speed (12 % of 6 m/s is 0.72 m/s): in Phase 3 run
+    2026-11-29_18-50-13 the flat cap reached 6.4 m/s while the robot ran
+    ~5.4 (rel_err 0.16, between the 0.12 raise and 0.20 drop bars).
   - At-cap lane commands are held to the episode's end (``atcap_hold``),
     so the judge sees steady running at the cap. Every other lane resamples
     as before, so speed changes on the move are still trained.
@@ -109,6 +117,11 @@ _CAP_COOLDOWN_STEPS = 375  # policy steps, half an episode at 50 Hz
 # ---- commands and curriculum ----
 _TARGET = 6.5  # m/s flat ceiling (uneven too)
 _X_REVERSE = 1.0  # m/s, as Phase 1-2
+_MAX_ABS_ERR_UP = 0.35  # m/s, the base's (Phase 1-2: off)
+_MAX_ABS_ERR_DOWN = 0.50  # m/s, the base's (Phase 1-2: off)
+
+# ---- events ----
+_FRICTION = (0.3, 1.2)  # wheel mu per episode (Phase 1-2: 0.3-1.5)
 _TRACK_K = 0.3  # as Phase 1-2
 _OBSTACLE_SPEED_CAPS = {"blocks": 4.5}  # m/s ceiling; Phase 1-2: 2.0
 
@@ -174,6 +187,12 @@ def dhav1w_phase3_split_head_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg
     speed = cfg.curriculum["speed_terrain_levels"]
     speed.params = {k: v for k, v in speed.params.items() if k != "start_cap_by_column"}
     speed.params["cooldown_steps"] = _CAP_COOLDOWN_STEPS
+    # Absolute bars: the relative test alone loosens with speed.
+    speed.params["max_abs_err_up"] = _MAX_ABS_ERR_UP
+    speed.params["max_abs_err_down"] = _MAX_ABS_ERR_DOWN
+    # Narrower friction range.
+    friction = cfg.events["foot_friction"]
+    friction.params = {**friction.params, "ranges": _FRICTION}
     # At-cap commands last the episode, so the judge sees steady running.
     twist.atcap_hold = True
 

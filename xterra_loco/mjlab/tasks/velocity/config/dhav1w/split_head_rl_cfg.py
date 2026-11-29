@@ -22,8 +22,13 @@ Stages:
     Phase 2): the same with no leg std floor.
   - Stage 2 (:func:`dhav1w_split_head_unlocked_ppo_runner_cfg`, Phase 3):
     wheels unlocked, split cap 32 rad/s, wheel targets soft-limited at knee
-    40 / max 45 rad/s, std cap 0.5, ``leg_lr_scale`` 0.3 on the leg head; the
-    runner sets the wheel std to 0.2 on the warm start.
+    40 / max 45 rad/s, std cap 0.35 and entropy 0 (the split VPIES stage 2:
+    0.5 and 0.002), ``leg_lr_scale`` 0.3 on the leg head; the runner sets
+    the wheel std to 0.2 on the warm start. In Phase 3 run
+    2026-11-29_18-50-13 (cap 0.5, entropy 0.002) the std of every action
+    dim rose from the start, the wheels and front hips to the cap by
+    iterations 900-1100, with ``wheel_contact_slip`` and ``self_collision``
+    terminations.
 All three build the same network (identical parameter shapes), so each phase
 warm-starts the next under the strict load.
 
@@ -56,6 +61,10 @@ _LEG_HIDDEN_DIMS = (256, 128, 64)
 _WHEEL_HIDDEN_DIMS = (64, 32)
 _EST_HIDDEN_DIMS = (128, 64)
 _CONTACT_LOSS_COEF = 1.0
+
+# ---- stage 2 ----
+_UNLOCKED_ENTROPY = 0.0  # split VPIES stage 2: 0.002
+_UNLOCKED_STD_CAP = 0.35  # upper end of std_range; split VPIES stage 2: 0.5
 
 # Actor fields taken from the split VPIES parent cfg.
 _FROM_PARENT = (
@@ -123,4 +132,6 @@ def dhav1w_split_head_softlock_warm_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
 
 def dhav1w_split_head_unlocked_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
     """Stage 2 runner cfg: wheels unlocked (Phase 3)."""
-    return _to_split_head(dhav1w_split_vpies_unlocked_ppo_runner_cfg())
+    return _to_split_head(
+        dhav1w_split_vpies_unlocked_ppo_runner_cfg(entropy_coef=_UNLOCKED_ENTROPY, std_cap=_UNLOCKED_STD_CAP)
+    )
