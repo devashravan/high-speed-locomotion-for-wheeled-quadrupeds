@@ -41,6 +41,7 @@ R1_FLIP = os.environ.get("XT_R1_FLIP", "1") == "1"
 R1_KP = (_f("KP_LO", 0.85), _f("KP_HI", 1.15))
 R1_KP_NOMINAL_FRAC = _f("KP_NOMINAL_FRAC", 0.5)
 R1_PAIR_P = _f("PAIR_P", 1.0)   # corner cases are 4 of 9 at frac 0.3: ~13 % of flat resets (plan: 15 %)
+R1_PAIR_TURN_FRAC = _f("PAIR_TURN_FRAC", 0.5)   # share of paired manoeuvres that are turns (the rest are stops)
 R1_TURN_VX = (_f("TURN_VX_LO", 1.5), _f("TURN_VX_HI", 4.5))
 R1_TURN_WZ = (_f("TURN_WZ_LO", 0.5), _f("TURN_WZ_HI", 1.0))
 R1_STOP_VX = tuple(float(v) for v in os.environ.get("XT_R1_STOP_VX", "3,5,7").split(","))
@@ -206,7 +207,7 @@ def _r1_cmd_cfg(base):
                     pick = cand[ok & (torch.rand(cand.numel(), device=dev) < R1_PAIR_P)]
                     if pick.numel() == 0:
                         return
-                    turn = torch.rand(pick.numel(), device=dev) < 0.5
+                    turn = torch.rand(pick.numel(), device=dev) < R1_PAIR_TURN_FRAC
                     t_ids, s_ids = pick[turn], pick[~turn]
                     if t_ids.numel():
                         m = t_ids.numel()

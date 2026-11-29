@@ -945,16 +945,21 @@ def make_figure(log: dict, case: Case, title: str, path: Path) -> None:
     plt.close(fig)
 
 
-def _make_recorder(model, base_id, width, height, writer):
+def _make_recorder(model, base_id, width, height, writer, fixed=False):
     """Render one frame per policy tick straight into ``writer``."""
     # The offscreen framebuffer defaults to 640 x 480; grow it to the frame size.
     model.vis.global_.offwidth = max(model.vis.global_.offwidth, width)
     model.vis.global_.offheight = max(model.vis.global_.offheight, height)
     renderer = mujoco.Renderer(model, height=height, width=width)
     cam = mujoco.MjvCamera()
-    cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
-    cam.trackbodyid = base_id
-    cam.distance, cam.elevation, cam.azimuth = 3.0, -20.0, 135.0
+    if fixed:   # a still camera beside the spawn point: drift while standing is visible
+        cam.type = mujoco.mjtCamera.mjCAMERA_FREE
+        cam.lookat[:] = (0.0, 0.0, 0.3)
+        cam.distance, cam.elevation, cam.azimuth = 2.2, -15.0, 90.0
+    else:
+        cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+        cam.trackbodyid = base_id
+        cam.distance, cam.elevation, cam.azimuth = 3.0, -20.0, 135.0
 
     def rec(data):
         renderer.update_scene(data, camera=cam)
@@ -1129,6 +1134,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--viewer", action="store_true", help="Watch live (needs a display).")
     g.add_argument("--video", action="store_true", help="Record video.mp4 in the output dir (headless OK).")
     g.add_argument("--video-width", type=int, default=960)
+    g.add_argument("--video-fixed", action="store_true", help="Still camera at the spawn point instead of following the robot.")
     g.add_argument("--video-height", type=int, default=544)
     add_actuator_args(ap)
     return ap
@@ -1350,7 +1356,8 @@ def main():
     if args.video:
         import imageio.v2 as imageio
         writer = imageio.get_writer(out / "video.mp4", fps=int(round(1.0 / rt.policy_dt)))
-        recorder = _make_recorder(model, idx.base_id, args.video_width, args.video_height, writer)
+        recorder = _make_recorder(model, idx.base_id, args.video_width, args.video_height, writer,
+                                  fixed=args.video_fixed)
 
     stop = f"{args.distance:g} m (cap {duration:.0f} s)" if args.distance is not None else f"{duration:g} s"
     print(f"[scenario] {args.name}: settle {args.settle_s:g} s, then "
