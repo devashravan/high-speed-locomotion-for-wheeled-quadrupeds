@@ -1023,3 +1023,14 @@ register_mjlab_task(
     rl_cfg=r2a2_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+# rl_ownfast round r3 (30 Nov 2026): stance finish + sprint release arms; plans/rl_ownfast/11_claude_plan_r3.md
+from .phase4_r3_env_cfg import r3_env_cfg, r3_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-R3",
+    env_cfg=r3_env_cfg(),
+    play_env_cfg=r3_env_cfg(play=True),
+    rl_cfg=r3_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
