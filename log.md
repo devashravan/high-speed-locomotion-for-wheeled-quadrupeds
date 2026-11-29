@@ -8,7 +8,69 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Split head: Phase 1 fixes after run 2026-11-29_01-39-32 (falls, ramps, rows, estimator KL)
+## Split head: Phase 2 env cfg (launches from rest, stall penalty, donor model_2800)
+
+**What:**
+- `config/dhav1w/phase2_env_cfg_split_head.py` (new): a copy of
+  `phase2_env_cfg_split_vpies.py` on the split-head Phase 1 (soft lock
+  fixed at Phase 1's end range U(1.0, 2.5) N m, play 1.75; the wheel motor
+  stays off; hurdle caps removed; Phase 1's reward ramps fixed at their end
+  weights; `heading_hold` -4 with the reference kept across slow resamples;
+  braking-only landing impulse; `hip_abduction_splay` -10; payload and
+  pushes at full from iteration 0), then:
+  - Donor: Phase 1 run 2026-11-29_03-38-33 `model_2800.pt`; start caps
+    from its training window 2740-2800: flat 3.4, uneven 3.1, blocks 1.8
+    m/s (were model_5999's of the old ladder).
+  - Launch lane: `rel_launch_envs` 0.12, rest 2-4 s, step on 80-100 % of
+    the cap.
+  - Speed judge settle 0.5 s + speed step / 1.4 m/s^2, at most 3 s
+    (Phase 3's; Phase 1 a fixed 1.0 s).
+  - `command_stall` -2 per m/s (min command 0.5 m/s, ratio 0.5).
+- `mdp/commands.py`: the launch lane (`rel_launch_envs`, `launch_rest_s`,
+  `launch_band_frac`, `launch_score_s`), off by default. At a resample an
+  env whose rest just ended gets the step (straight ahead, y = yaw = 0, a
+  normal segment); of the others `rel_launch_envs` start a rest (zero
+  command, a standing env). Both leave every other lane, heading and
+  world-frame included; an episode reset clears the phase. Metrics
+  `launch_frac_sum` / `launch_n` (mean v_x / cmd_x 3 s into a step) and
+  `launch_stall` / `launch_n` (share below 30 %), only when the lane is on.
+- `mdp/rewards.py`: `command_stall(env, command_name, min_cmd, min_ratio)`,
+  the shortfall of the speed along a moving command below `min_ratio` of
+  it, after the segment's settle, standing envs excluded.
+- `config/dhav1w/__init__.py`: registers
+  `xTerra-Mjlab-Velocity-HighSpeedSplitHead-Dhav1w-Phase2` (softlock warm
+  rl cfg, no leg std floor).
+
+**Checked (CPU):** only that the Phase 2 cfg (train and play) loads with
+these values. The env build, the runner startup checks and the launch
+lane / `command_stall` in a running env were not checked (the check was
+stopped before it finished).
+
+**Why (Phase 1 run 2026-11-29_03-38-33, eval of its checkpoints):**
+- From model_2900 on, a step to 2.5-3 m/s from a settled stance stalled
+  (2900: 0.8 m/s) or froze (3000, 3500), while ramped commands still reached
+  2.7-2.95 m/s; 2600 / 2800 launched to 2.68 / 2.79. It started right
+  after the lock reached its end range (2800). The uniform draw rarely
+  gives standing followed by a command near the cap, so the lane trains it.
+- Freezing was cheap: a fall costs -4 once (-200 x 0.02 s) plus the rest of
+  the 25 s episode; standing under a moving command cost only the ~1.4/s of
+  tracking forgone, and nothing else charged it (`no_command_motion` and
+  `stand_still` act below 0.1 m/s commands only). Frozen under a 3 m/s step
+  `command_stall` adds 3/s.
+- With Phase 1's fixed 1.0 s settle, a slow launch to 3 m/s was scored
+  while still accelerating, so stepping up gently paid; the growing settle
+  scores a 3 m/s launch from 2.6 s, so a stall is scored and a normal
+  launch is not.
+
+**Watch:**
+- `Metrics/twist/launch_frac_sum` / `launch_n` and `launch_stall` /
+  `launch_n` against the step-launch eval (vx 2.5 and 3 from rest) of the
+  saved checkpoints.
+- `Episode_Reward/command_stall` (on blocks a stuck wheel also pays it).
+- Phase 3 inherits the lane and `command_stall` (it sets the same settle).
+- Which bodies self-collide is still not logged.
+
+## `5b973eb` Split head: Phase 1 fixes after run 2026-11-29_01-39-32 (falls, ramps, rows, estimator KL)
 
 **What:**
 - `config/dhav1w/phase1_env_cfg_split_head.py`:

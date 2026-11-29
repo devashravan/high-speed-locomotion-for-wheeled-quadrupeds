@@ -3340,6 +3340,29 @@ def wheel_stall(
     return stalled.float().sum(dim=1)
 
 
+def command_stall(
+    env: "ManagerBasedRlEnv",
+    command_name: str,
+    min_cmd: float = 0.5,
+    min_ratio: float = 0.5,
+) -> torch.Tensor:
+    """Shortfall [m/s] of the base's speed along a moving command below
+    ``min_ratio`` of it: ``clamp(min_ratio |cmd_xy| - v_along, 0)``, for
+    ``|cmd_xy|`` > ``min_cmd`` once the segment's settle (the twist term's
+    ``settle_s``) has passed. The command is the twist term's
+    ``reward_command`` (an over-cap env's reference). Use with a negative
+    weight. Standing still under a launch command otherwise costs only the
+    tracking reward it forgoes, and staying put cannot end the episode."""
+    term = env.command_manager.get_term(command_name)
+    cmd = term.reward_command[:, :2]
+    mag = torch.linalg.norm(cmd, dim=1)
+    v = term.robot.data.root_link_lin_vel_b[:, :2]
+    along = (v * cmd).sum(dim=1) / mag.clamp_min(1e-6)
+    short = torch.clamp(min_ratio * mag - along, min=0.0)
+    active = (mag > min_cmd) & (term.time_since_resample >= term.settle_s) & ~term.is_standing_env
+    return torch.where(active, short, torch.zeros_like(short))
+
+
 def axle_under_hip(
     env: "ManagerBasedRlEnv",
     site_cfg: SceneEntityCfg,

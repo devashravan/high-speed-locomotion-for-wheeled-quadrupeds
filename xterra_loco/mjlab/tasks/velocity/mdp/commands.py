@@ -290,6 +290,27 @@ class XTerraVelocityCommand(UniformVelocityCommand):
                 "cannot both be enabled."
             )
         self.command_mode = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+        # Launch lane (``rel_launch_envs``): 0 off, 1 resting, 2 the step
+        # after the rest. Logged at ``launch_score_s`` into each step:
+        # launch_frac_sum / launch_n is the mean v_x / cmd_x, launch_stall /
+        # launch_n the share below 30 %.
+        self.launch_phase = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+        if float(getattr(cfg, "rel_launch_envs", 0.0)) > 0.0:
+            self.metrics["launch_frac_sum"] = z()
+            self.metrics["launch_stall"] = z()
+            self.metrics["launch_n"] = z()
+            if cfg.init_velocity_prob:
+                # Same desync: the lane rewrites vel_command_b after super().
+                raise ValueError(
+                    "XTerraVelocityCommand: rel_launch_envs and init_velocity_prob "
+                    "cannot both be enabled."
+                )
+            lo, hi = (float(v) for v in cfg.launch_rest_s)
+            if not 0.0 < lo <= hi or not 0.0 <= float(cfg.launch_band_frac) <= 0.25:
+                raise ValueError(
+                    "XTerraVelocityCommand: need 0 < launch_rest_s[0] <= launch_rest_s[1] "
+                    f"and 0 <= launch_band_frac <= 0.25, got {cfg.launch_rest_s}, {cfg.launch_band_frac}"
+                )
 
     def _axis_caps(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """The current per-axis command ceiling, broadcast to ``[num_envs]``.
@@ -348,12 +369,58 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self.vel_command_b[env_ids, 0] = x
         self.vel_command_w[env_ids, 0] = x
 
+    def reset(self, env_ids: torch.Tensor | slice | None) -> dict[str, float]:
+        # A new episode never starts on a launch step: the rest is part of it.
+        if isinstance(env_ids, torch.Tensor):
+            self.launch_phase[env_ids] = 0
+        return super().reset(env_ids)
+
     def _resample_command(self, env_ids: torch.Tensor) -> None:
         self._resample_lanes(env_ids)
+        self._apply_launch_lane(env_ids)
         self._apply_speed_coupling(env_ids)
         self._apply_terrain_speed_caps(env_ids)
         self._set_overcap_reference(env_ids)
         self._set_settle(env_ids)
+
+    def _apply_launch_lane(self, env_ids: torch.Tensor) -> None:
+        """Launch lane (``rel_launch_envs``), after every other lane. An env
+        whose rest just ended gets the step: straight ahead on
+        ``[(1 - launch_band_frac) * cap_x, cap_x]``, y = yaw = 0, for a normal
+        ``resampling_time_range``. Of the others, ``rel_launch_envs`` start a
+        rest: zero command (a standing env) for ``launch_rest_s``. Both leave
+        every other lane, heading and world-frame envs included."""
+        frac = float(getattr(self.cfg, "rel_launch_envs", 0.0))
+        if frac <= 0.0 or env_ids.numel() == 0:
+            return
+        phase = self.launch_phase[env_ids]
+        go = env_ids[phase == 1]
+        rest = env_ids[(phase != 1) & (torch.rand(env_ids.numel(), device=self.device) < frac)]
+        self.launch_phase[env_ids] = 0
+        ids = torch.cat([go, rest])
+        if ids.numel() == 0:
+            return
+        for flag in (
+            self.is_probe_env, self.is_lowspeed_env, self.is_sprint_env, self.is_atcap_env,
+            self.is_overcap_env, self.is_axis_only_env, self.is_heading_env, self.is_world_env,
+        ):
+            flag[ids] = False
+        cmd = torch.zeros(ids.numel(), 3, device=self.device)
+        if go.numel() > 0:
+            cap = self._axis_caps()[0][go]
+            f = float(self.cfg.launch_band_frac)
+            cmd[: go.numel(), 0] = cap * (1.0 - f * torch.rand_like(cap))
+            # An at-cap hold may have set the time; the step lasts a normal segment.
+            self.time_left[go] = self.time_left[go].uniform_(*self.cfg.resampling_time_range)
+        self.vel_command_b[ids] = cmd
+        self.vel_command_w[ids] = cmd
+        self.is_standing_env[go] = False
+        self.is_standing_env[rest] = True
+        if rest.numel() > 0:
+            lo, hi = (float(v) for v in self.cfg.launch_rest_s)
+            self.time_left[rest] = lo + torch.rand(rest.numel(), device=self.device) * (hi - lo)
+        self.launch_phase[go] = 2
+        self.launch_phase[rest] = 1
 
     def _set_settle(self, env_ids: torch.Tensor) -> None:
         """Settle of the new segment: ``band_settle_s + |cmd_xy - v_xy| /
@@ -751,6 +818,13 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         self.time_since_resample += dt
         self.metrics["sprint_v_sum"] += torch.where(self.is_sprint_env, v_xy[:, 0], zero)
         self.metrics["sprint_cnt"] += self.is_sprint_env.float()
+        if float(getattr(self.cfg, "rel_launch_envs", 0.0)) > 0.0:
+            t = float(self.cfg.launch_score_s)
+            due = (self.launch_phase == 2) & (self.time_since_resample >= t) & (self.time_since_resample - dt < t)
+            cmd_x = self.vel_command_b[:, 0].clamp_min(1e-3)
+            self.metrics["launch_frac_sum"] += torch.where(due, v_xy[:, 0] / cmd_x, zero)
+            self.metrics["launch_stall"] += (due & (v_xy[:, 0] < 0.3 * cmd_x)).float()
+            self.metrics["launch_n"] += due.float()
         off_cap = self.is_probe_env | self.is_sprint_env | self.is_overcap_env
         certifies = ~off_cap & (self.time_since_resample >= self.settle_s)
         # ``band_*_seen`` ignores the settle; standing envs are excluded
@@ -884,6 +958,21 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     yaw command each resample (50/50), magnitude uniform on
     ``[axis_only_min_frac * cap, cap]`` with random sign. 0.0 disables."""
     axis_only_min_frac: float = 0.4
+    rel_launch_envs: float = 0.0
+    """Chance per resample that an env starts a LAUNCH: a rest (zero command,
+    a standing env, for ``launch_rest_s``), then at its next resample a
+    straight forward step to ``[(1 - launch_band_frac) * cap_x, cap_x]``,
+    y = yaw = 0, for a normal segment. Both segments leave every other lane;
+    the step certifies like an at-cap command. Mostly a step from a settled
+    stance, which the uniform draw rarely gives (standing, then a command
+    near the cap). 0.0 disables."""
+    launch_rest_s: tuple[float, float] = (2.0, 4.0)
+    """Rest before a launch step [s], uniform."""
+    launch_band_frac: float = 0.2
+    """Launch step on ``[(1 - f) * cap_x, cap_x]``; at most 0.25, so it stays in
+    the high band."""
+    launch_score_s: float = 3.0
+    """When into a launch step its v_x / cmd_x is logged [s]."""
     command_mode_shares: dict[str, float] = field(default_factory=dict)
     """``{mode: share}`` over ``x`` (vx only), ``x_yaw`` (vx + yaw), ``x_y``
     (vx + lateral) and ``all`` (vx + lateral + yaw), normalised. Each resample
