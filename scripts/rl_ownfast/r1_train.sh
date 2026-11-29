@@ -36,7 +36,7 @@ export XT_D2_E_ETA95=0 XT_D2_E_ETA985=0 XT_D2_E_WHEEL0=0 XT_D2_E_LEG0=0 XT_D2_E_
 export XT_D2_E_W_SPEED=0 XT_D2_E_W_FA=0 XT_D2_E_W_TRK=0
 # ---- r1 (agreed plan): values are the phase4_r1_env_cfg.py / r1_bc.py defaults, written out for the record ----
 export XT_R1_FLIP=${XT_R1_FLIP:-1} XT_R1_KP_LO=0.85 XT_R1_KP_HI=1.15 XT_R1_KP_NOMINAL_FRAC=0.5 XT_R1_PAIR_P=1.0
-export XT_R1_W_BAND=1.0 XT_R1_RELAX=0.35 XT_R1_RELAX_MAN=0.2 XT_R1_RAMP=30 XT_R1_STAND_ZERO=1
+export XT_R1_W_BAND=1.0 XT_R1_RELAX=0.35 XT_R1_RELAX_MAN=0.2 XT_R1_RAMP=30 XT_R1_STAND_ZERO=${XT_R1_STAND_ZERO:-wheels}
 export XT_R1_UPDATES=$IT XT_R1_SAVE=10
 
 mkdir -p logs

@@ -82,3 +82,14 @@ the 3 -> 5.8 m/s acceleration (1.2-1.3 s of every dash). Robustness: leg kicks, 
   past 12.15 rad/s.
 - CPU smoke (32 envs, 13 updates, warm start from p2): critic warm-up 10 updates, then KL 0.014-0.020 per update,
   BC/PPO gradient ratio 0.2-0.3, no errors.
+
+## r1 screen at 40 actor updates, and the fix for r1b (29 Nov, night)
+Flipped law, same cases as p2: delayed-dash contacts 3/6 -> 0/6, 100 m at 30 ms 18.58 -> 18.12 s, at 0 ms
+17.75 -> 17.84 s, obstacles 10 -> 12 of 18, pushes 17/17, standing creep 0.71 -> 0.06 m; but the 10 kg corner group
+9 -> 4 of 17: every rear-corner turn falls. Cause: before any command, with 10 kg at a corner, r1 @50 stands rolled
+19-22 deg and 4-5 cm low (p2: 5-6 deg); leg-action rms in the last 100 ms before the command 0.74 (p2) -> 0.23-0.25.
+The standing label "every output -> action 0" removed the parent's load compensation (a blind policy cannot see the
+load). Fix (Codex reviewed, agreed): standing label zeroes only the four wheel outputs (the drift came from wheel
+commands), legs keep the parent's label (`XT_R1_STAND_ZERO=wheels`, now the default). r1b restarts from p2 @2160 with
+the same settings, 90 updates; screens at 40 / 60 actor updates against p2 and r1 @50. Front-corner stop falls (p2
+4 of 6, r1 @50 5 of 6) are left to the r1b screen.

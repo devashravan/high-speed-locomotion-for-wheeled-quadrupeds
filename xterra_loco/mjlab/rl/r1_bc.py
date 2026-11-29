@@ -12,8 +12,11 @@ Per-output weights W [n, 16], starting from TrackBCPPO's row weight w on every o
   relax     straight sprint rows, and moving rows on an obstacle tile            -> thigh / knee x r(s), r: 1 -> XT_R1_RELAX
   manoeuvre loaded rows turning (|wz| >= 0.3), and moving-stop rows               -> hips / wheels max(w, 1), thigh / knee
             r2(s), r2: 1 -> XT_R1_RELAX_MAN
-  stand     zero command, not in a moving stop                                    -> label blends from the parent to the
-            calibrated stance and zero wheel speed (action 0) by s * stand_blend, weight w (XT_D2_WSTAND)
+  stand     zero command, not in a moving stop                                    -> WHEEL labels blend from the parent's
+            to zero wheel speed by s * stand_blend; leg labels stay the parent's (XT_R1_STAND_ZERO=wheels, default).
+            XT_R1_STAND_ZERO=all blends every output to action 0 (the calibrated stance): r1 @50 showed this removes
+            the parent's load compensation (10 kg at a rear corner: 19-22 deg roll standing, falls in every loaded
+            turn), so it is no longer the default. Weight w (XT_D2_WSTAND).
 s = ramp over XT_R1_RAMP actor updates after the critic warm-up. Thigh / knee weights never reach zero.
 L_BC = sum_rows mean_j(W_j (mu_j - tgt_j)^2) / number of rows with any weight (TrackBCPPO's normalisation).
 Evidence and papers: see the plan file (DAgger, Ross et al. 2011; kickstarting, Schmitt et al. 2018).
@@ -44,7 +47,8 @@ class R1BCPPO(TrackBCPPO):
         self._r1_relax = g("XT_R1_RELAX", "0.35")
         self._r1_relax_man = g("XT_R1_RELAX_MAN", "0.2")
         self._r1_ramp = max(g("XT_R1_RAMP", "30"), 1.0)
-        self._r1_stand = os.environ.get("XT_R1_STAND_ZERO", "1") == "1"
+        self._r1_stand = os.environ.get("XT_R1_STAND_ZERO", "wheels")
+        assert self._r1_stand in ("wheels", "all", "off"), self._r1_stand
         st = self.storage
         self._r1_buf = torch.zeros(st.num_transitions_per_env, st.num_envs, N_FEAT, device=self.device)
         self._r1_pending = None
@@ -103,10 +107,12 @@ class R1BCPPO(TrackBCPPO):
         hw = HIPS + WHEELS
         W[:, hw] = torch.where(man.unsqueeze(1), W[:, hw].clamp(min=1.0), W[:, hw])
         W[:, THIGH_KNEE] = torch.where(man.unsqueeze(1), torch.full_like(W[:, THIGH_KNEE], r2), W[:, THIGH_KNEE])
-        if self._r1_stand:
+        if self._r1_stand != "off":
             st_rows = stand_cmd & ~stop
             k = (s * blend).clamp(0.0, 1.0).unsqueeze(1)
-            tgt = torch.where(st_rows.unsqueeze(1), tgt * (1.0 - k), tgt)       # parent -> action 0 (stance, wheels still)
+            cols = list(range(16)) if self._r1_stand == "all" else WHEELS
+            tgt = tgt.clone()
+            tgt[:, cols] = torch.where(st_rows.unsqueeze(1), tgt[:, cols] * (1.0 - k), tgt[:, cols])   # -> action 0
         sets = dict(sets)
         sets.update({"r1_band": band, "r1_relax": relax, "r1_man": man, "r1_stop": stop, "r1_obst": obstacle,
                      "r1_loaded": loaded})
