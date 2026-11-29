@@ -36,7 +36,7 @@ def cases(n_dash: int):
     def add(group, name, *args):
         c.append((group, name, [str(a) for a in args]))
 
-    for ms in (0, 30):
+    for ms in (0, 15, 20, 30):          # 15-20 ms: the delay expected on the hardware (owner, 29 Nov)
         for s in range(n_dash):
             add("dash", f"dash_lat{ms}_s{s}", *DASH, "--latency-ms", ms, "--seed", s)
     for kp in (0.8, 1.2):
@@ -134,7 +134,7 @@ def summary(labels, n_dash):
                 p = OUT / label / law / nm / "metrics.json"
                 return json.loads(p.read_text())["metrics"].get(key) if p.exists() else None
 
-            for ms in (0, 30):
+            for ms in (0, 15, 20, 30):
                 pk = [met(f"dash_lat{ms}_s{s}", "speed_peak") for s in range(n_dash)]
                 hd = [met(f"dash_lat{ms}_s{s}", "vx_held") for s in range(n_dash)]
                 tm = [met(f"dash_lat{ms}_s{s}", "dash_time_s") for s in range(n_dash)]

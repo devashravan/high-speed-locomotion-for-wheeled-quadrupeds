@@ -19,7 +19,9 @@ export PYTHONPATH=$PWD XT_STAGE=5 MUJOCO_GL=egl PYOPENGL_PLATFORM=egl PYTHONUTF8
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 # ---- trainer (b1_run.sh / d5_go.sh): BC anchor = the base, lambda 100, lr 2e-5 fixed, std frozen as loaded ----
 export XT_Y_ANCHOR=$BASE XT_Y_BC=100 XT_B_LR=2e-5 XT_B_FAIL=100 XT_B_BCMASK=0 XT_B_TERM_ALL=1
-export XT_B_LAGS=0,2,4,6 XT_B_LAGP=0.2,0.2,0.3,0.3
+# Delay per episode in physics steps (5 ms): 0 / 10 / 15 / 20 / 30 ms. r1b (29 Nov, owner): weight on 15-20 ms, the delay
+# expected on the hardware; 30 ms kept for margin. p2 and r1 used 0,2,4,6 at 0.2,0.2,0.3,0.3.
+export XT_B_LAGS=${XT_B_LAGS:-0,2,3,4,6} XT_B_LAGP=${XT_B_LAGP:-0.1,0.15,0.25,0.3,0.2}
 export XT_Y_FLAT=0.4 XT_Y_ROUGH=0.0 XT_S_FRAC=0.4 XT_S_VLO=5.0 XT_S_VHI=7.2 XT_S_CLIP=0 XT_S_WREQ=0 XT_S_WTH=45
 export XT_FORCE_LR_AFTER_LOAD=1 XT_S_MASK=0 XT_STD_KEEP=1
 unset XT_STD XT_D2_E_ROFF XT_D2_E_FLAT XT_D2_NOANCHOR1 XT_D2_P_JIT
