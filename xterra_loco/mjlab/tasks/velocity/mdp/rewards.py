@@ -3244,7 +3244,7 @@ def _wheel_stall_state(
     min_ratio: float = 0.3,
     min_stall_s: float = 0.1,
     window_s: float = 0.5,
-    settle_s: float = 1.0,
+    settle_s: float | None = 1.0,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Per-wheel stall state ``(stalled, from_stall)``, both ``[B, W]`` bool,
     updated once per env step (cached on the env, so every term that asks
@@ -3253,10 +3253,11 @@ def _wheel_stall_state(
     A wheel is stalled once, for ``min_stall_s`` s in a row, it is grounded
     (force above ``contact_force`` N at a substep of the sensor history), the
     command has |vx| > ``min_cmd`` m/s and was set ``settle_s`` s ago or more
-    (an accelerating robot is not stalled), and its axle moves along the
-    commanded direction at under ``min_ratio`` x |vx| (axle site velocity,
-    world, on the base's horizontal heading). A wheel blocked by an obstacle
-    edge stops there; so do all four spinning on ice.
+    (an accelerating robot is not stalled; ``None``: the command term's own
+    per-segment ``settle_s``, which grows with the speed step), and its axle
+    moves along the commanded direction at under ``min_ratio`` x |vx| (axle
+    site velocity, world, on the base's horizontal heading). A wheel blocked
+    by an obstacle edge stops there; so do all four spinning on ice.
 
     ``from_stall`` marks, for the step a wheel lands, a swing that lifted off
     within ``window_s`` s of the wheel's last stall: what
@@ -3284,7 +3285,7 @@ def _wheel_stall_state(
 
     term = env.command_manager.get_term(command_name)
     vx_cmd = env.command_manager.get_command(command_name)[:, 0]
-    settled = term.time_since_resample >= settle_s
+    settled = term.time_since_resample >= (term.settle_s if settle_s is None else settle_s)
     moving = (vx_cmd.abs() > min_cmd) & settled  # [B]
 
     fwd = quat_apply(asset.data.root_link_quat_w, torch.tensor([1.0, 0.0, 0.0], device=vx_cmd.device).expand(B, 3))
@@ -3329,7 +3330,7 @@ def wheel_stall(
     min_ratio: float = 0.3,
     min_stall_s: float = 0.1,
     window_s: float = 0.5,
-    settle_s: float = 1.0,
+    settle_s: float | None = 1.0,
 ) -> torch.Tensor:
     """Number of stalled wheels (:func:`_wheel_stall_state`), so the weight
     is per wheel per second stuck. Use with a negative weight: lifting the

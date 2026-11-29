@@ -8,7 +8,71 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Split head: Phase 2 env cfg (launches from rest, stall penalty, donor model_2800)
+## Split head: Phase 3 env cfg (wheels unlocked, donor model_1000, leg strikes on blocks)
+
+**What:**
+- `config/dhav1w/phase3_env_cfg_split_head.py` (new): stage 2 on the
+  split-head Phase 2 (wheels unlocked: `wheel_lock` and `wheel_motor_off`
+  removed; gait terms gated on the legs' share of the command, open from 0.1
+  to 0.3 m/s past the 2.75 m/s split; the stall rule with `wheel_stall` -0.5;
+  every cap restarts at 0.5 m/s; at-cap commands held to the episode end;
+  flat and uneven ceiling 6.5 m/s), then:
+  - Donor: Phase 2 run 2026-11-29_14-40-30 `model_1000.pt` (the old donors'
+    numbers are gone from the docstring).
+  - 15 s episodes (was 8 s, sized for 100 m tiles; tiles are 200 m, the
+    edge is ~15 s out at 6.5 m/s), speed-cap cooldown 375 steps (half an
+    episode; the base's 625 was longer than the 8 s episode).
+  - Blocks ceiling 4.5 m/s (was 4.0).
+  - `swing_clearance` keeps the 5 cm cap at every speed (the 3 cm cap from
+    3 m/s is dropped).
+  - Stall rule settled by the command's own growing settle (`settle_s`
+    None; was a fixed 1 s).
+  - `leg_contact` -5 (base -1).
+  - The speed judge's settle lines are dropped: Phase 2 sets the same values.
+- `mdp/rewards.py`: `_wheel_stall_state` / `wheel_stall` take
+  `settle_s=None` for the command term's per-segment `settle_s`; the 1.0 s
+  default is unchanged, so other tasks are not affected.
+- `config/dhav1w/__init__.py`: registers
+  `xTerra-Mjlab-Velocity-HighSpeedSplitHead-Dhav1w-Phase3` (unlocked rl cfg).
+
+**Checked (CPU):** the Phase 3 cfg (train and play) and the task registry
+load with these values (column fracs flat / uneven 1.0, blocks 4.5 / 6.5;
+cooldown 375). The env build and a running env were not checked.
+
+**Why (Phase 2 run 2026-11-29_14-40-30):**
+- Donor (side session eval, flat, stage-1 wheels): `model_1000` tracked
+  0.95 / 1.84 / 2.85 m/s at 1 / 2 / 3 m/s, vx RMS error 0.05, no falls;
+  later checkpoints lost speed (1500: 0.2 m/s at a 3.5 m/s command).
+- Self-contact log, `model_1000`, plain MuJoCo, stage-1 wheels, 52 runs
+  (flat 2-3.4 m/s with yaw +-1.5, 10 kg, pushes, encoder bias; lateral;
+  mu 0.3; stop, reverse, 250 N pushes; uneven 10 cm; blocks 15 cm at
+  1-2 m/s, 0 / 10 kg, 3 seeds): self-contact only on blocks (4 of 18
+  runs, 6 of 18 fell), each time during or after a roll-over that began
+  with a hip, a calf or the trunk's front corner catching a block (FR
+  thigh on the trunk, a rear wheel on the other rear leg). Elsewhere none,
+  closest 2.4 cm. In training `self_collision` ends the episode before the
+  70 deg tilt, so these roll-overs count as self-collisions: its share
+  rose 0.32 -> 0.56 after blocks reached row 19 (~iteration 1000). At -1,
+  a calf on a block for 0.1 s cost ~-0.002.
+- The swing lift is measured over the ground under the axle, so stepping
+  onto a block reads as its height; a 3 cm cap from 3 m/s paid nothing
+  past 3 cm on 5-15 cm blocks run up to 4.5 m/s, and changed ~0.05/s on
+  flat.
+- With a fixed 1 s settle, a launch to more than ~4.7 m/s at 1.4 m/s^2
+  marked all four wheels stalled (axle under 30 % of the command), charged
+  `wheel_stall` and paid any lift in full.
+- Wheels roll out at 40 rad/s (`WHEEL_MAX_SPEED`, with losses) x 0.086 m
+  = 3.44 m/s: above that the legs add the speed.
+
+**Watch:**
+- Flat cap past 3.44 m/s (the legs take over from the wheels) and past
+  5 m/s; legs stepping below 2.75 m/s on flat.
+- Blocks: `Episode_Termination/self_collision`, `fell_over`,
+  `Episode_Reward/leg_contact`, `wheel_stall`; the blocks cap and fall_frac.
+- `Metrics/twist/launch_*` once the wheels drive.
+- `Policy/std` of the wheel dims after the wheel std reset.
+
+## `d15b927` Split head: Phase 2 env cfg (launches from rest, stall penalty, donor model_2800)
 
 **What:**
 - `config/dhav1w/phase2_env_cfg_split_head.py` (new): a copy of
