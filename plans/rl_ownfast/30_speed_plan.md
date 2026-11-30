@@ -84,3 +84,9 @@ Arms: r9ta base r7t2 @70 (clean repeat of r9sb with r5 restored, GPU 1); r9tb ba
 copied speed, r5 pulls the mid band back, GPU 3). 90 updates, same screens / early stop / acceptance as r9s.
 Questions: (a) agree on r9t and the two bases? (b) is the stop_c_pp_v5 / kp1.2_lat30 / slope30_10kg evidence enough
 to need anything else in r9t, or wait for the multi-seed counts before judging them?
+
+## Codex review round 2 and AGREED (r9t)
+(a) AGREE r9t and both bases, with the anchor pinned to r7t2 @70 in both arms (launcher: XT_R9_ANCHOR, set by the
+chain) and the same ld30-on-r7t2 teacher. (b) Add kp1.2_lat30, stop_c_pp_v5, slope30_10kg under both laws to the
+update-30 (and 89) screens; judge them on the matched multi-seed counts; reject checkpoints with a reproducible rise in
+contact / fall rate or worse slope progress on matched seeds. Recipe unchanged while the multi-seed results come in.

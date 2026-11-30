@@ -244,6 +244,7 @@ def main():
     ap.add_argument("--label")
     ap.add_argument("--laws", default="plateau,flip")
     ap.add_argument("--groups", default=None)
+    ap.add_argument("--cases", default=None, help="comma-separated case names (r9t edge-case screen)")
     ap.add_argument("--n-dash", type=int, default=6)
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     ap.add_argument("--summary", nargs="+", default=None)
@@ -253,8 +254,9 @@ def main():
         return
     policy = Path(a.policy).resolve()
     sel = set(a.groups.split(",")) if a.groups else None
+    csel = set(a.cases.split(",")) if a.cases else None
     todo = [(policy, a.label, law, g, n, args) for law in a.laws.split(",") for g, n, args in cases(a.n_dash)
-            if sel is None or g in sel]
+            if (sel is None or g in sel) and (csel is None or n in csel)]
     print(f"{a.label}: {len(todo)} runs", flush=True)
     res = {"ok": 0, "skip": 0, "ERROR": 0}
     with ThreadPoolExecutor(a.jobs) as ex:
