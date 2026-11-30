@@ -1089,3 +1089,14 @@ register_mjlab_task(
     rl_cfg=r7t_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+# rl_ownfast stage r8s (1 Dec 2026): slope speed, commands 3 -> 6 m/s on a per-env curriculum; plans/rl_ownfast/23_*.md
+from .phase4_r8_env_cfg import r8_env_cfg, r8s_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-R8s",
+    env_cfg=r8_env_cfg(),
+    play_env_cfg=r8_env_cfg(play=True),
+    rl_cfg=r8s_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
