@@ -100,6 +100,34 @@ STAND_SKIP_S = 0.5         # the spawn drop-in is left out of the standing stats
 PAYLOAD_POS = (0.0, 0.0, 0.10)  # default payload box position in the base frame (load_model's default)
 SIDES = ("left", "right", "front", "back")
 
+# --leg-replay (r8l attribution, plans/rl_ownfast/28): {"bins": {segment: [12 leg actions]}, "ramps": [(x0, x1, seg)]}.
+# The policy runs live; its 12 leg actions (policy order, wheels 3 / 7 / 11 / 15 excluded) are replaced by the mean
+# of the bin of the track segment under the base. Set in main().
+LEG_REPLAY: dict | None = None
+_LEG_ACT = np.array([i for i in range(16) if i % 4 != 3])
+
+
+def _leg_replay_bin(px: float) -> str:
+    for x0, x1, seg in LEG_REPLAY["ramps"]:
+        if x0 <= px <= x1:
+            return seg
+    return "flat"
+
+
+def slope_bins(segments, ramp: float, plateau: float = 1.0):
+    """(x0, x1, 'asc' / 'top' / 'desc') ranges of the slope hills of a track (same layout as _track_builder)."""
+    out = []
+    for kind, x0, x1 in segments:
+        if kind != "slope":
+            continue
+        hill = 2 * ramp + plateau
+        xp = x0 + 1.0
+        while xp + hill <= x1 - 0.5:
+            out += [(xp, xp + ramp, "asc"), (xp + ramp, xp + ramp + plateau, "top"),
+                    (xp + ramp + plateau, xp + hill, "desc")]
+            xp += hill + plateau
+    return out
+
 
 def _wrap(a):
     return (a + np.pi) % (2 * np.pi) - np.pi
@@ -481,6 +509,8 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
                 actions = np.zeros(NUM_JOINTS, dtype=np.float32)
             if rt.raw_action_clip is not None:
                 actions = np.clip(actions, -rt.raw_action_clip, rt.raw_action_clip)
+            if LEG_REPLAY is not None and tp >= 0.0:
+                actions[_LEG_ACT] = LEG_REPLAY["bins"][_leg_replay_bin(float(pos[0]))]
             last_action = actions.copy()
 
             raw_t = actions * rt.per_joint_scale[act_joint] + np.where(
@@ -1093,6 +1123,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--terrain-spacing", type=float, default=2.0, help="Gap between bars / platforms [m].")
     g.add_argument("--slope-deg", type=float, default=10.0)
     g.add_argument("--slope-ramp", type=float, default=2.0, help="Slope: horizontal length of each ramp [m].")
+    g.add_argument("--leg-replay", default=None, help="JSON of mean leg actions per slope segment (asc / top / desc / flat).")
     g.add_argument("--segment-len", type=float, default=10.0)
     g.add_argument("--runup", type=float, default=3.0, help="Flat ground before the terrain [m].")
     g.add_argument("--track-len", type=float, default=None, help="Terrain length [m] (default: fits the run).")
@@ -1250,6 +1281,12 @@ def main():
         slope_deg=args.slope_deg, slope_ramp=args.slope_ramp, seed=args.seed, friction_patches=tuple(patches)))
     scene = track_builder.write_track(track)
     print(f"[scenario] track {scene.name}: " + ", ".join(f"{k} {a:g}..{b:g} m" for k, a, b in track.segments))
+    if args.leg_replay:
+        global LEG_REPLAY
+        bins = json.loads(Path(args.leg_replay).read_text())["bins"]
+        LEG_REPLAY = {"bins": {k: np.asarray(v, dtype=np.float32) for k, v in bins.items()},
+                      "ramps": slope_bins(track.segments, args.slope_ramp)}
+        print(f"[scenario] leg replay from {args.leg_replay}: bins {sorted(bins)}")
 
     # ---- model: scene + payload ----
     bare = load_scene(scene)
