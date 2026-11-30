@@ -303,6 +303,8 @@ class XTerraSplitVpiesRunner(XTerraVpiesRunner):
     the action columns the model routes to its wheel head, and, after a warm
     start with the wheels unlocked, sets the wheel action std to the actor's
     ``unlock_wheel_std`` (the donor's wheel std was frozen at its initial value).
+    ``unlock_wheel_std`` None keeps the donor's wheel std (a donor already
+    trained with the wheels unlocked).
     """
 
     def _check_actor_layout(self) -> None:
@@ -326,7 +328,11 @@ class XTerraSplitVpiesRunner(XTerraVpiesRunner):
         # The donor's std may sit above this run's cap, where the clamp passes
         # no gradient (see split_vpies_ppo.py): bring it inside first.
         project_std_into_range(actor)
-        if not actor.wheels_locked:
+        if actor.wheels_locked:
+            return
+        if actor.unlock_wheel_std is None:
+            print("[INFO] warm start: wheels unlocked, donor's wheel action std kept")
+        else:
             actor.set_wheel_std(actor.unlock_wheel_std)
             print(f"[INFO] warm start: wheels unlocked, wheel action std set to {actor.unlock_wheel_std}")
 

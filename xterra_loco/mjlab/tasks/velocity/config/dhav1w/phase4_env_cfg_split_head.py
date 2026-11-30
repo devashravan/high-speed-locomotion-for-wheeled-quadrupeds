@@ -3,8 +3,9 @@ down after an obstacle hit.
 
 Builds on :func:`.phase3_env_cfg_split_head.dhav1w_phase3_split_head_env_cfg`
 (everything as Phase 3 unless listed). Train with
-:func:`.split_head_rl_cfg.dhav1w_split_head_unlocked_ppo_runner_cfg` (Phase
-3's: entropy 0, std cap 0.35), warm-started from Phase 3 run
+:func:`.split_head_rl_cfg.dhav1w_split_head_unlocked_warm_ppo_runner_cfg`
+(Phase 3's: entropy 0, std cap 0.35, but the donor's wheel std is kept),
+warm-started from Phase 3 run
 2026-11-30_01-37-29, ``model_2700.pt``.
 
 Plain-MuJoCo evals of model_2700 (``analysis/scenario_dhav1w/

@@ -67,6 +67,7 @@ from .split_head_rl_cfg import (
     dhav1w_split_head_softlock_ppo_runner_cfg,
     dhav1w_split_head_softlock_warm_ppo_runner_cfg,
     dhav1w_split_head_unlocked_ppo_runner_cfg,
+    dhav1w_split_head_unlocked_warm_ppo_runner_cfg,
 )
 
 register_mjlab_task(
@@ -262,11 +263,12 @@ register_mjlab_task(
 )
 
 # Phase 4: yaw over speed (forward scored at <= 3 - |wz|), and on blocks a
-# run-up then a slow-down after the first hit. Warm-start from Phase 3.
+# run-up then a slow-down after the first hit. Warm-start from Phase 3 (or an
+# earlier Phase 4 run); the donor's wheel std is kept.
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedSplitHead-Dhav1w-Phase4",
     env_cfg=dhav1w_phase4_split_head_env_cfg(),
     play_env_cfg=dhav1w_phase4_split_head_env_cfg(play=True),
-    rl_cfg=dhav1w_split_head_unlocked_ppo_runner_cfg(),
+    rl_cfg=dhav1w_split_head_unlocked_warm_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitHeadRunner,
 )

@@ -138,8 +138,10 @@ class SplitHeadActorCfg(RslRlModelCfg):
     0 = off. Identity up to ``wheel_target_knee``, then bends towards it."""
     wheel_target_knee: float = 0.0
     """Wheel target (rad/s) where the soft limit starts to bend."""
-    unlock_wheel_std: float = 0.2
-    """Wheel action std set by the runner after a warm start with ``wheels_locked=False``."""
+    unlock_wheel_std: float | None = 0.2
+    """Wheel action std set by the runner after a warm start with
+    ``wheels_locked=False``; None keeps the donor's (a donor already trained
+    with the wheels unlocked)."""
     joint_vel_obs_scale: float = 0.05
     """Scale of the actor's joint velocity term; the delivered speed undoes it."""
     leg_est_target_group: str = "leg_est_target"

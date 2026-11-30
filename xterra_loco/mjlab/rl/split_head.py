@@ -40,7 +40,7 @@ stage 1 checkpoint warm-starts stage 2 under the strict load):
     gradient and the wheel head is frozen.
   - Stage 2 (False): cap ``split_cap``; the wheel head starts at zero, so the
     wheel targets start as the feed-forward alone. The runner resets the wheel
-    std on the warm start (``unlock_wheel_std``).
+    std on the warm start (``unlock_wheel_std``; None keeps the donor's).
 ``wheels_locked`` and the cap are not saved, so a warm start never overwrites
 them with the donor's values.
 
@@ -290,7 +290,7 @@ class SplitHeadActor(MLPModel):
         split_cap: float = 32.0,
         wheel_target_max: float = 0.0,
         wheel_target_knee: float = 0.0,
-        unlock_wheel_std: float = 0.2,
+        unlock_wheel_std: float | None = 0.2,
         joint_vel_obs_scale: float = 0.05,
         leg_est_target_group: str = "leg_est_target",
         wheel_contact_target_group: str = "wheel_contact_target",
@@ -335,7 +335,7 @@ class SplitHeadActor(MLPModel):
         self.history_long = int(history)
 
         self.wheels_locked = bool(wheels_locked)
-        self.unlock_wheel_std = float(unlock_wheel_std)
+        self.unlock_wheel_std = None if unlock_wheel_std is None else float(unlock_wheel_std)
         self.leg_est_target_group = leg_est_target_group
         self.wheel_contact_target_group = wheel_contact_target_group
         self.mirror = bool(mirror)

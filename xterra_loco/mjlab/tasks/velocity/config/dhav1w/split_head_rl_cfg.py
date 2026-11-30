@@ -29,7 +29,12 @@ Stages:
     dim rose from the start, the wheels and front hips to the cap by
     iterations 900-1100, with ``wheel_contact_slip`` and ``self_collision``
     terminations.
-All three build the same network (identical parameter shapes), so each phase
+  - Stage 2 warm (:func:`dhav1w_split_head_unlocked_warm_ppo_runner_cfg`,
+    Phase 4 on): the same, warm-started from a stage 2 donor, so the runner
+    keeps the donor's wheel std (``unlock_wheel_std`` None). Phase 4 run
+    2026-11-30_15-51-57 used the stage 2 cfg: model_2700's wheel std
+    (0.088-0.121) was reset to 0.2 at iteration 0.
+All four build the same network (identical parameter shapes), so each phase
 warm-starts the next under the strict load.
 
 The env must provide the estimator's label groups ``leg_est_target`` and
@@ -135,3 +140,10 @@ def dhav1w_split_head_unlocked_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
     return _to_split_head(
         dhav1w_split_vpies_unlocked_ppo_runner_cfg(entropy_coef=_UNLOCKED_ENTROPY, std_cap=_UNLOCKED_STD_CAP)
     )
+
+
+def dhav1w_split_head_unlocked_warm_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+    """Stage 2 runner cfg warm-started from a stage 2 donor (Phase 4 on): keeps the donor's wheel std."""
+    cfg = dhav1w_split_head_unlocked_ppo_runner_cfg()
+    cfg.actor.unlock_wheel_std = None
+    return cfg

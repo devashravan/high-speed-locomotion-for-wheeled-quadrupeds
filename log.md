@@ -8,7 +8,38 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Leg motors: braking follows the motoring curve flipped about the speed axis
+## Split head: keep the donor's wheel std on stage 2 -> stage 2 warm starts (Phase 4)
+
+**What:**
+- `rl/config.py` (`SplitHeadActorCfg`) and `rl/split_head.py`:
+  `unlock_wheel_std` may be None.
+- `rl/runner.py` (`XTerraSplitVpiesRunner.warm_start`): with the wheels
+  unlocked and `unlock_wheel_std` None, the donor's wheel std is kept (still
+  projected into the std range). A float sets it, as before.
+- `split_head_rl_cfg.py`: new `dhav1w_split_head_unlocked_warm_ppo_runner_cfg`,
+  the stage 2 cfg with `unlock_wheel_std` None (no other field differs).
+- `__init__.py`: Phase 4 registers it instead of the stage 2 cfg. Phase 3
+  is unchanged (0.2).
+- No network change: same parameter shapes, warm starts still load.
+
+**Why:** the reset to 0.2 was written for the stage 1 -> 2 step, where the
+donor's wheel std was frozen at its initial value. It also ran on Phase 3 ->
+4: Phase 4 run 2026-11-30_15-51-57 started with wheel std 0.2 against
+model_2700's 0.088-0.121 (`Policy/std/dim_03` 0.087 -> 0.20 at iteration
+0), and with entropy 0 it comes down slowly. The extra wheel noise likely
+adds to the top-speed error on flat and uneven, which sits between the
+0.35 raise bar and the 0.5 drop bar, so the caps oscillate. The leg std was
+not reset: half of model_2700's leg dims were already at the 0.35 cap.
+
+**Checked (CPU):** both RL cfgs build and differ only in `unlock_wheel_std`
+(Phase 4 None, Phase 3 0.2), the registry returns the same, and the runner's
+warm-start hook on a stub actor sets 0.2 or keeps 0.088 as expected.
+
+**Watch:** `Policy/std/dim_03/07/11/15` at iteration 0 of the next Phase 4
+warm start should match the donor's; the log prints "donor's wheel action std
+kept".
+
+## `06d4725` Leg motors: braking follows the motoring curve flipped about the speed axis
 
 **What:**
 - `xterra_loco/mjlab/actuator/quadratic_dc_actuator.py`
