@@ -8,7 +8,65 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Split head: Phase 4a, pure copying of a 3-frame uniform yaw teacher
+## Split head: Phase 5, robustness at the payload envelope's edges, on uneven ground and blocks
+
+**What:**
+- `mdp/domain_randomization.py`, `payload_on_top`: an edge lane
+  (`edge_frac`, `edge_mass_range`, `edge_shift_frac`; default off, so
+  Phases 1-4 are unchanged). Edge envs carry 10-15 kg with the whole robot's
+  COM at 85-100 % of the envelope on every axis at once (x / y either sign, z
+  up). Marks them in `env._xt_payload_edge`.
+- `mdp/curriculums.py`:
+  - `column_speed_and_terrain_levels`: `fall_frac_by_column`, a per-column
+    `(raise below, lower above)` fall gate (default: the global one).
+  - `payload_fall_split` (new, logging only): fall fraction per column for
+    the edge envs and the rest, `Curriculum/payload_falls/{edge,other}/<column>`.
+- `phase5_env_cfg_split_head.py` (new), on Phase 4:
+  - payload: edge lane on 40 % of the envs, unloaded 20 -> 10 %, the other
+    50 % as before;
+  - blocks ceiling 4.5 -> 3.0 m/s (the obstacle hold's reference after a
+    hit), over-cap share 0.5 -> 0.7;
+  - blocks band 8 -> 14 m: clear square 28 -> 20 m (10 m run-up),
+    placement out to 24 m, block count 100-240 -> 165-396 (Phase 4's
+    density). Terrain boxes 3444 -> 5654;
+  - fall gate on uneven and blocks 7 / 19 % -> 3 / 10 %, flat unchanged;
+  - start caps from 4a model_150: flat 4.9, uneven 4.7, blocks 3.0.
+- Task `xTerra-Mjlab-Velocity-HighSpeedSplitHead-Dhav1w-Phase5`, RL cfg
+  `dhav1w_split_head_unlocked_warm_ppo_runner_cfg` (Phase 4's). Warm start
+  from Phase 4a run 2026-11-30_21-11-26, `model_150.pt`. No network or
+  deploy change.
+
+**Why:** plain-MuJoCo evals of 4a model_150 with 10 kg, the COM centred or
+at the +-7 / +-7 / +14 cm corners, 2 seeds each:
+- 10 cm blocks after a 30 m run-up: 12 falls in 20 runs, 9 / 10 at a 5 m/s
+  command, 3 / 10 at 3 m/s (both +7 / +7 runs); unloaded 0 / 12. Pitch- or
+  roll-overs 4-23 m into the blocks.
+- Flat at 6 m/s and 10 cm uneven at 3 / 5 m/s: no falls; 10 kg holds 3.8-4.4
+  m/s on flat (unloaded 5.3).
+- Training put a >= 10 kg payload near the corner on all three axes in
+  ~0.2 % of the envs (uniform, independent axes, 20 % unloaded); the README's
+  real run carries >= 10 kg.
+- Phase 4's obstacle hold asked for at most ~0.7 m/s of braking (from ~5.2 to
+  the 4.5 ceiling, which the blocks cap reached by iteration 200).
+
+**Checked (CPU):** the edge draw (40 % edge, 10 % unloaded, edge shifts
+reach the full bounds unclamped at 10-15 kg, signs balanced); the fall
+split on fake data; Phase 5 against Phase 4's config (only the listed
+changes); the env build and runner startup checks at 64 envs, 150 steps.
+
+**Watch:**
+- `payload_falls` edge against other, per column.
+- Uneven and blocks caps and `fall_frac` (the stricter gate will hold them
+  down until the edge envs stop falling); the flat cap.
+- `obst_v_frac` near 1, `obst_hits`; `self_collision`, `fell_over`.
+- Iteration time (1.64x the terrain boxes).
+- Then the same 50 edge-case evals, 15 cm blocks and 250 N pushes against
+  model_150.
+
+**If something breaks:** caps stuck at their floors means the edge lane is
+too hard at once: lower `edge_frac` or start `edge_shift_frac` lower.
+
+## `dde5acc` Split head: Phase 4a, pure copying of a 3-frame uniform yaw teacher
 
 **What:**
 - `rl/yaw_teacher.py`: `YawCommandCorrection(uniform=True)`. One correction
