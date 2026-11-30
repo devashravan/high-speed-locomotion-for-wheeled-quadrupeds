@@ -8,6 +8,7 @@ J=${1:-16}; PY=$HOME/.conda/envs/dhav/bin/python
 D=$HOME/arpit-rl-ownfast/logs/him_rsl_rl/mjlab/dhav1w/highspeed
 B=$(ls -d $D/*_r7t2 | tail -1)/model_70_jit.pt
 O=ext/probe; mkdir -p $O; L=logs/speed_probe.log
+cp $(dirname $B)/params/deploy.yaml $O/deploy.yaml      # the evaluator reads deploy.yaml next to the policy
 echo "probe start $(date) commit $(git rev-parse --short HEAD)" >> $L
 $PY scripts/rl_ownfast/lboost_wrap.py $B $O/lb44.pt "bf=4,br=4,w=20:32" >> $L 2>&1
 $PY scripts/rl_ownfast/lboost_wrap.py $B $O/lb22.pt "bf=2,br=2,w=20:32" >> $L 2>&1
