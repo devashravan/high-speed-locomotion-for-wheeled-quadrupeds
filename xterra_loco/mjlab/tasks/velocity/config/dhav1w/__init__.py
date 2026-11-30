@@ -1100,3 +1100,14 @@ register_mjlab_task(
     rl_cfg=r8s_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+# rl_ownfast r8l (1 Dec 2026): legs on slopes, grade-masked climb / descent rewards (plans/rl_ownfast/28_slope_legs_discussion.md)
+from .phase4_r8l_env_cfg import r8l_env_cfg, r8l_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-R8l",
+    env_cfg=r8l_env_cfg(),
+    play_env_cfg=r8l_env_cfg(play=True),
+    rl_cfg=r8l_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)

@@ -1092,6 +1092,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Pothole depth on uneven terrain [m] (default: the bump height; 0 = bumps only).")
     g.add_argument("--terrain-spacing", type=float, default=2.0, help="Gap between bars / platforms [m].")
     g.add_argument("--slope-deg", type=float, default=10.0)
+    g.add_argument("--slope-ramp", type=float, default=2.0, help="Slope: horizontal length of each ramp [m].")
     g.add_argument("--segment-len", type=float, default=10.0)
     g.add_argument("--runup", type=float, default=3.0, help="Flat ground before the terrain [m].")
     g.add_argument("--track-len", type=float, default=None, help="Terrain length [m] (default: fits the run).")
@@ -1246,7 +1247,7 @@ def main():
         terrains=tuple(args.terrain), length=track_len, runup=args.runup, width=args.track_width,
         segment_len=args.segment_len, height=args.terrain_height, pothole_depth=args.pothole_depth,
         spacing=args.terrain_spacing,
-        slope_deg=args.slope_deg, seed=args.seed, friction_patches=tuple(patches)))
+        slope_deg=args.slope_deg, slope_ramp=args.slope_ramp, seed=args.seed, friction_patches=tuple(patches)))
     scene = track_builder.write_track(track)
     print(f"[scenario] track {scene.name}: " + ", ".join(f"{k} {a:g}..{b:g} m" for k, a, b in track.segments))
 
