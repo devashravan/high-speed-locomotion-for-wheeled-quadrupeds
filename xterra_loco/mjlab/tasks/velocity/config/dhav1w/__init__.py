@@ -87,3 +87,6 @@ from . import phase5_tasks  # noqa: E402,F401
 
 # Phase6 (terrain x difficulty speed grid, adaptive gait/guidance): registered in phase6_tasks.py.
 from . import phase6_tasks  # noqa: E402,F401
+
+# Phase7 (single-stage adaptive PPO + CaT, no teacher): registered in phase7_tasks.py.
+from . import phase7_tasks  # noqa: E402,F401

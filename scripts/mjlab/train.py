@@ -354,7 +354,7 @@ def _launch(task_id: str, cfg) -> None:
     env_seg = None
     if len(toks) > 3 and toks[2].lower() == "velocity":
         variant = toks[-1].lower()
-        env_seg = variant if re.fullmatch(r"phase\d+", variant) else toks[3].lower()
+        env_seg = variant if re.fullmatch(r"phase\d+[a-z]?", variant) else toks[3].lower()
     # Agent-launched runs get their own bucket (XTERRA_LOG_BUCKET, e.g.
     # "agent/phase3") so autonomous runs never mix with hand-launched ones.
     bucket = os.environ.get("XTERRA_LOG_BUCKET", "").strip().strip("/")

@@ -7,13 +7,13 @@ Full design: `docs/phase10.md`. Code: `xterra_loco/mjlab/rl/phase10_model.py`,
 ## Goal
 
 Keep p8_4400's stability, remove its heading drift (42–78° on a straight flat sprint) and push speed,
-using parts of Soumil's "soup" policy (mirror actor, leg-propulsion rewards).
+using parts of member A's "soup" policy (mirror actor, leg-propulsion rewards).
 
 ## What changed
 
-1. **Mirror-symmetric actor, trained in** (Soumil's method, unchanged): μ(s) = ½ [ f(s) + M_a f(M_s s) ],
+1. **Mirror-symmetric actor, trained in** (member A's method, unchanged): μ(s) = ½ [ f(s) + M_a f(M_s s) ],
    `MirrorPhaseAdaptiveModel`. The estimator loss is applied to both branches. See `runs/p8_4400_mirror`.
-2. **Leg-propulsion rewards** (from Soumil's Phase 3 Sprint / Robust tasks), switched on with the target speed
+2. **Leg-propulsion rewards** (from member A's Phase 3 Sprint / Robust tasks), switched on with the target speed
    of the tile under the robot (0 below 3.0 m/s, full at 3.5 m/s):
    - `stance_retraction` +1.0: grounded legs sweep backwards (push the body);
    - `wheel_brake` −0.003: a loaded wheel rolling slower than its axle moves (skidding, braking), × its load;

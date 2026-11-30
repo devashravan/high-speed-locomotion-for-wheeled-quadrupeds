@@ -171,7 +171,7 @@ They're registered from `phase6_tasks.py`.
 ## 6. Training (mars, inside tmux, 4096 envs)
 
 ```bash
-cd ~/manit_interiit/high-speed-locomotion-for-wheeled-quadrupeds && source /home/mars/venvs/dhav/bin/activate
+cd ~/interiit/high-speed-locomotion-for-wheeled-quadrupeds && source /home/mars/venvs/dhav/bin/activate
 python scripts/test_phase6.py && python scripts/test_phase6b.py      # both print PASS
 ```
 

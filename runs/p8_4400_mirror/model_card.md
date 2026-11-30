@@ -154,4 +154,4 @@ mjpython scripts/sprint_eval_dhav1w.py -p runs/p8_4400_mirror/model_4400_mirror_
 ## Provenance
 
 Config and code: this repository; what changed from Phase 8 is in `Changes.md`. Mirror-symmetric
-actor: method from Soumil's Phase 3 policy. Robot description (MJCF/STL/URDF): xTerra Robotics.
+actor: method from member A's Phase 3 policy. Robot description (MJCF/STL/URDF): xTerra Robotics.

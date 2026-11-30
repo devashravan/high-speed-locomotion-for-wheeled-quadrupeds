@@ -51,9 +51,15 @@ _SIGNS: dict[str, tuple[float, ...]] = {
     "payload_system": (1.0, 1.0, 1.0, -1.0, 1.0, 1.0, 1.0, 1.0),
     # base-frame external wrench: force (polar), torque (axial)
     "base_external_wrench": (1.0, -1.0, 1.0, -1.0, 1.0, -1.0),
+    # Phase8 TROT clock [sin, cos]: the mirrored trot is the same trot half a cycle later.
+    "gait_phase_trot": (-1.0, -1.0),
 }
 _JOINT_TERMS = frozenset({"joint_pos", "joint_vel", "actions"})
 _LEG_TERMS = frozenset({"foot_air_time", "foot_contact", "wheel_friction"})
+# Left-right invariant terms: the Phase7b gait clock (a BOUND clock: front pair and rear pair).
+# actuator_factors (Phase20): Kp / Kd / strength scale and delay averaged over all leg joints,
+# the same for the robot and its mirror image.
+_IDENTITY_TERMS = frozenset({"gait_phase", "actuator_factors"})
 
 
 def mirror_actions(a: torch.Tensor) -> torch.Tensor:
@@ -95,6 +101,8 @@ def _term_mirror(env, name: str, term_cfg, frame_dim: int) -> Callable[[torch.Te
         if sign.numel() != frame_dim:
             raise ValueError(f"symmetry: term {name!r} is {frame_dim}-d, sign table has {sign.numel()}")
         return lambda x: x * sign.to(x.device, x.dtype)
+    if name in _IDENTITY_TERMS:
+        return lambda x: x
     if name in _JOINT_TERMS:
         if frame_dim != 16:
             raise ValueError(f"symmetry: joint term {name!r} is {frame_dim}-d, expected 16")

@@ -92,7 +92,7 @@ A lower limit (≈ 6 m/s) has **not** been evaluated.
 
 ## Evaluation
 
-`scripts/eval_scenario_dhav1w.sh` (Deva's scenario sweep from the problem statement), plain MuJoCo on the
+`scripts/eval_scenario_dhav1w.sh` (the team's scenario sweep from the problem statement), plain MuJoCo on the
 official robot file, 3 seeds where a case is random, 114 runs. Every speed command is the deploy.yaml maximum
 (9.5 m/s). A run passes when it does not fall (70° roll / pitch or trunk contact), completes its distance or
 duration, and has no self-collision. Speeds are held m/s.
@@ -153,5 +153,5 @@ python scripts/eval_scenario_dhav1w.py --policy runs/p13_3500/model_3500_jit.pt 
 
 Config and code: this repository; changes from `p8_4400_mirror` are in `Changes.md`. Warm start:
 `runs/p8_4400_mirror`. Terrain, evaluator wheels, loose speed exam and signed stance stroke follow the team's
-`rith-run` branch. Mirror-symmetric actor: method from Soumil's Phase 3 policy. Robot description
+`speed-run` branch. Mirror-symmetric actor: method from member A's Phase 3 policy. Robot description
 (MJCF/STL/URDF): xTerra Robotics.

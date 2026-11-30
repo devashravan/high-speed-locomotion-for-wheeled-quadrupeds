@@ -5,7 +5,7 @@ No training. Only the actor wrapper changes; weights, inputs, actions and `deplo
 
 ## What changed
 
-- **Mirror-symmetric actor** (taken unchanged from Soumil's Phase 3 "soup" policy):
+- **Mirror-symmetric actor** (taken unchanged from member A's Phase 3 "soup" policy):
   μ(s) = ½ [ f(s) + M_a f(M_s s) ]. The trot clock mirrors as `[sin, cos] → [−sin, −cos]` (a mirrored
   trot is the same trot half a cycle later).
 - New code: `xterra_loco/mjlab/rl/phase10_model.py`

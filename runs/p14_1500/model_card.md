@@ -117,7 +117,7 @@ speed. A lower limit (≈ 6 m/s) has **not** been evaluated.
 
 ## Evaluation
 
-The sweep is `scripts/eval_scenario_dhav1w.sh`, Deva's scenario sweep from the problem statement:
+The sweep is `scripts/eval_scenario_dhav1w.sh`, the team's scenario sweep from the problem statement:
 - plain MuJoCo on the official robot file;
 - 3 seeds where a case is random, 114 runs;
 - every speed command is the deploy.yaml maximum (9.5 m/s).
@@ -201,8 +201,8 @@ python scripts/eval_scenario_dhav1w.py --policy runs/p14_1500/model_1500_jit.pt 
 Config and code: this repository. Changes from `p13_3500` are in `Changes.md`. Warm start: `runs/p13_3500`.
 
 Methods taken from others:
-- the terrain set, evaluator wheels, loose speed exam and signed stance stroke follow the team's `rith-run`
+- the terrain set, evaluator wheels, loose speed exam and signed stance stroke follow the team's `speed-run`
   branch;
-- the mirror-symmetric actor is the method from Soumil's Phase 3 policy.
+- the mirror-symmetric actor is the method from member A's Phase 3 policy.
 
 Robot description (MJCF/STL/URDF): xTerra Robotics.

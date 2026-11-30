@@ -137,9 +137,9 @@ the ground; "stall" = did not reach 100 m in time.
 Aggregate over 70 runs: 3 falls, 4 trunk touches, 4 stalls. Flat at a 6 m/s stick: 4.73 m/s
 average, 5.02 m/s top. Heading change 13° mean, 137° worst.
 
-Against our other models and Soumil's soup on the same 70 runs:
+Against our other models and member A's soup on the same 70 runs:
 
-| | p8_4400 | p8_4400_mirror | **p10_400** | Soumil soup |
+| | p8_4400 | p8_4400_mirror | **p10_400** | member A soup |
 |---|---|---|---|---|
 | Fell | 4 | **0** | 3 | 6 |
 | Trunk / stall | 2 / 6 | 3 / 5 | 4 / 4 | 13 / 3 |
@@ -176,5 +176,5 @@ mjpython scripts/sprint_eval_dhav1w.py -p runs/p10_400/model_400_jit.pt --vmax 6
 ## Provenance
 
 Config and code: this repository; what changed from Phase 8, and what the run did, is in
-`Changes.md`. Mirror-symmetric actor and leg-propulsion rewards: methods from Soumil's Phase 3
+`Changes.md`. Mirror-symmetric actor and leg-propulsion rewards: methods from member A's Phase 3
 policy. Robot description (MJCF/STL/URDF): xTerra Robotics.

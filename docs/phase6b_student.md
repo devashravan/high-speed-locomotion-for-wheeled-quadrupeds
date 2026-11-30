@@ -43,7 +43,7 @@ They are registered from `phase6_tasks.py`.
 ## Running (mars, in tmux)
 
 ```bash
-cd ~/manit_interiit/high-speed-locomotion-for-wheeled-quadrupeds && source /home/mars/venvs/dhav/bin/activate
+cd ~/interiit/high-speed-locomotion-for-wheeled-quadrupeds && source /home/mars/venvs/dhav/bin/activate
 bash scripts/train_phase6b_student.sh 2>&1 | tee ~/p6b_student.log
 ```
 

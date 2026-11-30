@@ -10,7 +10,7 @@ baseline task and the shipped `submission/final.pt` are untouched.
 This code produced `runs/p2_run5/model_3500` (about 3.55 m/s top speed in
 sim2sim; see `runs/p2_run5/README.md`).
 
-Commits on `soumil`: `9e8d313` (fixes to xTerra's tooling, section 9),
+Commits on a team branch: `9e8d313` (fixes to xTerra's tooling, section 9),
 `acb50e1` (sections 1-8), `a2559bc` (the run in `runs/p2_run5`).
 
 ---
@@ -470,7 +470,7 @@ the commanded displacement (`promote_ratio_by_terrain`), commands capped at 1.0 
 
 Runner: rsl-rl's `check_nan` ended the first Stage 3 run at iteration 5853 on a NaN in
 the critic group (a physics blow-up in one env). The runner now wraps `env.step` with
-`obs_guard.guard_step` (from the umang branch): non-finite obs are replaced (NaN → 0,
+`obs_guard.guard_step` (from a team branch): non-finite obs are replaced (NaN → 0,
 inf → ±100), the count is logged as `Metrics/nonfinite_obs_envs`, the term is named,
 and the env's `bad_root_state` termination resets that robot.
 

@@ -1086,17 +1086,12 @@ def expand_terrains(selected):
 # Live viewer.
 # --------------------------------------------------------------------------- #
 def _setup_viewer_cam(viewer, model, base_id):
-    """Lock the viewer camera onto the robot (MJCF 'tracking' cam, else track base)."""
-    cam_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "tracking")
-    if cam_id >= 0:
-        viewer.cam.type = mujoco.mjtCamera.mjCAMERA_FIXED
-        viewer.cam.fixedcamid = cam_id
-    else:
-        viewer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
-        viewer.cam.trackbodyid = base_id
-        viewer.cam.distance = 2.5
-        viewer.cam.elevation = -20.0
-        viewer.cam.azimuth = 90.0
+    """Lock the viewer camera onto the robot base (tracking camera follows the body)."""
+    viewer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+    viewer.cam.trackbodyid = base_id
+    viewer.cam.distance = 2.5
+    viewer.cam.elevation = -20.0
+    viewer.cam.azimuth = 90.0
 
 
 # --------------------------------------------------------------------------- #

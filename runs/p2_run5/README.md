@@ -2,7 +2,7 @@
 
 Task `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase2` (our task: xTerra's
 `...-Phase1` recipe plus the velocity estimator and the reworked curricula),
-trained with the code at commit `acb50e1` on branch `soumil`.
+trained with the code at commit `acb50e1` on a team branch.
 
 | File | What it is |
 |---|---|

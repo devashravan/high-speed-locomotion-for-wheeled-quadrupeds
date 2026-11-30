@@ -145,7 +145,7 @@ TensorBoard logs `distill/bc_coef`, `distill/fall_rate`, `distill/fall_ref` and
 ## Training on mars (inside tmux, 4096 envs throughout)
 
 ```bash
-cd ~/manit_interiit/high-speed-locomotion-for-wheeled-quadrupeds && git pull origin manit
+cd ~/interiit/high-speed-locomotion-for-wheeled-quadrupeds && git pull origin <branch>
 source /home/mars/venvs/dhav/bin/activate
 python scripts/test_phase6.py          # must print PASS
 ```
@@ -155,7 +155,7 @@ python scripts/test_phase6.py          # must print PASS
 ```bash
 PYTHONUTF8=1 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase6-Teacher \
   --num_envs 4096 --device cuda:0 --max_iterations 6000 --logger tensorboard --run_name p6_teacher \
-  --resume_from /home/mars/manit_interiit/high-speed-locomotion-for-wheeled-quadrupeds/logs/him_rsl_rl/mjlab/dhav1w/highspeed/2026-11-05_19-19-43_p5_teacher/model_5998.pt --headless
+  --resume_from /home/mars/interiit/high-speed-locomotion-for-wheeled-quadrupeds/logs/him_rsl_rl/mjlab/dhav1w/highspeed/2026-11-05_19-19-43_p5_teacher/model_5998.pt --headless
 ```
 
 The log should show `Phase6 speed grid seeded from base 4.35 m/s`.

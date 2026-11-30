@@ -15,7 +15,7 @@ Results in the scenario sweep, scored on the 107 runs without the seven 25 kg on
 - **flat 100 m dash at 5.54 m/s held (19.0 s)**, against p15_1000's 5.26;
 - faster in every group.
 
-The latest evaluator (Deva, 23 Nov) uses the measured leg torque-speed curve and also judges push recovery and
+The latest evaluator (23 Nov) uses the measured leg torque-speed curve and also judges push recovery and
 staying on the track. With it, p16_1000 scores **95 / 107 with 5.67 m/s on the flat**.
 
 ## Overview
@@ -141,7 +141,7 @@ Evaluation).
 
 ## Evaluation
 
-The sweep is `scripts/eval_scenario_dhav1w.sh`, Deva's scenario sweep from the problem statement:
+The sweep is `scripts/eval_scenario_dhav1w.sh`, the team's scenario sweep from the problem statement:
 - plain MuJoCo on the official robot file;
 - 3 seeds where a case is random, 114 runs;
 - every speed command is the deploy.yaml maximum (9.5 m/s).
@@ -182,7 +182,7 @@ Against `p14_1500`, `p15_1000` (the warm start) and `p15_1500` (same sweep, same
 | Runs with a fall (114) | 9 | 7 | 7 | 7 |
 | Runs with self-collision (114) | 6 | 6 | **3** | **3** |
 
-**Latest evaluator** (`origin/shravan-split-arch`, 23 Nov). It applies the **measured leg torque-speed curve** to
+**Latest evaluator** (`origin/split-arch`, 23 Nov). It applies the **measured leg torque-speed curve** to
 every checkpoint, whatever it was trained with: 38.71 Nm up to 9.9 rad/s, 0 at 24.3 rad/s, knee ×2 / ÷2. A run
 must also recover from every push within its window and never leave the track.
 
@@ -276,9 +276,9 @@ Config and code: this repository. Changes from `p15_1000` are in `Changes.md`. W
 the Phase 15 run whose iteration 1500 is in `runs/p15_1500`.
 
 Methods taken from others:
-- the terrain set, evaluator wheels, loose speed exam and signed stance stroke follow the team's `rith-run`
+- the terrain set, evaluator wheels, loose speed exam and signed stance stroke follow the team's `speed-run`
   branch;
-- the mirror-symmetric actor is the method from Soumil's Phase 3 policy;
-- the latest evaluator and measured leg curve are from Deva's `shravan-split-arch` branch.
+- the mirror-symmetric actor is the method from member A's Phase 3 policy;
+- the latest evaluator and measured leg curve are from the team evaluator's `split-arch` branch.
 
 Robot description (MJCF/STL/URDF): xTerra Robotics.

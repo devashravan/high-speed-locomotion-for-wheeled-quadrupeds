@@ -43,7 +43,7 @@ class CourseCfg:
     uneven_height: float = 0.08
     # blocks: random boxes the wheels cannot roll over (radius 0.086 m)
     blocks_len: float = 6.0
-    block_height: tuple[float, float] = (0.10, 0.20)
+    block_height: tuple[float, float] = (0.10, 0.10)  # every block exactly 10 cm
     block_size: tuple[float, float] = (0.30, 0.60)
     block_density: float = 0.35  # fraction of the strip covered
     # stairs up onto a deck; the deck edge is the drop (drop = deck height)

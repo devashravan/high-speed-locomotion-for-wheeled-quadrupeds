@@ -1,6 +1,6 @@
 # From xTerra's baseline to the teacher–student policy
 
-This is the overview of everything on branch `manit` that changed between
+This is the overview of everything on this branch that changed between
 xTerra's baseline (commit `7f3f6fb`, "Add starting code provided by xTerra")
 and the submitted policy, the Phase 5 fine-tuned student (`2dcdfce`).
 
@@ -38,13 +38,13 @@ observation layout, action space (16), action scales, actuators and
 
 | Commit | Author | What |
 |---|---|---|
-| `091b9df` | Shravan Deva | Sync of xTerra's updates |
-| `9e8d313` | Soumil | Fixes to xTerra's eval/sim2sim tooling, Windows encoding, curriculum resume |
-| `acb50e1`, `a2559bc`, `fbf830f` | Soumil | Phase 2 task, `runs/p2_run5`, `CHANGES.md` |
-| `74b304e`, `9e5ce5d`, `4f67679`, `2918df8` | Soumil | Phase 3 stages 1–4, TorchScript submission, `model_7299` submitted |
-| `0cf2df6` | toddler29 | Phase 4: teacher–student training with symmetry augmentation |
-| `5e2fa7a` | toddler29 | Phase 5: speed above the rolling limit |
-| `2dcdfce` | toddler29 | Phase 5 fine-tuned student submitted; course eval and fetch scripts |
+| `091b9df` | team | Sync of xTerra's updates |
+| `9e8d313` | team | Fixes to xTerra's eval/sim2sim tooling, Windows encoding, curriculum resume |
+| `acb50e1`, `a2559bc`, `fbf830f` | team | Phase 2 task, `runs/p2_run5`, `CHANGES.md` |
+| `74b304e`, `9e5ce5d`, `4f67679`, `2918df8` | team | Phase 3 stages 1–4, TorchScript submission, `model_7299` submitted |
+| `0cf2df6` | team | Phase 4: teacher–student training with symmetry augmentation |
+| `5e2fa7a` | team | Phase 5: speed above the rolling limit |
+| `2dcdfce` | team | Phase 5 fine-tuned student submitted; course eval and fetch scripts |
 
 ---
 

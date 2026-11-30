@@ -153,6 +153,45 @@ def _serialize_obs_terms(actor_group_cfg) -> list[dict]:
     return out
 
 
+DEPLOY_VX_MAX_ENV = "XT_DEPLOY_VX_MAX"
+
+
+def _trained_lin_vel_x(cfg, start_range) -> list[float]:
+    """Forward command box for deploy.yaml.
+
+    The descriptor is written when the runner is built, before training. When
+    a ``speed_levels`` curriculum owns ``lin_vel_x``, the command range at that
+    moment is only the curriculum's *starting* box (``[-0.5, 0.5]`` in Phase
+    5/6). The evaluator commands the top of this range as full stick, so a run
+    whose deploy.yaml was submitted unchanged was scored at 0.53 m/s. Write the
+    curriculum's configured ceiling instead (``x_max``, or the largest of
+    ``x_max_by_terrain``; reverse ``x_reverse``).
+
+    ``XT_DEPLOY_VX_MAX`` overrides the forward bound. The value to submit is
+    the one with the best dash in sim2sim (``scripts/make_submission.py``
+    sets it and ``scripts/check_submission.py`` verifies it).
+    """
+    lo, hi = float(start_range[0]), float(start_range[1])
+    curriculum = getattr(cfg, "curriculum", None) or {}
+    term = curriculum.get("speed_levels") if hasattr(curriculum, "get") else None
+    params = dict(getattr(term, "params", None) or {})
+    ceiling = params.get("x_max")
+    by_terrain = params.get("x_max_by_terrain")
+    if by_terrain:
+        ceiling = max(float(v) for v in by_terrain.values())
+    if ceiling is not None and float(ceiling) > hi:
+        print(f"[INFO] deploy.yaml lin_vel_x: curriculum start box [{lo:g}, {hi:g}] "
+              f"-> trained ceiling {float(ceiling):g} m/s")
+        hi = float(ceiling)
+        if params.get("x_reverse") is not None:
+            lo = -float(params["x_reverse"])
+    override = os.environ.get(DEPLOY_VX_MAX_ENV)
+    if override:
+        hi = float(override)
+        print(f"[INFO] deploy.yaml lin_vel_x upper bound set by {DEPLOY_VX_MAX_ENV}={hi:g}")
+    return [lo, hi]
+
+
 def dump_deploy_descriptor(
     env: "ManagerBasedRlEnv",
     log_dir: str,
@@ -279,7 +318,7 @@ def dump_deploy_descriptor(
                     for a in ("lin_vel_x", "lin_vel_y", "ang_vel_z"))
         ):
             twist_command = {
-                "lin_vel_x": [float(ranges.lin_vel_x[0]), float(ranges.lin_vel_x[1])],
+                "lin_vel_x": _trained_lin_vel_x(cfg, ranges.lin_vel_x),
                 "lin_vel_y": [float(ranges.lin_vel_y[0]), float(ranges.lin_vel_y[1])],
                 "ang_vel_z": [float(ranges.ang_vel_z[0]), float(ranges.ang_vel_z[1])],
             }

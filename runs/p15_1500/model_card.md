@@ -133,7 +133,7 @@ about 5.4 m/s on flat ground at that stick; a full-stick command simply runs at 
 
 ## Evaluation
 
-The sweep is `scripts/eval_scenario_dhav1w.sh`, Deva's scenario sweep from the problem statement:
+The sweep is `scripts/eval_scenario_dhav1w.sh`, the team's scenario sweep from the problem statement:
 - plain MuJoCo on the official robot file;
 - 3 seeds where a case is random, 114 runs;
 - every speed command is the deploy.yaml maximum (9.5 m/s).
@@ -175,7 +175,7 @@ limit:
 | Runs with a fall | 9 | 7 | 7 |
 | Runs with self-collision | 6 | 6 | **3** |
 
-**Latest evaluator** (Deva's `origin/shravan-split-arch`, 23 Nov):
+**Latest evaluator** (the team's `origin/split-arch`, 23 Nov):
 - it applies the **measured leg torque-speed curve** to every checkpoint: 38.71 Nm up to 9.9 rad/s, 0 at
   24.3 rad/s, knee ×2 / ÷2;
 - a run must also recover from every push within its window and never leave the track.
@@ -254,9 +254,9 @@ python scripts/eval_scenario_dhav1w.py --policy runs/p15_1500/model_1500_jit.pt 
 Config and code: this repository. Changes from `p14_1500` are in `Changes.md`. Warm start: `runs/p14_1500`.
 
 Methods taken from others:
-- the terrain set, evaluator wheels, loose speed exam and signed stance stroke follow the team's `rith-run`
+- the terrain set, evaluator wheels, loose speed exam and signed stance stroke follow the team's `speed-run`
   branch;
-- the mirror-symmetric actor is the method from Soumil's Phase 3 policy;
+- the mirror-symmetric actor is the method from member A's Phase 3 policy;
 - the posture terms follow XTerra's review meeting (23 Nov).
 
 Robot description (MJCF/STL/URDF): xTerra Robotics.

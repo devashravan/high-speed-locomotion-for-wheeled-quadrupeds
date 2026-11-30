@@ -248,6 +248,37 @@ def build_scenarios(vmax: float, vymax: float, wzmax: float,
                       duration=14.0, segments=[(0.0, vmax, 0.0, 0.0), (8.0, 0.0, 0.0, 0.0)],
                       grade="stop", gate=True))
 
+    # ---- sweeps (Phase7): continuous command sweeps, scored on survival ------
+    # Sampled every 0.1 s as piecewise-constant segments, so the robot sees a
+    # smooth sweep. The leaderboard run fell on a sweep-type scene.
+    def _sweep(fn, dur, dt=0.1):
+        return [(round(k * dt, 3), *fn(k * dt)) for k in range(int(dur / dt))]
+
+    S.append(Scenario("sweep_vx", "control", f"vx triangle 0 -> {vmax:g} -> 0 m/s, 8 s period, 3 cycles",
+                      duration=24.0,
+                      segments=_sweep(lambda t: (vmax * (1.0 - abs((t % 8.0) / 4.0 - 1.0)), 0.0, 0.0), 24.0),
+                      grade="survive", gate=True))
+    for f_hz in (0.25, 0.5, 1.0):
+        S.append(Scenario(f"sweep_wz_{f_hz:g}hz".replace(".", "p"), "control",
+                          f"{v_fast:g} m/s, wz = {wzmax:g} sin(2 pi {f_hz:g} t)",
+                          duration=16.0,
+                          segments=_sweep(lambda t, f=f_hz: (v_fast if t > 2.0 else v_fast * t / 2.0, 0.0,
+                                                             wzmax * math.sin(2 * math.pi * f * t)), 16.0),
+                          grade="survive", gate=True))
+    S.append(Scenario("sweep_wz_fullstick", "control", f"full stick {vmax:g} m/s, wz = {wzmax:g} sin(2 pi 0.4 t)",
+                      duration=16.0,
+                      segments=_sweep(lambda t: (vmax, 0.0, wzmax * math.sin(2 * math.pi * 0.4 * t)), 16.0),
+                      grade="survive", gate=True))
+    S.append(Scenario("sweep_vy", "control", f"{0.5 * vmax:g} m/s, vy = {vymax:g} sin(2 pi 0.3 t)",
+                      duration=16.0,
+                      segments=_sweep(lambda t: (0.5 * vmax, vymax * math.sin(2 * math.pi * 0.3 * t), 0.0), 16.0),
+                      grade="survive", gate=True))
+    S.append(Scenario("sweep_push_turn", "control", f"{v_fast:g} m/s wz sine 0.5 Hz, 250 N pushes both sides",
+                      duration=16.0,
+                      segments=_sweep(lambda t: (v_fast, 0.0, wzmax * math.sin(math.pi * t)), 16.0),
+                      pushes=[(6.0, PUSH_FORCE_N, side(1), PUSH_DUR_S), (11.0, PUSH_FORCE_N, side(-1), PUSH_DUR_S)],
+                      grade="survive", gate=True))
+
     # ---- push recovery (250 N, 0.1 s, body-lateral) -------------------------
     for sgn, tag in ((1, "left"), (-1, "right")):
         S.append(Scenario(f"push_standing_{tag}", "push", f"standing, 250 N push to the {tag}",
@@ -305,6 +336,9 @@ def build_scenarios(vmax: float, vymax: float, wzmax: float,
     S.append(Scenario("steps_fast", "terrain", f"5-10 cm steps + bricks at {vmax:g} m/s",
                       scene="steps", duration=_course_t(vmax, course_len, 14.0), segments=[(0.0, vmax, 0.0, 0.0)],
                       grade="terrain"))
+    S.append(Scenario("mixed_fullstick", "terrain", f"bumps + steps at full stick ({vmax:g} m/s)",
+                      scene="mixed", duration=_course_t(vmax, course_len, 14.0), segments=[(0.0, vmax, 0.0, 0.0)],
+                      grade="terrain", gate=True))
     S.append(Scenario("mixed_payload", "terrain", f"bumps + steps, 10 kg payload, {v_cruise:g} m/s",
                       scene="mixed", duration=_course_t(v_cruise, course_len, 16.0), segments=[(0.0, v_cruise, 0.0, 0.0)],
                       payload=payload_c, grade="terrain"))
@@ -518,6 +552,12 @@ def _run_job(job: dict, viewer: bool = False) -> dict:
     def open_viewer(model, data):
         import mujoco.viewer
         v = mujoco.viewer.launch_passive(model, data)
+        # Lock the camera onto the robot base so it follows the run.
+        v.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+        v.cam.trackbodyid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "base")
+        v.cam.distance = 3.0
+        v.cam.elevation = -20.0
+        v.cam.azimuth = 90.0
         opened.append(v)
         return v
 
@@ -810,7 +850,7 @@ def simulate(sc: Scenario, scene_path: str, rt, deploy_cfg: dict,
                 break
             viewer.sync()
             lag = wall0 + (data.time - sim0) - time.perf_counter()
-            if lag > 0:
+            if lag > 0 and getattr(viewer, "realtime", True):   # recorders run unthrottled
                 time.sleep(lag)
 
     acc["dist"] = float(np.linalg.norm(data.xpos[idx.base_id][:2] - start_xy))

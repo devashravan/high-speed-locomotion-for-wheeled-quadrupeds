@@ -13,7 +13,7 @@
 set -euo pipefail
 
 REMOTE="${REMOTE:-mars@10.61.0.192}"
-LOGS="${LOGS:-/home/mars/manit_interiit/high-speed-locomotion-for-wheeled-quadrupeds/logs/him_rsl_rl/mjlab/dhav1w/highspeed}"
+LOGS="${LOGS:-/home/mars/interiit/high-speed-locomotion-for-wheeled-quadrupeds/logs/him_rsl_rl/mjlab/dhav1w/highspeed}"
 DEST="${DEST:-$HOME/Desktop/p5_eval}"
 KINDS="${KINDS:-p5_teacher p5_student p5_student_ft p4_student_ft}"
 
