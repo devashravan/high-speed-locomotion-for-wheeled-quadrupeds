@@ -57,6 +57,10 @@ export XT_R6_HIP_K=${XT_R6_HIP_K:-2.0} XT_R6_HIP_BAND=${XT_R6_HIP_BAND:-0.10} XT
 # r6a: share 0.5 of the free flat rows, weight 1. r6a2 (more lateral, owner 30 Nov): share 0.8, weight 3.
 export XT_R6_LAT_P=${XT_R6_LAT_P:-0.5} XT_R6_LAT_W=${XT_R6_LAT_W:-1.0} XT_R6_LAT_VY=0.1,0.5 XT_R6_LAT_LO=0.05 XT_R6_LAT_HI=0.55 XT_R6_LAT_VX=2.2
 
+# r6a3 (reverse, owner 30 Nov): set XT_R6_REV_JIT (+ XT_R6_REV_CAL, XT_R6_REV_FRAC, XT_R6_REV_W) to add the reverse teacher
+export XT_R6_REV_JIT=${XT_R6_REV_JIT:-} XT_R6_REV_CAL=${XT_R6_REV_CAL:-$PWD/scripts/rl_ownfast/revcal_r6a70.json}
+export XT_R6_REV_FRAC=${XT_R6_REV_FRAC:-0.0} XT_R6_REV_W=${XT_R6_REV_W:-1.0} XT_R6_REV_LO=-1.05 XT_R6_REV_HI=-0.3
+
 mkdir -p logs
 { echo "start $RN base $BASE envs $NE iterations $IT device $DEV $(date) commit $(git rev-parse --short HEAD 2>/dev/null)";
   env | grep -E "^XT_" | sort; } > "logs/$RN.settings"

@@ -8,6 +8,8 @@ share is about 0.75 % of rows - the size of r2a2's low-speed teacher set (0.95 %
 from 0.24 to 0.47. Dash, exam, payload and sprint-cohort rows are not touched.
   vy = +-U(XT_R6_LAT_VY), vx = 0 (half) or U(0, 2), wz = 0, held U(4, 6) s, D2 kind 0 (none of D2's straight / turn
   terms apply). The trainer (rl/r6_bc.py) finds these rows from the commanded vy in the observation.
+r6a3: ``XT_R6_REV_FRAC`` of those picked rows become reverse rows instead (vx = -U(0.3, 1.0), vy = wz = 0, D2 kind 1),
+for the reverse teacher of rl/r6_bc.py. 0 (default) = none.
 The hip-hold teacher needs nothing from the env. Logged as ``Curriculum/r2_stats/r6_*``.
 """
 
@@ -21,6 +23,7 @@ from . import phase4_r2a2_env_cfg as q
 from . import phase4_r3_env_cfg as r3
 
 R6_LAT_P = float(os.environ.get("XT_R6_LAT_P", 0.5))
+R6_REV_FRAC = float(os.environ.get("XT_R6_REV_FRAC", 0.0))
 R6_LAT_VY = tuple(float(v) for v in os.environ.get("XT_R6_LAT_VY", "0.1,0.5").split(","))
 
 
@@ -63,6 +66,11 @@ def _r6_cmd_cfg(base):
                     self.vel_command_b[pick, 1] = vy.to(self.vel_command_b.dtype)
                     self.vel_command_w[pick] = self.vel_command_b[pick]
                     self._d2_set[pick] = self.vel_command_b[pick, :3].float()
+                    if R6_REV_FRAC > 0.0:                      # part of the cohort backs up instead
+                        rv = pick[torch.rand(m, device=dev) < R6_REV_FRAC]
+                        k = rv.numel()
+                        if k:
+                            self._r1_set(rv, -q._u(k, 0.3, 1.0, dev), torch.zeros(k, device=dev), q._u(k, 4.0, 6.0, dev), 1)
 
             cmd.__class__ = R6Command
             return cmd

@@ -73,3 +73,12 @@ def test_lateral_cohort(env):
     env.step(torch.zeros(env.num_envs, 16, device=env.device))
     keep = on_flat & (env.episode_length_buf > 1)
     assert torch.allclose(tw.vel_command_b[keep, 1], v[keep[on_flat], 1])    # the lateral command survives a step
+
+
+def test_reverse_table():
+    import json
+    from xterra_loco.mjlab.rl.r2a2_bc import _interp
+    raw = json.load(open(os.path.join(os.path.dirname(CAL), "revcal_r6a70.json")))
+    out = _interp(torch.tensor([-1.0, -0.73, -0.48, -0.3, -1.05]), raw["speed"], raw["cmd"])
+    assert torch.allclose(out[:4], torch.tensor([-3.0, -2.0, -1.0, -0.25]), atol=0.08)
+    assert float(out[4]) == pytest.approx(-3.0)                 # below the table: its end command

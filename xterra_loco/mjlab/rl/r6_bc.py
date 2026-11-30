@@ -12,6 +12,10 @@ Both are TRAINING targets only; the exported policy is the same network with the
              saturates near 0.55 m/s. On flat, unloaded, settled rows with a lateral command (the r6 cohort) the label
              is the parent evaluated at the lateral command that gives the requested speed (XT_R6_LAT_CAL, measured
              per forward speed); weight XT_R6_LAT_W (1; r6a2 3) on all 16 outputs. Requests above what the parent reaches get its fastest.
+  reverse    (r6a3, optional: XT_R6_REV_JIT + XT_R6_REV_CAL) The base backs up at far less than the command (-1.0 ->
+             -0.48 m/s, -3.0 -> -0.99; pure wheel rolling, the same at 0 and 20 ms delay). On flat, unloaded, settled
+             straight rows commanded XT_R6_REV_LO .. XT_R6_REV_HI (-1.05 .. -0.3) the label is the base at the
+             reverse command that gives the requested speed; weight XT_R6_REV_W. Replaces r2a2's reverse label there.
 Not re-applied: r5t's mid-speed labels (the anchor is r5t itself; stacking the inverse map would overshoot).
 """
 
@@ -71,6 +75,18 @@ class R6BCPPO(R3BCPPO):
         self._l_lo, self._l_hi, self._l_vx = g("XT_R6_LAT_LO", "0.05"), g("XT_R6_LAT_HI", "0.55"), g("XT_R6_LAT_VX", "2.2")
         self._l_w = g("XT_R6_LAT_W", "1.0")                      # BC weight of the lateral teacher rows (r6a2: 3)
         self._l_jit = None
+        self._v_path = os.environ.get("XT_R6_REV_JIT", "")
+        self._v_jit, self._v_cal = None, None
+        if self._v_path:
+            assert os.path.isfile(self._v_path), self._v_path
+            with open(os.environ["XT_R6_REV_CAL"]) as f:
+                raw = json.load(f)
+            self._v_cal = ([float(v) for v in raw["speed"]], [float(v) for v in raw["cmd"]])
+            assert all(b > a for a, b in zip(self._v_cal[0], self._v_cal[0][1:])), "reverse speeds must rise"
+            assert all(b > a for a, b in zip(self._v_cal[1], self._v_cal[1][1:])), "reverse commands must rise"
+            self._v_lo, self._v_hi, self._v_w = g("XT_R6_REV_LO", "-1.05"), g("XT_R6_REV_HI", "-0.3"), g("XT_R6_REV_W", "1.0")
+            print(f"[INFO] R6BCPPO: reverse teacher {self._v_path} on commands {self._v_lo} .. {self._v_hi}, row "
+                  f"weight {self._v_w}")
         self._l_checked = False
         self._r6_log = {}
         print(f"[INFO] R6BCPPO: hip hold k {self._hk} band {self._hband} rad cap {self._hcap} rad; lateral teacher "
@@ -113,6 +129,21 @@ class R6BCPPO(R3BCPPO):
             shift = float((lab - tgt[lat]).abs().mean())
             tgt[lat] = tgt[lat] + s * (lab - tgt[lat])
             W[lat] = self._l_w
+        # ---- reverse teacher: flat, unloaded, settled straight reverse rows ----
+        rev = torch.zeros_like(clean)
+        if self._v_cal is not None:
+            straight6 = (cy_all.abs().amax(dim=1) < 0.05) & no_turn
+            cx_set = (cx_all - cx.unsqueeze(1)).abs().amax(dim=1) < 1e-4
+            rev = clean & cx_set & straight6 & ~sets["r1_stop"] & (cx >= self._v_lo) & (cx <= self._v_hi)
+            if bool(rev.any()):
+                if self._v_jit is None:
+                    self._v_jit = torch.jit.load(self._v_path, map_location=a.device)
+                    self._v_jit.eval()
+                x = a[rev].clone()
+                x[:, idx] = _interp(x[:, idx], self._v_cal[0], self._v_cal[1])
+                lab = self._v_jit(x).to(tgt.dtype)
+                tgt[rev] = tgt[rev] + s * (lab - tgt[rev])
+                W[rev] = self._v_w
         # ---- hip hold: straight moving rows (not stance, not a moving stop, not lateral / turning) ----
         straight = (cy_all.abs().amax(dim=1) < 0.05) & no_turn
         hold = straight & ~sets["stand"] & ~stance & ~sets["r1_stop"]
@@ -126,10 +157,12 @@ class R6BCPPO(R3BCPPO):
             W[rows[:, None], hips[None, :]] = torch.maximum(W[rows[:, None], hips[None, :]], torch.ones((), device=a.device))
         self._r6_log = {"r6_lat_teach_frac": float(lat.float().mean()), "r6_lat_label_shift": shift,
                         "r6_hip_hold_frac": float(active.float().mean()),
+                        "r6_rev_teach_frac": float(rev.float().mean()),
                         "r6_hip_hold_corr": float(corr[active].abs().mean()) if bool(active.any()) else 0.0}
         sets = dict(sets)
         sets["r6_lat_teach"] = lat
         sets["r6_hip_hold"] = active
+        sets["r6_rev_teach"] = rev
         return W, tgt, sets
 
     def update(self) -> dict[str, float]:
