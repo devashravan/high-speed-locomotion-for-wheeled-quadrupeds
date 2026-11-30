@@ -50,6 +50,17 @@ def cases(n_dash: int):
     for ms in (0, 15, 20, 30):                              # r5t: mid-speed tracking per delay (owner, 30 Nov)
         for v in (2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5):
             add("mid", f"mid{v}_lat{ms}", "--cmd-vel", v, 0, 0, "--duration", 14, "--latency-ms", ms)
+    # r6a: launch posture on low friction (owner, 30 Nov) and lateral commands
+    for mu in (0.2, 0.25, 0.4, 1.0):
+        for ms in (0, 20):
+            add("launch", f"launch_mu{mu}_lat{ms}", "--cmd-vel", 7, 0, 0, "--duration", 6, "--friction", mu,
+                "--latency-ms", ms)
+        add("launch", f"launch4_mu{mu}", "--cmd-vel", 4, 0, 0, "--duration", 6, "--friction", mu)
+        add("launch", f"relaunch_mu{mu}", "--cmd-schedule", "0:7,0,0", "4:0,0,0", "7:7,0,0", "--duration", 11,
+            "--friction", mu)
+    for vx in (0, 2):
+        for vy in (0.25, 0.5, -0.5, 1.0):
+            add("lat", f"lat_vx{vx}_vy{vy:+g}", "--cmd-vel", vx, vy, 0, "--duration", 10)
     for v in (2, 4):
         add("track", f"vx{v}_wz1", "--cmd-vel", v, 0, 1, "--duration", 10)
     # obstacles at the top command (the team battery's group E)
@@ -161,6 +172,26 @@ def summary(labels, n_dash):
                 if e:
                     r[f"mid_err_{ms}"] = " ".join(f"{x:+.2f}" for x in e)
                     r[f"mid_rms_{ms}"] = round(float(np.sqrt(np.mean(np.square(e)))), 3)
+            for mu in (0.2, 0.4, 1.0):                       # launch: lowest body height [m] / widest hip [deg]
+                hh, hp = [], []
+                for nm in (f"launch_mu{mu}_lat0", f"launch_mu{mu}_lat20", f"launch4_mu{mu}", f"relaunch_mu{mu}"):
+                    d = OUT / label / law / nm / "timeseries.npz"
+                    if d.exists():
+                        t = np.load(d)
+                        w = t["t"] > 0.2
+                        hh.append(float(t["height"][w].min()))
+                        hp.append(float(np.degrees(np.abs(t["jpos"][w][:, [0, 4, 8, 12]]).max())))
+                if hh:
+                    r[f"launch_mu{mu}"] = f"{min(hh):.3f} / {max(hp):.0f}"
+            lv = []
+            for vx in (0, 2):
+                for vy in (0.25, 0.5, -0.5, 1.0):
+                    d = OUT / label / law / f"lat_vx{vx}_vy{vy:+g}" / "timeseries.npz"
+                    if d.exists():
+                        t = np.load(d)
+                        lv.append(f"{float(t['vy'][t['t'] > 4.0].mean()):+.2f}")
+            if lv:
+                r["lat_vy"] = " ".join(lv)
             r["stand_creep_m"] = met("stand_30s", "stand_creep_m")
             r["low"] = " ".join(f"{(met(f'vx{v:+g}', 'vx_mean') or float('nan')):+.2f}" for v in (0.25, 0.5, -0.5, -1.0))
             d = OUT / label / law / "stand_30s" / "timeseries.npz"
@@ -174,7 +205,9 @@ def summary(labels, n_dash):
                 s0 = t["t"] > 0.5
                 r["stand_net_m"] = round(float(np.hypot(t["px"][s0][-1] - t["px"][s0][0], t["py"][s0][-1] - t["py"][s0][0])), 3)
             rows.append(r)
-    keys = list(rows[0].keys()) if rows else []
+    keys = []
+    for r in rows:
+        keys += [k for k in r if k not in keys]
     print("| " + " | ".join(keys) + " |")
     print("|" + "---|" * len(keys))
     for r in rows:
