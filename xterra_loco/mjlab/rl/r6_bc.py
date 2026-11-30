@@ -11,7 +11,7 @@ Both are TRAINING targets only; the exported policy is the same network with the
   lateral    The parent runs sideways at less than the command (0.5 -> 0.14 m/s, 1.0 -> 0.51, vx-dependent) and
              saturates near 0.55 m/s. On flat, unloaded, settled rows with a lateral command (the r6 cohort) the label
              is the parent evaluated at the lateral command that gives the requested speed (XT_R6_LAT_CAL, measured
-             per forward speed); weight 1 on all 16 outputs. Requests above what the parent reaches get its fastest.
+             per forward speed); weight XT_R6_LAT_W (1; r6a2 3) on all 16 outputs. Requests above what the parent reaches get its fastest.
 Not re-applied: r5t's mid-speed labels (the anchor is r5t itself; stacking the inverse map would overshoot).
 """
 
@@ -69,11 +69,12 @@ class R6BCPPO(R3BCPPO):
         assert self._l_path and os.path.isfile(self._l_path), f"r6a needs XT_R6_LAT_JIT (the base jit), got {self._l_path!r}"
         self._l_cal = load_lat_cal(os.environ["XT_R6_LAT_CAL"])
         self._l_lo, self._l_hi, self._l_vx = g("XT_R6_LAT_LO", "0.05"), g("XT_R6_LAT_HI", "0.55"), g("XT_R6_LAT_VX", "2.2")
+        self._l_w = g("XT_R6_LAT_W", "1.0")                      # BC weight of the lateral teacher rows (r6a2: 3)
         self._l_jit = None
         self._l_checked = False
         self._r6_log = {}
         print(f"[INFO] R6BCPPO: hip hold k {self._hk} band {self._hband} rad cap {self._hcap} rad; lateral teacher "
-              f"{self._l_path}, requested |vy| {self._l_lo} - {self._l_hi} m/s at 0 <= vx <= {self._l_vx}")
+              f"{self._l_path}, requested |vy| {self._l_lo} - {self._l_hi} m/s at 0 <= vx <= {self._l_vx}, row weight {self._l_w}")
 
     def _lat_teacher(self, x):
         if self._l_jit is None:
@@ -111,7 +112,7 @@ class R6BCPPO(R3BCPPO):
             lab = self._lat_teacher(x).to(tgt.dtype)
             shift = float((lab - tgt[lat]).abs().mean())
             tgt[lat] = tgt[lat] + s * (lab - tgt[lat])
-            W[lat] = 1.0
+            W[lat] = self._l_w
         # ---- hip hold: straight moving rows (not stance, not a moving stop, not lateral / turning) ----
         straight = (cy_all.abs().amax(dim=1) < 0.05) & no_turn
         hold = straight & ~sets["stand"] & ~stance & ~sets["r1_stop"]

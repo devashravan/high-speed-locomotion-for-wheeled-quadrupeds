@@ -44,3 +44,15 @@ slides under load. Gate: |vy| 1.0 within 0.25 m/s with the run-1 gates kept. +-1
 Held speed within 0.05 m/s and 100 m time within 0.15 s of the starting base at 0 / 15 / 20 / 30 ms (6 seeds); no new
 failures in pushes, obstacles, stance, low speed, stops; r5t's mid-speed rms kept within 0.05 m/s.
 Not doing: wheel spin-up limit (measured worse), hip PD gain change, global friction floor, another fold sweep.
+
+## Run 1 result and r6a2 (30 Nov 2026, 19:00)
+r6a @70 (from r5t @70): launch gates met (friction 0.2: 0.327 m / 33 deg -> 0.381 / 14; 0.4: 0.359 / 21 -> 0.380 / 10),
+dash unchanged or slightly up, obstacles 8 -> 11 / 18, corner payload 9 -> 12 / 17, pushes 17 / 17, mid-speed and
+stance kept. Lateral: 0.5 command 0.14 -> 0.34 m/s, 0.25 -> 0.06: the student copied about 55 % of the teacher's
+step with lateral rows at 0.67 - 0.75 % of rows, weight 1, 90 updates. Gate (within 0.15) missed.
+Owner: more lateral before slopes. r6a2 = the same stage again from r6a @70 with a stronger lateral signal and
+nothing else changed: lateral share of the free flat rows 0.5 -> 0.8 (about 1.2 % of rows) and BC weight of the
+lateral teacher rows 1 -> 3 (in the BC loss a row weight of 3 counts like three rows). Lateral teacher and table stay
+r5t @70 (the table belongs to that policy; the anchor is now r6a @70, which already holds the hips, so the measured
+hip error and with it the hip correction are small: no stacking). Not reviewed by Codex (usage limit).
+Gate: lateral 0.25 / 0.5 within 0.15 m/s at vx 0 and 2, both signs; everything else not below r6a @70.

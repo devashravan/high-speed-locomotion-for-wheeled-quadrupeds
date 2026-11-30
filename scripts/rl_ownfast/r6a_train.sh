@@ -54,7 +54,8 @@ export XT_R3_STAND_SHARE=0.25 XT_R3_SEQ_P=0.10 XT_R3_SPRINT_RELAX=${XT_R3_SPRINT
 : "${XT_R6_LAT_JIT:?set XT_R6_LAT_JIT to the jit of the base policy}"
 export XT_R6_LAT_JIT XT_R6_LAT_CAL=${XT_R6_LAT_CAL:-$PWD/scripts/rl_ownfast/latcal_r5t70.json}
 export XT_R6_HIP_K=${XT_R6_HIP_K:-2.0} XT_R6_HIP_BAND=${XT_R6_HIP_BAND:-0.10} XT_R6_HIP_CAP=${XT_R6_HIP_CAP:-0.15}
-export XT_R6_LAT_P=0.5 XT_R6_LAT_VY=0.1,0.5 XT_R6_LAT_LO=0.05 XT_R6_LAT_HI=0.55 XT_R6_LAT_VX=2.2
+# r6a: share 0.5 of the free flat rows, weight 1. r6a2 (more lateral, owner 30 Nov): share 0.8, weight 3.
+export XT_R6_LAT_P=${XT_R6_LAT_P:-0.5} XT_R6_LAT_W=${XT_R6_LAT_W:-1.0} XT_R6_LAT_VY=0.1,0.5 XT_R6_LAT_LO=0.05 XT_R6_LAT_HI=0.55 XT_R6_LAT_VX=2.2
 
 mkdir -p logs
 { echo "start $RN base $BASE envs $NE iterations $IT device $DEV $(date) commit $(git rev-parse --short HEAD 2>/dev/null)";
