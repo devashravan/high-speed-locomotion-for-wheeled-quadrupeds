@@ -63,7 +63,6 @@ from .phase2_env_cfg_split_head import dhav1w_phase2_split_head_env_cfg
 from .phase3_env_cfg_split_head import dhav1w_phase3_split_head_env_cfg
 from .phase4_env_cfg_split_head import dhav1w_phase4_split_head_env_cfg
 from .phase4a_env_cfg_split_head import dhav1w_phase4a_split_head_env_cfg
-from .phase5_env_cfg_split_head import dhav1w_phase5_split_head_env_cfg
 from .split_head_rl_cfg import (
     Dhav1wSplitHeadRunner,
     dhav1w_split_head_softlock_ppo_runner_cfg,
@@ -284,16 +283,5 @@ register_mjlab_task(
     env_cfg=dhav1w_phase4a_split_head_env_cfg(),
     play_env_cfg=dhav1w_phase4a_split_head_env_cfg(play=True),
     rl_cfg=dhav1w_split_head_yaw_bc_ppo_runner_cfg(),
-    runner_cls=Dhav1wSplitHeadRunner,
-)
-
-# Phase 5: robustness. Payload edge lane (10-15 kg, COM at the envelope's
-# corners), blocks ceiling 3 m/s after a hit, a longer blocks band, a stricter
-# fall gate on uneven and blocks. Warm-start from Phase 4a (model_150).
-register_mjlab_task(
-    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitHead-Dhav1w-Phase5",
-    env_cfg=dhav1w_phase5_split_head_env_cfg(),
-    play_env_cfg=dhav1w_phase5_split_head_env_cfg(play=True),
-    rl_cfg=dhav1w_split_head_unlocked_warm_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitHeadRunner,
 )

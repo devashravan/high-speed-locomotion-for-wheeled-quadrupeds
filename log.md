@@ -8,7 +8,31 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Split head: Phase 5, robustness at the payload envelope's edges, on uneven ground and blocks
+## Revert "Split head: Phase 5, robustness at the payload envelope's edges, on uneven ground and blocks"
+
+**What:** reverts `89dbe95` in full, except its log entry below, which
+stays as a record. Removed:
+- the Phase 5 env config (`phase5_env_cfg_split_head.py`) and its task
+  `xTerra-Mjlab-Velocity-HighSpeedSplitHead-Dhav1w-Phase5`;
+- `payload_on_top`'s edge lane (`edge_frac`, `edge_mass_range`,
+  `edge_shift_frac`, `env._xt_payload_edge`);
+- `column_speed_and_terrain_levels`' `fall_frac_by_column`, and the
+  `payload_fall_split` logging term.
+
+**Why:** the payload-edge and obstacle robustness work is put aside for
+later. Phase 5 will push the top speed first, warm-started from Phase 4a
+run 2026-11-30_21-11-26, `model_150.pt`. The edge-case evals of that model
+(10 kg at the +-7 / +-7 / +14 cm corners: 12 falls in 20 runs on 10 cm
+blocks) are in the entry below and in
+`analysis/scenario_dhav1w/2026-11-30_21-11-26/model_150_jit/edge/`.
+
+**Checked:** the code matches `dde5acc` (Phase 4a) everywhere but
+`log.md`.
+
+**If something breaks:** nothing trained on the reverted task. To bring it
+back, `git revert` this commit.
+
+## `89dbe95` Split head: Phase 5, robustness at the payload envelope's edges, on uneven ground and blocks
 
 **What:**
 - `mdp/domain_randomization.py`, `payload_on_top`: an edge lane

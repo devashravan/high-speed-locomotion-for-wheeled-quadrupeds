@@ -121,9 +121,6 @@ def payload_on_top(
     half_size: tuple[float, float, float] = (0.10, 0.08, 0.05),
     zero_frac: float = 0.2,
     envelope: float = 1.0,
-    edge_frac: float = 0.0,
-    edge_mass_range: tuple[float, float] = (10.0, 15.0),
-    edge_shift_frac: tuple[float, float] = (0.85, 1.0),
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> None:
     """A rigid box payload bolted to the trunk: mass, COM and inertia of the
@@ -140,16 +137,6 @@ def payload_on_top(
 
     ``envelope`` in (0, 1] scales the upper mass bound (from the lower) and
     every shift range; a curriculum term ramps it (``payload_envelope``).
-
-    Edge lane: ``edge_frac`` of the envs (a share of all envs, disjoint from
-    the ``zero_frac`` ones) carry ``m ~ U(edge_mass_range)`` and a shift at
-    the edge of the envelope on every axis at once: per axis one of the
-    range's two bounds (the non-zero one if a bound is 0, else either with
-    equal odds) times ``U(edge_shift_frac)``. The uniform draw puts all three
-    axes near their bounds together in under 1 % of the loaded envs. The
-    envelope scales the edge shifts and the edge mass range's upper bound as
-    it does the uniform ones. ``env._xt_payload_edge`` marks the edge envs
-    (read by ``payload_fall_split``).
 
     Unlike :func:`pseudo_inertia_with_zero_frac` (trunk mass x e^{2 alpha},
     trunk COM moved by t), the added mass sits on top of the trunk, and the
@@ -169,29 +156,11 @@ def payload_on_top(
 
     lo_m, hi_m = mass_range
     m = uniform(lo_m, lo_m + envelope * (hi_m - lo_m))
-    lane = torch.rand(n, device=dev)
-    m = m * (lane >= zero_frac).float()
+    m = m * (torch.rand(n, device=dev) >= zero_frac).float()
     shift = torch.stack(
         [uniform(lo * envelope, hi * envelope) for lo, hi in (com_shift_x, com_shift_y, com_shift_z)],
         dim=1,
     )
-    edge = (lane >= zero_frac) & (lane < zero_frac + edge_frac)
-    if bool(edge.any()):
-        lo_e, hi_e = edge_mass_range
-        m = torch.where(edge, uniform(lo_e, lo_e + envelope * (hi_e - lo_e)), m)
-        cols = []
-        for lo, hi in (com_shift_x, com_shift_y, com_shift_z):
-            if lo == 0.0:
-                bound = torch.full((n,), float(hi), device=dev)
-            elif hi == 0.0:
-                bound = torch.full((n,), float(lo), device=dev)
-            else:
-                bound = torch.where(torch.rand(n, device=dev) < 0.5, float(lo), float(hi))
-            cols.append(bound * uniform(*edge_shift_frac) * envelope)
-        shift = torch.where(edge.unsqueeze(1), torch.stack(cols, dim=1), shift)
-    if not hasattr(env, "_xt_payload_edge"):
-        env._xt_payload_edge = torch.zeros(env.num_envs, dtype=torch.bool, device=dev)
-    env._xt_payload_edge[env_ids.long()] = edge
     com0 = torch.tensor(robot_com, device=dev)
     ratio = (robot_mass + m.clamp(min=1e-3)) / m.clamp(min=1e-3)
     pos = com0 + shift * ratio.unsqueeze(1)

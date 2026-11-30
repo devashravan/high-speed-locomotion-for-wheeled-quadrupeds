@@ -294,7 +294,6 @@ def column_speed_and_terrain_levels(
     row_promote_cap_by_column: dict[str, float] | None = None,
     start_cap_by_column: dict[str, float] | None = None,
     demote_below_row_bar: bool = False,
-    fall_frac_by_column: dict[str, tuple[float, float]] | None = None,
 ) -> dict[str, torch.Tensor]:
     """One forward speed cap per terrain column; rows promote once it is reached.
 
@@ -328,9 +327,6 @@ def column_speed_and_terrain_levels(
     stays within ``[x_min, ceiling]`` with
 
         ceiling = target * column_fracs[column]
-
-    ``fall_frac_by_column`` overrides ``(max_fall_frac_up,
-    min_fall_frac_down)`` for the columns it names.
 
     (a phase raises ``target`` to raise every column at once). Reverse is
     limited to ``min(x_reverse, cap)``. A new run starts every cap at
@@ -400,11 +396,6 @@ def column_speed_and_terrain_levels(
     unknown = sorted(set(start_cap) - set(names))
     if unknown:
         raise ValueError(f"start_cap_by_column names {unknown} not in sub_terrains {names}")
-    fall_gate = fall_frac_by_column or {}
-    unknown = sorted(set(fall_gate) - set(names))
-    if unknown:
-        raise ValueError(f"fall_frac_by_column names {unknown} not in sub_terrains {names}")
-    gate = [tuple(float(x) for x in fall_gate.get(n, (max_fall_frac_up, min_fall_frac_down))) for n in names]
     cooldown = env.max_episode_length if cooldown_steps is None else int(cooldown_steps)
 
     if not hasattr(env, "_xt_speed_col_cap"):
@@ -508,10 +499,9 @@ def column_speed_and_terrain_levels(
             err_ok = err_ok and abs_err < max_abs_err_up
         if max_abs_err_down is not None:
             err_bad = err_bad or abs_err > max_abs_err_down
-        fall_up, fall_down = gate[i]
-        if err_ok and fall_frac <= fall_up:
+        if err_ok and fall_frac <= max_fall_frac_up:
             cap += step
-        elif err_bad or fall_frac > fall_down:
+        elif err_bad or fall_frac > min_fall_frac_down:
             cap -= step
         cap = min(max(cap, floor[i]), ceil[i])
         if abs(cap - env._xt_speed_col_cap[i]) > 1e-9:
@@ -549,58 +539,6 @@ def column_speed_and_terrain_levels(
         if bool(m.any()):
             out[f"level_mean/{name}"] = levels[m].mean()
             out[f"level_max/{name}"] = levels[m].max()
-    return out
-
-
-def payload_fall_split(
-    env: "ManagerBasedRlEnv",
-    env_ids: torch.Tensor,
-    fall_terms: tuple[str, ...] = ("fell_over", "base_contact", "self_collision"),
-    min_episodes: int = 200,
-) -> dict[str, torch.Tensor]:
-    """Fall fraction per terrain column, split into the edge-payload envs
-    (``env._xt_payload_edge``, set by
-    :func:`~..domain_randomization.payload_on_top`'s ``edge_frac``) and the
-    rest. Logging only; changes nothing.
-
-    Counts every episode that ends (time-outs included) and the ``fall_terms``
-    terminations among them, per column and group; a group's fraction is
-    published once its window holds ``min_episodes`` episodes, then the
-    window restarts. Runs before the reset events redraw the payload, so an
-    episode is counted with the payload it ran with. Logged as
-    ``Curriculum/<term>/edge/<column>`` and ``.../other/<column>``.
-    """
-    terrain = env.scene.terrain
-    assert terrain is not None and terrain.cfg.terrain_generator is not None
-    names = list(terrain.cfg.terrain_generator.sub_terrains.keys())
-    edge_all = getattr(env, "_xt_payload_edge", None)
-    if not hasattr(env, "_xt_payload_fall_win"):
-        # [column][group: 0 edge, 1 other] -> [episodes, falls]; last fractions
-        env._xt_payload_fall_win = [[[0.0, 0.0], [0.0, 0.0]] for _ in names]
-        env._xt_payload_fall_stats = [[float("nan"), float("nan")] for _ in names]
-    if env.common_step_counter > 0 and env_ids.numel() > 0:
-        fell = torch.zeros(env_ids.numel(), dtype=torch.bool, device=env_ids.device)
-        for name in fall_terms:
-            if name in env.termination_manager.active_terms:
-                fell |= env.termination_manager.get_term(name)[env_ids]
-        edge = (
-            edge_all[env_ids] if edge_all is not None
-            else torch.zeros_like(fell)
-        )
-        types = terrain.terrain_types[env_ids].long()
-        for i in range(len(names)):
-            col = types == i
-            for g, sel in enumerate((col & edge, col & ~edge)):
-                win = env._xt_payload_fall_win[i][g]
-                win[0] += float(sel.sum())
-                win[1] += float((sel & fell).sum())
-                if win[0] >= min_episodes:
-                    env._xt_payload_fall_stats[i][g] = win[1] / win[0]
-                    env._xt_payload_fall_win[i][g] = [0.0, 0.0]
-    out: dict[str, torch.Tensor] = {}
-    for i, name in enumerate(names):
-        out[f"edge/{name}"] = torch.tensor(env._xt_payload_fall_stats[i][0])
-        out[f"other/{name}"] = torch.tensor(env._xt_payload_fall_stats[i][1])
     return out
 
 
