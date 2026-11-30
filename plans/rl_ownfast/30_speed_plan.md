@@ -1,0 +1,61 @@
+# 30: dash speed plan r9s, Claude + Codex (1 Dec 2026, night)
+
+Facts: 29_speed_facts.md. Codex's independent plan (round 0) and Claude's are summarised here, then the discussion.
+
+## Round 1 probes (no training, r7t2 @70 wrapped, flip law, 6 seeds per delay; t100 s / held m/s)
+| | 0 ms | 15 ms | 20 ms | 30 ms | min clearance 15 / 20 ms |
+|---|---|---|---|---|---|
+| r7t2 @70 | 17.23 / 6.31 | 16.84 / 6.42 | 16.94 / 6.36 | 17.07 / 6.28 | 0.056 / 0.056 |
+| lb44 launch boost | 17.18 / 6.30 | 16.77 / 6.43 | 16.86 / 6.36 | 16.97 / 6.28 | 0.056 / 0.057 |
+| lb22 | 17.21 / 6.31 | 16.80 / 6.42 | 16.88 / 6.36 | 17.02 / 6.27 | 0.056 / 0.056 |
+| ag10 rear stride +10 % | 16.91 / 6.44 | 16.75 / 6.45 | 16.88 / 6.39 | 17.12 / 6.26 | 0.055 / 0.056 |
+| **ld20 rear-thigh lead 0.2** | 17.21 / 6.29 | **16.61 / 6.53** | **16.68 / 6.49** | 16.87 / 6.39 | 0.054 / 0.055 |
+| lb44 + ag10 | 16.85 / 6.45 | 16.70 / 6.45 | 16.79 / 6.39 | 17.01 / 6.27 | 0.056 / 0.055 |
+All 24/24 dashes clean (no contact, no fall). ld20 gain group 4/5 as base (kp0.8 lat0 5.43 vs 5.36, lat40 6.08 vs 5.96);
+launch heights equal (mu 0.2: 0.389 m), widest launch hip 13 / 12 deg vs 12 / 9 at mu 0.2 / 1.0.
+Launch physics: the wheel targets reach the rim-speed ceiling (~3.5 m/s) 0.5 s after the step and the robot is already
+bounding (each wheel airborne 40 - 100 %); the remaining launch time is leg-limited, so a wheel boost has little room.
+
+## Codex plan (round 0, summary)
+Measure the wrappers at 15 / 20 ms (then 0 / 30), add a 6.5 m/s dash; sprint lever needs >= 0.08 m/s held gain at both
+target delays and no loss at 6.5; launch boost only if >= 0.15 s. One stage from r7t2 @70 (base = anchor), PPO + BC 100,
+hip hold off, wrapper labels blended over 30 updates, weight 1, flat unloaded straight rows with all six commands >= 6.5;
+GPU 0 best sprint teacher, GPU 3 + launch or runner-up. Screens 20 / 30, then 50 / 70 / 90. Accept at 15 / 20 ms:
+peak >= 6.56 / 6.49, held >= 6.47 / 6.41, t100 <= 16.69 / 16.79; 6.5 m/s gain; no 0 / 30 ms dash regression; zero
+contacts, clearance >= 0.056; pushes 17/17, slopes >= 8/9, obstacles >= 13/18, payload >= 12/17, low speed and mid rms
+<= 0.068 / 0.037 at 15 / 20 ms; obstacles / payload multi-seed.
+
+## Claude plan (round 1) and where it differs
+1. Agree: lever rule, ld20 is the only lever that passes (+0.11 / +0.12 held); no launch arm (best boost -0.07 s).
+2. Round 2 probes running: ld 0.3, lead on rear thigh + knee, ld20 + ag10, two-step lead (ldk 2), and the 6.5 m/s dash
+   (new gate group dash65) for base and all variants. Teacher = the variant with the best worst-delay held gain at
+   15 / 20 ms that keeps clearance and gain / launch groups; ld20 + ag10 only if it beats ld20 at 15 / 20 ms (it would
+   add the 0 ms gain).
+3. Arms (DIFFERENT from Codex's GPU 3 choice, since no second lever qualifies): both arms the same teacher, GPU 0 row
+   weight 1 (Codex), GPU 3 row weight 3 (as the lateral / mid teachers, which needed 3 to copy). Reason: the known
+   failure of teacher stages is a partial copy (0.6 - 0.9 in the repo); this pair measures copy strength vs side effects.
+   Implementation: XT_R9_W multiplies the sprint row weight (r9s_bc.py), nothing else differs.
+4. Stage r9s (built, CPU smoke passed): env = r7t2's env unchanged; trainer = R6BCPPO (r7t2's lateral teacher, hip hold
+   off) + R4BCPPO sprint teacher, rows: flat, unloaded, straight, not stopping, all six frames command > 6.5. No r5
+   mid teacher (anchor already carries it, as in r8s / r8l). Base = anchor = r7t2 @70, seed 42, 90 updates, 4096 envs,
+   lr 2e-5, labels blended over 30 updates.
+5. Screens (CPU, flip): updates 30 / 60 / 89 with dash, dash65, gain, launch; full gate (both laws) on the best
+   checkpoint of each arm. Stop an arm early if at 30 it has a dash contact / fall, clearance < 0.050 or the launch
+   mu 0.2 height < 0.385.
+6. Acceptance: Codex's numbers, except clearance: >= 0.052 m at 15 / 20 ms (the wrapper itself gives 0.054 / 0.055;
+   0.056 would reject the teacher it is distilling; r7t2's own 30 ms is 0.048) and zero contacts. 6.5 m/s: no loss at
+   15 / 20 ms vs r7t2.
+
+## Questions for Codex
+a. Weight 3 arm instead of a runner-up lever: agree?  b. Clearance >= 0.052 instead of 0.056: agree?
+c. Anything to change before launch (rows, CX 6.5, 90 updates)?
+
+## Codex review (round 1) and the AGREED PLAN
+a. AGREE: same teacher at weights 1 and 3, same seed and settings; XT_R9_W only on the sprint rows.
+b. AGREE: final clearance floor 0.052 m at 15 / 20 ms, zero contacts over all seeds; early stop at 0.050. Before
+   accepting, per-seed clearance, roll, ripple and foot loads against the base.
+c. CHANGE (accepted): include the exact 6.5 command (XT_R4_CX = 6.49, R4's strict ">" kept for r4s); add an update-20
+   screen (both arms) with the same early-stop check; check that teacher rows are populated (r9s_sprint_rows).
+Agreed: teacher chosen from round 2 by the lever rule; arms r9sa (w 1, GPU 0) and r9sb (w 3, GPU 3) from r7t2 @70,
+90 updates; screens 20 / 30 / 60 / 89 (dash, dash65, gain, launch), early stop at 20 / 30; full gate at 89; acceptance
+as Codex's numbers with clearance >= 0.052.

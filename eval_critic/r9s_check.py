@@ -1,0 +1,32 @@
+"""Early-stop check for an r9s arm screen (plan 30): exit 1 if any dash / dash65 run fell, self-collided or touched the
+body, min clearance at 15 / 20 ms below 0.050 m, or the lowest launch height at mu 0.2 below 0.385 m.
+    python eval_critic/r9s_check.py <label>"""
+import json
+import sys
+
+import numpy as np
+
+import run_gate
+
+lab = sys.argv[1]
+root = run_gate.OUT / lab / "flip"
+bad = []
+for d in sorted(root.glob("dash*")):
+    p = d / "metrics.json"
+    if not p.exists():
+        continue
+    m = json.loads(p.read_text())["metrics"]
+    if m.get("fell") or m.get("self_collision") or m.get("body_contact"):
+        bad.append(f"{d.name} contact/fall")
+    if ("lat15" in d.name or "lat20" in d.name) and (m.get("min_clearance_m") or 1.0) < 0.050:
+        bad.append(f"{d.name} clearance {m['min_clearance_m']:.3f}")
+hh = []
+for nm in ("launch_mu0.2_lat0", "launch_mu0.2_lat20", "launch4_mu0.2", "relaunch_mu0.2"):
+    t = root / nm / "timeseries.npz"
+    if t.exists():
+        z = np.load(t)
+        hh.append(float(z["height"][z["t"] > 0.2].min()))
+if hh and min(hh) < 0.385:
+    bad.append(f"launch mu0.2 height {min(hh):.3f}")
+print(lab, "OK" if not bad else "STOP: " + "; ".join(bad))
+sys.exit(1 if bad else 0)
