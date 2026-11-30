@@ -203,6 +203,7 @@ class SplitHeadPPO(PPO):
             loss_dict[f"estimator/{k}"] = v / num_est
         if torch.cuda.is_available() and str(self.device).startswith("cuda"):
             loss_dict["diag/cuda_peak_mem_gb"] = torch.cuda.max_memory_allocated(self.device) / 1e9
+        loss_dict.update(self._extra_passes())
 
         self.storage.clear()
 
@@ -216,6 +217,12 @@ class SplitHeadPPO(PPO):
         return loss_dict
 
     # ------------------------------------------------------------ helpers
+    def _extra_passes(self) -> dict[str, float]:
+        """Hook for subclasses: more passes over this rollout, after the PPO
+        epochs and the estimator pass, before the storage is cleared. Returns
+        entries for the loss dict."""
+        return {}
+
     def current_leg_std_floor(self) -> float:
         """The leg std floor for the update about to finish."""
         floor, hold_until, zero_at = self.leg_std_floor

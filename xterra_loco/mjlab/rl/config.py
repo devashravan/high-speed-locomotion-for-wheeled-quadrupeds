@@ -197,6 +197,26 @@ class SplitHeadPpoCfg(SplitVpiesPpoCfg):
     """Weight of the contact BCE against the summed regression MSE."""
 
 
+@dataclass
+class YawBcSplitHeadPpoCfg(SplitHeadPpoCfg):
+    """Split-head PPO plus behaviour cloning toward the warm-start donor fed a
+    yaw-corrected command (``rl/yaw_bc_ppo.py``, ``rl/yaw_teacher.py``)."""
+
+    class_name: str = "xterra_loco.mjlab.rl.yaw_bc_ppo:YawBcSplitHeadPPO"
+    yaw_bc_gain: float = 4.0
+    """Teacher: gain on the yaw-rate error (commanded minus measured)."""
+    yaw_bc_window: int = 20
+    """Teacher: frames averaged for the measured yaw rate."""
+    yaw_bc_max_corr: float = 0.2
+    """Teacher: cap on the yaw command correction (rad/s)."""
+    yaw_bc_gyro_scale: float = 0.25
+    """Scale of the actor's gyro term (deploy.yaml)."""
+    bc_learning_rate: float = 1.0e-4
+    """Adam rate of the BC pass (its own optimizer, after the PPO epochs)."""
+    bc_blend_updates: int = 30
+    """Updates over which the target blends from the donor to the teacher."""
+
+
 # --- Velocity estimator (concurrent body-velocity estimator, IROS 2025) -------
 @dataclass
 class VelocityEstimatorModelCfg(RslRlModelCfg):

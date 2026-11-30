@@ -62,6 +62,7 @@ from .phase1_env_cfg_split_head import dhav1w_phase1_split_head_env_cfg
 from .phase2_env_cfg_split_head import dhav1w_phase2_split_head_env_cfg
 from .phase3_env_cfg_split_head import dhav1w_phase3_split_head_env_cfg
 from .phase4_env_cfg_split_head import dhav1w_phase4_split_head_env_cfg
+from .phase4a_env_cfg_split_head import dhav1w_phase4a_split_head_env_cfg
 from .split_head_rl_cfg import (
     Dhav1wSplitHeadRunner,
     dhav1w_split_head_softlock_ppo_runner_cfg,
@@ -69,6 +70,7 @@ from .split_head_rl_cfg import (
     dhav1w_split_head_unlocked_ppo_runner_cfg,
     dhav1w_split_head_unlocked_warm_ppo_runner_cfg,
 )
+from .split_head_yaw_bc_rl_cfg import dhav1w_split_head_yaw_bc_ppo_runner_cfg
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase1",
@@ -270,5 +272,16 @@ register_mjlab_task(
     env_cfg=dhav1w_phase4_split_head_env_cfg(),
     play_env_cfg=dhav1w_phase4_split_head_env_cfg(play=True),
     rl_cfg=dhav1w_split_head_unlocked_warm_ppo_runner_cfg(),
+    runner_cls=Dhav1wSplitHeadRunner,
+)
+
+# Phase 4a: the yaw drift fix. Phase 4's env and PPO plus behaviour cloning
+# toward the donor fed a yaw-corrected command. Warm-start from Phase 4
+# (model_1000); the donor is the teacher.
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeedSplitHead-Dhav1w-Phase4a",
+    env_cfg=dhav1w_phase4a_split_head_env_cfg(),
+    play_env_cfg=dhav1w_phase4a_split_head_env_cfg(play=True),
+    rl_cfg=dhav1w_split_head_yaw_bc_ppo_runner_cfg(),
     runner_cls=Dhav1wSplitHeadRunner,
 )

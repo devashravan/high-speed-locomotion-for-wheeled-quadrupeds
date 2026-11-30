@@ -8,7 +8,85 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Split head: keep the donor's wheel std on stage 2 -> stage 2 warm starts (Phase 4)
+## Split head: Phase 4a, yaw drift fix by behaviour cloning toward a yaw-corrected teacher
+
+**What:**
+- `rl/yaw_teacher.py` (new): `YawCommandCorrection` edits the actor
+  observation's yaw command, every history frame with its own value:
+  `wz' = wz + gate * clamp(gain * (wz - w_bar), +-max_corr)`, `w_bar` the
+  gyro yaw rate averaged over the newest `window` frames. The gate is 1 for
+  |wz| <= 0.15 and 0 from 0.3 rad/s (turns untouched), 0 below 0.1 and 1 from
+  0.2 m/s of commanded speed (standing untouched). `YawTeacher` wraps a policy
+  with it.
+- `scripts/make_yaw_teacher_jit.py` (new): wraps a `*_jit.pt` policy in the
+  correction and saves a TorchScript file the eval scripts run unchanged
+  (pass the run's `deploy.yaml` with `--deploy-cfg`).
+- `rl/split_head_ppo.py`: `_extra_passes()` hook (no-op), called after the
+  PPO epochs and the estimator pass, before the storage is cleared.
+- `rl/yaw_bc_ppo.py` (new): `YawBcSplitHeadPPO`, Phase 4's PPO plus a BC
+  pass (approach B of the team's teacher / student notes: the student drives,
+  PPO keeps running).
+  - Teacher: a frozen copy of the actor's mean network taken at the first
+    update (the warm-start donor), fed the corrected observation.
+  - Target: blended from the donor on the raw observation to the teacher over
+    `bc_blend_updates`.
+  - Loss: MSE of the student's action mean, on every rollout transition, with
+    its own Adam (`bc_learning_rate`) over the mean network without the
+    estimator and the std, one step per minibatch, gradient clipped.
+  - Logged: `Loss/bc/mse`, `mse_leg`, `mse_wheel`, `gap`, `active_frac`,
+    `corr_abs`, `alpha`.
+  - Checkpoints carry the teacher; `--resume` restores it, `--warm_start`
+    takes the warm-started actor.
+- `rl/config.py`: `YawBcSplitHeadPpoCfg`.
+- `config/dhav1w/split_head_yaw_bc_rl_cfg.py` (new): Phase 4's stage 2 warm
+  cfg with the BC algorithm: gain 4, window 20, cap 0.2 rad/s, BC rate 1e-4,
+  blend 30 updates, 300 iterations, saved every 25.
+- `config/dhav1w/phase4a_env_cfg_split_head.py` (new): Phase 4's env with the
+  speed caps starting at model_1000's (flat 4.8, uneven 4.4, blocks 4.2 m/s).
+- `config/dhav1w/__init__.py`: task
+  `xTerra-Mjlab-Velocity-HighSpeedSplitHead-Dhav1w-Phase4a`.
+- No network, actor observation or deploy change: warm start from Phase 4 run
+  2026-11-30_15-51-57, `model_1000.pt`.
+
+**Why** (plain-MuJoCo evals of model_1000, heading change over 13 s, no
+heading hold):
+- Drift on pure commands with encoder bias, obs noise, a 3 cm COM shift and
+  0-20 ms latency: mean 8.1 deg, worst 28 deg; pure vy is worst and drifts
+  6-8 deg even in a perfect sim (mirror symmetric: the gait turns the robot).
+  1-2 deg/s is ~0.02-0.03 rad/s of yaw-rate error, which the yaw tracking
+  reward barely sees.
+- Teacher search on model_1000 (gain 1-8, window 5-20, cap 0.2-0.4, ~700
+  runs): gain 4, window 20, cap 0.2 cut the mean to 3.9 deg (worst 10.5),
+  2.2 deg without obs noise (worst 5.3). Gains above 4 wander. What is left
+  under noise is a random walk a rate-only correction cannot remove.
+- Same teacher, no loss: blocks after a 30 m run-up 2/12 falls on 10 cm,
+  4/12 on 15 cm (model_1000: 2/12, 5/12); top speed 5.21 against 5.26 m/s;
+  small yaw commands overshoot less (at 5 m/s 120-152 % -> 106-126 %).
+
+**Checked (CPU, no env build):**
+- Phase 4a cfgs load; Phase 4's are unchanged.
+- The algorithm built from the Phase 4a cfg with model_1000's weights: its
+  teacher on the corrected observation equals the jit teacher
+  (`t_k4_n20_c0.2`).
+- Updates on synthetic data: the teacher stays the donor, the estimator
+  gradients are cleared after the pass, a resume restores the teacher and a
+  warm start does not.
+- With PPO and the estimator frozen, the BC pass alone closes 78 % of the
+  student-teacher gap in 30 updates (held-out MSE 0.059 -> 0.013).
+
+The env build was not run.
+
+**Watch:**
+- `Loss/bc/mse` against `Loss/bc/gap`: the student reaches the teacher when
+  mse falls well below gap. If PPO undoes it (mse back up after the blend),
+  raise `bc_learning_rate`.
+- `bc/active_frac`: the share of samples the correction acts on.
+- The usual Phase 4 metrics (caps, blocks falls, turn lane, self-collision)
+  should hold.
+- Evaluate with the drift battery (pure vx / vy, heading hold off, the four
+  perturbations) and blocks after a run-up.
+
+## `9e5b602` Split head: keep the donor's wheel std on stage 2 -> stage 2 warm starts (Phase 4)
 
 **What:**
 - `rl/config.py` (`SplitHeadActorCfg`) and `rl/split_head.py`:
