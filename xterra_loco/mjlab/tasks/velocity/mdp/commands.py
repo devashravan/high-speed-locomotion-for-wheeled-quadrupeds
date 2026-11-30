@@ -239,6 +239,16 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             self.metrics["turn_wz_frac_sum"] = z()
             self.metrics["turn_vx_frac_sum"] = z()
             self.metrics["turn_n"] = z()
+        # OBSTACLE HOLD (``overcap_hold_s``): seconds since an over-cap env last
+        # touched an obstacle (inf: not this episode). Its reference is the
+        # column's cap only while this is under the hold.
+        self.obstacle_age = torch.full((self.num_envs,), float("inf"), device=self.device)
+        if getattr(cfg, "overcap_hold_s", None) is not None:
+            if not getattr(cfg, "overcap_terrains", None):
+                raise ValueError("XTerraVelocityCommand: overcap_hold_s needs overcap_terrains.")
+            self.metrics["obst_v_frac_sum"] = z()
+            self.metrics["obst_n"] = z()
+            self.metrics["obst_hits"] = z()
         self.is_axis_only_env = torch.zeros(
             self.num_envs, dtype=torch.bool, device=self.device
         )
@@ -389,6 +399,7 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         # A new episode never starts on a launch step: the rest is part of it.
         if isinstance(env_ids, torch.Tensor):
             self.launch_phase[env_ids] = 0
+        self.obstacle_age[env_ids] = float("inf")
         return super().reset(env_ids)
 
     def _resample_command(self, env_ids: torch.Tensor) -> None:
@@ -491,23 +502,39 @@ class XTerraVelocityCommand(UniformVelocityCommand):
     @property
     def reward_command(self) -> torch.Tensor:
         """``[N, 3]`` twist the velocity rewards score against: the command,
-        with an over-cap env's xy replaced by its reference (the command
-        clipped to its column's cap), and a turn-priority env's forward
-        replaced by ``sign(vx) min(|vx|, max_turn_accel / |wz|)`` (from the
-        current yaw command, so a per-step yaw cap is followed). The command
-        itself when both lanes are off."""
+        with
+          * an over-cap env's xy replaced by its reference (the command
+            clipped to its column's cap); with ``overcap_hold_s``, only
+            while its last obstacle contact is under that many seconds old;
+          * a turn-priority env's forward capped at ``max_turn_accel / |wz|``;
+          * with ``turn_speed_limit = (v0, k)``, every env's forward capped at
+            ``max(v0 - k |wz|, 0)`` once ``|wz| > turn_speed_min_wz``.
+        Forward caps keep the sign of vx and use the current yaw command, so
+        a per-step yaw cap is followed. Yaw is never changed. The command
+        itself when all of these are off."""
         overcap = bool(getattr(self.cfg, "overcap_terrains", None))
         turn = float(getattr(self.cfg, "rel_turn_envs", 0.0)) > 0.0
-        if not overcap and not turn:
+        limit = getattr(self.cfg, "turn_speed_limit", None)
+        if not overcap and not turn and limit is None:
             return self.vel_command_b
         xy = self.vel_command_b[:, :2]
         if overcap:
-            xy = torch.where(self.is_overcap_env.unsqueeze(1), self.overcap_ref_xy, xy)
-        if turn:
+            held = self.is_overcap_env
+            hold = getattr(self.cfg, "overcap_hold_s", None)
+            if hold is not None:
+                held = held & (self.obstacle_age < float(hold))
+            xy = torch.where(held.unsqueeze(1), self.overcap_ref_xy, xy)
+        if turn or limit is not None:
             vx = xy[:, 0]
-            lim = float(self.cfg.max_turn_accel) / self.vel_command_b[:, 2].abs().clamp_min(1e-6)
-            vx_ref = torch.where(self.is_turn_env, torch.sign(vx) * torch.minimum(vx.abs(), lim), vx)
-            xy = torch.stack([vx_ref, xy[:, 1]], dim=1)
+            wz = self.vel_command_b[:, 2].abs()
+            vmax = torch.full_like(vx, float("inf"))
+            if turn:
+                vmax = torch.where(self.is_turn_env, float(self.cfg.max_turn_accel) / wz.clamp_min(1e-6), vmax)
+            if limit is not None:
+                v0, k = (float(v) for v in limit)
+                lim = torch.clamp(v0 - k * wz, min=0.0)
+                vmax = torch.where(wz > float(self.cfg.turn_speed_min_wz), torch.minimum(vmax, lim), vmax)
+            xy = torch.stack([torch.sign(vx) * torch.minimum(vx.abs(), vmax), xy[:, 1]], dim=1)
         return torch.cat([xy, self.vel_command_b[:, 2:]], dim=1)
 
     def _set_overcap_reference(self, env_ids: torch.Tensor) -> None:
@@ -626,8 +653,33 @@ class XTerraVelocityCommand(UniformVelocityCommand):
         # step; a rotation keeps the norm, so the same factor applies.
         self.vel_command_w[env_ids, :2] *= scale.unsqueeze(1)
 
+    def _update_obstacle_age(self) -> None:
+        """Obstacle hold (``overcap_hold_s``): restart an over-cap env's
+        ``obstacle_age`` on a step with an obstacle contact at any substep: a
+        wheel pushed mostly sideways (horizontal terrain force above
+        ``obstacle_force`` N and above the vertical part: a block face or
+        edge), or a hip / thigh / calf on the ground (``obstacle_leg_sensor``).
+        Runs after the step's rewards, so the reference follows one step
+        late."""
+        hold = getattr(self.cfg, "overcap_hold_s", None)
+        if hold is None:
+            return
+        thr = float(self.cfg.obstacle_force)
+        fw = self._env.scene[self.cfg.obstacle_wheel_sensor].data.force_history  # [B, W, H, 3] world
+        assert fw is not None, "overcap_hold_s: the wheel sensor needs history_length > 0"
+        f_h = torch.norm(fw[..., :2], dim=-1)
+        hit = ((f_h > thr) & (f_h > fw[..., 2].abs())).flatten(1).any(dim=1)
+        if self.cfg.obstacle_leg_sensor:
+            fl = self._env.scene[self.cfg.obstacle_leg_sensor].data.force_history
+            assert fl is not None, "overcap_hold_s: the leg sensor needs history_length > 0"
+            hit |= (torch.norm(fl, dim=-1) > thr).flatten(1).any(dim=1)
+        hit &= self.is_overcap_env
+        self.metrics["obst_hits"] += (hit & (self.obstacle_age >= float(hold))).float()
+        self.obstacle_age = torch.where(hit, torch.zeros_like(self.obstacle_age), self.obstacle_age + self._env.step_dt)
+
     def _update_command(self) -> None:
         super()._update_command()
+        self._update_obstacle_age()
         # Heading envs rewrite the yaw command every step (clipped to the cfg
         # range only), so the turn-rate limit and the per-column yaw cap must
         # be re-applied here.
@@ -900,14 +952,24 @@ class XTerraVelocityCommand(UniformVelocityCommand):
             vx_ref = torch.where(vx_ref.abs() < 1e-3, torch.full_like(vx_ref, 1e-3), vx_ref)
             self.metrics["turn_vx_frac_sum"] += torch.where(due, v_xy[:, 0] / vx_ref, zero)
             self.metrics["turn_n"] += due.float()
-        off_cap = self.is_probe_env | self.is_sprint_env | self.is_overcap_env | self.is_turn_env
+        hold = getattr(self.cfg, "overcap_hold_s", None)
+        if hold is not None:
+            # Over-cap envs inside an obstacle hold: v_x / the reference forward.
+            held = self.is_overcap_env & (self.obstacle_age < float(hold))
+            vx_ref = ref[:, 0]
+            vx_ref = torch.where(vx_ref.abs() < 1e-3, torch.full_like(vx_ref, 1e-3), vx_ref)
+            self.metrics["obst_v_frac_sum"] += torch.where(held, v_xy[:, 0] / vx_ref, zero)
+            self.metrics["obst_n"] += held.float()
+        off_cap =self.is_probe_env | self.is_sprint_env | self.is_overcap_env | self.is_turn_env
         certifies = ~off_cap & (self.time_since_resample >= self.settle_s)
         # ``band_*_seen`` ignores the settle; standing envs are excluded
         # explicitly because right after a reset their sampled command is
         # zeroed only by the next _update_command.
         commanded = ~off_cap & ~self.is_standing_env
+        # Forward is judged against the reference: the command itself for every
+        # certifying env unless ``turn_speed_limit`` lowers it under a turn.
         for name, cmd_a, v_a, cap_a, ok in (
-            ("x", self.vel_command_b[:, 0], v_xy[:, 0], cap_x, certifies),
+            ("x", ref[:, 0], v_xy[:, 0], cap_x, certifies),
             ("y", self.vel_command_b[:, 1], v_xy[:, 1], cap_y, certifies),
             (
                 "yaw",
@@ -983,6 +1045,20 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     learns to hold a rough terrain's speed under a faster command. They never
     certify, and their columns get no probes. Curriculum mode only; empty
     (default) disables the lane."""
+    overcap_hold_s: float | None = None
+    """Obstacle hold [s]: an over-cap env is scored at its column's cap only
+    until this long after its last obstacle contact (a wheel pushed mostly
+    sideways, or a leg on the ground), and at its command otherwise; so a
+    blind policy is paid to slow down once it feels an obstacle. Logged:
+    obst_hits (holds started), obst_v_frac_sum / obst_n (v_x over the
+    reference while held). None (default): the cap for the whole segment."""
+    obstacle_wheel_sensor: str = "wheels_ground_contact"
+    """Wheel-terrain contact sensor for ``overcap_hold_s`` (netforce, world
+    frame, with a force history)."""
+    obstacle_leg_sensor: str | None = "leg_terrain_contact"
+    """Leg-terrain contact sensor for ``overcap_hold_s``; None: wheels only."""
+    obstacle_force: float = 10.0
+    """Contact force [N] that counts as an obstacle contact."""
 
     rel_atcap_envs: float = 0.0
     """Fraction of non-standing envs pinned to the TOP of the forward envelope
@@ -1073,6 +1149,14 @@ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
     certifies. Needs ``max_turn_accel``. Logged: turn_wz_frac_sum / turn_n
     (measured / commanded yaw rate), turn_vx_frac_sum / turn_n (v_x over the
     reference). 0.0 disables."""
+    turn_speed_limit: tuple[float, float] | None = None
+    """``(v0, k)``: every env's forward is scored (velocity rewards, row exam,
+    speed-cap judge) at ``sign(vx) min(|vx|, max(v0 - k |wz|, 0))`` once
+    ``|wz| > turn_speed_min_wz``, so a turn is tracked and forward speed
+    given up. The actor still sees the command. None (default) disables."""
+    turn_speed_min_wz: float = 0.05
+    """|wz| [rad/s] at or below which ``turn_speed_limit`` leaves forward
+    alone (a near-zero yaw command)."""
     lateral_fade_speed: float | None = None
     """``|vx|`` [m/s] at which the lateral cap has faded to
     ``lateral_fade_min_frac * lin_vel_y[1]`` (linear from the full cap at

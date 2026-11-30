@@ -8,7 +8,99 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Split head: Phase 3 turn-priority lane (yaw over speed past the turn limit)
+## Split head: Phase 4 env cfg (turn speed limit, obstacle hold after a run-up, donor model_2700)
+
+**What:**
+- `mdp/commands.py` (all new fields off by default, so other tasks are
+  unchanged):
+  - `turn_speed_limit` (v0, k) and `turn_speed_min_wz`: once
+    |wz| > `turn_speed_min_wz`, `reward_command` caps every env's forward
+    at `max(v0 - k |wz|, 0)`, keeping its sign. Yaw is never changed.
+  - `overcap_hold_s` with `obstacle_wheel_sensor`, `obstacle_leg_sensor`
+    and `obstacle_force`: an over-cap env is scored at its column's cap
+    only until `overcap_hold_s` after its last obstacle contact, and at the
+    command otherwise. A contact is a wheel whose terrain force is above
+    `obstacle_force` and more horizontal than vertical, or a hip / thigh /
+    calf on the ground, at any substep. The timer (`obstacle_age`) is
+    updated in `_update_command`, after the step's rewards, and reset with
+    the episode.
+  - The speed-cap judge's forward band (`band_x_*`) now reads
+    `reward_command` instead of the command. For every existing task the
+    two are equal on certifying envs, so their judges are unchanged.
+  - Logged: `obst_hits`, `obst_v_frac_sum`, `obst_n`.
+- `mdp/rewards.py`: `_wheel_stall_state` and `wheel_stall` take
+  `use_reference` (default False): judge the stall against
+  `reward_command`'s forward.
+- `config/dhav1w/phase4_env_cfg_split_head.py` (new), on Phase 3:
+  - `turn_speed_limit` (3.0, 1.0), `turn_speed_min_wz` 0.05 (play too).
+  - `rel_turn_envs` 0.15 -> 0.30.
+  - `overcap_terrains` blocks 0.5, `overcap_hold_s` 2.0.
+  - Blocks `platform_size` 3 -> 28 m, `max_radius` 15 -> 22 m (play too).
+  - `track_ang_vel_z`, `track_ang_vel_z_lin` 1 -> 2; `self_collision`
+    -1 -> -3.
+  - `use_reference` on `wheel_stall` and the swing terms' `stall_cfg`.
+  - Start caps flat 5.6, uneven 4.8, blocks 3.4 m/s.
+- `config/dhav1w/__init__.py`: task
+  `xTerra-Mjlab-Velocity-HighSpeedSplitHead-Dhav1w-Phase4` with Phase 3's
+  RL cfg and runner.
+- No network, actor observation, critic or deploy change: warm start from
+  Phase 3 run 2026-11-30_01-37-29, `model_2700.pt`.
+
+**Checked (CPU):**
+- The Phase 3 and Phase 4 cfgs load (train and play). Phase 3 is
+  unchanged: no `use_reference`, no turn limit, no over-cap lane, blocks
+  platform 3 m.
+- The blocks generator on the new settings places all 100 (row 0) and 240
+  (top row) blocks, 14.8-21.8 m from the centre.
+- A stub of the command class (no env build):
+  - References: (5, 0, 0) -> 5; (5, 0, 0.3) -> 2.7; a lane env at
+    (5, 0, 1) -> 2.0; (-1, 0, 1.5) -> -1; (2, 0.3, -1.5) -> (1.5, 0.3);
+    (5, 0, 0.04) -> 5.
+  - Obstacle hold: an over-cap env at 5.5 m/s stays at 5.5 until a wheel
+    face hit, then 3.4 (its cap) for 2 s, then 5.5 again. A braking wheel
+    (horizontal force under vertical) does not trigger it, and a leg
+    contact on a non-lane env is ignored.
+
+The env build and the metrics code were not run.
+
+**Why** (plain-MuJoCo evals of model_2700 in
+`analysis/scenario_dhav1w/2026-11-30_01-37-29/model_2700_jit/`):
+- Yaw:
+  - The wheels sit on their torque-speed curve from 3 m/s even straight
+    (39 rad/s, 45 % of steps saturated at (3, 0, 0.3)), so skid-steer has
+    no torque left to turn: 23-31 % of the yaw command at 4-5 m/s.
+  - Below vx + |wz| ~ 3 nothing saturated, yet it reached only 57-73 % of
+    yaw at (1.5-2, 0, 1.5) and overshot small yaw commands by 16-19 %.
+  - The policy kept vx because the sampler's 3 m/s^2 limit lets (3, 0, 1)
+    and (2, 0, 1.5) through and they were scored at full vx. The Phase 3
+    turn lane (11-16 envs) sat at 36-45 % of its yaw command for 2000
+    iterations: its 3 / |wz| reference was past what the wheels can do.
+  - 3 - |wz| is the line below which the wheels never saturated. Applied
+    from 0.05 rad/s: a turn at speed is tracked by slowing down rather than
+    missed (controllability over top speed).
+- Obstacles:
+  - Phase 3 met blocks only from a standstill (the spawn sat in the
+    30 x 30 m field) at commands up to the blocks cap.
+  - After a 30 m run-up (30 % of the strip covered against ~8 % in
+    training), falls were 0/6 entering at 3 m/s, 1/6 at 4.2, 3/6 at 5.0,
+    5/6 at 5.4. Every fall came 4.6-21 m into the blocks after several
+    hits, so the first hits at 5.4 m/s were survived; it slowed from ~5 to
+    ~4 m/s and did not hold that.
+  - The hold pays a blind policy to slow down once it feels a block, and
+    nothing on the flat ground around it.
+
+**Watch:**
+- `Metrics/twist/turn_*` (both near 1) and the yaw band errors.
+- `obst_v_frac_sum / obst_n` near 1, and `obst_hits`.
+- Blocks fall_frac and cap: high-speed hits push falls up first, and a
+  falling cap lowers the obstacle speed.
+- Flat and uneven caps: yaw commands now score forward lower, so fewer
+  samples sit in the high forward band.
+- `wheel_stall` and `self_collision`.
+- Not changed: the gait terms' `speed_gate` and
+  `lift_limb_on_face_contact`'s stall bar read the command.
+
+## `9e23a54` Split head: Phase 3 turn-priority lane (yaw over speed past the turn limit)
 
 **What:**
 - `mdp/commands.py`: new `XTerraVelocityCommandCfg.rel_turn_envs`

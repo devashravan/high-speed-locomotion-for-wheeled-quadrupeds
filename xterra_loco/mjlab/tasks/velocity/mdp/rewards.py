@@ -3245,10 +3245,16 @@ def _wheel_stall_state(
     min_stall_s: float = 0.1,
     window_s: float = 0.5,
     settle_s: float | None = 1.0,
+    use_reference: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Per-wheel stall state ``(stalled, from_stall)``, both ``[B, W]`` bool,
     updated once per env step (cached on the env, so every term that asks
-    in the same step gets the same answer).
+    in the same step gets the same answer, so they must all pass the same
+    parameters).
+
+    ``use_reference``: |vx| is the twist term's ``reward_command`` (what the
+    velocity rewards score against) instead of the command, so a robot
+    slowed to a turn's or an obstacle's reference is not counted as stalled.
 
     A wheel is stalled once, for ``min_stall_s`` s in a row, it is grounded
     (force above ``contact_force`` N at a substep of the sensor history), the
@@ -3284,7 +3290,7 @@ def _wheel_stall_state(
     dt = env.step_dt
 
     term = env.command_manager.get_term(command_name)
-    vx_cmd = env.command_manager.get_command(command_name)[:, 0]
+    vx_cmd = (_twist_reference(env, command_name) if use_reference else env.command_manager.get_command(command_name))[:, 0]
     settled = term.time_since_resample >= (term.settle_s if settle_s is None else settle_s)
     moving = (vx_cmd.abs() > min_cmd) & settled  # [B]
 
@@ -3331,12 +3337,14 @@ def wheel_stall(
     min_stall_s: float = 0.1,
     window_s: float = 0.5,
     settle_s: float | None = 1.0,
+    use_reference: bool = False,
 ) -> torch.Tensor:
     """Number of stalled wheels (:func:`_wheel_stall_state`), so the weight
     is per wheel per second stuck. Use with a negative weight: lifting the
     stuck wheel (paid by the swing terms' ``stall_cfg``) is the cheap way out."""
     stalled, _ = _wheel_stall_state(
-        env, sensor_name, site_cfg, command_name, contact_force, min_cmd, min_ratio, min_stall_s, window_s, settle_s
+        env, sensor_name, site_cfg, command_name, contact_force, min_cmd, min_ratio, min_stall_s, window_s, settle_s,
+        use_reference,
     )
     return stalled.float().sum(dim=1)
 
