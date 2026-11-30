@@ -58,6 +58,15 @@ def cases(n_dash: int):
         add("launch", f"launch4_mu{mu}", "--cmd-vel", 4, 0, 0, "--duration", 6, "--friction", mu)
         add("launch", f"relaunch_mu{mu}", "--cmd-schedule", "0:7,0,0", "4:0,0,0", "7:7,0,0", "--duration", 11,
             "--friction", mu)
+    # r6b: 2 m ramps up and down (owner, 30 Nov): climb, descent overspeed, payload
+    for deg in (20, 25, 30):
+        for v in (1, 2):
+            add("slope", f"slope{deg}_v{v}", "--cmd-vel", v, 0, 0, "--distance", 20 if v == 1 else 30,
+                "--heading-hold", "line", "--terrain", "slope", "--slope-deg", deg)
+        add("slope", f"slope{deg}_10kg", "--cmd-vel", 2, 0, 0, "--distance", 30, "--heading-hold", "line",
+            "--terrain", "slope", "--slope-deg", deg, "--payload-kg", 10, "--com-shift", 0, 0, 0)
+    for v in (-0.25, -0.75):                                    # r6a3: reverse between the old gate points
+        add("track", f"vx{v:+g}", "--cmd-vel", v, 0, 0, "--duration", 14)
     for vx in (0, 2):
         for vy in (0.25, 0.5, -0.5, 1.0):
             add("lat", f"lat_vx{vx}_vy{vy:+g}", "--cmd-vel", vx, vy, 0, "--duration", 10)
@@ -183,6 +192,17 @@ def summary(labels, n_dash):
                         hp.append(float(np.degrees(np.abs(t["jpos"][w][:, [0, 4, 8, 12]]).max())))
                 if hh:
                     r[f"launch_mu{mu}"] = f"{min(hh):.3f} / {max(hp):.0f}"
+            sv = []                                          # slope: mean speed / peak speed at a 1 m/s command
+            for deg in (20, 25, 30):
+                d = OUT / label / law / f"slope{deg}_v1" / "timeseries.npz"
+                if d.exists():
+                    t = np.load(d)
+                    sv.append(f"{float(t['vx'].mean()):.2f}/{float(t['vx'].max()):.2f}")
+            if sv:
+                r["slope_v1_mean/peak"] = " ".join(sv)
+            rv = [met(f"vx{v:+g}", "vx_mean") for v in (-0.25, -0.75)]
+            if all(v is not None for v in rv):
+                r["rev_mid"] = " ".join(f"{v:+.2f}" for v in rv)
             lv = []
             for vx in (0, 2):
                 for vy in (0.25, 0.5, -0.5, 1.0):

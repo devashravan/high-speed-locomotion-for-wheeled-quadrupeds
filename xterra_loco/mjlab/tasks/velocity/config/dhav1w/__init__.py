@@ -1067,3 +1067,14 @@ register_mjlab_task(
     rl_cfg=r6a_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+# rl_ownfast stage r6b (30 Nov 2026): r6 env + two slope columns (15 % of envs, 20 -> 30 deg); plans/rl_ownfast/17_*.md
+from .phase4_r6b_env_cfg import r6b_env_cfg, r6b_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-R6b",
+    env_cfg=r6b_env_cfg(),
+    play_env_cfg=r6b_env_cfg(play=True),
+    rl_cfg=r6b_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
