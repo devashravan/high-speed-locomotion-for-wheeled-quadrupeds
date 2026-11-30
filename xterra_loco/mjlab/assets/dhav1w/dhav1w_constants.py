@@ -33,8 +33,8 @@ KNEE_REDUCTION = 2.0
 # Plateau 38.71 N m up to 9.94 rad/s, zero torque at 24.33 rad/s. The knee
 # (2:1 after the actuator) has 2x the torque at half the speed:
 #     tau_knee(w) = 2 tau(2 w).
-# No braking-side data yet: braking gets the plateau at any speed
-# (QuadraticDcMotorActuator).
+# Braking follows the same curve flipped about the speed axis (xTerra's
+# instruction, 2026-11-30; QuadraticDcMotorActuator).
 LEG_TVS_COEFFS = (53.34, 0.9759, 0.04997)
 LEG_TVS_PLATEAU = 38.71
 

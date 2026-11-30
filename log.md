@@ -8,7 +8,52 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Split head: Phase 4 env cfg (turn speed limit, obstacle hold after a run-up, donor model_2700)
+## Leg motors: braking follows the motoring curve flipped about the speed axis
+
+**What:**
+- `xterra_loco/mjlab/actuator/quadratic_dc_actuator.py`
+  (`quadratic_dc_motor_clip`): the hip, thigh and calf torque is now
+  clipped to |tau| <= drive(|w|) = clamp(c0 - c1 |w| - c2 w^2, 0, plateau)
+  in both directions. Before, braking (torque against the motion) had the
+  full plateau (38.71 N m, knee 77.42 N m) at any speed; only motoring
+  followed the curve. Past the zero-torque speed (24.33 rad/s, knee
+  12.17 rad/s) the motor can now neither drive nor brake.
+- `scripts/_actuator.py` (the eval scripts' `quadratic` law): the same
+  change, so the plain-MuJoCo evals match training.
+- `dhav1w_constants.py` and CLAUDE.md: comments only.
+- Not changed: the curve, the plateau, the zero-torque speed, the wheels
+  (mjlab's linear `DcMotorActuator`), deploy.yaml (it has no braking
+  field).
+- This applies to every task that uses the dhav1w leg actuators, Phase 4
+  included.
+
+**Why:** xTerra asked for the braking curve to be the motoring curve flipped
+about the speed axis.
+
+**Checked (CPU):**
+- The training clip (torch) and the eval bounds (numpy) give the same limits
+  for hip, thigh and calf over -30..30 rad/s, and both are symmetric in
+  torque and in speed.
+- Braking limit, hip / thigh (calf at half the speed, twice the torque):
+  38.71 N m up to 9.94 rad/s, then 34.4 at 12, 27.5 at 15, 19.6 at 18,
+  13.8 at 20, 7.7 at 22, 0 at 24.33 rad/s.
+- model_2700's scenario evals (old law, 50 Hz samples of the applied
+  torque) braked past the new limit on 0 % of hip steps, 0-0.4 % of thigh
+  steps (blocks only) and 0-1.5 % of calf steps, by 5-9 N m on average.
+  The calf runs closest to its zero-torque speed (|dq| p99 9-12 rad/s
+  against 12.17), so it loses the most: braking late in swing and on
+  impacts.
+
+**Watch:**
+- The Phase 4 warm start from model_2700 meets the new law at once. Expect
+  a short dip from calf swing braking and hard landings: blocks falls,
+  `self_collision`, foot clearance.
+- `--actuator-model trained` can't tell old checkpoints apart (deploy.yaml
+  writes the same `dc_motor` fields), so it now replays runs trained with
+  plateau braking under the flipped curve too. The evals under
+  `analysis/` were made with the old law; rerun them before comparing.
+
+## `5037d64` Split head: Phase 4 env cfg (turn speed limit, obstacle hold after a run-up, donor model_2700)
 
 **What:**
 - `mdp/commands.py` (all new fields off by default, so other tasks are

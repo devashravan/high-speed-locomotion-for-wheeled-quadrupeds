@@ -7,10 +7,12 @@ the actuator, has 2x the motor torque at half the motor speed):
 motoring side), as ``xterra_loco/mjlab/actuator/quadratic_dc_actuator.py``::
 
     drive    = clamp(c0 - c1 |dq| - c2 dq^2, 0, effort_limit)
-    dq >= 0: tau in [-effort_limit, drive]
-    dq <  0: tau in [-drive, effort_limit]
+    tau in [-drive, drive]
 
-Braking gets the full effort_limit at any speed (no braking data yet).
+Braking follows the motoring curve flipped about the speed axis (xTerra's
+instruction). Checkpoints trained before 2026-11-30 had braking at the full
+effort_limit at any speed; deploy.yaml does not record which, so ``trained``
+replays them with the flipped curve too.
 
 ``linear`` -- mjlab's ``DcMotorActuator`` (``dc_motor_clip``), bit-for-bit::
 
@@ -19,8 +21,8 @@ Braking gets the full effort_limit at any speed (no braking data yet).
     tau_max  = min( sat * ( 1 - v_c / v_nl),  effort_limit)
     tau_min  = max( sat * (-1 - v_c / v_nl), -effort_limit)
 
-Both are asymmetric: at speed the motor can still BRAKE at full torque but can
-DRIVE less, so the achievable (dq, tau) region is not a rectangle.
+``linear`` is asymmetric: at speed the motor can still BRAKE at full torque
+but can DRIVE less. ``quadratic`` is symmetric: |tau| <= drive(|dq|).
 
 ``--actuator-model``:
   measured (default)  leg joints use the measured curve, whatever the checkpoint
@@ -214,8 +216,7 @@ class ActuatorModel:
             c0, c1, c2 = self.coef[i]
             s = np.abs(dq)
             drive = np.clip(c0 - c1 * s - c2 * s * s, 0.0, eff)
-            fwd = dq >= 0.0
-            return np.where(fwd, -eff, -drive), np.where(fwd, drive, eff)
+            return -drive, drive
         return np.full_like(dq, -eff), np.full_like(dq, eff)
 
     def envelope(self, i, dq):

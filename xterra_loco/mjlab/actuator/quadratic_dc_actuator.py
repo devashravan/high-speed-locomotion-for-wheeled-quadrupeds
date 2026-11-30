@@ -5,13 +5,13 @@ no-load speed. This one uses a curve fitted to measured data instead. Per
 joint, JOINT-side (so a geared joint carries its reduction in the coefficients):
 
     drive(w) = clamp(c0 - c1 |w| - c2 w^2, 0, effort_limit)
-    w >= 0:  tau in [-effort_limit, drive(w)]
-    w <  0:  tau in [-drive(w),     effort_limit]
+    tau in [-drive(w), drive(w)]
 
-Motoring (torque along the motion) follows the curve. Braking (torque against
-the motion) gets the full ``effort_limit`` at any speed, as in mjlab's law; there
-is no braking-side data yet. Past the zero-torque speed the motor can't drive
-at all (the curve is held at 0, not extrapolated below it).
+Motoring (torque along the motion) follows the measured curve. Braking (torque
+against the motion) follows the same curve flipped about the speed axis, as
+xTerra asked: the motor brakes with no more torque than it drives at that
+speed. Past the zero-torque speed it can neither drive nor brake (the curve is
+held at 0, not extrapolated below it).
 
 ``saturation_effort`` and ``velocity_limit`` are kept from the parent config so
 code that reads them still works: set them to the plateau torque and the
@@ -54,18 +54,15 @@ def quadratic_dc_motor_clip(
     """Clip effort to the measured torque-speed curve (see module docstring)."""
     s = vel.abs()
     drive = torch.minimum((c0 - c1 * s - c2 * s * s).clamp(min=0.0), force_limit)
-    forward = vel >= 0.0
-    max_effort = torch.where(forward, drive, force_limit)
-    min_effort = torch.where(forward, -force_limit, -drive)
-    return torch.clamp(effort, min=min_effort, max=max_effort)
+    return torch.clamp(effort, min=-drive, max=drive)
 
 
 @dataclass(kw_only=True)
 class QuadraticDcMotorActuatorCfg(DcMotorActuatorCfg):
-    """``DcMotorActuatorCfg`` with a measured quadratic motoring curve."""
+    """``DcMotorActuatorCfg`` with a measured quadratic curve (motoring and braking)."""
 
     torque_speed_coeffs: tuple[float, float, float]
-    """(c0, c1, c2), JOINT-side: drive torque = c0 - c1 |w| - c2 w^2 [N m, rad/s]."""
+    """(c0, c1, c2), JOINT-side: drive and brake torque = c0 - c1 |w| - c2 w^2 [N m, rad/s]."""
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -83,7 +80,7 @@ class QuadraticDcMotorActuatorCfg(DcMotorActuatorCfg):
 
 
 class QuadraticDcMotorActuator(DcMotorActuator[QuadraticDcMotorActuatorCfg]):
-    """DC motor whose motoring torque follows a measured quadratic curve."""
+    """DC motor whose torque (motoring and braking) follows a measured quadratic curve."""
 
     param_names = (
         *IdealPdActuator.param_names,
