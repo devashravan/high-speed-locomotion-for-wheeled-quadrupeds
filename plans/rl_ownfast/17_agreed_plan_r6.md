@@ -56,3 +56,36 @@ lateral teacher rows 1 -> 3 (in the BC loss a row weight of 3 counts like three 
 r5t @70 (the table belongs to that policy; the anchor is now r6a @70, which already holds the hips, so the measured
 hip error and with it the hip correction are small: no stacking). Not reviewed by Codex (usage limit).
 Gate: lateral 0.25 / 0.5 within 0.15 m/s at vx 0 and 2, both signs; everything else not below r6a @70.
+
+## r6a2, r6a3 and r6b (30 Nov 2026, 20:30)
+r6a2 @70 (lateral share 0.8, row weight 3): lateral gate met - commands 0.25 / 0.5 / -0.5 give 0.19 / 0.47 / -0.45 at
+vx 0 and 0.16 / 0.35 / -0.34 at vx 2; obstacles 11 -> 14 / 18, corner payload 12 -> 14 / 17, launch and dash kept.
+Base from here.
+
+r6a3 (reverse teacher, Codex: go): reverse is learned (-0.25 / -0.5 / -0.75 / -1.0 -> -0.30 / -0.51 / -0.75 / -0.96 at
+@70) but NOT promoted. As reverse comes in, the delayed sprint loses margin, in every checkpoint from 30 on:
+| | -1.0 cmd | 40 ms dash held | Kp 1.2 + 30 ms | friction 0.2 + 20 ms launch (height / hip) | payload | obstacles |
+| r6a2 @70 | -0.49 | 5.99 | 6.16 | 0.391 / 13 | 14 / 17 | 14 / 18 |
+| r6a3 @20 | -0.64 | 5.98 | 6.13 | 0.387 / 13 | 13 / 17 | 9 / 18 |
+| r6a3 @30 | -0.78 | 4.73 | 6.12 | 0.343 / 51 | 13 / 17 | 12 / 18 |
+| r6a3 @40 | -0.96 | 4.16 | 3.79 | 0.372 / 48 | 11 / 17 | 11 / 18 |
+| r6a3 @70 | -0.96 | 4.11 | - | 0.286 / 61 | 11 / 17 | 12 / 18 |
+The one launch case that breaks is friction 0.2 with 20 ms, about 5 s into the sprint (not the launch itself). Cause
+not established; the damage follows the reverse speed, not the update count. Parked: needs a version that keeps the
+sprint rows fixed (e.g. a higher BC weight on delayed sprint rows, or a smaller reverse target such as -0.75).
+
+r6b (slopes; Codex: no-go as first written, go after its changes): two appended columns (pyramid descend / inverted
+climb, 7.5 % of envs each, tan 20 -> tan 30 deg with the row), episodes start along a pyramid axis, moving commands
+straight 1 - 2 m/s, standing draws kept, wheel friction on these envs 0.75 - 1.5, BC weight x 0.25 on moving slope
+rows (rl/r6b_bc.py), planar overspeed penalty (weight 2). Probe of the base on these tiles: failures 14 per 1000
+env-seconds (4 - 6 elsewhere), 36 % of downhill steps more than 0.5 m/s above the command; the wheels are off the
+ground about 70 % of the descent, and a wheel overspeed brake on the wrapped policy changed nothing.
+Started from r6a2 @70 with r6a2's lateral settings, no reverse teacher.
+
+## Top speed (owner, 30 Nov evening): what limits it
+Steady 0 ms dash of r4s @89 (6.14 m/s): each wheel touches the ground about 20 % of the time, the wheels turn at
+39 - 40 rad/s (3.3 m/s rim speed, their limit) and the legs add the remaining 2.8 m/s by sweeping back in stance.
+The rear knee is at its torque-speed limit 68 % of the time (joint speed up to 18 rad/s against a no-load speed of
+12.15), the front knee 26 %, the wheels 32 - 39 %; the thighs only 6 - 14 % (10 rad/s of 24.3). Deeper rear-knee
+folds on r4s @89 gave at most +0.02 m/s at 0 ms. So the knee and wheel motors are the binding limit; the unused
+margin is in the thighs. Next lever to probe: more thigh sweep with less knee extension speed in stance.
