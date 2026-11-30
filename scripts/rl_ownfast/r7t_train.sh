@@ -53,6 +53,7 @@ export XT_R3_STAND_SHARE=0.25 XT_R3_SEQ_P=0.10 XT_R3_SPRINT_RELAX=${XT_R3_SPRINT
 # ---- r6a: hip hold (k, dead band rad, cap rad) and lateral teacher = the base at the calibrated lateral command ----
 : "${XT_R6_LAT_JIT:?set XT_R6_LAT_JIT to the jit of the base policy}"
 export XT_R6_LAT_JIT XT_R6_LAT_CAL=${XT_R6_LAT_CAL:-$PWD/scripts/rl_ownfast/latcal_r5t70.json}
+# r7t2: run with XT_R6_HIP_K=0 on any base from r6a2 on (it already holds; see rl/r6_bc.py)
 export XT_R6_HIP_K=${XT_R6_HIP_K:-2.0} XT_R6_HIP_BAND=${XT_R6_HIP_BAND:-0.10} XT_R6_HIP_CAP=${XT_R6_HIP_CAP:-0.15}
 # r6a: share 0.5 of the free flat rows, weight 1. r6a2 (more lateral, owner 30 Nov): share 0.8, weight 3.
 export XT_R6_LAT_P=${XT_R6_LAT_P:-0.8} XT_R6_LAT_W=${XT_R6_LAT_W:-3.0} XT_R6_LAT_VY=0.1,0.5 XT_R6_LAT_LO=0.05 XT_R6_LAT_HI=0.55 XT_R6_LAT_VX=2.2

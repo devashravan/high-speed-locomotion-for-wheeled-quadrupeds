@@ -16,6 +16,10 @@ Both are TRAINING targets only; the exported policy is the same network with the
              -0.48 m/s, -3.0 -> -0.99; pure wheel rolling, the same at 0 and 20 ms delay). On flat, unloaded, settled
              straight rows commanded XT_R6_REV_LO .. XT_R6_REV_HI (-1.05 .. -0.3) the label is the base at the
              reverse command that gives the requested speed; weight XT_R6_REV_W. Replaces r2a2's reverse label there.
+DO NOT re-apply the hip hold on a base that already learned it (set XT_R6_HIP_K=0): the label is "anchor minus the
+correction", so every stage adds the correction again and the hip feedback gain grows. Measured 1 Dec: r6a2 @70 (two
+applications) with one more (hipk_wrap, k 2) falls in the 40 ms dash and at kp 1.2 + 30 ms; this is the margin loss
+of r6a3, r6b and the first r7t.
 Not re-applied: r5t's mid-speed labels (the anchor is r5t itself; stacking the inverse map would overshoot).
 """
 

@@ -79,3 +79,16 @@ d. The margin loss of r6a3 / r6b can repeat through shared parameters. -> at upd
 
 Built: rl/r7_bc.py (R7BCPPO = R6BCPPO over R5BCPPO), config phase4_r7_env_cfg.py, task ...-Phase4-R7t,
 scripts/rl_ownfast/r7t_train.sh, table scripts/rl_ownfast/cal_r6a2_70.json, tests/test_r7_runtime.py (r5/r6/r7: 8 pass).
+
+## r7t run 1 stopped, cause of the r6a3 / r6b / r7t margin loss found (1 Dec 2026, 00:50)
+
+r7t @20: margins as r6a2 @70. r7t @30 (ramp complete): 40 ms dash held 5.97 -> 4.58, hips to 52 - 59 deg in that dash
+(r6a2 @70: 15 - 22 deg), gain group 3/5. Same pattern as r6a3 and r6b.
+Cause, tested without training: r6a2 @70 wrapped with ONE more hip-hold correction (hipk_wrap k 2, band 0.10, cap 0.15)
+falls in the 40 ms dash and at kp 1.2 + 30 ms (roll, self-collision); the 0 ms dash is unchanged (held 6.25). The hold
+label is "anchor minus correction", r6a2 had already learned it twice (r6a, r6a2), so every further stage raised the
+hip feedback gain again. All three damaged stages started from r6a2 @70 with the hold on.
+Fix: XT_R6_HIP_K=0 from r6a2 on (the anchor keeps the learned hold through BC). r7t2 = r7t with that one change.
+r7t2 @30: 40 ms dash 5.98, friction 0.2 launch 0.391 m / 12 deg, gain 4/5 (as the base), mid rms 0 / 15 / 20 / 30 ms
+0.218 / 0.086 / 0.056 / 0.098 (base 0.268 / 0.182 / 0.184 / 0.202).
+Owner (1 Dec): the 40 ms case is not a target; reported only from here on.
