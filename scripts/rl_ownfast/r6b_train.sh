@@ -62,7 +62,8 @@ export XT_R6_REV_JIT=${XT_R6_REV_JIT:-} XT_R6_REV_CAL=${XT_R6_REV_CAL:-$PWD/scri
 export XT_R6_REV_FRAC=${XT_R6_REV_FRAC:-0.0} XT_R6_REV_W=${XT_R6_REV_W:-1.0} XT_R6_REV_LO=-1.05 XT_R6_REV_HI=-0.3
 
 # ---- r6b: slope columns ----
-export XT_R6B_SHARE=0.15 XT_R6B_DEG=20,30 XT_R6B_VMAX=2.0 XT_R6B_VX=1.0,2.0 XT_R6B_MU_LO=0.75 XT_R6B_W_OVER=2.0 XT_R6B_BC=${XT_R6B_BC:-0.25}
+# r6b3 (owner, 1 Dec: slopes at higher speed too): XT_R6B_VX=1.0,4.0 XT_R6B_VMAX=4.0
+export XT_R6B_SHARE=0.15 XT_R6B_DEG=20,30 XT_R6B_VMAX=${XT_R6B_VMAX:-2.0} XT_R6B_VX=${XT_R6B_VX:-1.0,2.0} XT_R6B_MU_LO=0.75 XT_R6B_W_OVER=2.0 XT_R6B_BC=${XT_R6B_BC:-0.25}
 
 mkdir -p logs
 { echo "start $RN base $BASE envs $NE iterations $IT device $DEV $(date) commit $(git rev-parse --short HEAD 2>/dev/null)";

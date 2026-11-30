@@ -60,7 +60,7 @@ def cases(n_dash: int):
             "--friction", mu)
     # r6b: 2 m ramps up and down (owner, 30 Nov): climb, descent overspeed, payload
     for deg in (20, 25, 30):
-        for v in (1, 2):
+        for v in (1, 2, 3, 4):                                  # 3 and 4 m/s: owner, 1 Dec (slopes at higher speed)
             add("slope", f"slope{deg}_v{v}", "--cmd-vel", v, 0, 0, "--distance", 20 if v == 1 else 30,
                 "--heading-hold", "line", "--terrain", "slope", "--slope-deg", deg)
         add("slope", f"slope{deg}_10kg", "--cmd-vel", 2, 0, 0, "--distance", 30, "--heading-hold", "line",
