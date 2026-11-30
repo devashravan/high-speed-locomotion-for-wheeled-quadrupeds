@@ -59,3 +59,28 @@ c. CHANGE (accepted): include the exact 6.5 command (XT_R4_CX = 6.49, R4's stric
 Agreed: teacher chosen from round 2 by the lever rule; arms r9sa (w 1, GPU 0) and r9sb (w 3, GPU 3) from r7t2 @70,
 90 updates; screens 20 / 30 / 60 / 89 (dash, dash65, gain, launch), early stop at 20 / 30; full gate at 89; acceptance
 as Codex's numbers with clearance >= 0.052.
+
+## r9s result (1 Dec 05:17; flip law, 6 seeds; t100 s 0 / 15 / 20 / 30 ms, held 15 / 20)
+| | t100 | held | peak 15 / 20 | 6.5 m/s t100 15 / 20 | clearance 15 / 20 |
+|---|---|---|---|---|---|
+| r7t2 @70 | 17.23 / 16.84 / 16.94 / 17.07 | 6.42 / 6.36 | 6.51 / 6.44 | 17.06 / 17.08 | 0.056 / 0.056 |
+| ld30 wrapper | 17.25 / 16.52 / 16.58 / 16.78 | 6.59 / 6.54 | 6.68 / 6.63 | 16.79 / 16.80 | 0.054 / 0.054 |
+| r9sa @89 (w 1) | 17.15 / 16.64 / 16.75 / 16.93 | 6.52 / 6.45 | 6.60 / 6.54 | 16.96 / 16.97 | 0.055 / 0.056 |
+| r9sb @89 (w 3) | 17.18 / 16.53 / 16.60 / 16.81 | 6.57 / 6.52 | 6.66 / 6.61 | 16.91 / 16.91 | 0.054 / 0.055 |
+r9sb copies ~95 % of the teacher; every dash bar passes (all 36 dashes clean). Full gate vs r7t2 @70 (flip):
+pushes 17/17, launch 16/16 (heights equal; widest hip at mu 1.0 14 deg vs 9), lateral 8/8, payload 12/17 (=),
+obstacles 13/18 (=), slopes one new fall (slope30_10kg, r7t2 already incomplete there), gain 3/5 (kp1.2_lat30 now a
+self-contact, clearance 0.008 -> -0.004; r9sa 5/5), stop_c_pp_v5 (10 kg corner stop from 5 m/s) falls in both arms
+under both laws. Mid rms 15 / 20 ms: r9sa 0.073 / 0.042, r9sb 0.077 / 0.049 (bar 0.068 / 0.037): FAIL.
+Cause of the mid drift: r9s dropped r7t2's mid-speed teacher (r5, weight 3); r8s @89, which has no sprint teacher but
+also no r5, drifts the same way (0.079 / 0.048, -0.14 at 5.5). Multi-seed rerun of payload, gain, slope stress and
+obstacles (eval_critic/run_multiseed.py, 141 runs per policy) is running for r7t2, r9sa, r9sb.
+
+## Round 2 proposal (Claude): r9t
+Trainer R9tBCPPO = r7t2's own R7BCPPO (r6 lateral + r5 mid teacher, same table cal_r6a2_70.json, mid jit r6a2 @70,
+weight 3, band 2.75 - 6.5) + the r4 sprint teacher (ld30 on r7t2 @70, rows all six frames >= 6.5, weight 3). Anchor
+r7t2 @70. Built, CPU smoke passed (both teachers active, sprint teacher = anchor below its gate).
+Arms: r9ta base r7t2 @70 (clean repeat of r9sb with r5 restored, GPU 1); r9tb base r9sb @89 (continuation: keeps the
+copied speed, r5 pulls the mid band back, GPU 3). 90 updates, same screens / early stop / acceptance as r9s.
+Questions: (a) agree on r9t and the two bases? (b) is the stop_c_pp_v5 / kp1.2_lat30 / slope30_10kg evidence enough
+to need anything else in r9t, or wait for the multi-seed counts before judging them?
