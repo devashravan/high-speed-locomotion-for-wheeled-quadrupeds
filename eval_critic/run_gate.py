@@ -47,6 +47,9 @@ def cases(n_dash: int):
         add("track", f"vx{v}", "--cmd-vel", v, 0, 0, "--duration", 12)
     for v in (0.25, 0.5, -0.5, -1.0):                       # r2a: low speed and reverse (owner, 30 Nov)
         add("track", f"vx{v:+g}", "--cmd-vel", v, 0, 0, "--duration", 14)
+    for ms in (0, 15, 20, 30):                              # r5t: mid-speed tracking per delay (owner, 30 Nov)
+        for v in (2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5):
+            add("mid", f"mid{v}_lat{ms}", "--cmd-vel", v, 0, 0, "--duration", 14, "--latency-ms", ms)
     for v in (2, 4):
         add("track", f"vx{v}_wz1", "--cmd-vel", v, 0, 1, "--duration", 10)
     # obstacles at the top command (the team battery's group E)
@@ -148,6 +151,16 @@ def summary(labels, n_dash):
                 v = met(nm, "vx_held")
                 r[nm] = None if v is None else round(v, 2)
             r["track"] = " ".join(f"{(met(f'vx{v}', 'vx_mean') or float('nan')):.2f}" for v in (1, 2, 3, 4, 5, 6, 7))
+            for ms in (0, 15, 20, 30):                       # steady speed error (after 6 s) per command, m/s
+                e = []
+                for v in (2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5):
+                    d = OUT / label / law / f"mid{v}_lat{ms}" / "timeseries.npz"
+                    if d.exists():
+                        t = np.load(d)
+                        e.append(float(t["vx"][t["t"] > 6.0].mean()) - v)
+                if e:
+                    r[f"mid_err_{ms}"] = " ".join(f"{x:+.2f}" for x in e)
+                    r[f"mid_rms_{ms}"] = round(float(np.sqrt(np.mean(np.square(e)))), 3)
             r["stand_creep_m"] = met("stand_30s", "stand_creep_m")
             r["low"] = " ".join(f"{(met(f'vx{v:+g}', 'vx_mean') or float('nan')):+.2f}" for v in (0.25, 0.5, -0.5, -1.0))
             d = OUT / label / law / "stand_30s" / "timeseries.npz"
