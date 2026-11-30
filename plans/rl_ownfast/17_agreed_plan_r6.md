@@ -89,3 +89,16 @@ The rear knee is at its torque-speed limit 68 % of the time (joint speed up to 1
 12.15), the front knee 26 %, the wheels 32 - 39 %; the thighs only 6 - 14 % (10 rad/s of 24.3). Deeper rear-knee
 folds on r4s @89 gave at most +0.02 m/s at 0 ms. So the knee and wheel motors are the binding limit; the unused
 margin is in the thighs. Next lever to probe: more thigh sweep with less knee extension speed in stance.
+
+## r6b result and Codex verdict (30 Nov 2026, 21:30)
+r6b @50 / 70 / 89 from r6a2 @70: slopes unchanged (2 m ramps, cmd 1, peak on 20 / 25 / 30 deg 1.77 / 2.21 / 2.71 ->
+1.72 / 2.14 / 2.59; completion 8/9 -> 7/9) and the same out-of-range losses as r6a3 (40 ms dash held 5.99 -> 2.8 - 3.4,
+friction 0.2 + 20 ms sprint hips 13 -> 40 - 59 deg, payload 14 -> 10 - 11 / 17, obstacles 14 -> 10 - 12 / 18).
+In-range dash, pushes, launch at friction >= 0.25, lateral, mid speed, stance unchanged. Not promoted.
+Further no-training probes, all negative: wheel overspeed brake (no effect), level-gravity observation (worse, falls),
+acting on the previous observation at 0 ms for the sprint (slower, leg contacts).
+Checked and ruled out: hip targets in the normal dash did not drift across r5t -> r6a -> r6a2 -> r6a3 / r6b.
+The loss sets in between updates 20 and 30 of r6a3, i.e. when the 30-update ramp ends.
+Codex: (1) most likely continued fine-tuning on the shared teacher mix eroding conditions under-represented in
+training; (2) drop slope training for now - the base already crosses 20 - 30 deg ramps at 2 m/s; (3) keep r6a2 @70 as
+the release candidate. Owner decides whether slopes and reverse get another attempt.
