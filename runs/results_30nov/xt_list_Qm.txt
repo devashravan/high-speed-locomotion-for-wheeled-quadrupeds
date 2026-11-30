@@ -1,0 +1,39 @@
+xTerra's list on the local evaluator: 10 s per command from standing, sensor noise 0, delay 0 ms, friction 0.8; peak = largest speed along the commanded axis, mean = last 40 % of the run
+== Qm | flat
+   command (vx vy yaw)   peak     mean    t90 s   clearance mm (pair)                     fell  self | other axes vx / vy / yaw, pitch deg
+    +1.0  +0.0  +0.0    +0.999   +0.996   0.48      nan (None                            )  no    no   |  +1.00 / +0.00 / +0.00,  +1.6
+    +2.0  +0.0  +0.0    +2.004   +2.003   0.88      nan (None                            )  no    no   |  +2.00 / -0.00 / -0.00,  +1.5
+    +3.0  +0.0  +0.0    +2.922   +2.918   1.06      nan (None                            )  no    no   |  +2.92 / +0.00 / +0.00,  +1.5
+    +4.0  +0.0  +0.0    +3.853   +3.817   2.58      nan (None                            )  no    no   |  +3.82 / -0.00 / +0.00,  -0.4
+    +5.0  +0.0  +0.0    +4.971   +4.911   3.04     70.4 (FR_calf_collision1 | trunk_colli)  no    no   |  +4.91 / -0.00 / -0.00,  -1.2
+    +6.0  +0.0  +0.0    +6.205   +6.088   4.06     61.4 (FR_calf_collision1 | trunk_colli)  no    no   |  +6.09 / -0.00 / -0.00,  -1.9
+    +7.0  +0.0  +0.0    +6.458   +6.347   4.16     58.2 (FL_calf_collision1 | trunk_colli)  no    no   |  +6.35 / -0.00 / +0.00,  -2.2
+    -1.0  +0.0  +0.0    -1.150   -1.001   0.36      nan (None                            )  no    no   |  -1.00 / -0.00 / -0.00,  +2.1
+    +0.0  +0.5  +0.0    +0.134   +0.000   0.00      nan (None                            )  no    no   |  -0.00 / +0.00 / +0.00,  +2.6
+    +0.0  -0.5  +0.0    -0.134   -0.000   0.00      nan (None                            )  no    no   |  -0.00 / -0.00 / -0.00,  +2.6
+    +0.0  +0.0  +1.0    +1.238   +0.960   0.14     99.1 (FL_calf_collision1 | trunk_front)  no    no   |  +0.04 / +0.03 / +0.96,  +1.1
+    +0.0  +0.0  -1.0    -1.232   -0.959   0.14     99.1 (FR_calf_collision1 | trunk_front)  no    no   |  +0.04 / -0.03 / -0.96,  +1.0
+XT_LIST_DONE
+xTerra's list on the local evaluator: 10 s per command from standing, sensor noise 0, delay 0 ms, friction 0.8; peak = largest speed along the commanded axis, mean = last 40 % of the run
+== Qm | 15 deg
+   command (vx vy yaw)   peak     mean    t90 s   clearance mm (pair)                     fell  self | other axes vx / vy / yaw, pitch deg
+    +7.0  +0.0  +0.0    +3.452   +3.343   4.90     52.5 (FL_calf_collision1 | trunk_colli)  no    no   |  +3.34 / -0.01 / -0.01,  +3.2
+    +4.0  +0.0  +0.0    +2.267   +2.265   1.42     70.7 (FL_calf_collision1 | trunk_colli)  no    no   |  +2.26 / +0.00 / +0.00,  +4.1
+    +1.0  +0.0  +0.0    +0.678   +0.585   0.28     98.0 (FR_calf_collision1 | trunk_colli)  no    no   |  +0.58 / +0.00 / -0.00,  +4.0
+    -1.0  +0.0  +0.0    -0.716   -0.658   0.52      nan (None                            )  no    no   |  -0.66 / -0.00 / +0.00,  -1.2
+    +0.0  +0.0  +1.0    +1.293   +0.726   0.10     95.2 (FL_calf_collision1 | trunk_front)  no    no   |  -0.04 / +0.01 / +0.73,  +4.7
+== Qm | 25 deg
+   command (vx vy yaw)   peak     mean    t90 s   clearance mm (pair)                     fell  self | other axes vx / vy / yaw, pitch deg
+    +7.0  +0.0  +0.0    +1.625   +1.618   1.04     76.0 (FL_calf_collision1 | trunk_colli)  no    no   |  +1.62 / -0.00 / -0.00,  +5.4
+    +4.0  +0.0  +0.0    +1.524   +1.521   2.52     60.0 (FR_calf_collision1 | trunk_colli)  no    no   |  +1.52 / +0.00 / +0.00,  +5.5
+    +1.0  +0.0  +0.0    +0.454   +0.407   0.34      nan (None                            )  no    no   |  +0.41 / +0.00 / +0.00,  +5.3
+    -1.0  +0.0  +0.0    -0.139   -0.126   0.96      nan (None                            )  no    no   |  -0.13 / -0.00 / +0.03,  -3.6
+    +0.0  +0.0  +1.0    +1.030   +0.010   0.00     97.1 (FL_calf_collision1 | trunk_front)  no    no   |  +0.00 / +0.00 / +0.01,  +4.5
+== Qm | payload
+   command (vx vy yaw)   peak     mean    t90 s   clearance mm (pair)                     fell  self | other axes vx / vy / yaw, pitch deg
+    +7.0  +0.0  +0.0    +5.354   +5.252   4.18     60.2 (FL_calf_collision1 | trunk_colli)  no    no   |  +5.25 / -0.13 / +0.05,  -0.5
+    +4.0  +0.0  +0.0    +3.582   +3.564   1.98     84.7 (FL_calf_collision1 | trunk_colli)  no    no   |  +3.56 / -0.04 / +0.03,  +1.4
+    +1.0  +0.0  +0.0    +1.217   +1.211   1.54      nan (None                            )  no    no   |  +1.21 / -0.00 / +0.00,  +2.9
+    -1.0  +0.0  +0.0    -1.161   -1.022   0.42      nan (None                            )  no    no   |  -1.02 / -0.00 / -0.00,  +2.8
+    +0.0  +0.0  +1.0    +1.092   +0.859   0.14     92.7 (FL_calf_collision1 | trunk_front)  no    no   |  +0.16 / +0.04 / +0.86,  +0.5
+XT_LIST_DONE

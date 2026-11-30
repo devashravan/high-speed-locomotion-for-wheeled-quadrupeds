@@ -47,6 +47,10 @@ class TrackBCPPO(JointBCPPO):
         # the TEACHER jit's own output at weight XT_D2_BAND_W (0 = free for PPO, so the contact termination on every
         # tile can act there). Needed when the hold target (p2) is not the policy the run starts from (m1).
         self._band_w = g("XT_D2_BAND_W", "-1")
+        # m2a: |yaw command| below which a band row counts as straight (teacher row); launch rows, see _d2_target
+        self._p_cw = g("XT_D2_P_CW", "0.1")
+        self._launch_w = g("XT_D2_LAUNCH_W", "-1")
+        self._launch_ws = g("XT_D2_LAUNCH_WS", "10")
         # e7: with XT_D2_E_FLAT_WHEEL=1 the wheel bound (label clamp + hinge) is also limited to flat, unloaded rows,
         # so on rough ground and under payload the target is the parent's own wheel command (limits there are
         # reported, not gated; the cap-only wrapper's battery showed the cap alone can cost obstacle cases).
@@ -165,7 +169,7 @@ class TrackBCPPO(JointBCPPO):
                 cy3, cw3 = a[:, 3 * (hh - 1) + 1], a[:, 3 * (hh - 1) + 2]
                 sets = dict(sets)
                 sets["pband"] = pm
-                pm = pm & flat & (cy3.abs() < 0.05) & (cw3.abs() < 0.1)
+                pm = pm & flat & (cy3.abs() < 0.05) & (cw3.abs() < self._p_cw)
             if bool(pm.any()):
                 sp = min(max((self._updates_done - self._actor_freeze + 1) / self._p_ramp, 0.0), 1.0)
                 tt = self._p_jit(a[pm]).to(tgt.dtype)
@@ -173,6 +177,19 @@ class TrackBCPPO(JointBCPPO):
                 w = torch.where(pm, torch.full_like(w, self._p_w), w)
             sets = dict(sets)
             sets["pteach"] = pm
+            if self._launch_w >= 0.0:
+                # m2a: LAUNCH rows = commanded above the gate, straight, mean wheel speed (newest frame) still below
+                # XT_D2_LAUNCH_WS rad/s, on any tile and with any load: the teacher jit (which carries the launch
+                # correction) at its own weight XT_D2_LAUNCH_W, whatever the flat mask and the band weight say.
+                jvl = hh * 25 + 16 * (hh - 1)
+                wml = (a[:, jvl + 3] + a[:, jvl + 7] + a[:, jvl + 11] + a[:, jvl + 15]) / (4.0 * 0.05)
+                c0l = 3 * (hh - 1)
+                lm = ((a[:, c0l] > self._p_cx) & (a[:, c0l + 1].abs() < 0.05) & (a[:, c0l + 2].abs() < self._p_cw)
+                      & (wml < self._launch_ws))
+                if bool(lm.any()):
+                    tgt[lm] = self._p_jit(a[lm]).to(tgt.dtype)
+                    w = torch.where(lm, torch.full_like(w, self._launch_w), w)
+                sets["plaunch"] = lm
         # Objective E1: rear-leg offsets of the wrapper search (tools/ws_w1 / w2: rear thigh back, rear knee more
         # bent, faded in with the forward command 5 -> 6 m/s as in tools/gov95.py) on the parent's hold targets,
         # ramped in with the wheel bound. XT_D2_E_ROFF = "dthigh,dcalf" in rad (thigh / calf action scale 0.25).
@@ -274,6 +291,23 @@ class TrackBCPPO(JointBCPPO):
                 for nm2, m2 in (("fast", vth < -3.0), ("mid", (vth >= -3.0) & (vth <= -1.0)), ("slow", vth > -1.0)):
                     if bool(m2.any()):
                         out[f"s3_rk_rmse_{nm2}"] = float(er2[m2].square().mean().sqrt())
+                # m3 (30 Nov): the teacher slows the command it shows the policy while the trunk is shaken (pwrap cq=L:C).
+                # How often is a teacher row "shaken" in training (Q = largest |roll rate| + |pitch rate| over the
+                # stored frames >= XT_M2_SHAKE_L), and how well does the student copy those rows against the quiet ones?
+                m3l = float(os.environ.get("XT_M2_SHAKE_L", "0"))
+                if m3l > 0.0:
+                    av3 = o["actor"][pm2][:, 3 * hh2:6 * hh2] / 0.25
+                    q3 = torch.amax(av3[:, 0::3].abs() + av3[:, 1::3].abs(), dim=1)
+                    sh3 = q3 >= m3l
+                    e3 = (stu - tgt)[pm2][:, list(LEGS)]
+                    out["m3_shake_frac"] = float(sh3.float().mean())
+                    out["m3_q_p50"] = float(torch.quantile(q3[:20000], 0.5))
+                    out["m3_q_p95"] = float(torch.quantile(q3[:20000], 0.95))
+                    if bool(sh3.any()):
+                        out["m3_rmse_shake_legs"] = float(e3[sh3].square().mean().sqrt())
+                        out["m3_label_shift_shake"] = float((tgt - par)[pm2][sh3][:, list(LEGS)].square().mean().sqrt())
+                    if bool((~sh3).any()):
+                        out["m3_rmse_quiet_legs"] = float(e3[~sh3].square().mean().sqrt())
                 # s3c: the same copy fraction on the straight band rows that are NOT teacher rows (rough tile or
                 # payload; label = parent). About the same value as on the teacher rows = the actor cannot tell the
                 # two kinds of row apart; near 0 = it can.

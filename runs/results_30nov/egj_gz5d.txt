@@ -1,0 +1,20 @@
+egj_m12_nz0_measured          29/34  (D 19/23 G 10/11)  all114: 29/34
+                             fails: D:max_left, D:max_right, G:latency_30ms
+      D,max_left,0,FAIL,push: not recovered
+      D,max_left,1,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_right,1,FAIL,push: not recovered
+      G,latency_30ms,0,FAIL,self-collision
+egj_m12_nz1_measured          29/34  (D 19/23 G 10/11)  all114: 29/34
+                             fails: D:max_left, D:max_right, G:latency_30ms
+      D,max_left,0,FAIL,push: not recovered
+      D,max_left,1,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_right,1,FAIL,push: not recovered
+      G,latency_30ms,0,FAIL,self-collision
+egj_m12_nz2_measured          31/34  (D 21/23 G 10/11)  all114: 31/34
+                             fails: D:max_right, D:max_three, G:latency_30ms
+      D,max_right,0,FAIL,push: not recovered
+      D,max_three,1,FAIL,push: not recovered
+      G,latency_30ms,0,FAIL,self-collision
+EGJ_DONE 00:18

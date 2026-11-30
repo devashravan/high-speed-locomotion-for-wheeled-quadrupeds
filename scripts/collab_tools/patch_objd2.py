@@ -35,6 +35,9 @@ ENV = '''
 D2_FRAC = float(os.environ.get("XT_D2_FRAC", 0.6))
 D2_FRAC_ROUGH = float(os.environ.get("XT_D2_FRAC_ROUGH", 0.0))     # d2b (Codex 146): quota on random_rough free rows
 D2_HOLD = (6.0, 10.0)
+D2_LAT = float(os.environ.get("XT_D2_LAT", 0.0))                   # m13: share of the flat cohort rows that are pure sideways
+D2_LAT_V = tuple(float(v) for v in os.environ.get("XT_D2_LAT_V", "0.15,1.0").split(","))
+assert 0.0 <= D2_LAT <= 1.0 and len(D2_LAT_V) == 2 and 0.0 < D2_LAT_V[0] < D2_LAT_V[1] <= 1.5, (D2_LAT, D2_LAT_V)
 D2_MIX = tuple(float(v) for v in os.environ.get("XT_D2_MIX", "0.15,0.15,0.10,0.20,0.25,0.15").split(","))
 D2_W = {k: float(os.environ.get(f"XT_D2_W_{k.upper()}", v)) for k, v in
         (("track", 1.0), ("over", 2.0), ("yaw", 1.0), ("calf", 1.0), ("tuckx", 0.5), ("trackw", 0.35), ("lin", 0.0),
@@ -85,6 +88,24 @@ D2_MIX_FLAT = tuple(float(v) for v in os.environ.get("XT_D2_MIX_FLAT", "").split
 assert D2_MIX_FLAT is None or (len(D2_MIX_FLAT) == 6 and abs(sum(D2_MIX_FLAT) - 1.0) < 1e-6), D2_MIX_FLAT
 D6_LAT_FREE, D6_LAT_SCALE, D6_DWELL_T, D6_DWELL_RAMP, D6_OFF_STEPS, D6_F_ON, D6_MG = 0.08, 0.20, 0.40, 0.20, 3, 1.0, 224.3
 assert len(D2_MIX) == 6 and abs(sum(D2_MIX) - 1.0) < 1e-6, D2_MIX
+# m2a (30 Nov; the team lead: "the braking curve should be included in this m2a only ... do it ... a good high speed which
+# is ultra stable"; design with Codex 190 / 191). Every item is off at its default, so earlier runs are unchanged.
+#   XT_M2_MIRROR  share of envs whose leg BRAKING limit is the motoring curve (brake_frac 0 = the organiser's "for the
+#                 braking you can just flip the motoring curve"); drawn at every reset, the rest keep the plateau
+#   XT_M2_LINE    share of envs whose DASH rows commanded above 5 m/s get the team eval's line hold as yaw command
+#                 (gain 2, look-ahead 2 m, cap 1 rad/s, line = heading and position at the reset). Until now every fast
+#                 row had yaw command exactly 0 in training while every dash of the evaluator runs with this hold.
+#   XT_M2_PUSH    share of the envs the push event skips (env._xt_pure: rehearsal / exam / launch rows) that are pushed
+#                 anyway (fixed random subset); on those the first push comes 3-7 s into the episode
+#   XT_M2_W_GAP   -W clip((0.205 - d) / 0.033, 0, 1)^2 on rows commanded above 5, d = smaller same-side wheel-centre
+#                 distance (the wheels touch at 0.172)
+#   XT_M2_W_KNEE  -W sum over the four knees of clip((extension speed - 11) / 2, 0, 2)^2 on rows commanded above 5
+#                 (flipped braking has no torque left against an extending knee from 12.2 rad/s)
+#   XT_M2_W_REC   -W min(planar velocity error, 3 m/s) for XT_M2_REC_S seconds after a push on rows commanded above 5;
+#                 the same rows leave the flat mask, so the trainer holds none of their outputs
+M2 = {k: float(os.environ.get(f"XT_M2_{k.upper()}", v)) for k, v in
+      (("mirror", 0.0), ("line", 0.0), ("push", 0.0), ("w_gap", 0.0), ("w_knee", 0.0), ("w_rec", 0.0), ("rec_s", 4.0))}
+M2_ON = any(M2[k] > 0.0 for k in ("mirror", "line", "push", "w_gap", "w_knee", "w_rec"))
 
 
 def _d2_cmd_cfg(base):
@@ -98,6 +119,37 @@ def _d2_cmd_cfg(base):
             cls = type(cmd)
 
             class Arm21D2Command(cls):
+                def _update_command(self):
+                    super()._update_command()
+                    if M2["line"] <= 0.0:
+                        return
+                    from .phase4_arm15_env_cfg import line_hold_wz
+                    e = self._env
+                    st = e.__dict__.get("_xt_m2_line")
+                    if st is None:                      # fixed random share of envs + the line of each env's episode
+                        g = torch.Generator().manual_seed(4321)
+                        st = e._xt_m2_line = {
+                            "sel": (torch.rand(e.num_envs, generator=g) < M2["line"]).to(e.device),
+                            "yaw": torch.zeros(e.num_envs, device=e.device),
+                            "xy": torch.zeros(e.num_envs, 2, device=e.device),
+                            "on": torch.zeros(e.num_envs, dtype=torch.bool, device=e.device),
+                        }
+                    data = self.robot.data
+                    fresh = e.episode_length_buf <= 1
+                    if bool(fresh.any()):
+                        st["yaw"][fresh] = data.heading_w[fresh].to(st["yaw"].dtype)
+                        st["xy"][fresh] = data.root_link_pos_w[fresh, :2].to(st["xy"].dtype)
+                    c = self.vel_command_b
+                    on = st["sel"] & self.is_dash_env & (c[:, 0] > 5.0) & (c[:, 1].abs() < 1e-3) & ~fresh
+                    st["on"] = on
+                    ids = on.nonzero(as_tuple=False).flatten()
+                    if ids.numel():
+                        dxy = data.root_link_pos_w[ids, :2].to(st["xy"].dtype) - st["xy"][ids]
+                        ry = st["yaw"][ids]
+                        dy = -torch.sin(ry) * dxy[:, 0] + torch.cos(ry) * dxy[:, 1]       # offset to the left of the line
+                        wz = line_hold_wz(data.heading_w[ids].to(ry.dtype), dy, ry)
+                        self.vel_command_b[ids, 2] = wz.to(c.dtype)
+
                 def _resample_command(self, env_ids):
                     super()._resample_command(env_ids)
                     e = self._env
@@ -168,8 +220,19 @@ def _d2_cmd_cfg(base):
                     wz = torch.where(k == 5, sg * (0.4 + 0.6 * u2), wz)
                     vx = torch.where(k == 6, D2_HARD_VX[0] + (D2_HARD_VX[1] - D2_HARD_VX[0]) * u, vx)
                     wz = torch.where(k == 6, sg * (D2_HARD_WZ[0] + (D2_HARD_WZ[1] - D2_HARD_WZ[0]) * u2), wz)
+                    vy = torch.zeros(n, device=dev)
+                    if D2_LAT > 0.0:
+                        # m13 (1 Dec): pure SIDEWAYS rows. Nothing in this task ever commanded vy on a flat tile (the
+                        # line above wrote 0), so a lateral teacher had no rows to label. A share D2_LAT of the cohort
+                        # rows on flat tiles gets (0, +-U(D2_LAT_V), 0); they count as kind 2 (low speed), so d_track
+                        # holds the forward speed at its command, 0.
+                        lat = ~on_rough & (torch.rand(n, device=dev) < D2_LAT)
+                        vy = torch.where(lat, sg * (D2_LAT_V[0] + (D2_LAT_V[1] - D2_LAT_V[0]) * u2), vy)
+                        vx = torch.where(lat, torch.zeros_like(vx), vx)
+                        wz = torch.where(lat, torch.zeros_like(wz), wz)
+                        k = torch.where(lat, torch.full_like(k, 2), k)
                     self.vel_command_b[ids, 0] = vx.to(self.vel_command_b.dtype)
-                    self.vel_command_b[ids, 1] = 0.0
+                    self.vel_command_b[ids, 1] = vy.to(self.vel_command_b.dtype)
                     self.vel_command_b[ids, 2] = wz.to(self.vel_command_b.dtype)
                     self.vel_command_w[ids] = self.vel_command_b[ids]
                     self.is_heading_env[ids] = False
@@ -385,7 +448,7 @@ def _d2_term(key):
 
 
 # ---- Objective E1 (28 Nov, the team lead's overnight brief; Codex 155 / 156): motor-limit BUDGET + sprint speed ----
-# The team lead's rule: requested torque >= 95 % of the torque-speed limit for at most 35 % of the time per motor, >= 98.5 %
+# the team lead's rule: requested torque >= 95 % of the torque-speed limit for at most 35 % of the time per motor, >= 98.5 %
 # essentially never, wheels <= 40 rad/s. Per PHYSICS substep (hook on env.sim.step, same envelope as _tq_usage: legs =
 # the judge's dyno law, wheels = the DC line) each motor's requested / available torque u is compared with 0.95 and
 # 0.985; per policy step c95, c985 [n, 16] = share of that step's substeps above the threshold.
@@ -583,9 +646,136 @@ def _e_term(key):
 E_FLAT = os.environ.get("XT_D2_E_FLAT", "0") == "1"
 
 
+# ---------------------------------------------------- m2a ----------------------------------------------------
+def _m2_leg_law(env, env_ids, **kw):
+    """measured_leg_law, then brake_frac 0 (braking limit = motoring curve) on a share XT_M2_MIRROR of the reset envs."""
+    from xterra_loco.mjlab.actuator.measured_leg import MeasuredLegActuator, measured_leg_law
+    measured_leg_law(env, env_ids, **kw)
+    if M2["mirror"] <= 0.0:
+        return
+    ids = torch.arange(env.num_envs, device=env.device) if env_ids is None else env_ids.to(env.device, dtype=torch.long)
+    if ids.numel() == 0:
+        return
+    flag = env.__dict__.get("_xt_m2_flip")
+    if flag is None:
+        flag = env._xt_m2_flip = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    flip = torch.rand(ids.numel(), device=env.device) < M2["mirror"]
+    flag[ids] = flip
+    sel = ids[flip]
+    if sel.numel():
+        n_act = 0
+        for a in env.scene["robot"].actuators:
+            if isinstance(a, MeasuredLegActuator):
+                a.brake_frac[sel] = 0.0
+                n_act += 1
+        assert n_act > 0, "m2a: no measured leg actuator found for the flipped braking law"
+    if not env.__dict__.get("_xt_m2_law_said"):
+        env._xt_m2_law_said = True
+        from xterra_loco.mjlab.actuator.measured_leg import measured_leg_limits
+        one = torch.ones(1, device=env.device)
+        out = []
+        for name, gear, v in (("thigh", 1.0, 20.0), ("thigh", 1.0, 25.0), ("knee", 2.0, 8.0), ("knee", 2.0, 13.0)):
+            lo_p, _ = measured_leg_limits(v * one, gear * one, one, one, 0.0 * one, 1.0 * one)
+            lo_f, _ = measured_leg_limits(v * one, gear * one, one, one, 0.0 * one, 0.0 * one)
+            out.append(f"{name} at {v:g} rad/s: plateau {float(-lo_p):.2f} / flipped {float(-lo_f):.2f} N m")
+        print(f"[INFO] m2a braking limit against the motion (joint side): {'; '.join(out)}; flipped on "
+              f"{int(flip.sum())} of {ids.numel()} envs of this reset (share asked {M2['mirror']:.2f})", flush=True)
+
+
+from xterra_loco.mjlab.tasks.velocity.mdp.domain_randomization import horizontal_push_impulse as _M2HPI  # noqa: E402
+
+
+class _M2Push(_M2HPI):
+    """The push event, plus: a fixed random share XT_M2_PUSH of the excluded (pure) envs is pushed too, first push 3-7 s
+    into their episode; env._xt_m2_tpush = seconds since the last push started on each env (large after a reset)."""
+
+    def __call__(self, env, env_ids, **kw):
+        n, dev = env.num_envs, self._active.device
+        t = env.__dict__.get("_xt_m2_tpush")
+        if t is None:
+            t = env._xt_m2_tpush = torch.full((n,), 1.0e6, device=env.device)
+            g = torch.Generator().manual_seed(1234)
+            self._m2_keep = (torch.rand(n, generator=g) < M2["push"]).to(dev)
+        fresh = (env.episode_length_buf <= 1).to(dev)
+        attr = kw.get("exclude_attr")
+        pure = getattr(env, attr, None) if attr else None
+        if pure is not None and M2["push"] > 0.0:
+            pure = pure.to(dev)
+            late = fresh & pure & self._m2_keep
+            if bool(late.any()):
+                self._interval_time_left[late] = 3.0 + 4.0 * torch.rand(int(late.sum()), device=dev)
+            env._xt_m2_excl = pure & ~self._m2_keep
+            kw = {**kw, "exclude_attr": "_xt_m2_excl"}
+        before = self._active.clone()
+        super().__call__(env, env_ids, **kw)
+        started = (self._active & ~before).to(env.device)
+        t += float(env.step_dt)
+        t[fresh.to(env.device)] = 1.0e6
+        t[started] = 0.0
+
+
+def _m2_cmd(env):
+    return env.command_manager.get_term("twist").command
+
+
+def _m2_rec_mask(env):
+    t = env.__dict__.get("_xt_m2_tpush")
+    if t is None:
+        return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    return (t < M2["rec_s"]) & (_m2_cmd(env)[:, 0] > 5.0)
+
+
+def _m2_gap(env):
+    from .phase4_arm20a_env_cfg import _wheel_ids
+    pos = env.scene["robot"].data.geom_pos_w[:, _wheel_ids(env)]                # wheel centres, order FL, RL, FR, RR
+    d = torch.minimum((pos[:, 0] - pos[:, 1]).norm(dim=1), (pos[:, 2] - pos[:, 3]).norm(dim=1))
+    on = (_m2_cmd(env)[:, 0] > 5.0) & (env.episode_length_buf > 1)
+    cost = ((0.205 - d) / 0.033).clamp(0.0, 1.0).square()
+    flip = env.__dict__.get("_xt_m2_flip")
+    if flip is not None:
+        _d2_stat(env, "m2_flip_share", torch.ones_like(on), flip.float())
+        _d2_stat(env, "m2_gap_under205_share_flip", on & flip, (d < 0.205).float())
+        _d2_stat(env, "m2_gap_under205_share_plateau", on & ~flip, (d < 0.205).float())
+        tw = env.command_manager.get_term("twist")
+        fast = on & tw.is_dash_env & (_m2_cmd(env)[:, 0] >= 6.5) & (env.episode_length_buf.float() * env.step_dt > 5.0)
+        vx = env.scene["robot"].data.root_link_lin_vel_b[:, 0]
+        _d2_stat(env, "m2_dash_vx_flip", fast & flip, vx)
+        _d2_stat(env, "m2_dash_vx_plateau", fast & ~flip, vx)
+    line = env.__dict__.get("_xt_m2_line")
+    if line is not None:
+        _d2_stat(env, "m2_line_share", torch.ones_like(on), line["on"].float())
+        _d2_stat(env, "m2_line_abs_wz", line["on"], _m2_cmd(env)[:, 2].abs())
+    return torch.where(on, cost, torch.zeros_like(cost))
+
+
+def _m2_knee(env):
+    st = getattr(env, "_xt_d2", None)
+    if st is None:
+        st = env._xt_d2 = _D2State(env)
+    ext = env.scene["robot"].data.joint_vel[:, st.calf]             # + = the knee extends (calf angle toward the straight stop)
+    on = (_m2_cmd(env)[:, 0] > 5.0) & (env.episode_length_buf > 1)
+    cost = ((ext - 11.0) / 2.0).clamp(0.0, 2.0).square().sum(dim=1)
+    _d2_stat(env, "m2_knee_over11_share", on, (ext.max(dim=1).values > 11.0).float())
+    return torch.where(on, cost, torch.zeros_like(cost))
+
+
+def _m2_rec(env):
+    m = _m2_rec_mask(env)
+    v = env.scene["robot"].data.root_link_lin_vel_b
+    cmd = _m2_cmd(env)
+    err = torch.hypot(v[:, 0] - cmd[:, 0], v[:, 1] - cmd[:, 1])
+    _d2_stat(env, "m2_rec_share", torch.ones_like(m), m.float())
+    _d2_stat(env, "m2_rec_vx", m, v[:, 0])
+    _d2_stat(env, "m2_rec_abs_wz_cmd", m, cmd[:, 2].abs())
+    return torch.where(m, err.clamp(max=3.0), torch.zeros_like(err))
+
+
 def _e_flat_mask_term(env):
     from .phase4_arm20g_env_cfg import _flat_tile, _loaded
-    env.extras["e_flat_mask"] = _flat_tile(env) & ~_loaded(env)
+    m = _flat_tile(env) & ~_loaded(env)
+    if M2_ON:                                    # m2a: the seconds after a push at top command are nobody's teacher rows
+        m = m & ~_m2_rec_mask(env)
+    env.extras["e_flat_mask"] = m
     return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
 
 
@@ -647,6 +837,17 @@ def arm21d2_env_cfg(play=False):
             r["e_trk"] = RewardTermCfg(func=_e_term("trk"), weight=-E["w_trk"])
     if E_FLAT:
         cfg.terminations["e_flat_mask"] = TerminationTermCfg(func=_e_flat_mask_term)
+    import dataclasses as _m2dc
+    if M2["mirror"] > 0.0:
+        cfg.events["leg_motor_law"] = _m2dc.replace(cfg.events["leg_motor_law"], func=_m2_leg_law)
+    if M2["push"] > 0.0 or M2["w_rec"] > 0.0:
+        cfg.events["push_force"] = _m2dc.replace(cfg.events["push_force"], func=_M2Push)
+    if M2["w_gap"] > 0.0:
+        r["m2_gap"] = RewardTermCfg(func=_m2_gap, weight=-M2["w_gap"])
+    if M2["w_knee"] > 0.0:
+        r["m2_knee"] = RewardTermCfg(func=_m2_knee, weight=-M2["w_knee"])
+    if M2["w_rec"] > 0.0:
+        r["m2_rec"] = RewardTermCfg(func=_m2_rec, weight=-M2["w_rec"])
     cfg.curriculum["d2_stats"] = CurriculumTermCfg(func=_d2_stats)
     return cfg
 

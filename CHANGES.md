@@ -3398,3 +3398,85 @@ dyno P50 curve on hip / thigh / knee) and the new `--leg-brake mirror` (braking 
 29 Nov: "for the braking you can just flip the motoring curve"; zero leg torque above the no-load speed). `--leg-curve
 linear` / `--leg-brake plateau` (or env `XT_LEG_BRAKE=plateau`) restore the old laws. Every number of
 `submission/MODEL_CARD.md` was re-measured under the new law.
+
+## 30 Nov – 1 Dec: calm start, friction fix, tracking, speed and sideways stepping (m3 → m13)
+
+Everything below is copy training (`TrackBCPPO`, copy-term weight 1000, LR 2e-5, 10 critic-only updates first) of a
+*teacher* = a trained policy with hand-written rules around it. The rules are functions of the 360 observation
+numbers, so the network can learn them; no rule is shipped. Launcher: `scripts/collab_tools/mars_m6.sh go <teacher
+package> <run>` (it calls `mars_m4.sh` → `slurm_payload.sh` → `d5_go.sh`). All measurements under the organiser's
+motor law (measured leg curve, braking = the motoring curve flipped), sensor noise on.
+
+**Lineage and what each stage copied**
+
+| run @checkpoint | from | teacher rules (tool in `scripts/collab_tools/`) | result |
+|---|---|---|---|
+| `m3` @2380 | `s3d` @2270 | calm start: at a command above 5 the policy is shown at most wheel rolling speed + 1 m/s while the wheels are slow, and a strong trunk shake lowers the seen command (`pwrap.py`, `ga=1.0:30:36:5,cq=5:2.5,cqc=5`) | peak 6.20, obstacle courses pass far more often than `s3d` |
+| `m5` @2420 | `m3` | rear-thigh timing lead in the sprint (`pwrap.py`, `ld=0.2,ldm=rt`) | peak 6.37, 100 m 17.70 s |
+| `m8` @2450 | `m5` | hip rule against leg spread on slippery floors (`hipcap.py`, `cap=0.0,k=4,w=10:20`), labels on every row | standing track 407 / 422 mm at friction 0.2 (m5: 485 / 550); **but turn on the spot halved (0.46 rad/s of 1.0)** |
+| `m9` @2499 | `m5` | boost on slopes only + strict quiet-ground rule | rejected: 10 cm blocks 7 of 18, 0.12 m/s on a 25° slope |
+| `m10` @2470 | `m5` | 10 % stride + launch boost + hip rule with turn gate + quiet-ground rule + forward command correction, 80 updates | peak 6.38; 12 of 36 delayed dashes touch wheels |
+| `m11` @2499 | `m5` | as `m10` without the stride | peak 6.34, 3 of 36 at 30 ms |
+| `m12` @2740 | `m11` @2499 | as `m10` (with the stride), 310 updates | peak 6.454, 100 m 17.34 s; 6.50 / 17.07 s at 10 ms delay |
+| **`m13` @2980** | `m12` @2740 | `m12` itself, plus sideways stepping from `runs/p4_track2` @6998 on rows with a lateral command (`latblend.py`) | **submission:** peak 6.422, 17.43 s, vy ±1 tracked |
+
+**The rules of the final teacher**
+
+- `lboost.py "bf=4,br=4,w=20:32"`: launch boost. Wheel speed targets +4 rad/s while the mean wheel speed is below
+  20–32 rad/s at a command above 5–6. −0.27 s over 100 m; larger boosts only spin the wheels. It also lets the robot
+  climb the 25° slope (1.5 m/s; `m8` and `m11` stand still there at command 7).
+- `pwrap.py "agrt=0.10,fc=-0.01,..."`: 10 % longer rear-thigh stride in the sprint, front knee 0.01 rad shorter.
+  +0.09 m/s. 70 updates copied only 0.02 of it; a further run from the trained base (`m12`) copied all of it.
+- `hipcap.py "cap=0.0,k=4,w=10:20,y=0.1:0.3"`: the hip rule, now switched off while a yaw or lateral command is
+  present at a forward command below 1.5–2.5 m/s. The stepping turn swings one front hip 15° outward, which the
+  rule had capped in `m8`.
+- `qcalm.py "q=1.1:2.0,vq=2.9:3.5,v=4.4:5.0,cf=3.5"`: quiet-ground rule. Below 4.4–5.0 m/s (the policy's own speed
+  estimate) a trunk shake above the threshold lowers the seen forward command to 3.5, so the trot only starts over
+  quiet ground. It replaces the wheel-speed switch of the first version, which leaked into the sprint.
+- `cmdmap3.py <map> "top=5.0,g=2.5:2.9:0.75,wf=0.1:0.4,rmin=-3.0"`: forward command correction. The policy is shown
+  the command at which it delivers the asked speed (map measured with `track_map.py`), full up to 2.5 m/s, three
+  quarters above 2.9, identity from 5, faded out with a yaw command. Command 1 gives 0.99 (was 0.77), command 4 gives
+  3.9 (was 3.4), reverse −1 gives −0.98 (was −0.39).
+- `latblend.py <m12> <p4_track2 @6998> "y=0.02:0.06,x=0.5:1.0,ymap=vy_map_L1.txt,ymin=0.15"`: with a lateral command
+  at a forward command below 0.5–1.0 the action is the Phase4 tracker's, shown a corrected lateral command;
+  otherwise the teacher is `m12` exactly.
+
+Other rule tools written and measured but not in the final teacher: `blend.py` (two policies switched by speed or
+by nose-up pitch; a slope switch cannot be copied because training has no slope), `cmdmap.py` / `cmdmap2.py`
+(earlier command corrections), `gov9.py` (knee-torque governor; its copies stayed at peak 6.25 and 42 % knee share).
+
+**Task change (`patch_objd2.py`):** new option `XT_D2_LAT` (through `XT_M6_LAT` → `XT_S3_LAT`): that share of the
+command-cohort rows on flat tiles gets a pure sideways command of ±`XT_D2_LAT_V` (default 0.15 … 1.0 m/s). Until
+then the cohort wrote a lateral command of zero, so no flat row carried one. Used at 0.4 for `m13` only.
+`slurm_payload.sh` also passes `XT_S3_PCX` (label gate on the forward command; −100 = every row).
+
+**The organiser's written evaluation of the 29 Nov submission** is in `docs/XTERRA_FEEDBACK_30NOV.md`. Its test is
+flat ground plus a 15° and a 25° slope, every command of the declared range, two pushes and a 10 kg off-centre
+payload; it names no obstacle course. On a local copy of that list (`xt_list.py`; slopes emulated by tilting
+gravity in the team's evaluator copy, env `XT_SLOPE_TILT`) the numbers it quotes for `s3d` are reproduced when the
+peak is taken inside about 5 s of the command (4.82 / 5.82 / 6.06 against 4.8 / 5.85 / 6.03).
+
+**`m13` @2980 measured** (details and limits in `submission/MODEL_CARD.md`): 100 m dash, 36 seeds: 6.422 m/s and
+17.43 s; 6.488 and 17.11 s at 10 ms delay; 6.345 and 17.40 s at 20 ms; no wheel contact at 0 / 10 / 20 ms, 4 of 36
+at 30 ms. Sideways 0.5 → 0.52, 1.0 → 0.97, −1.0 → −0.95. Obstacle group 84 of 96 (`m8`: 74). Pushes 62 of 69, one
+of them a fall (front push while braking). Sim-to-real group 33 of 33. 25° slope at command 7: 1.52 m/s; 15° slope:
+2.30 m/s (`s3d`: 3.4). Peak inside 5 s: 6.02 (`s3d`: 6.06). Payload 10 kg at command 7: 5.10 inside 5 s
+(`s3d`: 5.46). Leg spread on low friction gone from 0.2 to 1.0.
+
+**What did not work or is still open**
+- The 15° slope and the payload are slower than with `s3d`: the calm start only opens once the wheels are fast.
+- The peak inside 5 s is level with `s3d`, not above it; the 6.42 comes later in the run.
+- The teacher's score on the 10 cm blocks (30 of 36 clean) did not transfer; the trained networks stay at 13–14 of
+  18. The mixed course and the self-contact count did improve (38 → 8 over 12 seeds from `m8` to `m10`).
+- Sideways stepping acts only at low forward commands and gives 0.17 / 0.04 m/s on the 15° / 25° slope.
+- Rear-knee torque share 52.5 % and a wheel peak of 41.0 rad/s are unchanged from the earlier models.
+- Commands above 7 make the parent policies slower (8 → 6.09, 9 → 5.85 on `s3d`).
+
+**submission/ = `m13` @2980 (1 Dec).** `final.pt` = `runs/m13_2980/final.pt`, `final_weights.pt` = `model_2980.pt`
+of the run, `agent.yaml` of the run, `deploy.yaml` with the lateral command limit raised from ±0.5 to ±1.0 (nothing
+else changed; gains and actuator values untouched), `MODEL_CARD.md` rewritten for this checkpoint. The previous
+submission files are in the history of this branch (`s3d` @2270, commit 3511f68).
+
+**New in `runs/`:** `m3_2380`, `m5_2420`, `m8_2450`, `m10_2470`, `m11_2499`, `m12_2740`, `m13_2980` (policy,
+`deploy.yaml`, `agent.yaml`), and `results_30nov/` (the dash, obstacle, push, delay, sideways, friction and
+organiser-list tables behind the numbers above).

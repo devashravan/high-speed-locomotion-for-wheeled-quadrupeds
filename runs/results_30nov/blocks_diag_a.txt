@@ -1,0 +1,19 @@
+== T3: blocks 0.10 m, command max: clean 3 of 6 | falls 1 | self-contact runs 3
+   terrain 0 noise 0: clean, time 35.83358698981836, mean speed 2.80, max 4.37, reached 100 m
+   terrain 0 noise 1: SELF, time 34.474958813433624, mean speed 2.91, max 4.59, reached 100 m
+        first self-contact at 10.62 s, 31.5 m, speed 4.28 (0.5 s before 4.07), mean wheel speed 31 rad/s, roll +3 pitch -1 deg, wheel distance L / R 622 / 239 mm (0.1 s before 345 / 678), thigh deg [60.0, 63.0, 62.0, 46.0], knee deg [-115.0, -67.0, -67.0, -102.0], yaw cmd +0.04, contact episodes 2, pairs {'FR_wheel_collision | RR_wheel_collision': 16}
+   terrain 1 noise 0: clean, time 39.808989045055036, mean speed 2.53, max 4.11, reached 100 m
+   terrain 1 noise 1: FELL base_contact, time None, mean speed 2.47, max 4.16, reached 73 m
+        first self-contact at 29.42 s, 73.0 m, speed -0.76 (0.5 s before 1.20), mean wheel speed -6 rad/s, roll +29 pitch -17 deg, wheel distance L / R 668 / 682 mm (0.1 s before 637 / 663), thigh deg [-34.0, 14.0, 15.0, 74.0], knee deg [-50.0, -54.0, -95.0, -104.0], yaw cmd +1.00, contact episodes 2, pairs {'RL_calf_collision1 | RR_calf_collision3': 227, 'RL_calf_collision2 | RR_wheel_collision': 2}
+   terrain 2 noise 0: SELF, time 39.16126487423902, mean speed 2.56, max 4.81, reached 100 m
+        first self-contact at 12.32 s, 32.9 m, speed 0.40 (0.5 s before 2.72), mean wheel speed 18 rad/s, roll +21 pitch +37 deg, wheel distance L / R 792 / 204 mm (0.1 s before 685 / 642), thigh deg [22.0, 86.0, 61.0, 67.0], knee deg [-116.0, -74.0, -65.0, -123.0], yaw cmd +1.00, contact episodes 2, pairs {'FR_wheel_collision | RR_wheel_collision': 49}
+   terrain 2 noise 1: clean, time 38.20602762193614, mean speed 2.63, max 4.28, reached 100 m
+== m8: blocks 0.10 m, command max: clean 4 of 6 | falls 0 | self-contact runs 1
+   terrain 0 noise 0: clean, time 36.2431952528047, mean speed 2.77, max 4.29, reached 100 m
+   terrain 0 noise 1: SELF, time 33.74542321379873, mean speed 2.97, max 4.35, reached 100 m
+        first self-contact at 4.76 s, 14.1 m, speed 3.36 (0.5 s before 3.40), mean wheel speed 30 rad/s, roll +4 pitch -1 deg, wheel distance L / R 567 / 181 mm (0.1 s before 434 / 614), thigh deg [69.0, 69.0, 61.0, 41.0], knee deg [-100.0, -55.0, -58.0, -85.0], yaw cmd -0.16, contact episodes 2, pairs {'FR_wheel_collision | RR_wheel_collision': 38}
+   terrain 1 noise 0: clean, time 38.29441213640147, mean speed 2.61, max 4.60, reached 100 m
+   terrain 1 noise 1: not finished, time None, mean speed 1.11, max 3.55, reached 23 m
+   terrain 2 noise 0: clean, time 37.185965417468395, mean speed 2.69, max 4.70, reached 100 m
+   terrain 2 noise 1: clean, time 37.85570658943744, mean speed 2.65, max 4.57, reached 100 m
+BLOCKS_DIAG_DONE

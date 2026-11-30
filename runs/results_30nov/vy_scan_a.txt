@@ -1,0 +1,18 @@
+pure lateral command on flat, 8 s from standing, sensor noise on; mean = last 60 % of the run
+policy          | vy cmd 0.25: mean  peak  (vx, yaw drift) | vy cmd  0.5: mean  peak  (vx, yaw drift) | vy cmd  1.0: mean  peak  (vx, yaw drift) | fell / self-contact
+m12             |         +0.00 +0.07  (-0.01, +0.00) |         +0.00 +0.17  (-0.01, +0.00) |         +0.37 +0.46  (+0.13, +0.05) | none
+s3d             |         +0.00 +0.07  (-0.01, -0.00) |         +0.00 +0.15  (-0.00, +0.00) |         +0.41 +0.50  (+0.23, +0.06) | none
+a1e_919         |         +0.00 +0.14  (+0.00, -0.00) |         +0.20 +0.35  (+0.19, -0.05) |         +0.44 +0.74  (+0.25, +0.23) | none
+arpit_8800      |         +0.21 +0.29  (+0.01, +0.01) |         +0.49 +0.57  (+0.01, +0.01) |         +1.00 +1.08  (+0.02, +0.02) | none
+rith_robust3    |         +0.00 +0.09  (-0.00, +0.00) |         +0.00 +0.19  (-0.00, +0.00) |         +1.02 +1.24  (+0.10, -0.04) | none
+umang_a10       | no result (policy None deploy None) | no result (policy None deploy None) | no result (policy None deploy None) | none
+p16j            |         +0.00 +0.06  (+0.00, -0.00) |         +0.00 +0.10  (-0.00, +0.00) |         +0.05 +0.18  (+0.02, +0.15) | none
+b1d_1076        |         +0.00 +0.12  (-0.01, -0.01) |         +0.00 +0.30  (+0.04, -0.00) |         +0.38 +0.67  (+0.35, +0.25) | none
+d2g_1528        |         +0.00 +0.10  (-0.01, -0.00) |         +0.00 +0.23  (+0.01, +0.00) |         +0.51 +0.69  (+0.41, +0.01) | none
+p2_2160         |         +0.00 +0.07  (-0.01, -0.00) |         +0.00 +0.15  (-0.00, +0.00) |         +0.40 +0.49  (+0.23, +0.07) | none
+ys3_620         |         +0.00 +0.14  (+0.00, -0.00) |         +0.21 +0.36  (+0.19, -0.05) |         +0.42 +0.75  (+0.29, +0.21) | none
+w3a_528         |         +0.00 +0.11  (+0.00, -0.00) |         +0.20 +0.32  (+0.19, -0.03) |         +0.73 +0.94  (+0.46, -0.04) | none
+p4_track2       |         +0.10 +0.30  (+0.02, +0.00) |         +0.47 +0.61  (+0.07, +0.02) |         +0.96 +1.05  (+0.09, +0.00) | none
+p3_s3           | no result (policy None deploy None) | no result (policy None deploy None) | no result (policy None deploy None) | none
+p2_run5         | no result (policy None deploy None) | no result (policy None deploy None) | no result (policy None deploy None) | none
+VY_SCAN_DONE

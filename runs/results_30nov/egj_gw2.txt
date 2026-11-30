@@ -1,0 +1,48 @@
+egj_m10_nz0_measured          16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,2,FAIL,fell (roll) at 96.3 m; self-collision
+      E,mixed,2,FAIL,self-collision
+egj_m10_nz1_measured          16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,1,FAIL,fell (roll) at 67.8 m
+      E,mixed,0,FAIL,self-collision
+egj_m10_nz2_measured          15/18  (E 15/18)  all114: 15/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,0,FAIL,self-collision
+      E,blocks_10cm,2,FAIL,self-collision
+      E,mixed,0,FAIL,fell (roll) at 68.6 m
+egj_m10_nz3_measured          17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,2,FAIL,self-collision
+egj_m10_nz4_measured          16/18  (E 16/18)  all114: 16/18
+                             fails: E:mixed
+      E,mixed,0,FAIL,self-collision
+      E,mixed,2,FAIL,self-collision
+egj_m10_nz5_measured          15/18  (E 15/18)  all114: 15/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,0,FAIL,fell (roll) at 69.0 m
+      E,mixed,1,FAIL,self-collision
+      E,mixed,2,FAIL,self-collision
+egj_m10b_nz0_measured         18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egj_m10b_nz1_measured         17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,1,FAIL,self-collision
+egj_m10b_nz2_measured         13/18  (E 13/18)  all114: 13/18
+                             fails: E:blocks_10cm, E:step_10cm
+      E,blocks_10cm,0,FAIL,fell (roll) at 7.1 m; self-collision
+      E,blocks_10cm,2,FAIL,self-collision
+      E,step_10cm,0,FAIL,self-collision
+      E,step_10cm,1,FAIL,self-collision
+      E,step_10cm,2,FAIL,self-collision
+egj_m10b_nz3_measured         17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,1,FAIL,fell (roll) at 78.7 m; self-collision
+egj_m10b_nz4_measured         16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,1,FAIL,fell (roll) at 39.8 m
+      E,blocks_10cm,2,FAIL,ended: stuck; self-collision
+egj_m10b_nz5_measured         17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,0,FAIL,fell (roll) at 36.3 m; self-collision
+EGJ_DONE 22:25

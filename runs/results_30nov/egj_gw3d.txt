@@ -1,0 +1,11 @@
+egj_m10b_nz0_measured         33/34  (D 22/23 G 11/11)  all114: 33/34
+                             fails: D:max_left
+      D,max_left,1,FAIL,push: not recovered
+egj_m10b_nz1_measured         32/34  (D 21/23 G 11/11)  all114: 32/34
+                             fails: D:max_right
+      D,max_right,0,FAIL,push: not recovered
+      D,max_right,1,FAIL,push: not recovered
+egj_m10b_nz2_measured         33/34  (D 22/23 G 11/11)  all114: 33/34
+                             fails: D:max_right
+      D,max_right,0,FAIL,push: not recovered
+EGJ_DONE 22:34

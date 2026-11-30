@@ -22,6 +22,7 @@ known=" XT_D2_RUN XT_D2_ITERS XT_D2_INIT XT_D2_LR XT_D2_SFRAC XT_D2_FRAC XT_D2_F
 extra=()
 while IFS= read -r name; do
   [[ "$name" == XT_D2_* && "$known" != *" $name "* ]] && extra+=( "$name=${!name}" )
+  [[ "$name" == XT_M2_* ]] && extra+=( "$name=${!name}" )          # m2a switches (tools/patch_objd2.py), recorded too
 done < <(compgen -e)
 case "${1:-}" in
   "")    ;;

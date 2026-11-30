@@ -1,0 +1,15 @@
+ps_c2560     | 6.445 / 6.145 | 285.0 / 164.8 |  0/0/0 / 0/11/0 |  3.6  -2.1 |  -43   -181 |    400 /   302 | 384    383 |  -0.9  -1.2 | 25.1 / 52.4 / 17.0 | 41.1
+delay  0 ms ps_c2560   | peak mean 6.4447 min 6.4165 max 6.4684; seeds >= 6.15: 36/36 | held 6.324 | 100 m 17.39 s | wheel gap min 285.0 mm 
+delay 30 ms ps_c2560   | peak mean 6.1452 min 6.0911 max 6.2574; seeds >= 6.15: 14/36 | held 5.980 | 100 m 18.96 s | wheel gap min 164.8 mm 
+ps_c2620     | 6.424 / 6.129 | 286.6 / 172.6 |  0/0/0 / 0/6/0  |  3.7  -2.1 |  -43   -180 |    400 /   302 | 385    385 |  -0.8  -1.0 | 22.9 / 52.5 / 16.6 | 41.1
+delay  0 ms ps_c2620   | peak mean 6.4244 min 6.3653 max 6.4644; seeds >= 6.15: 36/36 | held 6.305 | 100 m 17.44 s | wheel gap min 286.6 mm 
+delay 30 ms ps_c2620   | peak mean 6.1294 min 6.0630 max 6.2379; seeds >= 6.15: 10/36 | held 5.968 | 100 m 19.04 s | wheel gap min 172.6 mm 
+ps_c2680     | 6.439 / 6.112 | 285.9 / 146.8 |  0/0/0 / 0/13/0 |  3.7  -2.1 |  -43   -180 |    399 /   301 | 385    385 |  -0.7  -1.0 | 24.3 / 52.2 / 16.9 | 41.0
+delay  0 ms ps_c2680   | peak mean 6.4386 min 6.3852 max 6.4674; seeds >= 6.15: 36/36 | held 6.318 | 100 m 17.40 s | wheel gap min 285.9 mm 
+delay 30 ms ps_c2680   | peak mean 6.1118 min 6.0555 max 6.1975; seeds >= 6.15: 4/36 | held 5.954 | 100 m 19.02 s | wheel gap min 146.8 mm 
+ps_c2740     | 6.454 / 6.134 | 287.8 / 164.7 |  0/0/0 / 0/14/0 |  3.7  -2.1 |  -43   -181 |    400 /   301 | 383    383 |  -0.9  -1.2 | 24.9 / 52.8 / 17.6 | 41.2
+delay  0 ms ps_c2740   | peak mean 6.4539 min 6.4189 max 6.4923; seeds >= 6.15: 36/36 | held 6.335 | 100 m 17.34 s | wheel gap min 287.8 mm 
+delay 30 ms ps_c2740   | peak mean 6.1339 min 6.0721 max 6.1986; seeds >= 6.15: 10/36 | held 5.970 | 100 m 18.99 s | wheel gap min 164.7 mm 
+ps_c2800     | 6.448 / 6.121 | 287.2 / 167.8 |  0/0/0 / 0/11/0 |  3.8  -2.1 |  -44   -181 |    399 /   301 | 385    386 |  -0.8  -0.8 | 25.7 / 52.2 / 17.1 | 41.2
+delay  0 ms ps_c2800   | peak mean 6.4484 min 6.4021 max 6.4788; seeds >= 6.15: 36/36 | held 6.330 | 100 m 17.35 s | wheel gap min 287.2 mm 
+delay 30 ms ps_c2800   | peak mean 6.1207 min 6.0554 max 6.2229; seeds >= 6.15: 7/36 | held 5.963 | 100 m 19.08 s | wheel gap min 167.8 mm 

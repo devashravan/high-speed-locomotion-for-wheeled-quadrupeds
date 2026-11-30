@@ -1,0 +1,7 @@
+xTerra's list on the local evaluator: 10 s per command from standing, sensor noise 0, delay 0 ms, friction 0.8; peak = largest speed along the commanded axis, mean = last 40 % of the run
+== s3d | payload
+   command (vx vy yaw)   peak     mean    t90 s   clearance mm (pair)                     fell  self | other axes vx / vy / yaw, pitch deg
+    +6.0  +0.0  +0.0    +5.271   +5.214   2.80     59.1 (FR_calf_collision1 | trunk_colli)  no    no   |  +5.21 / -0.10 / +0.03,  -0.6
+    +7.0  +0.0  +0.0    +5.594   +5.535   3.14     54.2 (FL_calf_collision1 | trunk_colli)  no    no   |  +5.53 / -0.14 / +0.04,  -0.2
+    +4.0  +0.0  +0.0    +3.284   +3.272   1.54     92.9 (FL_calf_collision1 | trunk_colli)  no    no   |  +3.27 / -0.03 / +0.02,  +1.9
+XT_LIST_DONE
