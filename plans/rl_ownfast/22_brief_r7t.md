@@ -92,3 +92,22 @@ Fix: XT_R6_HIP_K=0 from r6a2 on (the anchor keeps the learned hold through BC). 
 r7t2 @30: 40 ms dash 5.98, friction 0.2 launch 0.391 m / 12 deg, gain 4/5 (as the base), mid rms 0 / 15 / 20 / 30 ms
 0.218 / 0.086 / 0.056 / 0.098 (base 0.268 / 0.182 / 0.184 / 0.202).
 Owner (1 Dec): the 40 ms case is not a target; reported only from here on.
+
+## r7t2 result (1 Dec 2026, 01:40): candidate r7t2 @70
+
+| | r6a2 @70 | r7t2 @50 | @70 | @89 |
+|---|---|---|---|---|
+| mid rms 0 ms | 0.268 | 0.170 | 0.154 | 0.128 |
+| mid rms 15 / 20 / 30 ms | 0.182 / 0.184 / 0.202 | 0.072 / 0.037 / 0.046 | 0.068 / 0.037 / 0.046 | 0.052 / 0.032 / 0.055 |
+| dash held 0 / 15 / 20 / 30 ms | 6.22 / 6.38 / 6.33 / 6.27 | 6.31 / 6.42 / 6.36 / 6.27 | 6.31 / 6.42 / 6.36 / 6.28 | 6.31 / 6.42 / 6.37 / 6.29 |
+| launch mu 0.2 | 0.391 / 13 | 0.391 / 12 | 0.389 / 12 | 0.390 / 12 |
+| obstacles / payload | 14 / 14 | 10 / 11 | 13 / 12 | 11 / 11 |
+| slopes, pushes, lateral, stance | 8/9, 17/17, 8/8, 2/2 | same (@50: 30 deg 10 kg fell) | same | same |
+
+- 0 ms is below the delay-blind floor (0.21) and still falling with updates: the student does separate the delays.
+  Held-out delays 5 and 25 ms fall between their neighbours (sweep analysis/track_full/r7t2_70 on the server).
+- Spread 0 -> 30 ms at one command: 4.5: 0.43 -> 0.22 m/s; 5.5: 0.51 -> 0.16.
+- Payload: stop_c_pp_v3 and stop_c_pm_v5 (10 kg corner, stop from 3 / 5 m/s) now fall 2 - 3 s after the stop command.
+  Obstacles / payload counts move between checkpoints with no trend (obst 9 10 7 10 13 11, payload 12 14 12 11 12 11
+  at 20 30 40 50 70 89): single-seed edge cases; a multi-seed version of these two groups is needed to judge them.
+- Reverse untouched (-1.0 -> -0.51). Package: runs/rl_ownfast_r7t2_70 (also holds @89).
