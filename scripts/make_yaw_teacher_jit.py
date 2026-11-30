@@ -28,15 +28,19 @@ def main() -> None:
     ap.add_argument("--gain", type=float, required=True, help="Correction gain on the yaw-rate error.")
     ap.add_argument("--window", type=int, required=True, help="Frames averaged for the measured yaw rate.")
     ap.add_argument("--max-corr", type=float, required=True, help="Correction cap [rad/s].")
+    ap.add_argument("--uniform", action="store_true",
+                    help="One correction for all frames, from the newest --window frames only.")
     ap.add_argument("--history", type=int, default=20, help="Frames in the actor history.")
     ap.add_argument("--gyro-scale", type=float, default=0.25, help="Scale of the gyro observation term.")
     args = ap.parse_args()
 
     policy = torch.jit.load(args.policy, map_location="cpu").eval()
-    corr = YawCommandCorrection(args.gain, args.window, args.max_corr, args.history, args.gyro_scale)
+    corr = YawCommandCorrection(args.gain, args.window, args.max_corr, args.history, args.gyro_scale,
+                                uniform=args.uniform)
     teacher = torch.jit.script(YawTeacher(policy, corr).eval())
     teacher.save(args.out)
-    print(f"[INFO] yaw teacher (gain {args.gain}, window {args.window}, max {args.max_corr}) -> {args.out}")
+    print(f"[INFO] yaw teacher (gain {args.gain}, window {args.window}, max {args.max_corr}, "
+          f"uniform {args.uniform}) -> {args.out}")
 
 
 if __name__ == "__main__":

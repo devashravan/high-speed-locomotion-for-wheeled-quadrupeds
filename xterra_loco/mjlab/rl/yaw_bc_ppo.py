@@ -7,9 +7,10 @@ also labelled by a teacher.
 
 * Teacher: a frozen copy of the actor's mean network (``SplitHeadPolicy``)
   taken at the first update, i.e. the warm-start donor, fed the observation
-  corrected by :class:`.yaw_teacher.YawCommandCorrection` (gain, window and
-  cap from the cfg). Where the correction's gate is off (turns, standing) the
-  teacher is the donor itself, so those rows anchor the old behaviour.
+  corrected by :class:`.yaw_teacher.YawCommandCorrection` (gain, window, cap
+  and ``uniform`` from the cfg). Where the correction's gate is off (turns,
+  standing) the teacher is the donor itself, so those rows anchor the old
+  behaviour.
 * Target: ``alpha * teacher(corrected obs) + (1 - alpha) * teacher(raw obs)``,
   with ``alpha`` rising linearly from 1 / ``bc_blend_updates`` to 1 over the
   first ``bc_blend_updates`` updates, so the network does not jump.
@@ -21,6 +22,11 @@ also labelled by a teacher.
   reason the estimator is (``split_head_ppo.py``): a step inside the PPO loop
   moves the policy between minibatches and the adaptive rate's KL check
   charges it to PPO. The gradient is clipped at ``max_grad_norm``.
+* ``bc_only``: no PPO step at all (W2A-style pure copying with the student
+  driving): each update runs only the estimator pass and the BC pass, then
+  projects the std into its range. The critic and the action std stay the
+  donor's; ``learning_rate`` is held at 0, so ``Loss/learning_rate`` shows
+  that PPO is off.
 
 Logged under ``Loss/bc/``: ``mse`` (student vs target, before each step),
 ``mse_leg`` / ``mse_wheel``, ``alpha``, ``gap`` (teacher on the corrected vs
@@ -43,6 +49,7 @@ import torch
 import torch.nn as nn
 
 from .split_head_ppo import SplitHeadPPO
+from .split_vpies_ppo import project_std_into_range
 from .yaw_teacher import YawCommandCorrection
 
 _WHEEL_COLS = (3, 7, 11, 15)  # action order: [hip, thigh, calf, wheel] x 4
@@ -60,6 +67,8 @@ class YawBcSplitHeadPPO(SplitHeadPPO):
         yaw_bc_gyro_scale: float = 0.25,
         bc_learning_rate: float = 1.0e-4,
         bc_blend_updates: int = 30,
+        yaw_bc_uniform: bool = False,
+        bc_only: bool = False,
         **kwargs,
     ) -> None:
         super().__init__(actor, critic, storage, **kwargs)
@@ -69,8 +78,14 @@ class YawBcSplitHeadPPO(SplitHeadPPO):
         if bc_blend_updates < 0:
             raise ValueError(f"bc_blend_updates must be >= 0, got {bc_blend_updates}")
         self.correction = YawCommandCorrection(
-            yaw_bc_gain, yaw_bc_window, yaw_bc_max_corr, raw.policy.history, yaw_bc_gyro_scale
+            yaw_bc_gain, yaw_bc_window, yaw_bc_max_corr, raw.policy.history, yaw_bc_gyro_scale,
+            uniform=yaw_bc_uniform,
         ).to(self.device)
+        self.bc_only = bool(bc_only)
+        if self.bc_only:
+            self.learning_rate = 0.0
+            for g in self.optimizer.param_groups:
+                g["lr"] = 0.0
         self.bc_blend_updates = int(bc_blend_updates)
         skip = {id(p) for p in raw.policy.leg_estimator.parameters()} | {id(raw._std_tensor())}
         self._bc_params = [p for p in raw.parameters() if p.requires_grad and id(p) not in skip]
@@ -90,7 +105,21 @@ class YawBcSplitHeadPPO(SplitHeadPPO):
         # Before PPO touches the weights: the first update's actor is the donor.
         if self.teacher is None:
             self.teacher = self._take_teacher()
-        return super().update()
+        if not self.bc_only:
+            return super().update()
+        # Pure copying: the estimator pass and the BC pass, no PPO epochs.
+        est_sums: dict[str, float] = {}
+        num_est = 0
+        for batch in self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs):
+            num_est += 1
+            for k, v in self._estimator_step(batch.observations).items():
+                est_sums[k] = est_sums.get(k, 0.0) + v
+        loss_dict = {f"estimator/{k}": v / max(num_est, 1) for k, v in est_sums.items()}
+        loss_dict.update(self._extra_passes())
+        self.storage.clear()
+        project_std_into_range(self._raw_actor)
+        self.num_updates += 1
+        return loss_dict
 
     def bc_alpha(self) -> float:
         if self.bc_blend_updates == 0:
@@ -159,6 +188,10 @@ class YawBcSplitHeadPPO(SplitHeadPPO):
         cfg = load_cfg if load_cfg is not None else {"optimizer": True, "iteration": True}
         # A resume restores the teacher; a warm start (no optimizer) takes it
         # from the loaded actor at the first update.
+        if self.bc_only:  # SplitHeadPPO.load may have restored the donor's PPO rate
+            self.learning_rate = 0.0
+            for g in self.optimizer.param_groups:
+                g["lr"] = 0.0
         if state is None or not cfg.get("optimizer"):
             return load_iteration
         if state.get("teacher_state_dict") is not None:

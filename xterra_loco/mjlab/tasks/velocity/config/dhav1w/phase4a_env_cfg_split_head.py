@@ -3,7 +3,7 @@
 Phase 4's env (:func:`.phase4_env_cfg_split_head.dhav1w_phase4_split_head_env_cfg`)
 with the speed caps starting where the donor left them. Train with
 :func:`.split_head_yaw_bc_rl_cfg.dhav1w_split_head_yaw_bc_ppo_runner_cfg`
-(Phase 4's PPO plus behaviour cloning toward a yaw-corrected teacher),
+(pure behaviour cloning toward a yaw-corrected teacher, no PPO step),
 warm-started from Phase 4 run 2026-11-30_15-51-57, ``model_1000.pt``.
 
 Speed caps start at model_1000's (training, iterations 940-1000, the lowest in

@@ -8,7 +8,66 @@ Branch `vel-est-split-arch` (the split-head actor: leg estimator, leg head
 and wheel head, no encoders) starts from `shravan-split-arch-new` at
 `4e037a4`.
 
-## Split head: Phase 4a, yaw drift fix by behaviour cloning toward a yaw-corrected teacher
+## Split head: Phase 4a, pure copying of a 3-frame uniform yaw teacher
+
+**What:**
+- `rl/yaw_teacher.py`: `YawCommandCorrection(uniform=True)`. One correction
+  for all 20 frames of the yaw command, from the gyro yaw rate averaged over
+  the newest `window` frames and the newest command; gate on the newest
+  command. The per-frame mode (default) is unchanged.
+- `scripts/make_yaw_teacher_jit.py`: `--uniform`.
+- `rl/yaw_bc_ppo.py`: `yaw_bc_uniform` (passed to the correction) and
+  `bc_only`. With `bc_only` each update runs only the estimator pass and the
+  BC pass, then projects the std into its range; no PPO step, so the critic
+  and the action std stay the donor's. `learning_rate` is held at 0 (also
+  after a load), so `Loss/learning_rate` shows PPO is off.
+- `rl/config.py`: `YawBcSplitHeadPpoCfg.yaw_bc_uniform`, `bc_only`.
+- `split_head_yaw_bc_rl_cfg.py` (edited in place): teacher uniform, window
+  3, gain 2, cap 0.4 rad/s; `bc_only`; 150 iterations, saved every 25. BC
+  rate 1e-4 and the 30-update blend as before.
+- Docstring of `phase4a_env_cfg_split_head.py` and the `__init__.py` comment.
+- No network or deploy change: warm start from Phase 4 run
+  2026-11-30_15-51-57, `model_1000.pt`, again.
+
+**Why:**
+- Run 2026-11-30_19-08-12 (`ed09d1a`) never copied the teacher: `bc/mse` sat
+  at `bc/gap` (0.021) from the end of the blend to iteration 243, mostly on
+  the wheels (`mse_wheel` 0.050, legs 0.012). model_100 / model_150 drifted
+  as model_1000 (mean 7.9 / 8.2 deg against 8.1), the drift only moved
+  between commands (vy 1 18 -> 5 deg, vy -0.5 8.6 -> 17.7).
+- Cause: the wheel feed-forward averages the yaw command over all 20 frames,
+  the wheel head reads only the newest 3 (the leg head 5). The old teacher
+  corrected each frame from its own 20-frame gyro mean, so it shifted the
+  feed-forward by an amount set by gyro frames the student cannot see; with
+  the training gyro noise (+-0.2 rad/s) ~75-85 % of its target was
+  unpredictable from the heads' inputs. PPO (~5e-4 over 40 minibatches
+  against BC's 1e-4) also swamped what was left; the team's p1 weighted
+  copying 100 against PPO.
+- The uniform 3-frame teacher depends only on inputs both heads see. Search
+  on model_1000 (window 3, gain 1-10, cap 0.2-0.6): gain 2, cap 0.4 cut the
+  drift (same 13 s battery) from 8.1 to 4.3 deg mean, worst 28 -> 16.4 (2.7 /
+  8.0 without obs noise), top speed 5.20 m/s (model_1000 5.26; gain 6
+  drifts 3.5 deg but holds 4.80: the noisy correction saturates the wheels),
+  blocks after a run-up 10 cm 1/12 falls (2/12), 15 cm 16/36 (19/36, 9
+  seeds), small yaw overshoot at 5 m/s 106-121 % (120-152 %).
+
+**Checked (CPU, no env build):**
+- Pure BC on synthetic data with per-frame gyro noise, 60 updates: the old
+  teacher stalled at 0.73 of its gap, the new one reached 0.15 (wheels 0.11).
+- Through the registered Phase 4a cfg with model_1000's weights: the teacher
+  equals the jit teacher `u_k2_n3_c0.4`; the PPO rate is 0 after the warm
+  start; 90 updates (estimator frozen for the synthetic labels) reach 0.16 of
+  the gap at 30, 0.08 at 90; critic and std unchanged; a resume restores the
+  teacher and keeps the rate at 0.
+
+**Watch:**
+- `Loss/bc/mse` should fall to ~0.2-0.3 of `Loss/bc/gap` within ~50
+  iterations after the blend; `bc/mse_wheel` with it.
+- No PPO: the curricula, falls and tracking show what the copy does to the
+  donor; nothing pulls them back.
+- Evaluate checkpoints on the drift battery, top speed and 15 cm blocks.
+
+## `ed09d1a` Split head: Phase 4a, yaw drift fix by behaviour cloning toward a yaw-corrected teacher
 
 **What:**
 - `rl/yaw_teacher.py` (new): `YawCommandCorrection` edits the actor

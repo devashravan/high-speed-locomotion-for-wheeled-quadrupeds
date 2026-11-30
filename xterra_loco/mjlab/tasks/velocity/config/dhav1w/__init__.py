@@ -275,8 +275,8 @@ register_mjlab_task(
     runner_cls=Dhav1wSplitHeadRunner,
 )
 
-# Phase 4a: the yaw drift fix. Phase 4's env and PPO plus behaviour cloning
-# toward the donor fed a yaw-corrected command. Warm-start from Phase 4
+# Phase 4a: the yaw drift fix. Phase 4's env, pure behaviour cloning (no PPO
+# step) toward the donor fed a yaw-corrected command. Warm-start from Phase 4
 # (model_1000); the donor is the teacher.
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeedSplitHead-Dhav1w-Phase4a",

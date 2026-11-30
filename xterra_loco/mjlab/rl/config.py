@@ -215,6 +215,11 @@ class YawBcSplitHeadPpoCfg(SplitHeadPpoCfg):
     """Adam rate of the BC pass (its own optimizer, after the PPO epochs)."""
     bc_blend_updates: int = 30
     """Updates over which the target blends from the donor to the teacher."""
+    yaw_bc_uniform: bool = False
+    """Teacher: one correction for all frames, from the newest ``yaw_bc_window``
+    frames only (``YawCommandCorrection.uniform``)."""
+    bc_only: bool = False
+    """No PPO step: each update runs only the estimator pass and the BC pass."""
 
 
 # --- Velocity estimator (concurrent body-velocity estimator, IROS 2025) -------
