@@ -62,6 +62,8 @@ class R5BCPPO(R3BCPPO):
         assert self._m_path and os.path.isfile(self._m_path), f"r5t needs XT_R5_MID_JIT, got {self._m_path!r}"
         self._m_cal = load_cal(os.environ["XT_R5_CAL"])
         self._m_lo, self._m_hi, self._m_taper = g("XT_R5_LO", "2.0"), g("XT_R5_HI", "5.5"), g("XT_R5_TAPER", "0.25")
+        # r7t: BC weight of the teacher rows (r5t 1) and whether sprint-set rows inside the band get the label too (r5t no)
+        self._m_w, self._m_sprint = g("XT_R5_W", "1.0"), g("XT_R5_SPRINT", "0") > 0
         self._m_jit = None
         self._m_checked = False
         st = self.storage
@@ -70,7 +72,8 @@ class R5BCPPO(R3BCPPO):
         self._r5_seen = False
         self._r5_frac, self._r5_shift = 0.0, 0.0
         print(f"[INFO] R5BCPPO: mid-speed teacher {self._m_path}, table delays {sorted(self._m_cal)} steps, band "
-              f"{self._m_lo} - {self._m_hi} m/s, taper {self._m_taper}")
+              f"{self._m_lo} - {self._m_hi} m/s, taper {self._m_taper}, row weight {self._m_w}, sprint-set rows "
+              f"{'included' if self._m_sprint else 'excluded'}")
 
     def _mid_teacher(self, x):
         if self._m_jit is None:
@@ -113,8 +116,9 @@ class R5BCPPO(R3BCPPO):
         for k in self._m_cal:
             known |= lag == k
         # below the sprint set (command >= 5.5): its thigh / knee release and labels stay as r3 set them (Codex review)
-        rows = (clean & settled & straight & known & (cx > self._m_lo) & (cx < self._m_hi) & ~sets["r1_stop"]
-                & ~sets["sprint"])
+        rows = clean & settled & straight & known & (cx > self._m_lo) & (cx < self._m_hi) & ~sets["r1_stop"]
+        if not self._m_sprint:
+            rows = rows & ~sets["sprint"]
         if not self._m_checked and a.shape[0] > 0:                 # once: unmapped teacher == anchor
             self._m_checked = True
             k = min(a.shape[0], 4096)
@@ -131,7 +135,7 @@ class R5BCPPO(R3BCPPO):
             tgt = tgt.clone()
             self._r5_shift = float((lab - tgt[rows]).abs().mean())     # mean |teacher - anchor label|, action units
             tgt[rows] = tgt[rows] + s * (lab - tgt[rows])
-            W[rows] = 1.0
+            W[rows] = self._m_w
         self._r5_frac = float(rows.float().mean())
         sets = dict(sets)
         sets["r5_mid_teach"] = rows

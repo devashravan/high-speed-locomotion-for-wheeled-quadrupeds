@@ -1078,3 +1078,14 @@ register_mjlab_task(
     rl_cfg=r6b_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+# rl_ownfast stage r7t (1 Dec 2026): r6 env + per-delay mid-speed teacher on r6a2; plans/rl_ownfast/22_*.md
+from .phase4_r7_env_cfg import r7_env_cfg, r7t_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-R7t",
+    env_cfg=r7_env_cfg(),
+    play_env_cfg=r7_env_cfg(play=True),
+    rl_cfg=r7t_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
