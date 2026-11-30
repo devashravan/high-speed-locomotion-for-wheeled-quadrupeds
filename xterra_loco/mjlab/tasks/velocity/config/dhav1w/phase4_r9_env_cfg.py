@@ -15,3 +15,10 @@ def r9s_runner_cfg():
     cfg.algorithm.class_name = "xterra_loco.mjlab.rl.r9s_bc:R9sBCPPO"
     cfg.run_name = "r9s"
     return cfg
+
+
+def r9t_runner_cfg():
+    cfg = r7t_runner_cfg()
+    cfg.algorithm.class_name = "xterra_loco.mjlab.rl.r9s_bc:R9tBCPPO"
+    cfg.run_name = "r9t"
+    return cfg

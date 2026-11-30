@@ -13,6 +13,7 @@ import os
 
 from xterra_loco.mjlab.rl.r4_bc import R4BCPPO
 from xterra_loco.mjlab.rl.r6_bc import R6BCPPO
+from xterra_loco.mjlab.rl.r7_bc import R7BCPPO
 
 
 class R9sBCPPO(R6BCPPO, R4BCPPO):
@@ -34,4 +35,31 @@ class R9sBCPPO(R6BCPPO, R4BCPPO):
         self._r9_frac = float("nan")
         out = super().update()
         out["r9s_sprint_rows"] = self._r9_frac          # share of rows with the sprint label, last minibatch
+        return out
+
+
+class R9tBCPPO(R7BCPPO, R4BCPPO):
+    """r9t (plan 30, round 2): r7t2's own trainer (r6 lateral teacher + r5 per-delay mid-speed teacher, same table) plus
+    the r4 sprint teacher. r9s dropped r5 and the mid-speed rms drifted (0.068 / 0.037 -> 0.077 / 0.049 at 15 / 20 ms,
+    the same drift as r8s, which has no sprint teacher), so the mid rows keep r7t2's labels here. MRO R7 -> R6 -> R5 ->
+    R4 -> R3: R5's rows (newest command < 6.5) and R4's (all six frames > XT_R4_CX = 6.49) are disjoint."""
+
+    def __init__(self, actor, critic, storage, **kw) -> None:
+        super().__init__(actor, critic, storage, **kw)
+        self._r9_w = float(os.environ.get("XT_R9_W", "1.0"))
+        print(f"[INFO] R9tBCPPO: sprint row weight {self._r9_w}")
+
+    def _r1_weights(self, obs):
+        W, tgt, sets = super()._r1_weights(obs)
+        rows = sets.get("r4_sprint_teach")
+        if rows is not None and self._r9_w != 1.0 and bool(rows.any()):
+            W = W.clone()
+            W[rows] = W[rows] * self._r9_w
+        self._r9_frac = float(rows.float().mean()) if rows is not None else 0.0
+        return W, tgt, sets
+
+    def update(self) -> dict[str, float]:
+        self._r9_frac = float("nan")
+        out = super().update()
+        out["r9s_sprint_rows"] = self._r9_frac
         return out
