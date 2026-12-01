@@ -75,8 +75,9 @@ export XT_R5_MID_JIT XT_R5_CAL=${XT_R5_CAL:-$PWD/scripts/rl_ownfast/cal_r6a2_70.
 export XT_R5_LO=${XT_R5_LO:-2.75} XT_R5_HI=${XT_R5_HI:-6.5} XT_R5_TAPER=0.25 XT_R5_W=${XT_R5_W:-3.0} XT_R5_SPRINT=${XT_R5_SPRINT:-1}
 
 # ---- r10: turf teacher on the field cohort ----
-: "${XT_R10_JIT:?set XT_R10_JIT to the wrapped base (the turf teacher)}"
-export XT_R10_JIT XT_R10_CX=${XT_R10_CX:-6.49} XT_R10_W=${XT_R10_W:-1.0} XT_R10_SHARE=${XT_R10_SHARE:-0.25}
+# XT_R10_JIT empty = no teacher; XT_R10_W_KNEE > 0 = front-knee overspeed penalty (round 2 of plan 33)
+export XT_R10_JIT=${XT_R10_JIT:-} XT_R10_CX=${XT_R10_CX:-6.49} XT_R10_W=${XT_R10_W:-1.0} XT_R10_SHARE=${XT_R10_SHARE:-0.25}
+export XT_R10_W_KNEE=${XT_R10_W_KNEE:-0} XT_R10_KNEE_V0=${XT_R10_KNEE_V0:-12.0}
 
 mkdir -p logs
 { echo "start $RN base $BASE envs $NE iterations $IT device $DEV $(date) commit $(git rev-parse --short HEAD 2>/dev/null)";

@@ -10,7 +10,12 @@ dry / wet (halves).
 extras["r10_turf"] [N] = 1 on the turf / long cohort envs (trainer-only metadata for the r10 teacher rows; no network
 input changes). Logged (Curriculum/r2_stats/r10_*): per surface class the moving cohort steps, the share of them with a
 same-side wheel centre distance under 0.20 m (wheel diameter 0.172), the mean of the per-step minimum distance, and the
-terminated share of finished episodes.
+terminated share of finished episodes, and the share of them with a front knee extending faster than 12.15 rad/s (the
+calf no-load speed: zero braking torque under the flipped law; plan 33 forensics: 99 % of turf near-contacts follow it).
+Round 2 (33, Codex): optional front-knee overspeed penalty on the TURF / LONG cohort envs only, XT_R10_W_KNEE x sum over
+FL / FR calf of ((extension speed - XT_R10_KNEE_V0) / 2)_+^2, V0 = 12 rad/s (offline on r9tb: fires before 99 % of turf
+near-contacts, on 19 % of clean turf strides, 3.6 % of firm, 0 % of flat-gate dash strides; 10 rad/s fired on 75 % of
+clean turf strides); 0 = off (the control arm).
 """
 
 from __future__ import annotations
@@ -20,7 +25,7 @@ import os
 import torch
 from mjlab.envs.mdp.dr._core import _randomize_model_field
 from mjlab.envs.mdp.dr.geom import geom_friction
-from mjlab.managers import CurriculumTermCfg, EventTermCfg, TerminationTermCfg
+from mjlab.managers import CurriculumTermCfg, EventTermCfg, RewardTermCfg, TerminationTermCfg
 from mjlab.managers.event_manager import requires_model_fields
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 
@@ -32,6 +37,25 @@ SHARE = float(os.environ.get("XT_R10_SHARE", "0.25"))
 SURF = (("firm", (0.02, 1.0), 0.01), ("turf", (0.04, 1.5), 0.015), ("long", (0.04, 1.5), 0.02))
 GRIP = ((0.5, 0.8), (0.3, 0.55))                         # dry, wet
 _WHEEL_CFG = SceneEntityCfg("robot", geom_names=WHEELS)
+W_KNEE = float(os.environ.get("XT_R10_W_KNEE", "0"))
+KNEE_V0 = float(os.environ.get("XT_R10_KNEE_V0", "12.0"))
+KNEE_NL = 12.15                                            # calf no-load speed, measured curve (joint side, rad/s)
+
+
+def _front_calf_vel(env):
+    r = env.scene["robot"]
+    ids = env.__dict__.get("_xt_r10_fc")
+    if ids is None:
+        ids = env._xt_r10_fc = r.find_joints(["FL_calf_joint", "FR_calf_joint"], preserve_order=True)[0]
+    return r.data.joint_vel[:, ids]                        # + = extension (knee straightens)
+
+
+def _r10_knee_over(env):
+    """Penalty term (weight -XT_R10_W_KNEE): sum over the front calves of ((extension speed - V0) / 2)_+^2, turf / long
+    cohort envs only."""
+    _, surf, _ = _cohort(env)
+    v = (((_front_calf_vel(env) - KNEE_V0) / 2.0).clamp(min=0.0, max=5.0) ** 2).sum(dim=1)
+    return torch.where(surf >= 1, v, torch.zeros_like(v))
 
 
 def _cohort(env):
@@ -83,10 +107,12 @@ def _r10_logs(env):
     d = torch.stack(((pos[:, 0] - pos[:, 1]).norm(dim=1), (pos[:, 2] - pos[:, 3]).norm(dim=1)), 1).amin(1)   # WHEELS = FL RL FR RR
     cx = env.command_manager.get_command("twist")[:, 0]
     mv = cx > 3.0
-    acc = env.__dict__.setdefault("_xt_r10_acc", torch.zeros(3, 3, device=env.device))
+    over = (_front_calf_vel(env) > KNEE_NL).any(dim=1)
+    acc = env.__dict__.setdefault("_xt_r10_acc", torch.zeros(3, 4, device=env.device))
     for s in range(3):
         m = mv & (surf == s)
-        acc[s] += torch.stack((m.float().sum(), (m & (d < 0.20)).float().sum(), torch.where(m, d, 0.0).sum()))
+        acc[s] += torch.stack((m.float().sum(), (m & (d < 0.20)).float().sum(), torch.where(m, d, 0.0).sum(),
+                               (m & over).float().sum()))
     return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
 
 
@@ -100,6 +126,7 @@ def _r10_stats(env, env_ids):
             if n > 0:
                 out[f"r10_{name}_gap_lt20_frac"] = float(acc[s, 1]) / n
                 out[f"r10_{name}_gap_min_mean"] = float(acc[s, 2]) / n
+                out[f"r10_{name}_knee_over_frac"] = float(acc[s, 3]) / n
         acc.zero_()
     if env_ids is not None and env_ids.numel():
         _, surf, _ = _cohort(env)
@@ -120,6 +147,8 @@ def r10_env_cfg(play: bool = False):
     cfg.terminations["r10_logs"] = TerminationTermCfg(func=_r10_logs)
     cfg.curriculum.pop("r2_stats", None)
     cfg.curriculum["r2_stats"] = CurriculumTermCfg(func=_r10_stats)
+    if W_KNEE > 0:
+        cfg.rewards["r10_knee_over"] = RewardTermCfg(func=_r10_knee_over, weight=-W_KNEE)
     return cfg
 
 
