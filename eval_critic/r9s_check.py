@@ -42,5 +42,18 @@ if hh and min(hh) < 0.385:
 HIP = float(os.environ.get("XT_CHECK_HIP_DEG", "0"))     # plan 34 (Codex): widest launch hip <= 15 deg; 0 = off
 if HIP > 0 and hp and max(hp) > HIP:
     bad.append(f"launch mu0.2 hip {max(hp):.0f} deg")
-print(lab, "OK" if not bad else "STOP: " + "; ".join(bad), ("| 30 ms (report only): " + "; ".join(note)) if note else "")
+if os.environ.get("XT_CHECK_OBST", "0") == "1":     # plan 36 (Codex): obstacle falls r9tb @89 does not have
+    ref = os.environ.get("XT_CHECK_REF", "r9tb_89")
+    obst = [n for g, n, _ in run_gate.cases(6) if g == "obst"]
+    new = []
+    for nm in obst:
+        p, q = root / nm / "metrics.json", run_gate.OUT / ref / "flip" / nm / "metrics.json"
+        if p.exists() and json.loads(p.read_text())["metrics"].get("fell") and not (
+                q.exists() and json.loads(q.read_text())["metrics"].get("fell")):
+            new.append(nm)
+    if len(new) >= 2:                                  # one new fall is reported, two stop the arm
+        bad.append(f"new obstacle falls vs {ref}: {', '.join(new)}")
+    elif new:
+        note.append(f"new obstacle fall vs {ref}: {new[0]}")
+print(lab, "OK" if not bad else "STOP: " + "; ".join(bad), ("| report: " + "; ".join(note)) if note else "")
 sys.exit(1 if bad else 0)
