@@ -39,7 +39,7 @@ def cases(n_dash: int):
     for ms in (0, 15, 20, 30):          # 15-20 ms: the delay expected on the hardware (owner, 29 Nov)
         for s in range(n_dash):
             add("dash", f"dash_lat{ms}_s{s}", *DASH, "--latency-ms", ms, "--seed", s)
-    for ms in (15, 20):                 # r9s (1 Dec night): dash at command 6.5 must not lose speed (Codex plan 30)
+    for ms in (15, 20, 30):             # r9s (1 Dec night): dash at command 6.5 must not lose speed (Codex plan 30); 30 ms: r13
         for s in range(n_dash):
             add("dash65", f"dash65_lat{ms}_s{s}", "--cmd-vel", 6.5, 0, 0, *DASH[4:], "--latency-ms", ms, "--seed", s)
     for kp in (0.8, 1.2):

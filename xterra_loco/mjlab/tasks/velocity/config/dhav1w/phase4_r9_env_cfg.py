@@ -22,3 +22,11 @@ def r9t_runner_cfg():
     cfg.algorithm.class_name = "xterra_loco.mjlab.rl.r9s_bc:R9tBCPPO"
     cfg.run_name = "r9t"
     return cfg
+
+
+def r13_runner_cfg():
+    """r13 (plan 35, Codex round 2): r9t + the sprint teacher's extra weight only on rows where it changes the target."""
+    cfg = r7t_runner_cfg()
+    cfg.algorithm.class_name = "xterra_loco.mjlab.rl.r13_bc:R13BCPPO"
+    cfg.run_name = "r13"
+    return cfg

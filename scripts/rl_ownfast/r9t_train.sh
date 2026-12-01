@@ -75,10 +75,12 @@ export XT_R5_LO=${XT_R5_LO:-2.75} XT_R5_HI=${XT_R5_HI:-6.5} XT_R5_TAPER=0.25 XT_
 # ---- r9t: sprint teacher (r4 machinery) on the dash rows of the sprint cohort ----
 : "${XT_R4_SPRINT_JIT:?set XT_R4_SPRINT_JIT to the wrapped base (the sprint teacher)}"
 export XT_R4_SPRINT_JIT XT_R4_CX=${XT_R4_CX:-6.49} XT_R9_W=${XT_R9_W:-3.0}
+# r13 (plan 35): XT_TASK=...-Phase4-R13, active-row weight x XT_R13_ACT_X (threshold XT_R13_THR)
+export XT_R13_ACT_X=${XT_R13_ACT_X:-3.0} XT_R13_THR=${XT_R13_THR:-0.01}
 
 mkdir -p logs
 { echo "start $RN base $BASE envs $NE iterations $IT device $DEV $(date) commit $(git rev-parse --short HEAD 2>/dev/null)";
   env | grep -E "^XT_" | sort; } > "logs/$RN.settings"
-exec "$PY" -u scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-R9t --device "$DEV" \
+exec "$PY" -u scripts/mjlab/train.py --task ${XT_TASK:-xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-R9t} --device "$DEV" \
   --num_envs "$NE" --num_steps_per_env 48 --max_iterations "$IT" --seed ${XT_SEED:-42} --warm_start "$BASE" --run_name "$RN" \
   --logger tensorboard --headless "$@"

@@ -1113,7 +1113,7 @@ register_mjlab_task(
 )
 
 # rl_ownfast stage r9s (1 Dec 2026, night): dash speed, sprint teacher from r7t2 @70; plans/rl_ownfast/29_*.md, 30_*.md
-from .phase4_r9_env_cfg import r9_env_cfg, r9s_runner_cfg, r9t_runner_cfg  # noqa: E402
+from .phase4_r9_env_cfg import r13_runner_cfg, r9_env_cfg, r9s_runner_cfg, r9t_runner_cfg  # noqa: E402
 
 register_mjlab_task(
     task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-R9s",
@@ -1128,6 +1128,15 @@ register_mjlab_task(
     env_cfg=r9_env_cfg(),
     play_env_cfg=r9_env_cfg(play=True),
     rl_cfg=r9t_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
+
+# rl_ownfast stage r13 (1 Dec 2026, night): r9t + extra weight on the rows where the sprint teacher is active; plan 35
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-R13",
+    env_cfg=r9_env_cfg(),
+    play_env_cfg=r9_env_cfg(play=True),
+    rl_cfg=r13_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
 )
 
