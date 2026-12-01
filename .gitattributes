@@ -1,0 +1,3 @@
+# shell scripts and stage files must keep LF line endings on every platform (bash reads CR as part of a word)
+*.sh text eol=lf
+*.env text eol=lf
