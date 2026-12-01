@@ -45,3 +45,17 @@ m/s held AND a shorter 100 m in every command / delay cell; stance by creep as w
 foot loads checked before promotion; the 40 ms fall reported separately as a stress diagnostic. Plus the trade limits
 of the proposal (obstacles >= 11/18, multi-seed not worse by > 2, pushes 17/17, grass <= 48 / 96, mid rms).
 Launch blocked until server disk space is freed (account quota full).
+
+## r12 result (22:05): FAIL on speed, safe
+Launched 21:38 (commit cb3cc4b) after freeing 5.6 GB of closed-probe timeseries. 100 m s / held m/s, flip, 6 seeds:
+| | r9tb @89 | V3 (teacher) | r12a @89 (s42) | r12b @89 (s7) |
+|---|---|---|---|---|
+| cmd 7 @15 | 16.59 / 6.54 | 16.31 / 6.71 | 16.55 / 6.55 | 16.57 / 6.54 |
+| cmd 7 @20 | 16.68 / 6.48 | 16.34 / 6.67 | 16.62 / 6.51 | 16.62 / 6.51 |
+| cmd 6.5 @15 | 16.96 / 6.35 | 16.72 / 6.49 | 16.98 / 6.35 | 16.99 / 6.34 |
+| cmd 6.5 @20 | 17.00 / 6.34 | 16.70 / 6.50 | 16.97 / 6.35 | 16.98 / 6.36 |
+0 flat-dash contacts 0-30 ms, clearance >= 0.051 at 15 / 20 ms, 30 ms 0.044. Screens 20 / 30 OK (no early stop).
+Cause, measured (teach_gate_probe.py, r9t env with noise, r12a @60, 39k R4 sprint rows): V3 differs from r9tb on only
+34 % of the rows (true vx median 5.53; V3 active at vx ~6.26): its wheel gate 34:38 and estimator gate 5.5:6.2 are
+closed while the robot accelerates, so 66 % of the labels equal the anchor. r9tb's teacher ld30 (command gate only)
+was active on ~all rows, and r9tb was a second stage on it (base r9sb). Next: r13 plan with Codex.
