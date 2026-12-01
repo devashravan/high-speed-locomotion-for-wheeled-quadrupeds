@@ -78,3 +78,16 @@ Codex round 2: launch both arms as guarded pilots (z13 misses obstacles 12/18 by
 contact / fall, launch breach, any new obstacle fall vs r9tb (stricter reading of "one reproducible"). Promote only
 with unrounded clearance >= 0.050, obstacles >= 12/18 with zero gate falls, and the agreed tracking / dash / gait /
 robustness results.
+
+## r14 result and Codex round 3 (2 Dec, 00:30)
+r14a (uncalibrated) stopped @20, r14b (calibrated) stopped @30 on new gate obstacle falls (r14a blocks10_s1, mixed_s0;
+r14b step10_s0, mixed_s0). Case-level recheck (eval_critic/obst_recheck.py, seeds 3-8): mixed reproduces in both
+(1 / 6 vs r9tb 0 / 6), blocks10 / step10 do not. Speed was moving: r14b @30 (flip, 6 seeds, 100 m / held) cmd 7 @0 ms
+16.96 / 6.40 (r9tb 17.23 / 6.30), cmd 6.5 @0 ms 17.13 / 6.34 (17.33 / 6.26), cmd 6.5 @15 / 20 16.89 / 16.91, held
+6.39 / 6.38 (16.96 / 17.00, 6.35 / 6.34), cmd 7 @15 / 20 16.47 / 16.55; no dash contacts, clearance >= 0.0499.
+Cause on the training side: Codex's round-1 item "weight-3 anchor on obstacle and loaded-stop rows" was not
+implemented; obstacle rows with a moving command had thigh / knee BC x 0.35 (XT_R1_RELAX).
+Codex round 3: relaunch both arms from r9tb @89 with the anchor label at weight 3 on all 16 outputs of obstacle rows
+and loaded stop rows, applied after every other teacher / relax (XT_R14_HOLD_W, rl/r14_bc.py, tested); keep a
+case-level veto: a new gate obstacle fall stops an arm if that obstacle falls more often than r9tb on seeds 3-8
+(obst_recheck.py, run at every screen); dash and launch gates unchanged. Arms r14c (uncalibrated) / r14d (calibrated).
