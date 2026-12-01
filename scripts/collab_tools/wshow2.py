@@ -23,6 +23,7 @@ class WShow2(torch.nn.Module):
         self.a = 4.0
         self.v0, self.v1 = 5.0, 5.6
         self.c0, self.c1 = 5.0, 6.0
+        self.w0, self.w1 = 0.0999, 0.1                 # yaw command gate: full below w0, off above w1 (rad/s)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         h = x.shape[-1] // 60
@@ -31,7 +32,7 @@ class WShow2(torch.nn.Module):
         c0 = 3 * (h - 1)
         s = ((x[:, c0] - self.c0) / (self.c1 - self.c0)).clamp(0.0, 1.0)
         s = s * ((vh - self.v0) / (self.v1 - self.v0)).clamp(0.0, 1.0)
-        s = s * (x[:, c0 + 1].abs() < 0.05).to(x.dtype) * (x[:, c0 + 2].abs() < 0.1).to(x.dtype)
+        s = s * (x[:, c0 + 1].abs() < 0.05).to(x.dtype) * ((self.w1 - x[:, c0 + 2].abs()) / (self.w1 - self.w0)).clamp(0.0, 1.0)
         jv = x[:, 25 * h:41 * h].reshape(x.shape[0], h, 16)
         add = torch.zeros_like(jv)
         add[:, :, 3::4] = (self.a * 0.05) * s.view(-1, 1, 1)
@@ -52,7 +53,9 @@ if __name__ == "__main__":
     m.a = float(kv.get("a", 4.0))
     m.v0, m.v1 = (float(v) for v in kv.get("v", "5.0:5.6").split(":"))
     m.c0, m.c1 = (float(v) for v in kv.get("gate", "5:6").split(":"))
-    assert 0.0 <= m.a <= 10.0 and m.v0 < m.v1 and m.c0 < m.c1
+    if "w" in kv:                                      # soft yaw gate, e.g. w=0.3:0.6 (line-hold corrections after a push)
+        m.w0, m.w1 = (float(v) for v in kv["w"].split(":"))
+    assert m.w0 < m.w1 and 0.0 <= m.a <= 10.0 and m.v0 < m.v1 and m.c0 < m.c1
     sm = torch.jit.script(m)
     x = torch.randn(4, 360) * 0.1
     x[:, 0:18:3] = 7.0

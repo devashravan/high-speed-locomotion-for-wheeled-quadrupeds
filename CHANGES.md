@@ -3480,3 +3480,31 @@ submission files are in the history of this branch (`s3d` @2270, commit 3511f68)
 **New in `runs/`:** `m3_2380`, `m5_2420`, `m8_2450`, `m10_2470`, `m11_2499`, `m12_2740`, `m13_2980` (policy,
 `deploy.yaml`, `agent.yaml`), and `results_30nov/` (the dash, obstacle, push, delay, sideways, friction and
 organiser-list tables behind the numbers above).
+
+## 1 Dec: full velocity-vector tracking (m14) — the submission
+
+| run @checkpoint | from | teacher rules (tool in `scripts/collab_tools/`) | result |
+|---|---|---|---|
+| **`m14` @3289** | `m13` @2980 | sideways and yaw inside the trot, a carried frame below 3.2 m/s, top command map (asked 6.0–6.5 is run as 6.0–7.0), vetoed while the trunk shakes or the driver's command is changing | **submission:** peak 6.475, 17.31 s; 6.527 / 17.02 s at 10 ms delay |
+
+The teacher (label `tv6`) is built on the laptop from `m13` @2980 in three steps, recorded in `docs/REPRODUCE_M14.md`:
+`topmap.py` (`c0=6.0,c1=6.5,ct=7.0`), `mk_vteacher.sh` (`deltalat.py` sideways inside the trot with
+`runs/p4_track2` @6998 as donor, `bturn.py` yaw inside the trot, `gshift.py` carried frame below 3.2 m/s) and
+`veto.py` (`q=2.0:2.6,d=0.03:0.08`: back to the plain top-map teacher while the trunk shakes or the yaw / lateral command
+is changing). Copy run: 310 updates, every row labelled, `XT_S3_LAT=0.15`, `XT_S3_VEC=0.30` (mixed vx / vy / wz rows,
+vx 0.5–6.5), `XT_S3_TOP=0.2` (top-speed rows, vx 5.6–7.0).
+
+**`m14` @3289 measured** (details and limits in `submission/MODEL_CARD.md`): 100 m dash, 36 seeds: 6.475 m/s and
+17.31 s; 6.527 and 17.02 s at 10 ms delay; 6.363 and 17.36 s at 20 ms; no wheel contact at 0 / 10 / 20 ms, 9 of 36 at
+30 ms. Obstacle group 190 of 216 over 12 seeds. Pushes and delay / noise group 96 of 102 on two seed sets, no push
+fall (`m13` fell once on the front push while braking). Payload group 7 of 7. Moving vector commands now tracked:
+(3, 0.5, 0) → 3.06 / 0.50, (3, 0, 0.5) → 2.86 / 0.51, (2, 0, 1) → 1.89 / 0.92 (`m13` ignored sideways above about
+1 m/s forward).
+
+**submission/ = `m14` @3289 (1 Dec).** `final.pt` = `runs/m14_3289/final.pt`, `final_weights.pt` = `model_3289.pt` of
+the run, `agent.yaml` of the run, `deploy.yaml` unchanged from the `m13` submission (lateral limit ±1.0; gains and
+actuator values untouched), `MODEL_CARD.md` rewritten for this checkpoint. The `m13` files are in the history of this
+branch (commit c0ee90d).
+
+**Work after `m14`, not in the submission:** launch reward runs `m15l` / `m15l2` (null, `plans/PLAN_M15_LAUNCH.md`)
+and sprint rule teachers (`wshow2.py`, `wshow3.py`, `bramp.py`; `docs/REPRODUCE_M14.md` section 4).

@@ -65,3 +65,8 @@ export XT_S3_VEC=0.30 XT_S3_VEC_VX=0.5,6.5 XT_S3_TOP=0.2 XT_S3_TOP_VX=5.6,7.0
   - `wshow2.py <m14> <m14> out.pt "a=4,v=5.0:5.6"`: wheel speeds shown 4 rad/s higher above 5 m/s.
   - Then `pwrap.py` with `agrk=0.10,vg=5.0:5.6` (rear-knee stride +10 %, same speed gate). Optionally add `agfk=0.05` (front knee +5 %).
   - Built with `local_dash.py <wshow2 jit> qrk10@agrk=0.10,vg=5.0:5.6`.
+- `bramp.py <in> <m14> out.pt "d=3.5,v=4.5:5.0"`: braking ramp. Above 4.5–5.0 m/s the forward command the policy sees
+  never drops more than 3.5 m/s below its own speed estimate (fixes the fall on the front push while braking from
+  top speed). `push_abs.py` scores the top-speed push cases.
+- `wshow3.py`: as `wshow2.py`, but the wheel actions come from a second pass on the true wheel speeds, optionally with
+  the wheel speed target limited to `wc` rad/s in the sprint (keeps the wheel motors off their torque limit).
