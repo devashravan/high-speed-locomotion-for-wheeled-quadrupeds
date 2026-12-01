@@ -21,10 +21,12 @@ OUT = run_gate.REPO / "analysis" / "gate_ms"
 EXTRA = {"kp1.2_lat30", "lat40", "slope30_10kg", "slope25_10kg"}
 
 
-def cases():
+def cases(mid: bool = False):
     c = []
     for g, n, args in run_gate.cases(6):
-        if g == "payload" or n in EXTRA:
+        if g == "mid" and mid:                  # r9t: mid-speed tracking on more seeds (--mid)
+            seeds = range(1, 4)
+        elif g == "payload" or n in EXTRA:
             seeds = range(1, 6)
         elif g == "obst":
             if not n.endswith("_s0"):
@@ -43,7 +45,17 @@ def cases():
 
 
 def summary(labels, law):
+    import numpy as np
     for lab in labels:
+        err = {}
+        for g, n, _ in cases(True):
+            d = OUT / lab / law / n / "timeseries.npz"
+            if g == "mid" and d.exists():
+                t = np.load(d)
+                v, ms = re.match(r"mid([\d.]+)_lat(\d+)_ms\d+", n).groups()
+                err.setdefault(int(ms), []).append(float(t["vx"][t["t"] > 6.0].mean()) - float(v))
+        if err:
+            print(lab, law, "mid rms over seeds:", "  ".join(f"{k} ms {np.sqrt(np.mean(np.square(e))):.3f} (n {len(e)})" for k, e in sorted(err.items())))
         groups = {}
         for g, n, _ in cases():
             p = OUT / lab / law / n / "metrics.json"
@@ -64,12 +76,13 @@ def main():
     ap.add_argument("--law", default="flip")
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     ap.add_argument("--summary", nargs="+")
+    ap.add_argument("--mid", action="store_true", help="also the mid-speed group on seeds 1-3")
     a = ap.parse_args()
     if a.summary:
         summary(a.summary, a.law)
         return
     run_gate.OUT = OUT
-    todo = [(Path(a.policy).resolve(), a.label, a.law, g, n, args) for g, n, args in cases()]
+    todo = [(Path(a.policy).resolve(), a.label, a.law, g, n, args) for g, n, args in cases(a.mid)]
     print(f"{a.label}: {len(todo)} runs", flush=True)
     res = {"ok": 0, "skip": 0, "ERROR": 0}
     with ThreadPoolExecutor(a.jobs) as ex:
