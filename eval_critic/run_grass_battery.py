@@ -83,13 +83,15 @@ def main():
     ap.add_argument("--law", default="flip")
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     ap.add_argument("--summary", nargs="+")
+    ap.add_argument("--cases", default=None, help="comma-separated case names (screens)")
     a = ap.parse_args()
     if a.summary:
         summary(a.summary, a.law)
         return
     run_gate.OUT = OUT
     pol = Path(a.policy).resolve()
-    todo = [(pol, a.label, law, g, n, args) for law in a.laws.split(",") for g, n, args in cases()]
+    sel = set(a.cases.split(",")) if a.cases else None
+    todo = [(pol, a.label, law, g, n, args) for law in a.laws.split(",") for g, n, args in cases() if sel is None or n in sel]
     print(f"{a.label} grass: {len(todo)} runs", flush=True)
     res = {"ok": 0, "skip": 0, "ERROR": 0}
     with ThreadPoolExecutor(a.jobs) as ex:
