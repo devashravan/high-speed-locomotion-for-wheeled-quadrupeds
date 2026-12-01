@@ -78,3 +78,12 @@ Pass rule: 0 flat-dash contacts; clearance >= 0.052 at commands 6.5 and 7, 15 an
 <= 16.59 / 16.68 s, no loss at 6.5. Pass -> r11 D (teacher w 3) and S (+ thigh / calf BC 0.5x after the blend); stop
 at 20 / 30 on any flat-dash contact or clearance < 0.052 in a matched 6.5 or 7 dash at 15 / 20 ms. Fail -> hold r9tb.
 Built as hip_probe6.sh (mix_wrap gate 6.5:7.0 between r9tb and HT's lever wrapper; offsets on top).
+
+## Final probe result (19:50) -> FAIL, hold r9tb (agreed rule)
+HU (HT, levers tapered 6.5 -> 7.0): flat dashes 24/24 + 12/12 clean; clearance 0.055 / 0.056 (cmd 7), 0.060 / 0.059
+(cmd 6.5) PASS; launch mu 0.2 0.389 / 15 PASS; obstacles 12/18, pushes 17/17 PASS; turf wheel contacts 5 / 32 (r9tb
+21), 0 falls PASS; command-7 100 m 16.55 / 16.58 (r9tb 16.59 / 16.68) PASS.
+FAIL: command 6.5 100 m 17.19 / 17.30 vs 16.96 / 17.00 (+0.23 / +0.30 s: at 6.5 the levers are off and the offsets
+alone cost speed); paired turf time +0.046 / +0.072 s with dry_turf_bumpy +0.21 / +0.37 s (limit +0.05 mean, +0.15).
+Per the agreed rule r11 is not trained; r9tb @89 stays the candidate. Decision for the owner: the trade-off (contacts
+on turf 21 -> 5 of 32 and a slightly faster command-7 dash, against a slower 6.5 and turf-bumpy dash).
