@@ -46,3 +46,29 @@ wrapper (on r9tb) as label on unloaded straight turf / long rows with all six co
 field cohort on flat tiles (firm / turf / long x dry / wet), 75 % unchanged; arms weight 1 (GPU 1) / 3 (GPU 3), 90
 updates; early stop at 20 / 30 (new falls, flat dash contacts, clearance < 0.052, repeatable gait / stress loss);
 screens 50 / 70 / 89; acceptance as Codex round 0 with point 5.
+
+## Probe result and diagnosis (16:45)
+Trim probes on r9tb (grass v2, 15 / 20 ms; turf + long wheel-wheel runs of 64; paired dt per condition mean):
+rear -10 %: 37 (base 39), +0.09 / +0.08 s, flat 16.77 / 16.78; front -10 %: 41, +0.09 / +0.13 s, flat 16.74 / 16.84.
+Neither passes (needs -25 %); the 5 % trims were not finished (server quota full; freed by deleting superseded
+timeseries with the owner's OK) and cannot pass where 10 % failed.
+Forensics (r9tb, grass v2, every same-side gap minimum per stride): near-contact minima (< 0.19 m, n 329) differ from
+the rest (n 7135) only in the FRONT knee: calf -45 vs -70 deg, front axle 8 cm further back, front wheel airborne; thigh,
+rear leg, pitch, speed equal. In the 4 policy steps before a near-contact the front knee extends faster than 12.15
+rad/s (the calf no-load speed: zero braking torque under the flipped law) in 99 % of cases (mean peak 16.6 rad/s)
+while the policy already commands full flexion (target -97 deg, knee torque -43 N m). Front-knee overspeed share of
+strides: r9tb turf 15 %, r9tb firm 0 % (peak 7.7 rad/s), m13 turf 2 %. Likely cause: turf contact at front touchdown
+(rolling resistance reaction on the calf, softer impact) kicks the knee past the speed where it can still brake.
+
+## Claude round 2 (replaces the trim teacher)
+The offline check of point 4 with a better predictor: front-knee extension speed (not the gap) predicts the contact
+(99 % before near-contacts, 0 % of firm strides). Proposal r10 (no teacher; anchor = base = r9tb @89; r5 / r6 teachers):
+ - Arm A (GPU 1): field cohort + front-knee overspeed penalty on all envs: sum over FL / FR calf of
+   ((extension speed - 10 rad/s)_+ / 2)^2, weight -1 (tuned at update 10 to 2-10 % of |reward| on cohort rows; logged).
+ - Arm B (GPU 3): field cohort, no penalty (the matched control).
+ Episode ends on wheel-wheel contact as now. BC unchanged (release deferred, per point 4). 90 updates, screens 20 / 30
+ (early stop list as agreed) + 50 / 70 / 89 with grass v2 subset (turf / long, 15 / 20 ms, 2 seeds) and the flat gate
+ groups; full grass v2 + gate + multi-seed on the best checkpoint. Acceptance as agreed (grass wheel-contact runs
+ <= 33 / 96, paired time rule point 5, flat 100 m <= 16.59 / 16.68 with 0 dash contacts, gait / stress not worse).
+ Training log adds the cohort front-knee overspeed share per surface (does training move it?).
+Question: agree, or change?
