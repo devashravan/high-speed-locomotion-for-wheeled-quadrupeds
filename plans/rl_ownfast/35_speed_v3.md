@@ -72,3 +72,6 @@ Early stop at every screen (20 / 30 / 60 / 89): any flat-dash contact or fall; c
 Promotion: plan 35's rules (+0.10 held and a shorter 100 m in every cmd 6.5 / 7 x 15 / 20 ms cell, clearance >= 0.050
 at 15 / 20, gait and robustness gates) plus 30 ms clearance >= 0.044 (cmd 7) / >= 0.033 (cmd 6.5) on unrounded minima,
 and 0 ms: 0 contacts, mean 100 m <= 17.28 s (cmd 7) and <= 17.38 s (cmd 6.5), i.e. r9tb + 0.05 s.
+Owner (22:40, after launch): 30 ms need not weigh much if 0 / 15 / 20 ms are good. So 30 ms is report-only: the early
+stop no longer acts on 30 ms contacts or clearance (r9s_check XT_CHECK_30_HARD=0), and the 30 ms floors above are
+reported, not promotion conditions. 0 / 15 / 20 ms rules unchanged.
