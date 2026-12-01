@@ -990,8 +990,9 @@ rules are off.
   base commit, the git diff stored at the run's start, the new Phase 7 files and the recorded demonstrations
   (`entry_demo.npz`). The algorithm, runner config and demonstrations predate the run; the task-config file in that
   folder was saved a few hours later, so the run's own `env.yaml` is the authoritative task config.
-- **Console logs** exist for stages 15 to 53; stages 01 to 14 printed to terminals that were not kept (their curves,
-  configs and checkpoints are shipped).
+- **Console logs** exist in full for stages 15 to 53. For stages 08 to 11 and 14 the last ~2000 lines (the end of
+  training) survived in the training machine's terminal history (`*_console_tail.log.gz`). Stages 01 to 07 and 13
+  printed to terminals that were not kept. Every stage's curves, configs and checkpoints are shipped.
 - **Stages 46 to 48 (s3b, s3d, m3) ran on a second training machine** with the same code and launcher. Results there
   are not bit-identical to the main training machine.
 - **Training tree.** The code in `xterra_loco/` is the training machine's tree as it trained stage 53. The task

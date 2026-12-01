@@ -21,13 +21,13 @@ Iteration numbers follow the training runner's update counter. It restarts at wa
 | 05_p3_s3 | p3_s2 @5800 | model_7299.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3 (XT_STAGE=3)` | yes | - | yes | from its shipped parent with the recorded config / settings |
 | 06_p3_s4m | p3_s3 @7299 | model_7800.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3 (XT_STAGE=4)` | yes | - | yes | from its shipped parent with the recorded config / settings |
 | 07_p3_s5bb | p3_s4m @7800 | model_9799.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3 (XT_STAGE=5, sprint lane)` | yes | - | yes | from its shipped parent with the recorded config / settings |
-| 08_p3_sprint | p3_s5bb @9799 | model_10600.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Sprint` | yes | - | yes | from its shipped parent with the recorded config / settings |
-| 09_p3_sprint2 | p3_sprint @10600 | model_11800.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Sprint2` | yes | - | yes | from its shipped parent with the recorded config / settings |
-| 10_p3_course | p3_sprint2 @11800 | model_13500.pt, model_14799.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Course` | yes | - | yes | from its shipped parent with the recorded config / settings |
-| 11_p3_turn | p3_course @14799 | model_17000.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Turn` | yes | - | yes | from its shipped parent with the recorded config / settings |
+| 08_p3_sprint | p3_s5bb @9799 | model_10600.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Sprint` | yes | yes | yes | from its shipped parent with the recorded config / settings |
+| 09_p3_sprint2 | p3_sprint @10600 | model_11800.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Sprint2` | yes | yes | yes | from its shipped parent with the recorded config / settings |
+| 10_p3_course | p3_sprint2 @11800 | model_13500.pt, model_14799.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Course` | yes | yes | yes | from its shipped parent with the recorded config / settings |
+| 11_p3_turn | p3_course @14799 | model_17000.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Turn` | yes | yes | yes | from its shipped parent with the recorded config / settings |
 | 12_p3_soup | p3_course @13500 + @14799 + p3_turn @17000 | soup_13500_14799_17000.pt | `weight average (scripts/soup_checkpoints.py)` | - | - | yes | `scripts/soup_checkpoints.py` on the three shipped parents |
 | 13_p4_track | p3_soup (warm start, counter reset) | model_3999.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Track` | yes | - | yes | from its shipped parent with the recorded config / settings |
-| 14_p4_track2 | p4_track @3999 | model_5500.pt, model_6998.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Track2` | yes | - | yes | from its shipped parent with the recorded config / settings |
+| 14_p4_track2 | p4_track @3999 | model_5500.pt, model_6998.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Track2` | yes | yes | yes | from its shipped parent with the recorded config / settings |
 | 15_entry59 | p4_track2 @5500 (warm start, counter reset) | model_59.pt | `Phase 7 course-entry run (separate code line, see CHANGES.md)` | yes | yes | yes | code state in configs/15_entry59/code_state/ |
 | 16_warm_entry59 | entry59 @59 (warm start, counter reset) | model_119.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-FastV65` | yes | yes | yes | from its shipped parent with the recorded config / settings |
 | 17_own2 | warm_entry59 @119 | model_200.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-FastV65` | yes | yes | yes | from its shipped parent with the recorded config / settings |
@@ -90,8 +90,8 @@ one change reverted). The code each ran on is in the repository's git history (o
 | `e667b04` | Phase3-Turn, stage 11 |
 
 **Known gaps** (details in `CHANGES.md`):
-- Stages 01–14 have no console run log (they printed to terminals that were not kept); their TensorBoard curves,
-  configs and checkpoints are shipped.
+- Stages 01–07 and 13 have no console run log (terminals not kept); stages 08–11 and 14 have the last ~2000 lines
+  (`*_console_tail.log.gz`). Every stage's TensorBoard curves, configs and checkpoints are shipped.
 - Stage 15 ran on a separate code line; its code state and recorded demonstrations are in `configs/15_entry59/code_state/`.
 - The teacher file of stage 45 (p2) was lost and is rebuilt from its recorded settings
   (`train/teachers/build_p2_teacher.sh`, `checkpoints/teachers/m3_for_p2_rebuilt.pt`).
