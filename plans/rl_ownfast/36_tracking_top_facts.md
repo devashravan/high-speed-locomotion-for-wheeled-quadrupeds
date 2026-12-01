@@ -91,3 +91,19 @@ Codex round 3: relaunch both arms from r9tb @89 with the anchor label at weight 
 and loaded stop rows, applied after every other teacher / relax (XT_R14_HOLD_W, rl/r14_bc.py, tested); keep a
 case-level veto: a new gate obstacle fall stops an arm if that obstacle falls more often than r9tb on seeds 3-8
 (obst_recheck.py, run at every screen); dash and launch gates unchanged. Arms r14c (uncalibrated) / r14d (calibrated).
+
+## r14c / r14d result and owner decision (2 Dec, 01:10)
+r14c (uncalibrated) stopped @60 (step10 recheck 2 vs 1); r14d (calibrated) ran to 89, screens all OK.
+| flip | r9tb @89 | r14d @89 | r14c @60 |
+|---|---|---|---|
+| 100 m cmd 7 @0/15/20 | 17.23 / 16.59 / 16.68 | 16.86 / 16.36 / 16.43 | 16.92 / 16.41 / 16.48 |
+| 100 m cmd 6.5 @0/15/20 | 17.33 / 16.96 / 17.00 | 17.05 / 16.82 / 16.84 | 17.09 / 16.84 / 16.84 |
+| held at 6.5 @0/15/20 | 6.26 / 6.35 / 6.34 | 6.37 / 6.43 / 6.42 | 6.35 / 6.42 / 6.41 |
+| obstacles gate / multi-seed | 12/18 0 falls / 14/36 1 | 11/18 0 / 15/36 1 | 9/18 2 / 15/36 2 |
+| slopes / grass w-w runs | 20/21 / 44 | 20/21 / 45 | 18/21 / 40 |
+| 40 ms stress (report) | 0 falls | 1 | 2 |
+Pushes 17/17, launch, stance, low / reverse / lateral, payload 65/85 identical for all three. r14d misses vs our bars:
+6.5 @0 ms held -0.13 (bar 0.10), 0 ms cmd 7 clearance 0.0486, gate obstacles 11/18, grass 45. Codex: hold r9tb, check
+r14c @60. Owner: accept r14d if it matches robustness and r14c is not better -> r14d @89 is the candidate
+(runs/rl_ownfast_r14d_89, local). Local sim2sim (flip, 12 s from rest, scene_flat): mean vx cmd 6.5 / 7 r9tb 5.53 /
+5.57, r14d 5.62 / 5.68; min clearance 0.053 / 0.051 both.
