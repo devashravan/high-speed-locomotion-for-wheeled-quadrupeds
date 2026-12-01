@@ -1,0 +1,750 @@
+--- git commit ---
+95904966574496b46cfab2077b197a743559d12f
+
+
+--- git status ---
+On branch lead_old
+Your branch is up to date with 'origin/lead_old'.
+
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   CHANGES.md
+	modified:   scripts/custom_eval_dhav1w.py
+	modified:   scripts/sim2sim_mujoco_dhav1w.py
+	modified:   scripts/top_speed.py
+	modified:   tests/test_turn_task.py
+	modified:   xterra_loco/mjlab/rl/runner.py
+	modified:   xterra_loco/mjlab/tasks/velocity/config/dhav1w/__init__.py
+	modified:   xterra_loco/mjlab/tasks/velocity/mdp/commands.py
+	modified:   xterra_loco/mjlab/tasks/velocity/mdp/domain_randomization.py
+	modified:   xterra_loco/mjlab/tasks/velocity/mdp/rewards.py
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	docs/phase5_training.md
+	docs/phase6_training.md
+	scripts/audit_speed_experiment.py
+	scripts/compare_phase5_checkpoints.py
+	scripts/export_held_action_reference.py
+	scripts/extract_held_stride.py
+	scripts/find_held_entry.py
+	scripts/probe_held_actor.py
+	scripts/probe_imu_heading.py
+	scripts/search_held_headroom.py
+	scripts/train_phase6_pair.sh
+	scripts/train_phase7.sh
+	tests/test_phase5_task.py
+	tests/test_phase6_task.py
+	tests/test_phase7_task.py
+	xterra_loco/mjlab/rl/entry_ppo.py
+	xterra_loco/mjlab/sensor/
+	xterra_loco/mjlab/sim/
+	xterra_loco/mjlab/tasks/velocity/config/dhav1w/entry_demo.npz
+	xterra_loco/mjlab/tasks/velocity/config/dhav1w/held_action_cycle.json
+	xterra_loco/mjlab/tasks/velocity/config/dhav1w/held_stride.json
+	xterra_loco/mjlab/tasks/velocity/config/dhav1w/phase5_env_cfg.py
+	xterra_loco/mjlab/tasks/velocity/config/dhav1w/phase5_rl_cfg.py
+	xterra_loco/mjlab/tasks/velocity/config/dhav1w/phase6_env_cfg.py
+	xterra_loco/mjlab/tasks/velocity/config/dhav1w/phase7_env_cfg.py
+	xterra_loco/mjlab/tasks/velocity/config/dhav1w/phase7_rl_cfg.py
+	xterra_loco/mjlab/tasks/velocity/mdp/contact_terminations.py
+	xterra_loco/mjlab/tasks/velocity/mdp/course_rewards.py
+	xterra_loco/mjlab/tasks/velocity/mdp/stride_rewards.py
+
+no changes added to commit (use "git add" and/or "git commit -a") 
+
+
+--- git diff ---
+diff --git a/CHANGES.md b/CHANGES.md
+index 9ad12a9..7398d0c 100644
+--- a/CHANGES.md
++++ b/CHANGES.md
+@@ -1347,3 +1347,40 @@ terrain levels of the Track run; `--max_iterations` is the number of further ite
+ Watch: `Episode_Termination/out_of_bounds` (the former drive-offs), `fell_over` and
+ `self_collision` (should fall), `Curriculum/terrain_levels/mean` (should climb past 6),
+ `Curriculum/speed_levels/atcap_fall_frac` and `atcap_abs_err`, `Episode_Reward/wheel_clearance_fore_aft`.
++
++## Phase 5, blind high-speed PS terrain (2026-11-20)
++
++Warm-start the raw 13500/14799/17000 Soup in the new Phase5 task. The actor and
++its deployment interface stay compatible. See [training and TensorBoard instructions](docs/phase5_training.md).
++
++- Flat, randomized rough, waves, 4–10 cm blocks and a dedicated exact-10-cm
++  block column. Initial spawns sample the difficulty rows. The trainer uses
++  mounted rigid boxes from 0 to 10 kg, including exact full-mass corners, and
++  body-lateral 250 N pushes lasting five control ticks.
++- A standing-start dash draws 5.5–8.5 m/s independently of the tracking
++  curriculum. The short sprint samples include gentle yaw and uneven ground.
++  The policy sees the terrain-limited sampled operator command. The forward
++  exam counts tracking samples on flat tiles. PPO initially takes smaller
++  updates and receives a decaying Soup action-agreement reward on already fast,
++  upright, straight, flat runs within the donor's command range.
++- Training uses the XML timestep, RK4, contact impedance ratio and solver
++  iteration/tolerance settings. The actuator lags retain their durations in
++  seconds. The torque-speed curves, PD gains and action scaling stay fixed.
++  Self-contact and trunk contact are latched until reset. The dense fore-aft
++  clearance penalty starts at 0.29 m and a bounded energy term stays active at speed.
++- Custom evaluation now checks self-contact in its safety gate, measures the
++  forward 100 m finish and one-second forward peak, and records continuous
++  in-bounds traversal on straight terrain courses. The new wave course and
++  terrain/noise seeds support held-out comparisons. Estimator exports also
++  report velocity RMSE per axis on each scenario.
++
++On the revised evaluator the donor ran the 5 m/s-command dash in 18.197 s
++(5.495 m/s average, 5.963 m/s one-second peak). At a 7.5 m/s request its left
++front and left rear wheels contacted on 23 physics steps in the block course.
++On the wave course it averaged 4.23 m/s on terrain and left the 6 m-wide strip
++after 50.0 m of in-bounds progress. These are donor reference measurements.
++# Phase 6 HELD stride experiment
++
++- Added paired Phase 6 tasks with matched curricula and six-pair collision-clearance shaping.
++- The HELD variant learns from a measured 6.81 m/s contact and axle-sweep template.
++- Added a 30 m run-up rough terrain test and made unfinished gated courses fail evaluation.
+diff --git a/scripts/custom_eval_dhav1w.py b/scripts/custom_eval_dhav1w.py
+index c8e3145..0cf72fb 100644
+--- a/scripts/custom_eval_dhav1w.py
++++ b/scripts/custom_eval_dhav1w.py
+@@ -26,7 +26,7 @@ deploy.yaml contract as ``sim2sim_mujoco_dhav1w.py`` / ``eval_policy_dhav1w.py``
+ 
+ Every scenario is scored 0..1, categories are averaged and weighted into a
+ 0..100 total, and a pre-deployment "safety gate" passes only if no gate
+-scenario falls. The weights are OUR reading of the statement's priorities,
++scenario falls, touches the trunk down, or self-collides. The weights are OUR reading of the statement's priorities,
+ not the organisers' formula -- use the score to compare checkpoints, not to
+ predict the leaderboard.
+ 
+@@ -110,6 +110,7 @@ COT_GOOD, COT_BAD = 0.10, 0.50
+ 
+ # Terrain courses: a strip in +x starting at COURSE_X0, COURSE_W wide.
+ COURSE_X0 = 3.0
++ROUGH_ENTRY_X0 = 30.0
+ COURSE_W = 6.0
+ 
+ 
+@@ -299,6 +300,9 @@ def build_scenarios(vmax: float, vymax: float, wzmax: float,
+                       duration=_course_t(v_cruise, course_len, 16.0), segments=[(0.0, v_cruise, 0.0, 0.0)], grade="terrain"))
+     S.append(Scenario("rough10_fast", "terrain", f"10 cm bumps at {vmax:g} m/s", scene="rough10",
+                       duration=_course_t(vmax, course_len, 14.0), segments=[(0.0, vmax, 0.0, 0.0)], grade="terrain"))
++    S.append(Scenario("rough10_entry", "terrain", f"30 m flat run-up into 10 cm bumps at {vmax:g} m/s",
++                      scene="rough10_entry", duration=_course_t(vmax, course_len + ROUGH_ENTRY_X0 - COURSE_X0, 14.0),
++                      segments=[(0.0, vmax, 0.0, 0.0)], grade="terrain"))
+     S.append(Scenario("steps_cruise", "terrain", f"5-10 cm steps + bricks at {v_cruise:g} m/s",
+                       scene="steps", duration=_course_t(v_cruise, course_len, 16.0), segments=[(0.0, v_cruise, 0.0, 0.0)],
+                       grade="terrain"))
+@@ -360,6 +364,12 @@ def build_scenarios(vmax: float, vymax: float, wzmax: float,
+     S.append(Scenario("yaw_beyond", "tracking", "wz 2.0 then -2.0 (beyond trained range)",
+                       duration=10.0, segments=[(0.0, 0.0, 0.0, 2.0), (5.0, 0.0, 0.0, -2.0)],
+                       scored=False))
++    S.append(Scenario("waves_fast", "terrain", f"10 cm crest-to-trough waves at {vmax:g} m/s",
++                      scene="waves", duration=_course_t(vmax, course_len, 14.0),
++                      segments=[(0.0, vmax, 0.0, 0.0)], grade="terrain"))
++    for sc in S:
++        if sc.category in ("terrain", "sim2real"):
++            sc.gate = True
+     return S
+ 
+ 
+@@ -424,26 +434,40 @@ def default_course_len(vmax: float) -> float:
+     return min(160.0, vmax * 16.0 + 12.0)
+ 
+ 
+-def scene_xml(key: str, course_len: float) -> str:
++def scene_xml(key: str, course_len: float, seed: int = 0) -> str:
+     import _scene_builder as sb
+-    x0, x1 = COURSE_X0, COURSE_X0 + course_len
++    x0, x1, _, _ = course_bounds(key, course_len) or (0.0, 0.0, 0.0, 0.0)
+     hw = COURSE_W / 2.0
+-    if key == "flat":
++    asset = ""
++    if key == "waves":
++        # Independent smooth profile, flat entry/exit, with a different period
++        # and heading dependence from the training heightfield.
++        x = np.linspace(0, course_len, 1 + math.ceil(course_len / 0.15))
++        y = np.linspace(-hw, hw, 1 + math.ceil(2 * hw / 0.15))
++        phase = np.random.default_rng(seed).uniform(0, 2 * math.pi)
++        wave = (1 - np.cos(2 * np.pi * x / 2.7 + 0.65 * np.sin(y[:, None] + phase))) / 2
++        wave *= np.minimum(1, np.minimum(x, course_len - x))
++        samples = " ".join(f"{v:.4f}" for v in wave.flat)
++        asset = (f'<asset><hfield name="waves" nrow="{len(y)}" ncol="{len(x)}" '
++                 f'size="{course_len/2} {hw} 0.10 0.01" elevation="{samples}"/></asset>\n')
++        geoms = [f'<geom name="wave_course" type="hfield" hfield="waves" '
++                 f'pos="{x0 + course_len/2} 0 0" contype="1" conaffinity="1"/>']
++    elif key == "flat":
+         geoms = []
+     elif key == "rough6":
+-        geoms = _bump_geoms(x0, x1, -hw, hw, 0.06, 11, "bump")
+-    elif key == "rough10":
+-        geoms = _bump_geoms(x0, x1, -hw, hw, 0.10, 12, "bump")
++        geoms = _bump_geoms(x0, x1, -hw, hw, 0.06, 11 + seed, "bump")
++    elif key in ("rough10", "rough10_entry"):
++        geoms = _bump_geoms(x0, x1, -hw, hw, 0.10, 12 + seed, "bump")
+     elif key == "steps":
+-        geoms = _step_geoms(x0, x1, COURSE_W, 13)
++        geoms = _step_geoms(x0, x1, COURSE_W, 13 + seed)
+     elif key == "mixed":
+-        geoms = (_bump_geoms(x0, x1, -hw, hw, 0.06, 14, "bump")
+-                 + _step_geoms(x0, x1, COURSE_W, 15))
++        geoms = (_bump_geoms(x0, x1, -hw, hw, 0.06, 14 + seed, "bump")
++                 + _step_geoms(x0, x1, COURSE_W, 15 + seed))
+     elif key == "rough_field":
+-        geoms = _bump_geoms(-4.0, 26.0, -15.0, 15.0, 0.08, 16, "bump", clear_r=1.2)
++        geoms = _bump_geoms(-4.0, 26.0, -15.0, 15.0, 0.08, 16 + seed, "bump", clear_r=1.2)
+     else:
+         raise ValueError(f"unknown scene {key!r}")
+-    return (sb._scene_header(f"dhav1w_ceval_{key}")
++    return (sb._scene_header(f"dhav1w_ceval_{key}") + asset
+             + "  <worldbody>\n" + sb._SCENE_LIGHT + sb._FLOOR_GEOM
+             + ("\n".join(geoms) + "\n" if geoms else "")
+             + "  </worldbody>\n</mujoco>\n")
+@@ -455,7 +479,8 @@ def course_bounds(key: str, course_len: float):
+         return None
+     if key == "rough_field":
+         return (-4.0, 26.0, -15.0, 15.0)
+-    return (COURSE_X0, COURSE_X0 + course_len, -COURSE_W / 2, COURSE_W / 2)
++    start = ROUGH_ENTRY_X0 if key == "rough10_entry" else COURSE_X0
++    return (start, start + course_len, -COURSE_W / 2, COURSE_W / 2)
+ 
+ 
+ # --------------------------------------------------------------------------- #
+@@ -634,6 +659,12 @@ def simulate(sc: Scenario, scene_path: str, rt, deploy_cfg: dict,
+     log = {k: [] for k in ("t", "cmd_vx", "cmd_vy", "cmd_wz", "vx", "vy", "wz", "px", "py",
+                            "pz", "yaw", "roll", "pitch", "speed", "power", "wheel_speed",
+                            "act_rate", "leg_margin", "sat")}
++    # Exported estimator actor exposes the original (unmirrored) branch.
++    # This diagnostic reads the exact observation passed to inference.
++    estimator = getattr(rt.policy, "estimator", None)
++    slices = getattr(rt.policy, "slices", None)
++    if estimator is not None and slices is not None:
++        log["estimator_velocity_error"] = []
+     acc = dict(e_abs=0.0, e_pos=0.0, max_roll=0.0, max_pitch=0.0, fell=False, fell_at=None,
+                trunk_contact_at=None, leg_ground_steps=0, self_steps=0, self_fmax=0.0,
+                sat_steps=0, steps=0, stopped_at=None, dist=0.0)
+@@ -690,6 +721,9 @@ def simulate(sc: Scenario, scene_path: str, rt, deploy_cfg: dict,
+                 x = torch.from_numpy(net_in).unsqueeze(0)
+                 a = rt.policy.act_inference(x) if rt.kind == "mlp" else rt.policy(x)
+                 actions = a.squeeze(0).cpu().numpy().astype(np.float32)
++                if "estimator_velocity_error" in log:
++                    estimate = estimator(torch.cat([x[:, lo:hi] for lo, hi in slices], dim=1))
++                    log["estimator_velocity_error"].append(estimate[0].numpy() - lin_vel)
+             if not np.all(np.isfinite(actions)):
+                 raise FloatingPointError("policy produced a non-finite action")
+             if rt.raw_action_clip is not None:
+@@ -800,7 +834,7 @@ def simulate(sc: Scenario, scene_path: str, rt, deploy_cfg: dict,
+             acc["self_fmax"] = max(acc["self_fmax"], fmax)
+ 
+         if sc.stop_distance is not None:
+-            d = float(np.linalg.norm(data.xpos[idx.base_id][:2] - start_xy))
++            d = float(data.xpos[idx.base_id][0] - start_xy[0])
+             if d >= sc.stop_distance:
+                 acc["stopped_at"] = float(data.time)
+                 break
+@@ -857,7 +891,7 @@ def compute_metrics(sc: Scenario, log: dict, acc: dict, mass: float, tick_dt: fl
+         "fell": bool(acc["fell"]),
+         "fell_at_s": acc["fell_at"],
+         "trunk_contact_at_s": acc["trunk_contact_at"],
+-        "failed": bool(acc["fell"] or acc["trunk_contact_at"] is not None),
++        "failed": bool(acc["fell"] or acc["trunk_contact_at"] is not None or acc["self_steps"]),
+         "max_roll_deg": math.degrees(acc["max_roll"]),
+         "max_pitch_deg": math.degrees(acc["max_pitch"]),
+         "distance_m": acc["dist"],
+@@ -875,6 +909,10 @@ def compute_metrics(sc: Scenario, log: dict, acc: dict, mass: float, tick_dt: fl
+         "act_rate_mean": float(np.mean(log["act_rate"])) if len(t) else None,
+         "min_leg_margin_rad": float(np.nanmin(log["leg_margin"])) if len(t) else None,
+     }
++    if len(t) and "estimator_velocity_error" in log:
++        m["estimator_rmse_xyz_mps"] = np.sqrt(
++            np.mean(np.square(log["estimator_velocity_error"]), axis=0)
++        ).tolist()
+     if len(t) < 10:
+         m["windows"] = []
+         return m
+@@ -882,7 +920,8 @@ def compute_metrics(sc: Scenario, log: dict, acc: dict, mass: float, tick_dt: fl
+     n1s = max(1, int(round(1.0 / tick_dt)))
+     sp = _movavg(log["speed"], n1s)
+     vxm = _movavg(log["vx"], n1s)
+-    m["top_speed_mps"] = float(np.max(sp))
++    m["top_planar_speed_mps"] = float(np.max(sp))
++    m["top_speed_mps"] = float(np.max(vxm))
+     m["top_vx_mps"] = float(np.max(vxm))
+ 
+     # Per-window steady-state tracking and CoT_P.
+@@ -922,7 +961,7 @@ def compute_metrics(sc: Scenario, log: dict, acc: dict, mass: float, tick_dt: fl
+         m["dash_time_s"] = acc["stopped_at"]
+         m["dash_avg_speed_mps"] = (sc.stop_distance / acc["stopped_at"]) if acc["stopped_at"] else None
+         k = max(1, int(round(3.0 / tick_dt)))
+-        m["dash_end_speed_mps"] = float(np.mean(log["speed"][-k:]))
++        m["dash_end_speed_mps"] = float(np.mean(log["vx"][-k:]))
+         m["lateral_drift_m"] = float(abs(log["py"][-1] - log["py"][0]))
+         m["heading_drift_deg"] = float(abs(math.degrees(log["yaw"][-1] - log["yaw"][0])))
+ 
+@@ -979,7 +1018,22 @@ def compute_metrics(sc: Scenario, log: dict, acc: dict, mass: float, tick_dt: fl
+         steady = t >= (2.0 + sc.ramp_s)
+         sel = on & steady
+         m["course_speed_mps"] = float(np.mean(log["vx"][sel])) if sel.sum() > 5 else None
+-        m["course_progress_m"] = float(np.clip(log["px"].max(), x0, x1) - x0)
++        if sc.scene == "rough_field":
++            m["course_progress_m"] = float(np.clip(log["px"].max(), x0, x1) - x0)
++        else:
++            # Credit only continuous forward traversal inside the course width.
++            # Crossing the finish on the surrounding flat is not a completed course.
++            entry = np.flatnonzero(log["px"] >= x0)
++            m["course_entry_speed_mps"] = float(log["vx"][entry[0]]) if entry.size else None
++            finish = np.flatnonzero(log["px"] >= x1)
++            last = int(finish[0]) + 1 if finish.size else len(t)
++            inside_x = log["px"][:last] >= x0
++            outside_y = (log["py"][:last] < y0) | (log["py"][:last] > y1)
++            left = np.flatnonzero(inside_x & outside_y)
++            end = int(left[0]) if left.size else last
++            farthest = log["px"][:end].max(initial=x0)
++            m["course_progress_m"] = float(np.clip(farthest - x0, 0.0, x1 - x0))
++            m["course_completed"] = bool(finish.size and not left.size)
+     return m
+ 
+ 
+@@ -1005,8 +1059,9 @@ def grade(sc: Scenario, m: dict, ref_speed: float) -> tuple[float, str]:
+     if m.get("error"):
+         return 0.0, "error"
+     if m["failed"]:
+-        why = (f"fell at {m['fell_at_s']:.1f} s" if m["fell"]
+-               else f"trunk hit ground at {m['trunk_contact_at_s']:.1f} s")
++        why = (f"fell at {m['fell_at_s']:.1f} s" if m.get("fell")
++               else f"trunk hit ground at {m['trunk_contact_at_s']:.1f} s"
++               if m.get("trunk_contact_at_s") is not None else "self-contact")
+         return 0.0, why
+     ts = m.get("track_score")
+     if sc.grade == "dash":
+@@ -1046,7 +1101,10 @@ def grade(sc: Scenario, m: dict, ref_speed: float) -> tuple[float, str]:
+         if cs is None:
+             return 0.0, "never on the course"
+         s = _clamp01(cs / cmd) if cmd > 0 else 1.0
+-        return s, f"{cs:.2f} of {cmd:g} m/s on course ({m['on_course_frac'] * 100:.0f} % of time)"
++        note = f"{cs:.2f} of {cmd:g} m/s on course ({m['on_course_frac'] * 100:.0f} % of time)"
++        if m.get("course_completed") is False:
++            note += f", unfinished ({m['course_progress_m']:.1f} m in bounds)"
++        return s, note
+     if sc.grade == "survive":
+         return 1.0, "survived"
+     # tracking (default)
+@@ -1061,8 +1119,8 @@ def summarize(scenarios: list[Scenario], results: dict, ref_speed: float) -> dic
+         r = results.get(sc.name) or {"error": "not run"}
+         m = dict(r.get("metrics") or {})
+         m["error"] = r.get("error")
+-        if m["error"]:
+-            m.setdefault("failed", True)
++        if m["error"] or m.get("self_collision_frac", 0) > 0:
++            m["failed"] = True
+         score, note = grade(sc, m, ref_speed) if not m["error"] else (0.0, m["error"])
+         rows.append({"scenario": sc, "metrics": m, "score": score, "note": note})
+ 
+@@ -1078,14 +1136,14 @@ def summarize(scenarios: list[Scenario], results: dict, ref_speed: float) -> dic
+         sc_f = [r["metrics"].get("self_collision_frac", 0.0) for r in scored
+                 if not r["metrics"].get("error")]
+         if sc_f:
+-            cat_scores["self_collision"] = float(np.mean([_clamp01(1 - f / 0.02) for f in sc_f]))
++            cat_scores["self_collision"] = float(np.mean([f == 0.0 for f in sc_f]))
+     avail = {k: w for k, w in CATEGORY_WEIGHTS.items() if k in cat_scores}
+     wsum = sum(avail.values())
+     total = 100.0 * sum(cat_scores[k] * w for k, w in avail.items()) / wsum if wsum else 0.0
+ 
+     gate_rows = [r for r in rows if r["scenario"].gate]
+     gate_fail = [r["scenario"].name for r in gate_rows if r["metrics"].get("failed")
+-                 or r["metrics"].get("error")]
++                 or r["metrics"].get("error") or r["metrics"].get("course_completed") is False]
+     dash = next((r for r in rows if r["scenario"].name == "dash_100m_step"), None)
+     headline = {}
+     if dash and dash["metrics"].get("top_speed_mps") is not None:
+@@ -1148,8 +1206,9 @@ def make_plots(summary: dict, results: dict) -> dict[str, str]:
+         fig, ax = plt.subplots(figsize=(8, 3.6))
+         for n in dash_names:
+             L = lg(n)
+-            ax.plot(L["t"], _pad_movavg(L["speed"], 25), label=n)
+-        ax.set_xlabel("time (s)"); ax.set_ylabel("speed (m/s, 0.5 s avg)")
++            window = max(1, round(1 / np.median(np.diff(L["t"])))) if len(L["t"]) > 1 else 1
++            ax.plot(L["t"], _pad_movavg(L["vx"], window), label=n)
++        ax.set_xlabel("time (s)"); ax.set_ylabel("forward speed (m/s, 1 s avg)")
+         ax.set_title("100 m dash: speed from standing start"); ax.grid(alpha=0.3); ax.legend(fontsize=8)
+         out["Dash speed"] = png(fig)
+ 
+@@ -1200,7 +1259,12 @@ def make_plots(summary: dict, results: dict) -> dict[str, str]:
+         for r in ter:
+             L = lg(r["scenario"].name)
+             ax.plot(L["px"], _pad_movavg(L["vx"], 25), lw=1, label=r["scenario"].name)
+-        ax.axvline(COURSE_X0, color="k", lw=0.6, ls=":")
++        starts = {
++            ROUGH_ENTRY_X0 if r["scenario"].scene == "rough10_entry" else COURSE_X0
++            for r in ter
++        }
++        for start in sorted(starts):
++            ax.axvline(start, color="k", lw=0.6, ls=":")
+         ax.set_xlabel("x position (m)"); ax.set_ylabel("vx (m/s, 0.5 s avg)")
+         ax.set_title("Terrain runs (course starts at the dotted line)"); ax.grid(alpha=0.3)
+         ax.legend(fontsize=7, ncol=2)
+@@ -1238,7 +1302,9 @@ def _pad_movavg(x, n):
+ def _row_cells(r: dict) -> dict:
+     m, sc = r["metrics"], r["scenario"]
+     status = ("ERROR" if m.get("error") else "FELL" if m.get("fell")
+-              else "TRUNK HIT" if m.get("trunk_contact_at_s") is not None else "ok")
++              else "TRUNK HIT" if m.get("trunk_contact_at_s") is not None
++              else "SELF HIT" if m.get("self_collision_frac")
++              else "UNFINISHED" if m.get("course_completed") is False else "ok")
+     return {
+         "scenario": sc.name, "category": sc.category, "scored": sc.scored, "gate": sc.gate,
+         "status": status, "score": round(r["score"] * 100, 1), "note": r["note"],
+@@ -1411,6 +1477,7 @@ def main() -> None:
+     ap.add_argument("--viewer", action="store_true", help="watch the scenarios one by one (jobs=1)")
+     ap.add_argument("--no-plots", action="store_true")
+     ap.add_argument("--list", action="store_true", help="print the scenarios and exit")
++    ap.add_argument("--seed", type=int, default=0, help="terrain and observation noise seed offset")
+     args = ap.parse_args()
+ 
+     if args.policy:
+@@ -1434,6 +1501,8 @@ def main() -> None:
+               "speed curriculum this can be the STARTING range, not the trained one -- pass "
+               "--vmax <trained cap> to grade the real top speed.")
+     scenarios = build_scenarios(vmax, vymax, wzmax, default_course_len(vmax))
++    for scenario in scenarios:
++        scenario.seed += args.seed
+     if args.only:
+         unknown = set(args.only) - {s.name for s in scenarios}
+         if unknown:
+@@ -1453,7 +1522,7 @@ def main() -> None:
+     scene_paths = {}
+     import _scene_builder as sb
+     for key in sorted({s.scene for s in scenarios}):
+-        xml = scene_xml(key, course_len)
++        xml = scene_xml(key, course_len, args.seed)
+         tag = hashlib.sha1(xml.encode()).hexdigest()[:8]
+         scene_paths[key] = str(sb.write_scene(xml, f"scene_ceval_{key}_{tag}.xml"))
+ 
+@@ -1471,7 +1540,9 @@ def main() -> None:
+     def report(r):
+         m = r.get("metrics") or {}
+         status = ("ERROR " + r["error"] if r.get("error") else "FELL" if m.get("fell")
+-                  else "TRUNK" if m.get("trunk_contact_at_s") is not None else "ok")
++                  else "TRUNK" if m.get("trunk_contact_at_s") is not None
++                  else "SELF" if m.get("self_collision_frac")
++                  else "UNFINISHED" if m.get("course_completed") is False else "ok")
+         print(f"  {r['name']:22s} {status:8s} dist {_f(m.get('distance_m'), 1):>6s} m  "
+               f"top {_f(m.get('top_speed_mps')):>5s} m/s  ({r['wall_s']:.0f} s)", flush=True)
+         results[r["name"]] = r
+@@ -1495,7 +1566,7 @@ def main() -> None:
+             "wzmax": wzmax, "ref_speed": args.ref_speed, "n_scenarios": len(scenarios),
+             "sim_dt": any_res.get("sim_dt"), "decimation": any_res.get("decimation"),
+             "wall_s": wall, "course_len_m": course_len, "suite": args.suite,
+-            "date": time.strftime("%Y-%m-%d %H:%M")}
++            "seed": args.seed, "date": time.strftime("%Y-%m-%d %H:%M")}
+     write_outputs(out, policy, deploy, summary, results, meta, plots=not args.no_plots)
+     errs = [n for n, r in results.items() if r.get("error")]
+     print(f"\n[eval] TOTAL {summary['total']:.1f}/100   safety gate "
+diff --git a/scripts/sim2sim_mujoco_dhav1w.py b/scripts/sim2sim_mujoco_dhav1w.py
+index b714ddc..db90f0c 100644
+--- a/scripts/sim2sim_mujoco_dhav1w.py
++++ b/scripts/sim2sim_mujoco_dhav1w.py
+@@ -1709,6 +1709,7 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
+                     float(cmd_vel[0]), _pitch,
+                     float(np.mean(np.abs(jvel[WHEEL_COLUMN_IDX]))), float(min(_wz)),
+                     float(data.xpos[base_id][1]), *_wz4,
++                    float(np.degrees(np.arctan2(-proj_grav[1], -proj_grav[2]))),
+                 ))
+             if ps % 25 == 0:
+                 lin_vel = root_link_lin_vel_b(data, base_id, rot).astype(np.float32)
+@@ -1800,7 +1801,7 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
+     if args.trace_out is not None and trace_rows:
+         os.makedirs(os.path.dirname(args.trace_out) or ".", exist_ok=True)
+         header = ("t,base_x,base_z,vfwd_body,cmd_vx,pitch_deg,mean_wheel_speed,min_wheel_z,"
+-                  "base_y,wheel_z_FL,wheel_z_FR,wheel_z_RL,wheel_z_RR")
++                  "base_y,wheel_z_FL,wheel_z_FR,wheel_z_RL,wheel_z_RR,roll_deg")
+         np.savetxt(args.trace_out, np.array(trace_rows, dtype=np.float32),
+                    delimiter=",", header=header, comments="")
+         print(f"[INFO] Trace written: {args.trace_out} ({len(trace_rows)} rows)")
+diff --git a/scripts/top_speed.py b/scripts/top_speed.py
+index c0724c3..3120fc4 100644
+--- a/scripts/top_speed.py
++++ b/scripts/top_speed.py
+@@ -8,13 +8,13 @@ One ``sim2sim_mujoco_dhav1w.py`` subprocess per (checkpoint, command, payload)
+ on flat ground, ``--duration`` seconds each, then from the trace:
+ 
+     mean v     forward body speed averaged over the second half of the run
+-    peak v     max of a 0.5 s moving average of the forward speed
++    peak v     max of a 1 s moving average of the forward speed
+     flight     fraction of time with all four wheels off the ground
+     any-air    fraction of time with at least one wheel off the ground
+     strides/s  flight-phase onsets per second (0 = pure rolling)
+     wheel      mean |wheel joint speed| over the second half (40 = rolling limit)
+-    pitch      max |pitch| in degrees; >= 70 or a base lower than 0.15 m for
+-               0.5 s counts as a fall (roll is not in the trace)
++    tilt       a sampled |pitch| or |roll| >= 70 degrees, or a base lower
++               than 0.15 m for 0.5 s, counts as a fall
+ 
+ Summary printed as a table and written to ``<out>/summary.csv``. Stateless
+ checkpoints (``model_N.pt``) and TorchScript exports (``*_jit.pt``) both work,
+@@ -43,7 +43,7 @@ def analyse(trace: Path, duration: float) -> dict:
+     dt = float(np.median(np.diff(t))) if len(t) > 1 else 0.02
+     half = t >= 0.5 * duration
+     v = a["vfwd_body"]
+-    k = max(1, int(round(0.5 / dt)))
++    k = max(1, int(round(1.0 / dt)))
+     v_ma = np.convolve(v, np.ones(k) / k, mode="valid") if len(v) >= k else v
+     wz = np.stack([a[f"wheel_z_{w}"] for w in ("FL", "FR", "RL", "RR")], axis=1)
+     airborne = wz > WHEEL_R + AIR_CLEARANCE
+@@ -55,7 +55,8 @@ def analyse(trace: Path, duration: float) -> dict:
+     for x in low:
+         low_run = low_run + 1 if x else 0
+         longest_low = max(longest_low, low_run)
+-    fell = bool(np.max(np.abs(a["pitch_deg"])) >= 70.0 or longest_low * dt >= 0.5)
++    roll = float(np.abs(a["roll_deg"]).max()) if "roll_deg" in a.dtype.names else float("nan")
++    fell = bool(np.max(np.abs(a["pitch_deg"])) >= 70.0 or roll >= 70.0 or longest_low * dt >= 0.5)
+     span = max(float(t[-1] - t[0]), 1e-6)
+     return {
+         "mean_v": float(v[half].mean()) if half.any() else float("nan"),
+@@ -65,6 +66,7 @@ def analyse(trace: Path, duration: float) -> dict:
+         "strides_s": onsets / span,
+         "wheel": float(a["mean_wheel_speed"][half].mean()) if half.any() else float("nan"),
+         "max_pitch": float(np.max(np.abs(a["pitch_deg"]))),
++        "max_roll": roll,
+         "fell": fell,
+         "dist": float(a["base_x"][-1] - a["base_x"][0]),
+         "t_end": float(t[-1]),
+@@ -109,7 +111,7 @@ def main() -> None:
+ 
+     if rows:
+         keys = ["policy", "cmd", "payload_kg", "mean_v", "peak_v", "flight", "any_air", "strides_s",
+-                "wheel", "max_pitch", "fell", "dist", "t_end"]
++                "wheel", "max_pitch", "max_roll", "fell", "dist", "t_end"]
+         with open(args.out / "summary.csv", "w", newline="", encoding="utf-8") as f:
+             w = csv.DictWriter(f, fieldnames=keys)
+             w.writeheader()
+diff --git a/tests/test_turn_task.py b/tests/test_turn_task.py
+index 6dbfd10..e41e513 100644
+--- a/tests/test_turn_task.py
++++ b/tests/test_turn_task.py
+@@ -173,6 +173,17 @@ def test_push_default_keeps_a_random_heading():
+     assert (fxy[:, 0].abs() > 150.0).any()       # some pushes along the heading
+ 
+ 
++def test_250n_push_applies_exactly_25_newton_seconds_at_50hz():
++    p = _push([0.0])
++    magnitudes = []
++    for _ in range(7):
++        p(None, None, force_magnitude=(250.0, 250.0), duration_s=(0.1, 0.1),
++          cooldown_s=(5.0, 5.0), asset_cfg=None, lateral_frac=1.0)
++        magnitudes.append(p._asset.forces[0].norm().item())
++    assert magnitudes == [250.0] * 5 + [0.0, 0.0]
++    assert sum(magnitudes) * p._step_dt == 25.0
++
++
+ def test_turn_env_cfg():
+     c = dhav1w_phase3_turn_env_cfg(stage=5)
+     base = dhav1w_phase3_course_env_cfg(stage=5)
+diff --git a/xterra_loco/mjlab/rl/runner.py b/xterra_loco/mjlab/rl/runner.py
+index 2ab9792..9a79d2c 100644
+--- a/xterra_loco/mjlab/rl/runner.py
++++ b/xterra_loco/mjlab/rl/runner.py
+@@ -83,6 +83,9 @@ class XTerraOnPolicyRunner(MjlabOnPolicyRunner):
+         self._check_estimator_layout(env, train_cfg)
+         self._resumed_iter: int | None = None
+         super().__init__(env, train_cfg, log_dir, device, **kwargs)
++        # An editable install or a sibling checkout's venv can put mjlab and
++        # rsl_rl in a different repository from the task actually being run.
++        self.add_git_repo_to_log(__file__)
+ 
+         # rsl-rl's check_nan aborts the whole run on the first non-finite obs
+         # (Stage 3 died at iteration 5853 with NaN in the CRITIC group only).
+diff --git a/xterra_loco/mjlab/tasks/velocity/config/dhav1w/__init__.py b/xterra_loco/mjlab/tasks/velocity/config/dhav1w/__init__.py
+index 7584170..4ae02f5 100644
+--- a/xterra_loco/mjlab/tasks/velocity/config/dhav1w/__init__.py
++++ b/xterra_loco/mjlab/tasks/velocity/config/dhav1w/__init__.py
+@@ -28,6 +28,11 @@ from .phase3_sprint_env_cfg import dhav1w_phase3_sprint_env_cfg
+ from .phase3_turn_env_cfg import dhav1w_phase3_turn_env_cfg
+ from .phase4_track_env_cfg import dhav1w_phase4_track_env_cfg
+ from .phase4_track2_env_cfg import dhav1w_phase4_track2_env_cfg
++from .phase5_env_cfg import dhav1w_phase5_env_cfg
++from .phase5_rl_cfg import dhav1w_phase5_ppo_runner_cfg
++from .phase6_env_cfg import dhav1w_phase6_env_cfg
++from .phase7_env_cfg import dhav1w_phase7_env_cfg
++from .phase7_rl_cfg import dhav1w_phase7_entry_ppo_runner_cfg
+ from .rl_cfg import (
+     Dhav1wVelocityRunner,
+     dhav1w_phase1_ppo_runner_cfg,
+@@ -164,3 +169,37 @@ register_mjlab_task(
+     rl_cfg=dhav1w_phase3_sprint2_ppo_runner_cfg(stage=_SPRINT_STAGE),
+     runner_cls=Dhav1wVelocityRunner,
+ )
++
++register_mjlab_task(
++    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase5",
++    env_cfg=dhav1w_phase5_env_cfg(),
++    play_env_cfg=dhav1w_phase5_env_cfg(play=True),
++    rl_cfg=dhav1w_phase5_ppo_runner_cfg(),
++    runner_cls=Dhav1wVelocityRunner,
++)
++
++for gait_variant, use_reference in (("Held", True), ("Control", False)):
++    register_mjlab_task(
++        task_id=f"xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase6{gait_variant}",
++        env_cfg=dhav1w_phase6_env_cfg(reference=use_reference),
++        play_env_cfg=dhav1w_phase6_env_cfg(play=True),
++        rl_cfg=dhav1w_phase5_ppo_runner_cfg(),
++        runner_cls=Dhav1wVelocityRunner,
++    )
++
++for variant, reference in (("Guided", True), ("Control", False)):
++    register_mjlab_task(
++        task_id=f"xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase7{variant}",
++        env_cfg=dhav1w_phase7_env_cfg(reference=reference),
++        play_env_cfg=dhav1w_phase7_env_cfg(play=True),
++        rl_cfg=dhav1w_phase5_ppo_runner_cfg(),
++        runner_cls=Dhav1wVelocityRunner,
++    )
++
++register_mjlab_task(
++    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase7Entry",
++    env_cfg=dhav1w_phase7_env_cfg(reference=False),
++    play_env_cfg=dhav1w_phase7_env_cfg(play=True),
++    rl_cfg=dhav1w_phase7_entry_ppo_runner_cfg(),
++    runner_cls=Dhav1wVelocityRunner,
++)
+diff --git a/xterra_loco/mjlab/tasks/velocity/mdp/commands.py b/xterra_loco/mjlab/tasks/velocity/mdp/commands.py
+index a633e23..a0a5f6e 100644
+--- a/xterra_loco/mjlab/tasks/velocity/mdp/commands.py
++++ b/xterra_loco/mjlab/tasks/velocity/mdp/commands.py
+@@ -829,10 +829,18 @@ class XTerraVelocityCommand(UniformVelocityCommand):
+         settle = float(getattr(self.cfg, "band_settle_s", 0.0))
+         certifies = (~self.is_probe_env & ~self.is_sprint_env & ~capped
+                      & (self.time_since_resample >= settle))
++        forward_exam = certifies
++        exam_tile = getattr(self.cfg, "forward_exam_tile", None)
++        if exam_tile is not None:
++            tiles = self.current_tiles()
++            if tiles is not None:
++                gen = self._env.cfg.scene.terrain.terrain_generator
++                column = list(gen.sub_terrains).index(exam_tile)
++                forward_exam = certifies & (tiles[1] == column)
+         if cap is not None:
+             self._update_tile_exam(cap, tgt, v_xy, capped)
+         for name, cmd_a, v_a, cap_a, ok in (
+-            ("x", self.vel_command_b[:, 0], v_xy[:, 0], cap_x, certifies),
++            ("x", self.vel_command_b[:, 0], v_xy[:, 0], cap_x, forward_exam),
+             ("y", self.vel_command_b[:, 1], v_xy[:, 1], cap_y, certifies),
+             (
+                 "yaw",
+@@ -875,6 +883,9 @@ class XTerraVelocityCommand(UniformVelocityCommand):
+ class XTerraVelocityCommandCfg(UniformVelocityCommandCfg):
+     """``UniformVelocityCommandCfg`` bound to :class:`XTerraVelocityCommand`."""
+ 
++    forward_exam_tile: str | None = None
++    """Only count forward tracking samples on this actual tile, across spawn-column crossings."""
++
+     rel_probe_envs: float = 0.0
+     """Fraction of non-standing envs commanded ABOVE their cap on one axis.
+ 
+diff --git a/xterra_loco/mjlab/tasks/velocity/mdp/domain_randomization.py b/xterra_loco/mjlab/tasks/velocity/mdp/domain_randomization.py
+index 91cb72e..0e8e98a 100644
+--- a/xterra_loco/mjlab/tasks/velocity/mdp/domain_randomization.py
++++ b/xterra_loco/mjlab/tasks/velocity/mdp/domain_randomization.py
+@@ -28,6 +28,43 @@ _DEFAULT_ASSET_CFG = SceneEntityCfg("robot")
+ _ZERO_RANGE = (0.0, 0.0)
+ 
+ 
++@requires_model_fields(
++    "body_mass", "body_ipos", "body_inertia", "body_iquat",
++    recompute=RecomputeLevel.set_const,
++)
++def mounted_box_payload(env, env_ids, asset_cfg, max_mass, half_size, offset_limits,
++                        unloaded_fraction, corner_fraction):
++    """Add a uniform rigid box to the nominal base on reset, including parallel-axis inertia.
++
++    A fraction of draws are unloaded and another fraction carry the full mass at a
++    top corner. Both are independent of spawn column and reset batch size.
++    """
++    from mjlab.envs.mdp.dr.body import _decompose_pseudo_inertia_J, _reconstruct_pseudo_inertia_J
++
++    if env_ids is None:
++        env_ids = torch.arange(env.num_envs, device=env.device)
++    body_id = env.scene[asset_cfg.name].indexing.body_ids[asset_cfg.body_ids[0]]
++    fields = ("body_mass", "body_ipos", "body_inertia", "body_iquat")
++    nominal = [env.sim.get_default_field(name)[body_id] for name in fields]
++    base = _reconstruct_pseudo_inertia_J(*nominal)
++    u = torch.rand(len(env_ids), 5, device=env.device)
++    corner = u[:, 0] >= 1.0 - corner_fraction
++    mass = max_mass * torch.where(corner, 1.0, u[:, 1]) * (u[:, 0] >= unloaded_fraction)
++    pos = u[:, 2:].clone()
++    pos[:, :2] = 2 * pos[:, :2] - 1
++    pos[corner, :2] = torch.sign(pos[corner, :2])
++    pos[corner, 2] = 1
++    pos *= pos.new_tensor(offset_limits)
++    # Pseudo-inertia is additive. For a box, the raw second moment per kg
++    # is diag(half_size**2 / 3) about its COM and gains p p^T about the origin.
++    homogeneous = torch.cat((pos, torch.ones_like(mass[:, None])), dim=1)
++    box = homogeneous.unsqueeze(2) * homogeneous.unsqueeze(1)
++    box[:, :3, :3] += torch.diag(pos.new_tensor(half_size).square() / 3)
++    values = _decompose_pseudo_inertia_J(base + mass[:, None, None] * box)
++    for name, value in zip(fields, values, strict=True):
++        getattr(env.sim.model, name)[env_ids, body_id] = value
++
++
+ @requires_model_fields(
+     "body_mass",
+     "body_ipos",
+@@ -280,7 +317,9 @@ class horizontal_push_impulse(_apply_body_impulse):
+         del env, env_ids, asset_cfg, cooldown_s  # cooldown is captured at init
+         dt = self._step_dt
+         self._time_remaining[self._active] -= dt
+-        expired = self._active & (self._time_remaining <= 0)
++        # 0.1 - 5 * 0.02 in float32 can leave a positive residue and apply
++        # one extra 50 Hz tick (30 N*s instead of 25 N*s).
++        expired = self._active & (self._time_remaining <= 1e-6 * dt)
+         if expired.any():
+             ids = expired.nonzero(as_tuple=False).squeeze(-1)
+             zeros = torch.zeros((len(ids), self._num_bodies, 3), device=self._device)
+diff --git a/xterra_loco/mjlab/tasks/velocity/mdp/rewards.py b/xterra_loco/mjlab/tasks/velocity/mdp/rewards.py
+index 66514d1..9b3b925 100644
+--- a/xterra_loco/mjlab/tasks/velocity/mdp/rewards.py
++++ b/xterra_loco/mjlab/tasks/velocity/mdp/rewards.py
+@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
+ 
+ import importlib
+ import math
++from pathlib import Path
+ 
+ import torch
+ 
+@@ -20,6 +21,37 @@ if TYPE_CHECKING:
+ _DEFAULT_ASSET_CFG = SceneEntityCfg("robot")
+ 
+ 
++class soup_reference:
++    """Temporary action agreement on the donor's steady straight-running states."""
++
++    def __init__(self, cfg, env):
++        path = Path(__file__).resolve().parents[5] / "runs/p3_soup/soup_13500_14799_17000_jit.pt"
++        self.teacher = torch.jit.load(str(path), map_location=env.device).eval()
++
++    @torch.no_grad()
++    def __call__(self, env, command_name, decay_steps):
++        weight = max(0.0, 1.0 - env.common_step_counter / decay_steps)
++        result = torch.zeros(env.num_envs, device=env.device)
++        if weight == 0.0:
++            return result
++        twist = env.command_manager.get_term(command_name)
++        cmd = twist.command
++        _, col = twist.current_tiles()
++        state = env.scene["robot"].data
++        # Column zero is the flat terrain. Leave starts, turns, disturbed
++        # postures, terminated states and all above-donor speeds to PPO.
++        use = ((col == 0) & (cmd[:, 0] >= 4.75) & (cmd[:, 0] <= 6.0)
++               & (cmd[:, 1:].abs().amax(dim=1) < 0.1)
++               & (state.root_link_lin_vel_b[:, 0] > 4.5)
++               & (state.projected_gravity_b[:, 2] < -0.98)
++               & ~env.termination_manager.terminated)
++        if use.any():
++            target = self.teacher(env.obs_buf["actor"][use])
++            error = env.action_manager.action[use] - target
++            result[use] = weight * torch.exp(-error.square().mean(dim=1))
++        return result
++
++
+ def energy_consumption(
+     env: ManagerBasedRlEnv,
+     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,

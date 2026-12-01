@@ -28,10 +28,10 @@ Iteration numbers follow the training runner's update counter. It restarts at wa
 | 12_p3_soup | p3_course @13500 + @14799 + p3_turn @17000 | soup_13500_14799_17000.pt | `weight average (scripts/soup_checkpoints.py)` | - | - | yes | `scripts/soup_checkpoints.py` on the three shipped parents |
 | 13_p4_track | p3_soup (warm start, counter reset) | model_3999.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Track` | yes | - | yes | from its shipped parent with the recorded config / settings |
 | 14_p4_track2 | p4_track @3999 | model_5500.pt, model_6998.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Track2` | yes | - | yes | from its shipped parent with the recorded config / settings |
-| 15_entry59 | p4_track2 @5500 (warm start, counter reset) | model_59.pt | `Phase 7 course-entry run (separate code line, see CHANGES.md)` | yes | - | yes | record only (separate code line) |
-| 16_warm_entry59 | entry59 @59 (warm start, counter reset) | model_119.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-FastV65` | yes | - | yes | from its shipped parent with the recorded config / settings |
-| 17_own2 | warm_entry59 @119 | model_200.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-FastV65` | yes | - | yes | from its shipped parent with the recorded config / settings |
-| 18_stab2 | own2 @200 (warm start, counter reset) | model_250.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Stab2` | yes | - | yes | from its shipped parent with the recorded config / settings |
+| 15_entry59 | p4_track2 @5500 (warm start, counter reset) | model_59.pt | `Phase 7 course-entry run (separate code line, see CHANGES.md)` | yes | yes | yes | code state in configs/15_entry59/code_state/ |
+| 16_warm_entry59 | entry59 @59 (warm start, counter reset) | model_119.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-FastV65` | yes | yes | yes | from its shipped parent with the recorded config / settings |
+| 17_own2 | warm_entry59 @119 | model_200.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-FastV65` | yes | yes | yes | from its shipped parent with the recorded config / settings |
+| 18_stab2 | own2 @200 (warm start, counter reset) | model_250.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Stab2` | yes | yes | yes | from its shipped parent with the recorded config / settings |
 | 19_arm10 | stab2 @250 (warm start, counter reset) | model_150.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm10` | yes | yes | yes | from its shipped parent with the recorded config / settings |
 | 20_arm11 | arm10 @150 (warm start, counter reset) | model_150.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm11` | yes | yes | yes | from its shipped parent with the recorded config / settings |
 | 21_arm12 | arm11 @150 (warm start, counter reset) | model_50.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm12` | yes | yes | yes | from its shipped parent with the recorded config / settings |
@@ -90,7 +90,8 @@ one change reverted). The code each ran on is in the repository's git history (o
 | `e667b04` | Phase3-Turn, stage 11 |
 
 **Known gaps** (details in `CHANGES.md`):
-- Stages 01–18 have no console run log (they printed to a terminal); their TensorBoard curves, configs and checkpoints
-  are shipped.
-- Stage 15 was trained with recorded target actions that are no longer available.
-- The teacher file of stage 45 (p2) was lost; its rule settings are recorded in `CHANGES.md`.
+- Stages 01–14 have no console run log (they printed to terminals that were not kept); their TensorBoard curves,
+  configs and checkpoints are shipped.
+- Stage 15 ran on a separate code line; its code state and recorded demonstrations are in `configs/15_entry59/code_state/`.
+- The teacher file of stage 45 (p2) was lost and is rebuilt from its recorded settings
+  (`train/teachers/build_p2_teacher.sh`, `checkpoints/teachers/m3_for_p2_rebuilt.pt`).

@@ -107,6 +107,7 @@ eff2fe086fb37c8a5bfffdc37f56b1dc  checkpoints/53_m14/model_3289.pt  10245621
 c077f037fb99c4718dad0034c2e2b608  checkpoints/53_m14/model_3289_jit.pt  1904370
 f75f34feff4f021aa2d54c51f2ee7ec4  checkpoints/teachers/a1e_919_turn_hold.pt  1904320
 037f4f9b2cea15b0994066cc983284cf  checkpoints/teachers/em3w_for_p1.pt  1915530
+cfe6bfe0855f318c0fb4ea3ea4039c56  checkpoints/teachers/m3_for_p2_rebuilt.pt  2019368
 aa78b73dd42bc2429bf7a84095839de8  checkpoints/teachers/tc7_for_s3d.pt  1933068
 da10cbcb29144368acce866e7cecd5fa  checkpoints/teachers/tl2_for_m13.pt  3808427
 26485d30b4a3468ff52e2c23048a8786  checkpoints/teachers/tm3_for_m3.pt  1941512

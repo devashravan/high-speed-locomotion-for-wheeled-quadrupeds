@@ -833,9 +833,10 @@ so stages 44 and 45 use checkpoint 80 of their run.
 
 - **Parent:** p1 @2080. **Task:** `Phase4-ObjD2`. **Updates:** 80 of 160.
 - **Teacher:** p1 @2080 with front calf, thigh and hip offsets on rows commanded between 0.5 and 5.5 m/s
-  (`XT_D2_P_CX=0.5`, `XT_D2_P_CXMAX=5.5`). This teacher file is not in the repository (section 3); its recorded rule
-  settings are two nested `pwrap.py` layers on p1 @2080: `gate=0.5:1,gout=3.5:4.5,fc=0.10,ft=-0.05,fh=0.03`, then
-  `gate=3.5:4,gout=5:5.5,fh=0.04,rh=0.02` (`train/teachers/pwrap.py`; the tool has gained options since). Hold target p1.
+  (`XT_D2_P_CX=0.5`, `XT_D2_P_CXMAX=5.5`): two nested `pwrap.py` layers on p1 @2080,
+  `gate=0.5:1,gout=3.5:4.5,fc=0.10,ft=-0.05,fh=0.03`, then `gate=3.5:4,gout=5:5.5,fh=0.04,rh=0.02`. The original file
+  was lost; `checkpoints/teachers/m3_for_p2_rebuilt.pt` is rebuilt from these settings by
+  `train/teachers/build_p2_teacher.sh` (section 3). Hold target p1.
 - **Result:** peak 6.051 m/s (6.023 with 30 ms delay), about 5.96 held at command 7; launch dip 3.0 to 3.4 deg at
   every command; 93-case battery 87 / 86 / 87, self-contact 0; obstacles 105 of 108; closest obstacle wheel distance
   180.9 mm. Weak spots: mid-range tracking (command 4 -> 3.32 m/s). Under flipped braking (organisers, 29 Nov) the
@@ -974,9 +975,10 @@ rules are off.
 
 ## 3. Known gaps
 
-- **The p2 teacher file was lost.** The posture teacher of stage 45 (front calf, thigh and hip offsets on p1 @2080
-  for commands 0.5 to 5.5 m/s) is not in `checkpoints/teachers/`. It has to be rebuilt from its recorded rule
-  settings; the rebuilt file is not guaranteed to be identical.
+- **The p2 teacher file was lost and is rebuilt.** The posture teacher of stage 45 was rebuilt from its recorded
+  settings (`train/teachers/build_p2_teacher.sh` -> `checkpoints/teachers/m3_for_p2_rebuilt.pt`): same base file as the
+  original (p1 @2080, identical md5), same two layers; the `pwrap.py` of that day and today's give identical actions.
+  It cannot be compared with the lost file itself.
 - **Phase1 to Phase3 code changed after those runs.** Stage numbers in `phase3_env_cfg.py` were renumbered while
   the work went on (old stages 3 / 4 / 5 became 4 / 5 / 6, then the speed stage was inserted as 5), and the first
   Stage 2 variant was reverted. Today's `phase3_env_cfg.py` at a given `XT_STAGE` is therefore not byte-for-byte
@@ -984,8 +986,12 @@ rules are off.
   exactly re-runnable. The exact code is in this repository's git history, on other branches (`train/LINEAGE.md`; commits `acb50e1` for
   Phase2, `a282371` for the Stage 5 sprint lane, `9e4cafc`, `274c757`, `cbd0618` and `e667b04` for the EvalContact,
   Sprint, Course and Turn tasks).
-- **Entry 59 (stage 15)** was trained on a separate code line whose task is not in this repository, and its
-  recorded target actions are not available. It is a record only.
+- **Entry 59 (stage 15)** ran on a separate code line. Its code state is in `configs/15_entry59/code_state/`: the
+  base commit, the git diff stored at the run's start, the new Phase 7 files and the recorded demonstrations
+  (`entry_demo.npz`). The algorithm, runner config and demonstrations predate the run; the task-config file in that
+  folder was saved a few hours later, so the run's own `env.yaml` is the authoritative task config.
+- **Console logs** exist for stages 15 to 53; stages 01 to 14 printed to terminals that were not kept (their curves,
+  configs and checkpoints are shipped).
 - **Stages 46 to 48 (s3b, s3d, m3) ran on a second training machine** with the same code and launcher. Results there
   are not bit-identical to the main training machine.
 - **Training tree.** The code in `xterra_loco/` is the training machine's tree as it trained stage 53. The task
