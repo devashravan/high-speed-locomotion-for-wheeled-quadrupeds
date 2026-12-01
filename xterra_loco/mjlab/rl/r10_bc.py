@@ -35,6 +35,9 @@ class R10BCPPO(R7BCPPO):
         cols = os.environ.get("XT_R10_TURF_COLS", "")                         # released outputs ("" = all leg outputs)
         self._r10_turf_cols = [int(c) for c in cols.split(",") if c] or [i for i in range(16) if i % 4 != 3]
         self._r10_hold_frac = 0.0
+        self._r10_all = os.environ.get("XT_R10_TEACH_ALL", "0") == "1"           # r11: teacher on all sprint rows
+        self._r10_sprint_legs = float(os.environ.get("XT_R10_SPRINT_LEGS", "1"))  # r11 speed arm: leg BC scale
+        print(f"[INFO] R10BCPPO: teacher on all sprint rows {self._r10_all}, sprint-row leg BC x {self._r10_sprint_legs}")
         print(f"[INFO] R10BCPPO: sprint hold weight {self._r10_hold_w} on non-turf sprint rows, turf sprint rows leg BC "
               f"x {self._r10_turf_legs} on outputs {self._r10_turf_cols}")
         print(f"[INFO] R10BCPPO: teacher {self._r10_path} on turf cohort rows, straight, all commands >= {self._r10_cx}, "
@@ -69,6 +72,8 @@ class R10BCPPO(R7BCPPO):
         clean = ~sets["r1_obst"] & ~sets["r1_loaded"] & ~sets["r1_stop"]
         sprint = clean & straight & (cx_all.amin(dim=1) >= self._r10_cx)
         turf = obs[KEY].reshape(a.shape[0]) > 0.5
+        if self._r10_all:                                          # r11 (34): the teacher on every sprint row
+            turf = torch.ones_like(turf)
         rows = turf & sprint
         # round 3 (33): hold the anchor's sprint on NON-turf sprint rows (all 16 outputs at XT_R10_HOLD_W; r10 drifted
         # 0.11 s without it), and optionally release the leg BC on the turf sprint rows (XT_R10_TURF_LEGS)
@@ -90,6 +95,12 @@ class R10BCPPO(R7BCPPO):
             tgt[rows] = tgt[rows] + s * (lab - tgt[rows])
             W = W.clone()
             W[rows] = self._r10_w
+            if self._r10_sprint_legs != 1.0:                       # r11 speed arm (34): leg BC relaxed after the blend
+                f = 1.0 - s * (1.0 - self._r10_sprint_legs)
+                legs = torch.zeros(1, W.shape[1], dtype=torch.bool, device=W.device)
+                legs[0, 1::4] = True                               # thighs
+                legs[0, 2::4] = True                               # calves (Codex: hips and wheels keep the teacher weight)
+                W[rows.unsqueeze(1) & legs] *= f
         self._r10_log = (float(rows.float().mean()), float(rows.sum()))
         sets = dict(sets)
         sets["r10_turf_teach"] = rows

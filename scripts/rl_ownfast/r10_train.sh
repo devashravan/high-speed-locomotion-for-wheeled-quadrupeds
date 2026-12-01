@@ -80,6 +80,8 @@ export XT_R10_JIT=${XT_R10_JIT:-} XT_R10_CX=${XT_R10_CX:-6.49} XT_R10_W=${XT_R10
 export XT_R10_W_KNEE=${XT_R10_W_KNEE:-0} XT_R10_KNEE_V0=${XT_R10_KNEE_V0:-12.0}
 # round 3: anchor sprint hold on non-turf sprint rows (weight; 0 = off), leg BC scale on turf sprint rows (1 = none)
 export XT_R10_HOLD_W=${XT_R10_HOLD_W:-0} XT_R10_TURF_LEGS=${XT_R10_TURF_LEGS:-1} XT_R10_TURF_COLS=${XT_R10_TURF_COLS:-}
+# r11 (plan 34): teacher on all sprint rows (1 = on), leg BC scale on the teacher rows after the blend (speed arm)
+export XT_R10_TEACH_ALL=${XT_R10_TEACH_ALL:-0} XT_R10_SPRINT_LEGS=${XT_R10_SPRINT_LEGS:-1}
 
 mkdir -p logs
 { echo "start $RN base $BASE envs $NE iterations $IT device $DEV $(date) commit $(git rev-parse --short HEAD 2>/dev/null)";
