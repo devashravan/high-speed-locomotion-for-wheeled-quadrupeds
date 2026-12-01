@@ -1155,6 +1155,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--wheel-torque-scale", type=float, default=1.0)
     g.add_argument("--leg-torque-scale", type=float, default=1.0)
     g.add_argument("--floor-friction", type=float, default=None, help="Ground (world geoms) sliding friction.")
+    g.add_argument("--ground-solref", type=float, nargs=2, default=None, metavar=("TIMECONST", "DAMPRATIO"),
+                   help="Soft ground (grass): contact solref of the ground and the wheels (MJCF default 0.02 1).")
+    g.add_argument("--wheel-rolling", type=float, default=None,
+                   help="Wheel rolling friction [m] (MJCF 0.01, i.e. rolling resistance ~0.12 x load at r 0.086).")
     g.add_argument("--sim-timestep", type=float, default=None, help="Override the physics timestep [s].")
     g.add_argument("--fall-tilt-deg", type=float, default=70.0, help="Roll / pitch that counts as a fall.")
 
@@ -1344,6 +1348,16 @@ def main():
         for _g in range(model.ngeom):
             if model.geom_bodyid[_g] == 0:
                 model.geom_friction[_g, 0] = args.floor_friction
+    # Grass / turf (1 Dec): soft contact and higher rolling resistance. The wheel geoms carry priority="1", so their
+    # solref / rolling friction decide the wheel-ground contact; the world geoms get the same solref for body contacts.
+    _wheels = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, n) for n in drv.FOOT_GEOM_NAMES]
+    if args.ground_solref is not None:
+        for _g in range(model.ngeom):
+            if model.geom_bodyid[_g] == 0 or _g in _wheels:
+                model.geom_solref[_g] = args.ground_solref
+    if args.wheel_rolling is not None:
+        for _g in _wheels:
+            model.geom_friction[_g, 2] = args.wheel_rolling
     bias = np.zeros(NUM_JOINTS, dtype=np.float32)
     if args.encoder_bias > 0:
         bias[LEG_COLS] = rng.uniform(-args.encoder_bias, args.encoder_bias, len(LEG_COLS))
