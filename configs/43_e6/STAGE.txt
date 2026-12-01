@@ -1,0 +1,4 @@
+stage 43_e6
+parent: e5 @1940
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2
+end checkpoints: 2000

@@ -1,0 +1,4 @@
+stage 12_p3_soup
+parent: p3_course @13500 + @14799 + p3_turn @17000
+task: weight average (scripts/soup_checkpoints.py)
+end checkpoints: soup_13500_14799_17000.pt, soup_13500_14799_17000_jit.pt

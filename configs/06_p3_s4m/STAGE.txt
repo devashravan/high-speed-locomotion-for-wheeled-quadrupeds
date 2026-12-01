@@ -1,0 +1,4 @@
+stage 06_p3_s4m
+parent: p3_s3 @7299
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3 (XT_STAGE=4)
+end checkpoints: 7800

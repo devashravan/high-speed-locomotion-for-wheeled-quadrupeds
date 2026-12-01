@@ -4,8 +4,11 @@ __pycache__/
 build/
 dist/
 
-# training runs: checkpoints, tensorboard events, params/
-logs/
+# new training runs (scripts/mjlab/train.py writes under logs/); the shipped training curves and run logs are
+# in logs/training/, the evaluation results in logs/eval/
+logs/*
+!logs/training/
+!logs/eval/
 
 # evaluation output: runs.csv, summary.csv, figures
 analysis/

@@ -6,9 +6,9 @@ Derives from :func:`.phase1_env_cfg.dhav1w_phase1_env_cfg` and changes four
 things only, so the obs/action/reward contract — and therefore a phase1
 checkpoint's warm start — carries over verbatim:
 
-1. Speed curriculum: ``x_min``/``x_max`` phase1's 0.5/2.0 -> 1.0/3.0 m/s. A
-   campaign cannot raise a ceiling that lives in the env cfg, so this needs its
-   own registration rather than a reweight.
+1. Speed curriculum: ``x_min``/``x_max`` set here (see the ``speed_levels``
+   block at the bottom), overriding phase1's 0.5/2.0. The ``std_max`` and
+   ``max_progress_rate`` overrides must be kept in step with ``x_max``.
 2. Terrain: phase1's five-column mix with the slope columns at 25 deg,
    ``random_rough`` ramping to 0.10 m and the drop column at 0.20 share. No
    stairs, no discrete obstacles.
@@ -20,9 +20,9 @@ checkpoint's warm start — carries over verbatim:
 4. Divergence guard: ``bad_root_state.max_lin_vel`` 10.0 -> 12.0, so a fully
    tracked command-box corner cannot itself terminate the episode.
 
-Everything else — the 60-d actor obs, the 414-d critic, the 26-term reward set,
-the payload randomization, the H-Inf adversary, the terrain curriculum — is
-phase1's.
+Everything else — the 60-d actor obs, the 414-d critic, the 25-term reward set,
+the payload randomization, the terrain curriculum — is phase1's. Episode length
+is 14 s in training only; play mode keeps the base builder's open-ended episode.
 
 Legs are forced by the terrain, not by a reward: pure rolling holds a grade only
 up to atan(mu) = atan(0.6) = 31 deg on flat contact, a 25 deg slope at speed
@@ -30,7 +30,6 @@ loads the wheels asymmetrically, and the drop column has no rolling solution.
 """
 
 import copy
-import dataclasses
 import math
 
 from mjlab.envs import ManagerBasedRlEnvCfg
@@ -152,7 +151,10 @@ _HIGHSPEED_TERRAIN_CFG = TerrainGeneratorCfg(
 def dhav1w_phase1_highspeed_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     """phase1's recipe with the speed ceiling, terrain and stance opened up."""
     cfg = dhav1w_phase1_env_cfg(play=play)
-    cfg.episode_length_s = _EPISODE_LENGTH_S
+    # Training only: play/eval keeps the base builder's open-ended episode
+    # (env_cfgs.dhav1w_rough_env_cfg sets 1e9 s when play=True).
+    if not play:
+        cfg.episode_length_s = _EPISODE_LENGTH_S
 
     # ---- payload: phase1's band is INHERITED, not overridden here ----
     # The full band applies from step 0; there is no iteration schedule.
@@ -184,9 +186,9 @@ def dhav1w_phase1_highspeed_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     # `track_lin_vel_y` and `track_ang_vel_z` keep phase1's 0.25: their ceilings
     # are unchanged here, and a tight lateral kernel suppresses drift.
 
-    # `directional_progress` pays min(progress, max_progress_rate), so phase1's
-    # 2.0 cap leaves the top third of the new box unpaid. Raised to the x
-    # ceiling, 3.0.
+    # `directional_progress` pays min(progress, max_progress_rate). 3.0 leaves
+    # headroom above the current `x_max`; if you raise `x_max` past 3.0, raise
+    # this with it or the top of the box goes unpaid.
     _prog = cfg.rewards.get("directional_progress")
     if _prog is not None:
         _prog.params = {**_prog.params, "max_progress_rate": 3.0}

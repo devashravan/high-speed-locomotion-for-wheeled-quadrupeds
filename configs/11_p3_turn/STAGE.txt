@@ -1,0 +1,4 @@
+stage 11_p3_turn
+parent: p3_course @14799
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Turn
+end checkpoints: 17000

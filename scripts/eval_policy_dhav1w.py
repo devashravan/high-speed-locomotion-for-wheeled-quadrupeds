@@ -176,7 +176,7 @@ def build_runtime(
     if raw_action_clip is not None:
         raw_action_clip = float(raw_action_clip)
         print(f"[INFO] Raw action clip: ±{raw_action_clip:g} (training wrapper contract)")
-    backfill_history = bool(deploy_cfg.get("history_backfill_first_frame", True)) \
+    backfill_history = bool(deploy_cfg.get("history_backfill_first_frame", True))\
         if deploy_cfg else True
 
     policy_dt = float(deploy_cfg.get("policy_dt", drv.POLICY_DT)) if deploy_cfg else drv.POLICY_DT
@@ -260,7 +260,7 @@ def build_runtime(
     if rt.has_pose_cmd:
         nom_h = float((pose_meta or {}).get("nominal_height", float("nan")))
         print("[INFO] 6-D command policy: pose command (height, pitch, roll) = "
-              f"({cmd_pose_list[0]:+.2f} m from nominal → "
+              f"({cmd_pose_list[0]:+.2f} m from nominal -> "
               f"{nom_h + cmd_pose_list[0]:.2f} m absolute, "
               f"{cmd_pose_list[1]:.2f} rad, {cmd_pose_list[2]:.2f} rad) "
               "— held constant across the battery.")
@@ -1008,7 +1008,7 @@ def write_runs_csv(rows, path):
         return
     keys = ["terrain", "axis", "cmd_vx", "cmd_vy", "cmd_wz", "cmd_h", "cmd_pitch", "cmd_roll"]
     keys += [k for k in rows[0] if k not in keys]
-    with open(path, "w", newline="") as f:
+    with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=keys, extrasaction="ignore")
         w.writeheader()
         for r in rows:
@@ -1024,7 +1024,7 @@ SUMMARY_KEYS = ["vx_err_rms", "yaw_err_rms", "track_lin_exp", "leg_tau_mean", "w
 
 def write_summary_csv(rows, terrains, path):
     """Per-terrain means (raw data) + an aggregate-over-terrain row."""
-    with open(path, "w", newline="") as f:
+    with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["terrain", "n_runs"] + [f"{k}_mean" for k in SUMMARY_KEYS])
         per_terr = []

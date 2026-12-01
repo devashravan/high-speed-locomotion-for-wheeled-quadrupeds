@@ -1,0 +1,4 @@
+stage 01_p2_run1
+parent: scratch
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase2
+end checkpoints: 1000

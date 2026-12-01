@@ -1,0 +1,4 @@
+stage 10_p3_course
+parent: p3_sprint2 @11800
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Course
+end checkpoints: 13500, 14799

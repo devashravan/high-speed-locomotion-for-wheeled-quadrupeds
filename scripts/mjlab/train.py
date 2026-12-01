@@ -26,7 +26,13 @@ gone with the HIM stack; training is stock PPO on a plain MLP actor-critic.
 
 import sys, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2])) #so that the env resolves to the current pwd
-                
+
+# mjlab's own console tables contain non-ASCII arrows; on Windows a redirected
+# stdout is cp1252 and the first such print kills the run.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 import argparse
 import dataclasses
 import json
@@ -90,6 +96,10 @@ def _build_parity_parser() -> argparse.ArgumentParser:
                         help="Override PPO GAE lambda (benchmarking/sweep knob).")
     parser.add_argument("--desired_kl", type=float, default=None,
                         help="Override PPO desired_kl (benchmarking/sweep knob).")
+    parser.add_argument("--estimator_before_ppo", type=_str2bool, default=None,
+                        help="EstimatorPPO only: True = old update order (estimator before PPO).")
+    parser.add_argument("--actor_freeze_updates", type=int, default=None,
+                        help="EstimatorPPO only: critic warm-up, actor frozen for this many updates.")
     parser.add_argument("--max_grad_norm", type=float, default=None,
                         help="Override PPO max_grad_norm (benchmarking/sweep knob).")
     parser.add_argument("--value_loss_coef", type=float, default=None,
@@ -116,6 +126,14 @@ def _build_parity_parser() -> argparse.ArgumentParser:
                              "then raise one difficulty at a time. Differs from "
                              "--resume, which continues the SAME run and restores "
                              "the optimizer and iteration count too. Requires "
+                             "identical obs and action widths.")
+    parser.add_argument("--resume_from", type=str, default=None,
+                        metavar="checkpoint.pt",
+                        help="Full resume from ANY checkpoint path (weights, "
+                             "optimizer, iteration, curriculum state), e.g. a "
+                             "kept run in runs/ or another task's log dir. Use "
+                             "when --resume/--load_run cannot find it (they "
+                             "only search this task's log folder). Requires "
                              "identical obs and action widths.")
     parser.add_argument("--resume", type=_str2bool, default=None,
                         metavar="true|false", help="Resume from a checkpoint.")
@@ -361,7 +379,10 @@ def _launch(task_id: str, cfg) -> None:
         os.environ["CUDA_VISIBLE_DEVICES"] = ""
     else:
         os.environ["CUDA_VISIBLE_DEVICES"] = ",".join(map(str, selected_gpus))
-    os.environ["MUJOCO_GL"] = "egl"
+    # EGL is Linux-only; MuJoCo rejects MUJOCO_GL=egl on Windows/macOS, which
+    # would break any worker process that re-imports mujoco.
+    if sys.platform.startswith("linux"):
+        os.environ["MUJOCO_GL"] = "egl"
 
     if num_gpus <= 1:
         run_train(task_id, cfg, log_dir)
@@ -440,6 +461,10 @@ def _parity_main(argv: list[str]) -> None:
         agent_cfg.algorithm.lam = args.lam
     if args.desired_kl is not None:
         agent_cfg.algorithm.desired_kl = args.desired_kl
+    if args.estimator_before_ppo is not None:
+        agent_cfg.algorithm.estimator_before_ppo = args.estimator_before_ppo
+    if args.actor_freeze_updates is not None:
+        agent_cfg.algorithm.actor_freeze_updates = args.actor_freeze_updates
     if args.max_grad_norm is not None:
         agent_cfg.algorithm.max_grad_norm = args.max_grad_norm
     if args.value_loss_coef is not None:
@@ -478,6 +503,17 @@ def _parity_main(argv: list[str]) -> None:
             )
         os.environ["XTERRA_WARM_START"] = ws
         print(f"[INFO] warm start requested: {ws}")
+    if args.resume_from:
+        import os
+        rf = os.path.abspath(os.path.expanduser(args.resume_from))
+        if not os.path.isfile(rf):
+            raise SystemExit(f"[ERROR] --resume_from: no such checkpoint: {rf}")
+        if args.resume or args.warm_start:
+            raise SystemExit(
+                "[ERROR] --resume_from cannot be combined with --resume or --warm_start."
+            )
+        os.environ["XTERRA_RESUME_FROM"] = rf
+        print(f"[INFO] full resume requested: {rf}")
 
     cfg = TrainConfig(env=env_cfg, agent=agent_cfg, gpu_ids=_parse_device(args))
     _launch(args.task, cfg)

@@ -1,0 +1,4 @@
+flat 100 m dash from standing, command max, wheel friction 0.8 (default), delay 10 ms, seeds 0 1 2 3; times in s from the command
+model     | to 1    2    3    4    5    6 m/s  | at 5 m  10 m  25 m  50 m  100 m | accel 0-3  3-5.5  max m/s2 | dip deg (at s, m/s) nose-up min | wheel motors >=90 % | slip max m/s | track max F / R | lowest trunk | peak  | fell self
+m14       | 0.26 0.53 0.95 1.67 2.44  3.68   |   1.89  2.90  5.37  9.26  17.01 |      3.16   1.29  4.23      |  3.7 (0.8, 2.3)         -3.7    |              32 %   |     0.85     |   410 / 411   |     0.398    | 6.519 | 0 0
+LAUNCH_PROF_DONE

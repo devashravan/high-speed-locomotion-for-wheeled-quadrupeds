@@ -1,0 +1,4 @@
+stage 26_arm20g
+parent: arm20d @370
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm20g
+end checkpoints: 395

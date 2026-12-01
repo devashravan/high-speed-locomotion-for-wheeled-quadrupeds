@@ -58,7 +58,9 @@ from types import SimpleNamespace
 # Offscreen rendering (--video-out) needs an OpenGL context; a headless session
 # has no DISPLAY for the default GLFW backend, so fall back to EGL (GPU) before
 # importing mujoco. An explicit MUJOCO_GL wins.
-if "MUJOCO_GL" not in os.environ and not os.environ.get("DISPLAY"):
+# EGL is Linux-only: on Windows/macOS MuJoCo rejects MUJOCO_GL=egl at import.
+if (sys.platform.startswith("linux") and "MUJOCO_GL" not in os.environ
+        and not os.environ.get("DISPLAY")):
     os.environ["MUJOCO_GL"] = "egl"
 
 import mujoco
@@ -355,7 +357,7 @@ def _detect_legacy_jvel_split(
             continue
         import yaml
         try:
-            with open(env_path) as f:
+            with open(env_path, encoding="utf-8") as f:
                 env_cfg = yaml.unsafe_load(f)
         except Exception as exc:
             print(f"[WARN] Could not parse {env_path} for legacy obs detection: {exc}")
@@ -424,7 +426,7 @@ def _resolve_deploy_cfg(policy_path: str, override: str | None) -> dict:
 
     import yaml
     print(f"[INFO] Reading deploy descriptor: {cfg_path}")
-    with open(cfg_path) as f:
+    with open(cfg_path, encoding="utf-8") as f:
         return yaml.unsafe_load(f)
 
 
@@ -630,13 +632,15 @@ def _policy_input(
 
 
 class _MlpActor:
-    """Inference-only wrapper around a stock rsl-rl ``MLPModel`` actor.
+    """Inference-only wrapper around a rebuilt actor.
 
-    At inference an rsl-rl Gaussian actor is just its MLP: ``obs_normalization``
-    is off for these runs (no normalizer buffers in the checkpoint) and
+    For a stock rsl-rl ``MLPModel`` the mean action is ``mlp(obs)``:
+    ``obs_normalization`` is off for these runs and
     ``GaussianDistribution.deterministic_output`` is the identity on the MLP
-    output, so the mean action is ``mlp(obs)``. ``distribution.std_param`` is
-    carried for reporting only.
+    output. For our ``EstimatorMLPModel`` the callable is the model's own
+    deterministic export (estimator + actor + optional wheel feed-forward), so
+    sim2sim runs exactly the training-time function. ``action_std`` is carried
+    for reporting only.
     """
 
     def __init__(self, mlp, action_std=None):
@@ -648,6 +652,25 @@ class _MlpActor:
 
     def __call__(self, obs):
         return self.mlp(obs)
+
+
+def _actor_cfg_from_run(policy_path: str) -> dict | None:
+    """The ``actor`` section of the run's ``params/agent.yaml`` (None if absent)."""
+    for cand in (
+        Path(policy_path).parent / "params" / "agent.yaml",
+        Path(policy_path).parent.parent / "params" / "agent.yaml",
+    ):
+        if not cand.exists():
+            continue
+        import yaml
+        try:
+            with open(cand, encoding="utf-8") as f:
+                agent = yaml.unsafe_load(f) or {}
+        except Exception as exc:  # noqa: BLE001
+            print(f"[WARN] could not parse {cand}: {exc}")
+            return None
+        return dict(agent.get("actor") or {})
+    return None
 
 
 def _actor_activation_from_run(policy_path: str) -> str:
@@ -664,7 +687,7 @@ def _actor_activation_from_run(policy_path: str) -> str:
             continue
         import yaml
         try:
-            with open(cand) as f:
+            with open(cand, encoding="utf-8") as f:
                 agent = yaml.unsafe_load(f) or {}
         except Exception as exc:  # noqa: BLE001
             print(f"[WARN] could not parse {cand} for the actor activation: {exc}")
@@ -676,6 +699,37 @@ def _actor_activation_from_run(policy_path: str) -> str:
     print("[WARN] no params/agent.yaml next to the policy — assuming the actor "
           "activation is 'elu'.")
     return "elu"
+
+
+def _rebuild_sequential(sd: dict, prefix: str, act_mod, policy_path: str):
+    """Rebuild an rsl-rl ``MLP`` (flat nn.Sequential: Linear, act, ..., Linear)
+    from the ``<prefix><idx>.weight`` keys of a state dict, frozen for inference."""
+    import torch.nn as nn
+
+    idx = sorted(
+        {int(k[len(prefix):].split(".")[0]) for k in sd
+         if k.startswith(prefix) and k.endswith(".weight")}
+    )
+    dims = [int(sd[f"{prefix}{idx[0]}.weight"].shape[1])] + [
+        int(sd[f"{prefix}{i}.weight"].shape[0]) for i in idx
+    ]
+    layers: list[nn.Module] = []
+    for j, (a, b) in enumerate(zip(dims[:-1], dims[1:])):
+        layers.append(nn.Linear(a, b))
+        if j < len(dims) - 2:
+            layers.append(act_mod())
+    seq = nn.Sequential(*layers)
+    sub = {k[len(prefix):]: v for k, v in sd.items() if k.startswith(prefix)}
+    missing, unexpected = seq.load_state_dict(sub, strict=False)
+    if missing or unexpected:
+        raise ValueError(
+            f"{prefix.rstrip('.')} rebuild does not match {policy_path}: "
+            f"missing={list(missing)} unexpected={list(unexpected)}"
+        )
+    seq.eval()
+    for prm in seq.parameters():
+        prm.requires_grad_(False)
+    return seq
 
 
 def _build_torch_policy(
@@ -736,32 +790,72 @@ def _build_torch_policy(
     if act_mod is None:
         raise ValueError(f"unsupported actor activation {activation!r}")
 
-    # rsl-rl's MLP is a flat nn.Sequential: Linear, act, Linear, act, ...,
-    # Linear. Rebuilding it that way makes the checkpoint's "mlp.<idx>." keys
-    # land on the same submodules.
-    layers: list[nn.Module] = [nn.Linear(in_dim, hidden[0]), act_mod()]
-    for a, b in zip(hidden[:-1], hidden[1:]):
-        layers += [nn.Linear(a, b), act_mod()]
-    layers.append(nn.Linear(hidden[-1], out_dim))
-    mlp = nn.Sequential(*layers)
-
-    mlp_sd = {k[len("mlp."):]: v for k, v in sd.items() if k.startswith("mlp.")}
-    missing, unexpected = mlp.load_state_dict(mlp_sd, strict=False)
-    if missing or unexpected:
-        raise ValueError(
-            f"actor rebuild does not match {policy_path}: missing={list(missing)} "
-            f"unexpected={list(unexpected)}"
-        )
-    mlp.eval()
-    for prm in mlp.parameters():
-        prm.requires_grad_(False)
+    mlp = _rebuild_sequential(sd, "mlp.", act_mod, policy_path)
 
     std = sd.get("distribution.std_param")
     if std is None and "distribution.log_std_param" in sd:
         std = sd["distribution.log_std_param"].exp()
+
+    # Phase2/3 checkpoints carry a velocity estimator ("estimator.N." keys). The
+    # model is self-contained (nothing about it is in deploy.yaml): rebuild our
+    # EstimatorMLPModel from agent.yaml + the state dict, exactly as training
+    # built it, and run its deterministic export.
+    obs_dim = in_dim
+    if any(k.startswith("estimator.") for k in sd):
+        from tensordict import TensorDict
+
+        from xterra_loco.mjlab.rl.estimator import (
+            DEFAULT_WHEEL_FF,
+            ESTIMATOR_OUTPUT_DIM,
+            EstimatorMLPModel,
+        )
+
+        obs_dim = in_dim - ESTIMATOR_OUTPUT_DIM
+        acfg = _actor_cfg_from_run(policy_path) or {}
+        est_idx = sorted({int(k.split(".")[1]) for k in sd
+                          if k.startswith("estimator.") and k.endswith(".weight")})
+        est_hidden = [int(sd[f"estimator.{i}.weight"].shape[0]) for i in est_idx[:-1]]
+        wheel_ff = acfg.get("wheel_ff")
+        if wheel_ff is None and "wheel_ff_alpha" in sd:
+            wheel_ff = dict(DEFAULT_WHEEL_FF)
+        model = EstimatorMLPModel(
+            TensorDict({"actor": torch.zeros(1, obs_dim)}, batch_size=[1]),
+            {"actor": ["actor"]}, "actor", out_dim,
+            hidden_dims=hidden,
+            activation=activation,
+            distribution_cfg={"class_name": "GaussianDistribution", "init_std": 1.0,
+                              "std_type": "scalar"},
+            estimator_hidden_dims=est_hidden,
+            estimator_activation=str(acfg.get("estimator_activation", "elu")),
+            wheel_ff=wheel_ff,
+            # Left/right mirror-symmetric mean (Phase3 stage 4); a run's
+            # agent.yaml records it. Not in the state dict, so it MUST come
+            # from here or a mirrored policy would replay un-mirrored.
+            mirror=bool(acfg.get("mirror", False)),
+        )
+        # Distribution params may be stored as std_param or log_std_param.
+        dist_keys = {k for k in model.state_dict() if k.startswith("distribution.")}
+        load_sd = {k: v for k, v in sd.items()
+                   if not k.startswith("distribution.") or k in dist_keys}
+        model.load_state_dict(load_sd, strict=False)
+        missing = [k for k in model.state_dict() if k not in load_sd
+                   and not k.startswith("distribution.") and k != "wheel_ff_alpha"]
+        if missing:
+            raise ValueError(f"estimator model rebuild does not match {policy_path}: missing={missing}")
+        model.eval()
+        export = model.as_jit()
+        export.eval()
+        for prm in export.parameters():
+            prm.requires_grad_(False)
+        mlp = export
+        print(f"[INFO] velocity estimator: {sum(b - a for a, b in model.estimator_input_slices)}->"
+              f"{ESTIMATOR_OUTPUT_DIM} ({acfg.get('estimator_activation', 'elu')}), "
+              f"slices {model.estimator_input_slices}"
+              + (f"; wheel feed-forward alpha={model.ff_alpha:.3f}" if wheel_ff else "")
+              + ("; MIRROR-SYMMETRIC" if model.mirror else ""))
     actor = _MlpActor(mlp, action_std=std)
 
-    n1, hist = _resolve_obs_split(in_dim, deploy_cfg)
+    n1, hist = _resolve_obs_split(obs_dim, deploy_cfg)
     std_txt = (
         f", action std min/median/max "
         f"{std.min():.3f}/{std.median():.3f}/{std.max():.3f}"
@@ -1006,7 +1100,7 @@ def build_context(args):
     # history_backfill_first_frame: schema-v2 trainers seed the history with the
     # first live frame. Legacy descriptors keep the sim2sim zero-fill so old
     # policies replay exactly as they were validated.
-    backfill_history = bool(deploy_cfg.get("history_backfill_first_frame", False)) \
+    backfill_history = bool(deploy_cfg.get("history_backfill_first_frame", False))\
         if deploy_cfg else False
     # Stacked-history layout the NET wants (term-major for the stock mjlab
     # actor, step-major for legacy HIM/IsaacLab exports). Silent if wrong.
@@ -1135,6 +1229,9 @@ def build_context(args):
     _last_contact_w = np.zeros((len(FOOT_GEOM_NAMES), 3))
     _NAN_SLIP = np.full(len(FOOT_GEOM_NAMES), np.nan)
     analytics = None
+    # Only built under --analyze; _rollout reads them behind `analytics`.
+    contact_probe = None
+    self_probe = None
     if args.analyze:
         # Unlimited joints (the wheels spin continuously) carry a meaningless
         # jnt_range of [0, 0]; report them unbounded so the margin-to-hard-stop
@@ -1254,7 +1351,7 @@ def build_context(args):
     # Diagnostic base-kinematics trace (--trace-out).
     trace_rows: list = []
     _WHEEL_BODY_IDS = []
-    for _wn in ("FL_wheel_link", "FR_wheel_link", "RL_wheel_link", "RR_wheel_link"):
+    for _wn in ("FL_wheel", "FR_wheel", "RL_wheel", "RR_wheel"):
         _wid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, _wn)
         if _wid >= 0:
             _WHEEL_BODY_IDS.append(_wid)
@@ -1285,8 +1382,8 @@ def build_context(args):
     if args.video_out:
         # Enlarge the offscreen framebuffer (MuJoCo default 640x480; asking the
         # renderer for more than the framebuffer fails at GL-context init).
-        model.vis.global_.offwidth = 960
-        model.vis.global_.offheight = 540
+        model.vis.global_.offwidth = max(960, int(args.video_width))
+        model.vis.global_.offheight = max(540, int(args.video_height))
         renderer = mujoco.Renderer(model, width=args.video_width,
                                    height=args.video_height)
         if args.track_cam and args.cam_mode == "auto":
@@ -1404,7 +1501,7 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
             break
 
         if data.time + 1e-6 < last_sim_time:
-            print(f"[INFO] Reset detected (sim time jumped {last_sim_time:.2f}s → {data.time:.2f}s). "
+            print(f"[INFO] Reset detected (sim time jumped {last_sim_time:.2f}s -> {data.time:.2f}s). "
                   "Re-anchoring wall clock and clearing policy history.")
             wall_start = _time.perf_counter()
             sim_anchor = data.time
@@ -1603,11 +1700,15 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
                 # pitch from projected gravity: g_b[0] = sin(pitch); nose-up < 0
                 _pitch = float(np.degrees(np.arcsin(np.clip(proj_grav[0], -1.0, 1.0))))
                 _wz = [float(data.xpos[wid][2]) for wid in _WHEEL_BODY_IDS] if _WHEEL_BODY_IDS else [0.0]
+                # Per-wheel axle heights (FL, FR, RL, RR) and base y let a gait be
+                # read off the trace: which wheels leave the ground, and together or not.
+                _wz4 = (_wz + [0.0] * 4)[:4]
                 trace_rows.append((
                     float(data.time), float(data.xpos[base_id][0]),
                     float(data.xpos[base_id][2]), float(_lv[0]),
                     float(cmd_vel[0]), _pitch,
                     float(np.mean(np.abs(jvel[WHEEL_COLUMN_IDX]))), float(min(_wz)),
+                    float(data.xpos[base_id][1]), *_wz4,
                 ))
             if ps % 25 == 0:
                 lin_vel = root_link_lin_vel_b(data, base_id, rot).astype(np.float32)
@@ -1698,7 +1799,8 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
         recorder.close()
     if args.trace_out is not None and trace_rows:
         os.makedirs(os.path.dirname(args.trace_out) or ".", exist_ok=True)
-        header = "t,base_x,base_z,vfwd_body,cmd_vx,pitch_deg,mean_wheel_speed,min_wheel_z"
+        header = ("t,base_x,base_z,vfwd_body,cmd_vx,pitch_deg,mean_wheel_speed,min_wheel_z,"
+                  "base_y,wheel_z_FL,wheel_z_FR,wheel_z_RL,wheel_z_RR")
         np.savetxt(args.trace_out, np.array(trace_rows, dtype=np.float32),
                    delimiter=",", header=header, comments="")
         print(f"[INFO] Trace written: {args.trace_out} ({len(trace_rows)} rows)")
@@ -1728,7 +1830,10 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
 
 def main():
     args = _build_parser().parse_args()
-    _rollout(**vars(build_context(args)))
+    ctx = build_context(args)
+    if ctx is None:  # --actuator-report: setup printed the model, nothing to roll out
+        return
+    _rollout(**vars(ctx))
 
 if __name__ == "__main__":
     try:

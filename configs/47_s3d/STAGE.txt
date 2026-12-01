@@ -1,0 +1,4 @@
+stage 47_s3d
+parent: s3b @2260
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2
+end checkpoints: 2270

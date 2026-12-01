@@ -1,0 +1,4 @@
+stage 21_arm12
+parent: arm11 @150 (warm start, counter reset)
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm12
+end checkpoints: 50

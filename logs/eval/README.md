@@ -1,0 +1,14 @@
+# Evaluation results of final.pt (m14 @3289)
+
+All runs use xTerra's MuJoCo driver with the measured leg torque-speed curve, braking limited by the same curve, and
+sensor noise on unless the file says otherwise. These are the results behind `submission/MODEL_CARD.md`.
+
+| folder | what |
+|---|---|
+| `tracking_table/` | `scripts/eval_policy_dhav1w.py`, flat, 8 s per command: tracking error, CoT, height per command (`runs.csv`, `summary.csv`, figures) |
+| `dash_100m/` | 100 m from standing at the 7 m/s command, 36 noise seeds at 0 / 10 / 20 / 30 ms action delay: peak, held speed, time, wheel distance, launch dip, pitch, motor-limit use; speed bands and launch profiles |
+| `obstacles_pushes_payload/` | obstacle group (uneven 4 / 8 cm, 10 cm blocks / bars / step, mixed), push group (250 N, 0.1 s; standing, half speed, top speed, turning, braking, three in a row) and sim-to-real group (delay, noise, encoder bias, kp / kd x0.8 / 1.2, torque x0.8), per noise seed |
+| `commands_slopes_payload/` | every command of the declared range on flat, 15 and 25 degree slopes and with a 10 kg off-centre payload; combined (vx, vy, wz) commands and command switches |
+| `friction/` | wheel spacing and falls at wheel friction 0.2 / 0.4 / 0.8 / 1.0 (stand, walk, dash, turn) |
+| `torque_study/` | per joint: torque against speed with the motor limit, share of time near the limit, at commands 5 / 6.5 / 7 |
+| `football_pitch/` | 100 m at command 6.5 on a football-pitch model (bump grades 10 / 20 / 35 mm, friction 0.2-0.8); `MODEL.md` = the model and its sources |

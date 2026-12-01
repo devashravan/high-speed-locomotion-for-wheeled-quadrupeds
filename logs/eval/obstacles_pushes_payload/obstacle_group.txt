@@ -1,0 +1,53 @@
+egj_c3200_nz0_measured        16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,1,FAIL,fell (roll) at 64.7 m
+      E,blocks_10cm,2,FAIL,self-collision
+egj_c3200_nz1_measured        15/18  (E 15/18)  all114: 15/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,0,FAIL,ended: stuck
+      E,blocks_10cm,1,FAIL,fell (roll) at 78.9 m
+      E,mixed,0,FAIL,self-collision
+egj_c3200_nz2_measured        17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,2,FAIL,self-collision
+egj_c3200_nz3_measured        17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,2,FAIL,fell (roll) at 13.6 m; self-collision
+egj_c3200_nz4_measured        12/18  (E 12/18)  all114: 12/18
+                             fails: E:bars_10cm, E:blocks_10cm
+      E,bars_10cm,0,FAIL,self-collision
+      E,bars_10cm,1,FAIL,self-collision
+      E,bars_10cm,2,FAIL,self-collision
+      E,blocks_10cm,0,FAIL,ended: stuck
+      E,blocks_10cm,1,FAIL,ended: stuck
+      E,blocks_10cm,2,FAIL,fell (roll) at 33.0 m
+egj_c3200_nz5_measured        15/18  (E 15/18)  all114: 15/18
+                             fails: E:blocks_10cm, E:mixed, E:uneven_8cm
+      E,uneven_8cm,1,FAIL,self-collision
+      E,blocks_10cm,0,FAIL,self-collision
+      E,mixed,0,FAIL,self-collision
+egj_c3289_nz0_measured        16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,0,FAIL,ended: stuck
+      E,mixed,0,FAIL,self-collision
+egj_c3289_nz1_measured        16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,1,FAIL,ended: stuck
+      E,mixed,0,FAIL,self-collision
+egj_c3289_nz2_measured        14/18  (E 14/18)  all114: 14/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,1,FAIL,fell (roll) at 20.2 m
+      E,blocks_10cm,2,FAIL,fell (pitch) at 33.6 m
+      E,mixed,1,FAIL,self-collision
+      E,mixed,2,FAIL,self-collision
+egj_c3289_nz3_measured        17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,0,FAIL,fell (roll) at 31.2 m; self-collision
+egj_c3289_nz4_measured        15/18  (E 15/18)  all114: 15/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,0,FAIL,self-collision; left the track
+      E,blocks_10cm,1,FAIL,ended: stuck
+      E,mixed,0,FAIL,self-collision
+egj_c3289_nz5_measured        18/18  (E 18/18)  all114: 18/18
+                             fails: 
+EGJ_DONE 07:22

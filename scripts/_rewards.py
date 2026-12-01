@@ -64,7 +64,7 @@ def _lenient_yaml(path: str) -> dict:
         "tag:yaml.org,2002:python/tuple",
         lambda l, n: tuple(l.construct_sequence(n, deep=True)))
 
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return yaml.load(f, Loader=_Loader) or {}
 
 

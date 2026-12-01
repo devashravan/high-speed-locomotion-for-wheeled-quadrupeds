@@ -1,0 +1,4 @@
+stage 17_own2
+parent: warm_entry59 @119
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-FastV65
+end checkpoints: 200

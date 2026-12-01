@@ -1,0 +1,4 @@
+stage 18_stab2
+parent: own2 @200 (warm start, counter reset)
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Stab2
+end checkpoints: 250

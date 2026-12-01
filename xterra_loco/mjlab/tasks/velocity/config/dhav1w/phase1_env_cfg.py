@@ -122,20 +122,20 @@ _PHASE1_TERRAIN_CFG = TerrainGeneratorCfg(
         # overflow bound.
         "random_rough": HfRandomUniformTerrainCfg(
             proportion=0.35,
-            noise_range=(0.005, 0.05),
+            noise_range=(0.005, 0.075),
             noise_step=0.005,
             downsampled_scale=0.2,
             horizontal_scale=0.2,
         ),
         "hf_pyramid_slope": HfPyramidSlopedTerrainCfg(
             proportion=0.15,
-            slope_range=(0.0, 0.364),  # tan(20 deg)
+            slope_range=(0.0, 0.466),  # tan(20 deg)
             platform_width=3.0,
             horizontal_scale=0.2,
         ),
         "hf_pyramid_slope_inv": HfPyramidSlopedTerrainCfg(
             proportion=0.15,
-            slope_range=(0.0, 0.364),
+            slope_range=(0.0, 0.466),
             platform_width=3.0,
             inverted=True,
             horizontal_scale=0.2,

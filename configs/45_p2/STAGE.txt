@@ -1,0 +1,4 @@
+stage 45_p2
+parent: p1 @2080
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2
+end checkpoints: 2160

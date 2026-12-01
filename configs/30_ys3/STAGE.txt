@@ -1,0 +1,4 @@
+stage 30_ys3
+parent: w3b @587
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm21YS
+end checkpoints: 620

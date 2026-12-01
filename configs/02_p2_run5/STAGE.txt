@@ -1,0 +1,4 @@
+stage 02_p2_run5
+parent: p2_run1 @1000 (warm start, counter reset); run3-5 resume
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase2
+end checkpoints: 3500

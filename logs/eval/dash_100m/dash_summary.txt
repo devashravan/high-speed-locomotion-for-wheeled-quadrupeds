@@ -1,0 +1,11 @@
+ps_c3100     | 6.464 / 6.149 | 283.0 / 165.3 |  0/0/0 / 0/8/0  |  3.7  -2.1 |  -45   -183 |    401 /   303 | 384    384 |  -0.8  -1.1 | 24.4 / 53.7 / 16.8 | 41.3
+delay  0 ms ps_c3100   | peak mean 6.4637 min 6.3999 max 6.4922; seeds >= 6.15: 36/36 | held 6.346 | 100 m 17.37 s | wheel gap min 283.0 mm 
+delay 30 ms ps_c3100   | peak mean 6.1494 min 6.0707 max 6.2665; seeds >= 6.15: 16/36 | held 5.992 | 100 m 18.90 s | wheel gap min 165.3 mm 
+label        | peak 0 / 30   | gap 0 / 30    | falls 0 / 30  | dip  pitch | F / R wheel | spacing med/p5 | tracks F R | hips F R    | duty w / k / t   | wheel max
+skip 3290
+ps_c3200     | 6.471 / 6.143 | 289.7 / 164.9 |  0/0/0 / 0/5/0  |  3.7  -2.1 |  -45   -184 |    401 /   303 | 384    383 |  -0.9  -1.2 | 24.6 / 53.6 / 16.5 | 41.2
+delay  0 ms ps_c3200   | peak mean 6.4713 min 6.4328 max 6.5101; seeds >= 6.15: 36/36 | held 6.353 | 100 m 17.34 s | wheel gap min 289.7 mm 
+delay 30 ms ps_c3200   | peak mean 6.1433 min 6.0992 max 6.2193; seeds >= 6.15: 14/36 | held 5.997 | 100 m 18.85 s | wheel gap min 164.9 mm 
+ps_c3289     | 6.475 / 6.143 | 288.1 / 167.4 |  0/0/0 / 0/9/0  |  3.8  -2.0 |  -45   -184 |    401 /   303 | 384    383 |  -0.8  -1.2 | 27.5 / 53.3 / 16.1 | 41.2
+delay  0 ms ps_c3289   | peak mean 6.4750 min 6.4002 max 6.5132; seeds >= 6.15: 36/36 | held 6.356 | 100 m 17.31 s | wheel gap min 288.1 mm 
+delay 30 ms ps_c3289   | peak mean 6.1433 min 6.1001 max 6.2080; seeds >= 6.15: 16/36 | held 5.997 | 100 m 18.84 s | wheel gap min 167.4 mm 

@@ -1,0 +1,4 @@
+stage 15_entry59
+parent: p4_track2 @5500 (warm start, counter reset)
+task: Phase 7 course-entry run (separate code line, see CHANGES.md)
+end checkpoints: 59

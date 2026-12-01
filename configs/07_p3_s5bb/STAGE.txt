@@ -1,0 +1,4 @@
+stage 07_p3_s5bb
+parent: p3_s4m @7800
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3 (XT_STAGE=5, sprint lane)
+end checkpoints: 9799

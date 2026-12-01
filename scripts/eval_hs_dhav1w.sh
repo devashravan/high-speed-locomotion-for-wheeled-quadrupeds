@@ -31,6 +31,8 @@ CKPT="$1"; shift
 
 # Override with PY=... if your interpreter is not on PATH.
 PY="${PY:-python}"
+# Windows consoles/pipes default to cp1252; keep non-ASCII log text printable.
+export PYTHONUTF8="${PYTHONUTF8:-1}"
 RUN="$(basename "$(dirname "$CKPT")")"
 STEM="$(basename "${CKPT%.*}")"
 OUT="${OUT:-$REPO/analysis/hs_dhav1w/$RUN/$STEM}"

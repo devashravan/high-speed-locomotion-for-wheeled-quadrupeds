@@ -1,0 +1,4 @@
+stage 19_arm10
+parent: stab2 @250 (warm start, counter reset)
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm10
+end checkpoints: 150

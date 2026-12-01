@@ -1,0 +1,4 @@
+stage 22_arm15
+parent: arm12 @50 (counter continuous from here)
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Arm15
+end checkpoints: 199
