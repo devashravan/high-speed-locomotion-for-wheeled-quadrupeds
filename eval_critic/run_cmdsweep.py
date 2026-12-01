@@ -44,7 +44,8 @@ def main():
                     h = np.mean([m["vx_held"] for m in ms_])
                     t = np.mean([m["dash_time_s"] for m in ms_])
                     bad = sum(bool(m.get("fell") or m.get("self_collision")) for m in ms_)
-                    cells.append(f"{c:g}: {t:.2f}s {h:.2f} ({h - c:+.2f})" + (f" c{bad}" if bad else ""))
+                    clr = min(m.get("min_clearance_m") or 9.0 for m in ms_)
+                    cells.append(f"{c:g}: {t:.2f}s {h:.2f} ({h - c:+.2f}) {clr:.3f}" + (f" c{bad}" if bad else ""))
                 print(f"{lab:9} {ms:2d}ms | " + " | ".join(cells))
         return
     policy = Path(a.policy).resolve()
