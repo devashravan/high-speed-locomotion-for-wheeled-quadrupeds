@@ -5,17 +5,17 @@ Use the same checkout and virtual environment that completed Phase 6. The traini
 In Windows PowerShell, from this checkout:
 
 ```powershell
-scp ".\analysis\phase7\phase7_training.tar.gz" mars@<host>:~/
-ssh mars@<host>
+scp ".\analysis\phase7\phase7_training.tar.gz" user@<host>:~/
+ssh user@<host>
 ```
 
 On the training machine:
 
 ```bash
-cd ~/hsl_lead
+cd ~/train_root
 tar -xzf ~/phase7_training.tar.gz
 source ~/venvs/dhav/bin/activate
-tmux new-session -d -s phase7_recovery 'cd ~/hsl_lead && source ~/venvs/dhav/bin/activate && ENVS=1024 UPDATES=250 VARIANT=Recovery bash scripts/train_phase7.sh runs/phase7_blend/model_blend.pt'
+tmux new-session -d -s phase7_recovery 'cd ~/train_root && source ~/venvs/dhav/bin/activate && ENVS=1024 UPDATES=250 VARIANT=Recovery bash scripts/train_phase7.sh runs/phase7_blend/model_blend.pt'
 tmux attach -t phase7_recovery
 ```
 
@@ -32,7 +32,7 @@ The local pilot used 64 environments, 60 updates and seed 42. At 1,024 environme
 For TensorBoard, use an unused port. From Windows PowerShell:
 
 ```powershell
-ssh -L 6017:127.0.0.1:6017 mars@<host> 'cd ~/hsl_lead && ~/venvs/dhav/bin/tensorboard --logdir logs/him_rsl_rl/mjlab/dhav1w/phase7 --host 127.0.0.1 --port 6017'
+ssh -L 6017:127.0.0.1:6017 user@<host> 'cd ~/train_root && ~/venvs/dhav/bin/tensorboard --logdir logs/him_rsl_rl/mjlab/dhav1w/phase7 --host 127.0.0.1 --port 6017'
 ```
 
 Open **http://127.0.0.1:6017**. In Entry, inspect `Loss/entry/demo_huber`, `Loss/entry/step_size` and `Loss/entry/live_action_rms_p95`. An accepted step has positive step size. The 0.02 upper bound on sampled action RMS applies only to the auxiliary update. Also inspect directional torque use, straight-course error, speed and contact terminations. Use evaluator results to choose a policy.
@@ -40,7 +40,7 @@ Open **http://127.0.0.1:6017**. In Entry, inspect `Loss/entry/demo_huber`, `Loss
 To test an intermediate export, in another the training machine shell:
 
 ```bash
-cd ~/hsl_lead
+cd ~/train_root
 source ~/venvs/dhav/bin/activate
 run=$(ls -dt logs/him_rsl_rl/mjlab/dhav1w/phase7/*_phase7_Recovery_* | head -1)
 python scripts/custom_eval_dhav1w.py --policy "$run/model_50_jit.pt" \
