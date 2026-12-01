@@ -26,8 +26,8 @@ Iteration numbers follow the training runner's update counter. It restarts at wa
 | 10_p3_course | p3_sprint2 @11800 | model_13500.pt, model_14799.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Course` | yes | - | yes | from its shipped parent with the recorded config / settings |
 | 11_p3_turn | p3_course @14799 | model_17000.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Turn` | yes | - | yes | from its shipped parent with the recorded config / settings |
 | 12_p3_soup | p3_course @13500 + @14799 + p3_turn @17000 | soup_13500_14799_17000.pt | `weight average (scripts/soup_checkpoints.py)` | - | - | yes | `scripts/soup_checkpoints.py` on the three shipped parents |
-| 13_p4_track | p3_soup (warm start, counter reset) | **missing** | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Track` | - | - | yes | record only |
-| 14_p4_track2 | p4_track @3999 | model_5500.pt, model_6998.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Track2` | - | - | - | parent not shipped (stage 13) |
+| 13_p4_track | p3_soup (warm start, counter reset) | model_3999.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Track` | yes | - | yes | from its shipped parent with the recorded config / settings |
+| 14_p4_track2 | p4_track @3999 | model_5500.pt, model_6998.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Track2` | yes | - | yes | from its shipped parent with the recorded config / settings |
 | 15_entry59 | p4_track2 @5500 (warm start, counter reset) | model_59.pt | `Phase 7 course-entry run (separate code line, see CHANGES.md)` | yes | - | yes | record only (separate code line) |
 | 16_warm_entry59 | entry59 @59 (warm start, counter reset) | model_119.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-FastV65` | yes | - | yes | from its shipped parent with the recorded config / settings |
 | 17_own2 | warm_entry59 @119 | model_200.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-FastV65` | yes | - | yes | from its shipped parent with the recorded config / settings |
@@ -77,9 +77,20 @@ Iteration numbers follow the training runner's update counter. It restarts at wa
   Stages 36–52 use the same task and algorithm as m14; their variables are in `configs/NN_name/<name>_settings.txt` and the
   run log.
 
+**Exact code of the early stages.** Stages 01–11 ran on earlier versions of the Phase2 / Phase3 configs (later renumbered,
+one change reverted). The code each ran on is in the repository's git history (other branches of this repository):
+
+| commit | code of |
+|---|---|
+| `acb50e1` | Phase2 task, stages 01–02 |
+| `a282371` | Phase3 Stage 5b, sprint lane (stage 07; stages 03–06 ran on the Phase3 stages before it) |
+| `9e4cafc` | training on the evaluator's wheel contact (Phase3, before stage 08) |
+| `274c757` | Phase3-Sprint, stage 08 (stage 09 adds `phase3_sprint2_*` on top) |
+| `cbd0618` | Phase3-Course, stage 10 |
+| `e667b04` | Phase3-Turn, stage 11 |
+
 **Known gaps** (details in `CHANGES.md`):
-- Stage 13's end checkpoint (`p4_track` @3999) is not in this repository. Stage 14 starts from it; stage 14's own end
-  checkpoints are shipped.
-- Stages 01–11 ran on earlier versions of the Phase2 / Phase3 configs (later renumbered, one change reverted).
+- Stages 01–18 have no console run log (they printed to a terminal); their TensorBoard curves, configs and checkpoints
+  are shipped.
 - Stage 15 was trained with recorded target actions that are no longer available.
 - The teacher file of stage 45 (p2) was lost; its rule settings are recorded in `CHANGES.md`.

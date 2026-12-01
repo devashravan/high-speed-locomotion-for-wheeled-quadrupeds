@@ -21,6 +21,8 @@ cc24444819f85cfce3d291c8b00ef69f  checkpoints/10_p3_course/model_14799_jit.pt  1
 6f73d8c2f49d23ad845198f2f0178370  checkpoints/11_p3_turn/model_17000_jit.pt  1904420
 f9a13355a6ce03396580fd32c78a22e8  checkpoints/12_p3_soup/soup_13500_14799_17000.pt  10247781
 8d4c3342bb6ee370093060471b81539d  checkpoints/12_p3_soup/soup_13500_14799_17000_jit.pt  1905482
+d67402fa2825ccd91123da85eb177bf5  checkpoints/13_p4_track/model_3999.pt  10246389
+e7714f7b4d6e64ae2280917e02e6f54e  checkpoints/13_p4_track/model_3999_jit.pt  1904370
 885693f972ec4f473fc083bc5b8c5915  checkpoints/14_p4_track2/model_5500.pt  10246453
 580dc7865dc7cf97d4cfd0c8b7abe7d8  checkpoints/14_p4_track2/model_5500_jit.pt  1904370
 a16a5d59601dd3fd8b8845e22100cdc7  checkpoints/14_p4_track2/model_6998.pt  10246453

@@ -1,5 +1,4 @@
 stage 13_p4_track
 parent: p3_soup (warm start, counter reset)
 task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Track
-end checkpoints: -
-NOTE: model_3999.pt (end checkpoint) not in this repository
+end checkpoints: 3999

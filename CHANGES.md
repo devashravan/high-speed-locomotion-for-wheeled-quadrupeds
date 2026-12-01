@@ -425,7 +425,7 @@ Every finalist stopped at the course's corridor at commands of 2 m/s or more.
 #### 13_p4_track: one tracker on the PS terrain, cap 6 -> 9 m/s earned
 
 - **Parent:** p3_soup (warm start, counter reset). **Task:** `Phase4-Track` (`phase4_track_env_cfg.py`).
-  **Updates:** 4000. The end checkpoint 3999 is not in the repository (section 3).
+  **Updates:** 4000. End checkpoint 3999 in `checkpoints/13_p4_track/`.
 - **Why:** the soup did not track commands above 3 m/s (a 3.5 command gave 5.27 m/s): `sprint_speed` paid raw
   speed from 3.0 to 6.0 m/s for any command of 3.5 or more. 6 m/s was our own ceiling. The organisers' answers
   described the test as a sprint with a short uneven section, no stairs, and one fall or one self-collision fails
@@ -974,10 +974,6 @@ rules are off.
 
 ## 3. Known gaps
 
-- **Stage 13 end checkpoint missing.** `p4_track` @3999 is not in the repository (`checkpoints/13_p4_track/` is
-  empty; the latest local checkpoint of that run was 3000). Stage 14 therefore cannot be re-run from the repository;
-  its checkpoints 5500 and 6998 are shipped. No TensorBoard events are shipped for stages 13 and 14, and stage 14
-  has only its `deploy.yaml`.
 - **The p2 teacher file was lost.** The posture teacher of stage 45 (front calf, thigh and hip offsets on p1 @2080
   for commands 0.5 to 5.5 m/s) is not in `checkpoints/teachers/`. It has to be rebuilt from its recorded rule
   settings; the rebuilt file is not guaranteed to be identical.
@@ -985,7 +981,7 @@ rules are off.
   the work went on (old stages 3 / 4 / 5 became 4 / 5 / 6, then the speed stage was inserted as 5), and the first
   Stage 2 variant was reverted. Today's `phase3_env_cfg.py` at a given `XT_STAGE` is therefore not byte-for-byte
   what ran. Stages 01 to 12 are recorded (checkpoints, `env.yaml` / `agent.yaml` / `deploy.yaml`, curves), not
-  exactly re-runnable. The exact code is in the history of the development repository (commits `acb50e1` for
+  exactly re-runnable. The exact code is in this repository's git history, on other branches (`train/LINEAGE.md`; commits `acb50e1` for
   Phase2, `a282371` for the Stage 5 sprint lane, `9e4cafc`, `274c757`, `cbd0618` and `e667b04` for the EvalContact,
   Sprint, Course and Turn tasks).
 - **Entry 59 (stage 15)** was trained on a separate code line whose task is not in this repository, and its
