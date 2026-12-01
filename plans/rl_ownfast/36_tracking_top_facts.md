@@ -40,3 +40,29 @@ r12 / r13 sprint teacher) only labels rows with all six commands >= 6.49, and is
 | grass wheel-contact runs / 96 | 44 | 43 | 45 |
 Launch, stance, pushes 17/17, low / lateral tracking unchanged. r13 gains only command 7 at 15 / 20 ms and adds
 obstacle falls. Base for the next stage: r9tb @89.
+
+## Lever probes on r9tb (pwrap_of, command gate 5.5:6.5 only; held m/s at cmd 6.5 / 7; 3-6 seeds)
+| | 0 ms | 15 ms | 20 ms |
+|---|---|---|---|
+| r9tb | 6.26 / 6.30 | 6.34 / 6.52 | 6.33 / 6.47 |
+| z4 rear-thigh lead 0.6 | 6.16 / 6.15 (worse) | 6.56 / 6.74 | 6.53 / 6.68 |
+| z1 V3 levers ungated | 6.22 / 6.25 | 6.50 / 6.71 | 6.49 / 6.68 |
+| z3 front stroke 0.15 | 6.33 / 6.40 | 6.36 / 6.58 | 6.33 / 6.52 (clr 0.039) |
+| z7 front stroke 0.15 + rear stroke 0.10 | 6.44 / 6.50 (100 m 16.89 / 16.75) | (running) | (running) |
+Levers are delay-dependent: rear lead helps 15 / 20 ms and hurts 0 ms; stroke (front + rear) lifts the 0 ms ceiling.
+
+## Claude proposal r14 and Codex round 1 (agreed direction, 23:55)
+Base = anchor = r9tb @89 (r13 adds obstacle falls; its gains are only cmd >= 6.75 at 15 / 20 ms).
+Codex: per-delay teacher (not one compromise); r5 band ends at 6.0 (taper 0.25); blend anchor -> top-speed targets over
+commands 6.0 - 6.5 on clean, flat, unloaded, straight, settled rows; masks disjoint, active rows logged by command and
+delay; weight 3, 30-update blend, <= 90 updates; GPU 0 labels at the requested command, GPU 3 same wrappers with a
+per-delay command calibration (monotonic segments only, capped +-0.15 m/s; if calibration fails the probes, GPU 3 =
+GPU 0 with seed 7); weight-3 anchor on obstacle / loaded-stop rows; env and observations unchanged; 30 ms rows = anchor;
+10 ms probed separately before assigning a teacher. Teacher selection per delay: shortest 100 m among variants that
+improve 6.5 tracking, clear 0.050 m with zero flat contacts, keep mu 0.2 launch >= 0.385 m / <= 15 deg and add no
+obstacle falls (launch kept as the anchor through a smooth settled-speed gate).
+Screens 20 / 30: stop on new flat contacts / falls, clearance < 0.048 at 6.5 or 7, launch breach, a reproducible new
+obstacle fall; recheck 60 / 89. Accept: 6.5 held within 0.10 of the command at 0 / 15 / 20 ms; 0 flat contacts and
+clearance >= 0.050; >= 0.10 s off r9tb's 100 m at each delay on the same command grid; obstacles >= 12/18 with zero
+gate falls, multi-seed obstacles and payload no worse; pushes 17/17; grass <= 44/96; gait, stance, low-speed tracking
+as r9tb; 30 ms reported.
