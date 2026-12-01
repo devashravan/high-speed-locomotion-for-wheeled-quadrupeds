@@ -88,3 +88,26 @@ turf 0.21 / long 0.07 / firm 0.06, front-knee overspeed share of moving steps tu
 Bug found by the smoke and fixed before launch: R10BCPPO had shadowed R2A2BCPPO's _teacher / _t_path / _t_jit (the
 low-speed teacher); all r10 attributes now _r10-prefixed, tests/test_r10_runtime.py guards it.
 Launch: r10k (penalty w 4) on GPU 0, r10c (control) on GPU 3 (GPU 1 taken by another user), chain r10_chain.sh.
+
+## r10 result (17:10; flip, matched seeds, vs r9tb @89)
+| | r9tb @89 | r10k @89 (penalty w 4) | r10c @89 (control) |
+|---|---|---|---|
+| grass wheel-contact runs / 96 (15 / 20 ms) | 44 | 36 | 44 |
+| grass falls | 0 | 0 | 0 |
+| grass paired dt 15 / 20 ms | - | +0.056 / +0.090 | +0.054 / +0.125 |
+| flat 100 m 15 / 20 ms | 16.59 / 16.68 | 16.70 / 16.81 | 16.70 / 16.80 |
+| flat dashes clean, clearance | 0 c, 0.053 | 0 c, 0.051 / 0.053 | 0 c, 0.052 / 0.054 |
+Turf subset (32 runs) over updates 20 / 30 / 60 / 89: r10k 14 / 13 / 14 / 12, r10c 19 / 13 / 10 / 17 (r9tb 21).
+Neither passes (contacts <= 33, dt <= +0.05, flat <= 16.59 / 16.68). The penalty cuts contacts 18 % vs its control.
+Flat speed: both arms equal at update 20 (16.59 / 16.69), then drift together to 16.70 / 16.80 by 60 - 89: the sprint
+rows lost their weight-3 labels (r9t had the ld30 teacher at w 3; r10 has the anchor with r3's sprint relax 0.35 on
+thigh / knee), the same drift as r9sa. Not the penalty (the control drifts the same).
+
+## Claude round 3: r10b
+1. Sprint hold: on NON-turf sprint rows (clean, straight, not stopping, all six commands >= 6.5) the anchor (r9tb) labels
+   at weight 3 on all 16 outputs (as r9t's sprint rows), so the flat sprint stays r9tb's.
+2. Turf: arm A (GPU 0) = penalty w 4 + BC release on turf-cohort sprint rows (legs x 0.25, wheels kept; the release
+   Codex deferred until the penalty effect was measured: -18 % contacts vs control, no gait cost beyond the shared drift);
+   arm B (GPU 3) = penalty w 12, no release.
+3. Fresh from r9tb @89, anchor r9tb @89, 90 updates, same screens / early stop / acceptance.
+Question: agree or change?
