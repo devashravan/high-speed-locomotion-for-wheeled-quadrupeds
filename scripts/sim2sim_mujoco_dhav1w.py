@@ -954,6 +954,9 @@ def _build_parser():
         type=float, nargs=3, default=[0.5, 0.0, 0.0],
         help="Commanded (lin_vel_x, lin_vel_y, ang_vel_z).",
     )
+    parser.add_argument("--print-every", type=float, default=0.0,
+                        help="Print a status line (speed, height, wheel speed) every this "
+                             "many seconds of sim time; 0 (default) prints none.")
     parser.add_argument("--duration", type=float, default=None,
                         help="Run for this many seconds, then exit. Required for --video-out.")
     parser.add_argument("--push-force-n", type=float, default=None,
@@ -1229,6 +1232,7 @@ def build_context(args):
     _last_contact_w = np.zeros((len(FOOT_GEOM_NAMES), 3))
     _NAN_SLIP = np.full(len(FOOT_GEOM_NAMES), np.nan)
     analytics = None
+    contact_probe = self_probe = None  # built (and read) only with --analyze
     # Only built under --analyze; _rollout reads them behind `analytics`.
     contact_probe = None
     self_probe = None
@@ -1710,7 +1714,7 @@ def _rollout(*, _NAN_SLIP, _WHEEL_BODY_IDS, _act_hist, _is_position_joint,
                     float(np.mean(np.abs(jvel[WHEEL_COLUMN_IDX]))), float(min(_wz)),
                     float(data.xpos[base_id][1]), *_wz4,
                 ))
-            if ps % 25 == 0:
+            if args.print_every > 0 and ps % max(1, round(args.print_every / (decimation * model.opt.timestep))) == 0:
                 lin_vel = root_link_lin_vel_b(data, base_id, rot).astype(np.float32)
                 h = float(data.xpos[base_id][2])
                 wheel_speed_mean = float(np.mean(np.abs(jvel[WHEEL_COLUMN_IDX])))
