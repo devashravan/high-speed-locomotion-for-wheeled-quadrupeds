@@ -77,7 +77,8 @@ torque-speed curve with braking limited by the same curve (`scripts/_actuator.py
 ## 5. Layout
 
 ```
-final.pt                 the submitted policy (TorchScript)
+final.pt, deploy.yaml    the submitted policy (TorchScript) and its contract (gains, scales, joint order, command range);
+agent.yaml               xTerra's tools read deploy.yaml from the policy's folder. Same files as submission/
 submission/              final.pt, final_weights.pt (training state), deploy.yaml, agent.yaml, MODEL_CARD.md
 runners/                 how the policy is defined, loaded and run
 xterra_loco/             environment, rewards, curricula, domain randomisation, PPO + copy term (training code)
