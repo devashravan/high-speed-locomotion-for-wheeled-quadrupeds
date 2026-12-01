@@ -52,7 +52,8 @@ def main():
     for c in cmds:
         for ms in lats:
             for s in range(a.seeds):
-                args = ["--cmd-vel", c, 0, 0, *run_gate.DASH[4:], "--latency-ms", ms, "--seed", s, "--no-timeseries"]
+                args = [str(v) for v in ("--cmd-vel", c, 0, 0, *run_gate.DASH[4:], "--latency-ms", ms, "--seed", s,
+                                         "--no-timeseries")]
                 todo.append((policy, a.label, "flip", "sweep", f"c{c:g}_lat{ms}_s{s}", args))
     print(f"{a.label}: {len(todo)} runs", flush=True)
     res = {"ok": 0, "skip": 0, "ERROR": 0}
