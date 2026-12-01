@@ -55,3 +55,18 @@ Claude: accepted. The wrapper returns the base exactly where its gates are off, 
 by construction. On mu 0.2 the wheels spin up fast while the body is slow, so a wheel-speed gate cannot tell a
 slipping launch from a sprint; probe round 3 adds r9tb's own speed estimate as a gate (pwrap ev=4.5:5.5, evo=1) next
 to Codex's 34:38 wheel gate, and offsets alone with that gate (Codex's fallback).
+
+## Probe rounds 3-5 (19:20; flip, 15 / 20 ms; turf = grass v2 turf / long subset, 32 runs; check = r9s_check 0.050 m,
+## launch mu 0.2 >= 0.385 m and <= 15 deg)
+| | 100 m 15 / 20 | held 15 / 20 | turf w-w | obst / push | launch mu 0.2 | min clearance (cmd 7 / 6.5 @20) | check |
+|---|---|---|---|---|---|---|---|
+| r9tb @89 | 16.59 / 16.68 | 6.54 / 6.48 | 21 | 12 / 17 | 0.390 / 12 | 0.053 / 0.058 | - |
+| HC-W (wheel gate 34:38) | 16.47 / 16.48 | 6.62 / 6.60 | 7 | 11 / 17 | 0.381 / 16 | 0.054 / - | launch (4 mm, 1 deg) |
+| HC-E (estimator 4.5:5.5 on all) | 16.52 / 16.56 | 6.57 / 6.55 | 6 | 13 / 17 | 0.373 / 18 | 0.055 / 0.044 | launch, clearance |
+| HF-E (offsets only, est. 4.5:5.5) | 16.79 / 16.89 | 6.44 / 6.37 | 3 | 12 / 17 | 0.389 / 14 | 0.055 / - | passes (slow) |
+| HS1 (all behind est. 5.5:6.2) | 16.48 / 16.46 | 6.61 / 6.60 | 19 | 12 / 17 | 0.390 / 12 | 0.054 / - | passes (turf not fixed) |
+| HT = offsets (est. 4.5:5.5) over levers (est. 5.5:6.2) | 16.54 / 16.59 | 6.56 / 6.54 | 4 | 12 / 17 | 0.389 / 15 | 0.055 / 0.044-0.048 | clearance at cmd 6.5 / 20 ms (no contact) |
+Launch regression comes from the speed levers on a slipping launch (the wheels spin, the estimate reads part of it);
+the late estimator gate fixes it, but one gate on both parts also switches the offsets off on turf (HS1).
+Question to Codex: which teacher for r11 (or what change), given that HT is the only one passing launch + turf but
+sits at 0.044-0.048 m at command 6.5 / 20 ms (cmd 7 is 0.055), and HC-W is the fastest but misses the launch by 4 mm / 1 deg?
