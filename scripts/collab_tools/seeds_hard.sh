@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# seeds_hard.sh <name> <jit> : the battery's two weak spots as multi-seed proxies (teammate A's evaluator, linear law,
+# seeds_hard.sh <name> <jit> : the battery's two weak spots as multi-seed proxies (rith evaluator, linear law,
 # SEQUENTIAL because terrain scenes are written to a shared file):
 #   steps: 40 m run-up + blocks 10 cm, cmd 6.0, 60 m, seeds 0-4
 #   payload: 10 kg, whole-robot COM +0.07 x, uneven 10 cm after 20 m, cmd 3.6, 60 m, seeds 0-4

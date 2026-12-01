@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The team lead 27 Nov: "clear space from mars and unnecessary very old chkpts from local also if they are already on git".
+# the team lead 27 Nov: "clear space from mars and unnecessary very old chkpts from local also if they are already on git".
 # Mars (only ~/claude_stab/speed): remove the raw per-run traces (timeseries.npz, policy_io.npz, per-run logs) of
 #   FINISHED screens; every metrics.json and every summary .txt stays, and so do the current objective's folders
 #   (d1, d1_sweep, d1_trans, d2), checkpoints, packages and videos. Traces can be regenerated from the checkpoints.

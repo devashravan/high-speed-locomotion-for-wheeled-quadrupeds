@@ -1,4 +1,4 @@
-"""Posture numbers for the tuck / nose-dip brief (25 Nov). From a 100 m dash (teammate A's evaluator timeseries), forward
+"""Posture numbers for the tuck / nose-dip brief (25 Nov). From a 100 m dash (rith evaluator timeseries), forward
 kinematics with the base at the origin: wheel-centre position relative to its thigh pivot (x fore-aft, + = forward; y lateral, +
 = outward), same-side fore-aft spacing and rear / front track, in three windows: stand (last 0.5 s before the command),
 launch (0-2 s after) and cruise (last 4 s); plus pitch / height in each window and joint-angle means (thigh, calf).

@@ -3,7 +3,7 @@
 #  1. what probe c1p1_1185 (trained on c0 + cFL bars only) does on all 9 PS COMs x uneven / bars, delays, flat peak
 #     (c1_screen.sh, label p1185)
 #  2. other policies with the corner load: teammate B 8800 (cap-4 package) cFL bars at 1 / 2 / 3 m/s + standing;
-#     teammate A's Robust3 if a package is on Mars: cFL / c0 bars at max + standing
+#     teammate A Robust3 if a package is on Mars: cFL / c0 bars at max + standing
 #  3. re-centring: COM-vs-footprint offset standing / running for 1076, 1185, teammate B (corner_tq.py) and the
 #     kinematic room for a 7 cm footprint shift (recentre_check.py)
 set -u

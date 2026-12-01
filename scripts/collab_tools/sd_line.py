@@ -1,5 +1,5 @@
 """One line per stride_diag result: the gait and launch numbers that matter for Phase4-Gait.
-Usage: python sd_line.py <diag_dir> [...]   (dirs written by teammate A's scripts/stride_diag_dhav1w.py --only dash)"""
+Usage: python sd_line.py <diag_dir> [...]   (dirs written by rith scripts/stride_diag_dhav1w.py --only dash)"""
 import json
 import os
 import sys

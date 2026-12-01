@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What the Slurm job on ub runs (tools/slurm_job.sbatch calls this file).
 # Payload 29 Nov: SPEED PLAN STAGE 3, run s3a (plans/speed_final_plan.md; the team lead: "yes train stage 3 ... train on
-# [the vamshi GPU]"). Copy the rear-fold teacher b4 (p2 @2160 + kff=0,gate=5:6,wg=30:36,kfr=0.12,fc=-0.025) into
+# [the ub GPU]"). Copy the rear-fold teacher b4 (p2 @2160 + kff=0,gate=5:6,wg=30:36,kfr=0.12,fc=-0.025) into
 # p2 @2160; teacher labels ONLY on straight, flat, unloaded rows commanded above 5 m/s (XT_D2_E_FLAT=1 + the stage 3
 # lines in patch_objd2_alg.txt); every other row of the high band and everything else held to p2.
 # Recipe otherwise = p1 / p2 / p3: LR 2e-5, 10 warm-up + 100 updates, ramp 30, checkpoint every 10.
@@ -89,6 +89,8 @@ export XT_D2_E_ETA95=0 XT_D2_E_ETA985=0 XT_D2_E_WHEEL0=0 XT_D2_E_LEG0=0 XT_D2_E_
 export XT_D2_E_W_SPEED=0 XT_D2_E_W_FA=0 XT_D2_E_W_TRK=0
 export XT_D2_P_JIT=$T XT_D2_P_RAMP=${XT_S3_RAMP:-1} XT_D2_P_W=${XT_S3_PW:-0.05} XT_D2_P_CX=${XT_S3_PCX:-5} XT_D2_P_CXMAX=1e9
 export XT_D2_E_FLAT=${XT_S3_FLAT:-1} XT_D2_NOWATCH=1 XT_D2_LAT=${XT_S3_LAT:-0} XT_D2_LAT_V=${XT_S3_LAT_V:-0.15,1.0}
+export XT_D2_VEC=${XT_S3_VEC:-0} XT_D2_VEC_VX=${XT_S3_VEC_VX:-0.5,6.5}     # m14: combined-command rows (patch_objd2.py)
+export XT_D2_TOP=${XT_S3_TOP:-0} XT_D2_TOP_VX=${XT_S3_TOP_VX:-5.6,7.0}     # m14: straight top-band rows
 unset XT_D2_E_ROFF XT_D2_NOANCHOR1
 export XT_FG=1                       # no tmux: the training stays inside this Slurm job
 rm -rf $L/*_d2smoke; rm -f d2smoke.log

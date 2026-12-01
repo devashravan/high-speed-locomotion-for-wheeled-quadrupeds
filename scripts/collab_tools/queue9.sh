@@ -2,7 +2,7 @@
 # Mars queue 9 (24 Nov): replicates of the measured-law control (Phase4-MeasFast from Stab2-250) with other
 # seeds, 125 updates each (labels 25, 50, 75, 100, 124). Question: is "50 live updates on the measured law buy
 # +11 of 70 sweep runs for 0.1 s of sprint" a property of the recipe or of one run (seed 42)?
-# After each run: the measured-law team sweep (groups A, C, E, G, H) of labels 50, 75, 100 and the tracking table.
+# After each run: the measured-law deva sweep (groups A, C, E, G, H) of labels 50, 75, 100 and the tracking table.
 # Usage: queue9.sh <tmux session to wait for, or -> <seed> ...
 H=$HOME/claude_stab; cd $H
 W="$1"; shift

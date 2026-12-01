@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The team lead 27 Nov: "Finish the 70 updates". Continue a1d from its checkpoint 850 for 70 more updates (run a1e):
+# the team lead 27 Nov: "Finish the 70 updates". Continue a1d from its checkpoint 850 for 70 more updates (run a1e):
 # same teacher (YS3-620 + wrapper s15), same weight 1, beta 0 throughout, then the checkpoint watcher.
 cd $HOME/claude_stab
 pgrep -f "train.py --task" > /dev/null && { echo "a training job is already running, not starting"; exit 1; }

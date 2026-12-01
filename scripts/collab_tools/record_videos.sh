@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Record evaluator videos (teammate A's eval_scenario_dhav1w.py --video) of one exported policy.
+# Record evaluator videos (rith eval_scenario_dhav1w.py --video) of one exported policy.
 # Usage: record_videos.sh <policy_jit.pt> <work_dir> <video_dir>
 # work_dir gets one folder per test (metrics.json, timeseries.npz, video.mp4, log);
 # video_dir gets the numbered mp4 copies.

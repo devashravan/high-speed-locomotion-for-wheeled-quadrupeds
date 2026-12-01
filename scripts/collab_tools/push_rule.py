@@ -1,4 +1,4 @@
-"""The push-recovery rule of the team sweep applied to its own runs, to separate "policy defect" from "rule artefact".
+"""The push-recovery rule of the deva sweep applied to its own runs, to separate "policy defect" from "rule artefact".
 
     python push_rule.py <sweep dir> [group]            e.g. speed/deva_sweep/stab2_250 D
 

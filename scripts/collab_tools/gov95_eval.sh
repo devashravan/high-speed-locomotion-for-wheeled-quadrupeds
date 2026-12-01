@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 95 % torque-rule cost measurement (26 Nov, the team lead: torque <= 95 % of the torque-speed limit at every omega, wheels too).
 # Wrap YS3-620, the R3D0b clone @718 and Robust3 x0.85 with gov95.py, then: 100 m dash at cap 7 (6 seeds, s0_eval,
-# teammate A's judge evaluator) + FK gait audit, raw vs governed; the team lead's eval_policy_dhav1w.py forward sweep on the governed
+# rith judge evaluator) + FK gait audit, raw vs governed; the team lead's eval_policy_dhav1w.py forward sweep on the governed
 # ones (over95 table). -> speed/gov95.txt
 cd $HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; C=$PWD/ckpt; OUT=speed/gov95.txt
 mk() {  # mk <label> <src_jit> <params_dir>

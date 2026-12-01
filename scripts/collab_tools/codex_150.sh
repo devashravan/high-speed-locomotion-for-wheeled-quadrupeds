@@ -6,7 +6,7 @@ You are back after two days. Read first: LEFT_FOR_LATER.md (top + "D.5 / D.6"), 
 
 Situation: submission in 2 days. Base policy = d2g @1528 (peak 6.148 / 6.171 m/s at 0 / 30 ms, noisy battery 87 / 85 / 85 of 93). Hard rules: peak >= 6.15; wheels never closer than the parent (dash min same-side wheel-centre distance 262.0 mm, obstacle 169.1); no kp/kd change; one policy (360 obs -> 16 actions); posture not worse; facts only. One Mars GPU: a 4096-env update = 5 s, 160 updates = 15 min; the evaluator screens take 10-25 min each.
 
-The team lead's two sub-objectives before the speed phase, his words:
+the team lead's two sub-objectives before the speed phase, his words:
 D.5 "fix the wheels gap and tuck ins - even in 100m dash its wheels are closer than wanted"
 D.6 "yaw i still dont like it - it just tries to force its way to form a circle. let it chill, like in normal dash it moves in chill way, lift feet put foot on ground, take proper strides - thats how it should yaw. not exact proper only stepping like in 0 0 1 case, but it should perform its normal gait while trying to turn, the one it follows in straight path"
 

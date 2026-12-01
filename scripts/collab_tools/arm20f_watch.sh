@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mars: arm 20f gates (ChatGPT round 26): launch imitation of teammate A's Robust3. From 20d @370, 75 updates, last label 444.
+# Mars: arm 20f gates (ChatGPT round 26): launch imitation of teammate A Robust3. From 20d @370, 75 updates, last label 444.
 # Stop rules (round 26): 10 actor updates (label 385) launch BC error falling; 20 (395) error falling + pitch or
 # acceleration better; 40 (415) noisy dip -2 deg and t4 -0.2 s, else stop. Per label: training stats (TensorBoard: launch
 # BC error overall / hip / thigh / calf / wheel), actor drift vs 20d @370, stance_gate.sh (official + 10 noisy dashes at

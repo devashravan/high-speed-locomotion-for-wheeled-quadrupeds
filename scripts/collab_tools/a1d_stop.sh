@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The team lead 27 Nov ~03:00: "stop this training its enough". Stop the a1d run (mine only), then test its saved checkpoints
+# the team lead 27 Nov ~03:00: "stop this training its enough". Stop the a1d run (mine only), then test its saved checkpoints
 # (every 40th + the last saved one; tracking and turn on the last).
 cd $HOME/claude_stab
 tmux kill-session -t claude_a1d 2>/dev/null

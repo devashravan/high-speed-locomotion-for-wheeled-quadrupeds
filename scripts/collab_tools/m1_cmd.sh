@@ -11,19 +11,19 @@ b = yaml.safe_load(open("ckpt/pkg_b1d_1076_c70/params/deploy.yaml"))
 print("--- deploy.yaml: teammate B vs b1d_1076")
 for k in sorted(set(a) | set(b)):
     if k in ("twist_command",):
-        print(f"{k}: teammate B {a.get(k)} | ours {b.get(k)}"); continue
+        print(f"{k}: arpit {a.get(k)} | ours {b.get(k)}"); continue
     same = a.get(k) == b.get(k)
     if k == "observations":
         na = [(o.get("name"), o.get("scale")) for o in a.get(k, [])]; nb = [(o.get("name"), o.get("scale")) for o in b.get(k, [])]
         print(f"observations same names/scales: {na == nb}");
-        if na != nb: print("   teammate B", na); print("   ours ", nb)
+        if na != nb: print("   arpit", na); print("   ours ", nb)
         continue
     if k == "actions":
         sa = {n: (v.get("kind"), v.get("scale")) for n, v in a.get(k, {}).items()}; sb = {n: (v.get("kind"), v.get("scale")) for n, v in b.get(k, {}).items()}
         print(f"actions same kinds/scales: {sa == sb}")
-        if sa != sb: print("   teammate B", sa); print("   ours ", sb)
+        if sa != sb: print("   arpit", sa); print("   ours ", sb)
         continue
-    print(f"{k}: {'SAME' if same else 'DIFFERENT'}" + ("" if same else f"\n   teammate B {a.get(k)}\n   ours  {b.get(k)}"))
+    print(f"{k}: {'SAME' if same else 'DIFFERENT'}" + ("" if same else f"\n   arpit {a.get(k)}\n   ours  {b.get(k)}"))
 EOF
 declare -A POL=( [arpit_c4]=$C/pkg_arpit_c4/model_jit.pt [c2a_1200]=$C/pkg_2026-11-27_18-04-07_c2a_1200_c70/model_jit.pt [w1185_FX7g0.5]=$C/ow_p1185_FX7g0.5/model_jit.pt )
 run() {

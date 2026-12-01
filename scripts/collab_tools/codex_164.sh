@@ -3,10 +3,10 @@
 # else must be in the hand-over.
 cd "D:/inter iit/collab"
 cat > /tmp/claude_164_prompt.txt <<'EOF'
-The team lead's decisions since 163: "Use e6 2000" (working base = e6 @2000, 1528 = fallback), then "Freeze and verify" (no training today).
+the team lead's decisions since 163: "Use e6 2000" (working base = e6 @2000, 1528 = fallback), then "Freeze and verify" (no training today).
 Done (NIGHT_LOG_28NOV.md section 16; tools/v1_table.txt, raw tools/v1_verify.txt, script tools/mars_v1_verify.sh):
  - Zip identity: laptop runs/e6_2000_c70/model_2000_jit.pt md5 = Mars ckpt/pkg_e6_2000_c70/model_jit.pt.
- - The team lead's eval (evalhs, legs on the dyno curve, wheels on the deploy line), one run per case, no noise, no delay, paired with 1528. Physics-rate share of time with requested torque >= 95 % of the limit, worst leg; launch = first 2.5 s from rest (I added joint_stats/transient/summary.csv, window XT_TRANS_WIN):
+ - the team lead's eval (evalhs, legs on the dyno curve, wheels on the deploy line), one run per case, no noise, no delay, paired with 1528. Physics-rate share of time with requested torque >= 95 % of the limit, worst leg; launch = first 2.5 s from rest (I added joint_stats/transient/summary.csv, window XT_TRANS_WIN):
    flat steady cmd 7: e6 wheel 6.2 / knee 30.2 / thigh 18.8 %, wheel max 38.4 (1528: 100 / 28.2 / 14.3, 40.8)
    flat steady cmd 6: e6 7.6 / 22.5 / 13.2 (1528: 100 / 11.2 / 1.5)
    flat launch cmd 7: e6 7.2 / 9.2 / 0.0, 38.3 (1528: 87.3 / 6.3 / 0, 40.3)

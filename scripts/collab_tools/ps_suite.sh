@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PS-faithful stability suite (teammate A's eval_scenario_dhav1w.py, CPU), one policy.
+# PS-faithful stability suite (rith eval_scenario_dhav1w.py, CPU), one policy.
 # Usage: ps_suite.sh <policy_jit.pt> <out_dir> [V=6.0] [jobs=4]
 # PS envelope (README "Operating envelope"): payload >=10 kg ON TOP, whole-robot COM shift +-7 cm x/y,
 # +14 cm z (judge 14 Nov: whole robot); lateral push 250 N x 0.1 s; obstacles to ~10 cm, uneven

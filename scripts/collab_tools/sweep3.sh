@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mars (CPU): measured-law team sweeps of several checkpoints of one run, all at the 6.0 forward limit of the
+# Mars (CPU): measured-law deva sweeps of several checkpoints of one run, all at the 6.0 forward limit of the
 # Stab2-250 package (a run's own deploy.yaml export says 9.0; the sweep takes its speeds from that file).
 # Question (24 Nov): the drifted control (MeasFast 174) passes 92 / 114 against Stab2-250's 82 / 114 on the measured
 # law (no more wheel-to-wheel brushes on 10 cm steps), but is 0.7 s slower over 100 m. Where between is the best?

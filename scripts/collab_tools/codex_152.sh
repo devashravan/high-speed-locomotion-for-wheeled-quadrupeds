@@ -2,7 +2,7 @@
 # Codex 152 (28 Nov): pre-launch review of the D.6 trial code (d6a) + the fore-aft wrapper result. astra high.
 cd "D:/inter iit/collab"
 cat > /tmp/claude_152_prompt.txt <<'EOF'
-The team lead said "Yes, go" to the plan of 151 (D.6 trial first, D.5 inside E). Two things.
+the team lead said "Yes, go" to the plan of 151 (D.6 trial first, D.5 inside E). Two things.
 
 A. The fore-aft wrapper result you could not see (tools/d19_thighwrap.txt, base 1528, 12 seeds, 0 falls; base peak 6.148 / 6.171 at 0 / 30 ms, min same-side distance 262.0, fore-aft 362 / 282):
  front wheels +30 mm: peak 5.943 / 6.010, distance 283.0, fore-aft 393 / 308, front wheel -31 mm

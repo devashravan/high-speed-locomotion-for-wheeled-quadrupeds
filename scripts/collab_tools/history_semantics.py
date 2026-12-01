@@ -1,5 +1,5 @@
 """Observation-history semantics check (ChatGPT Round 82, P0) on the evaluator / sim2sim deployment path
-(teammate A's scripts/sim2sim_mujoco_dhav1w.py: _policy_input with deploy.yaml history_layout). Synthetic frames: value of term j,
+(rith scripts/sim2sim_mujoco_dhav1w.py: _policy_input with deploy.yaml history_layout). Synthetic frames: value of term j,
 frame t, component k = 1000 j + 100 t + k. Replays the evaluator's history update (backfill on the first tick, then
 newest-first shift) for 8 ticks and checks the network input against the training layout (term-major, oldest first:
 for each term, its 6 frames oldest -> newest). Usage: history_semantics.py <deploy.yaml>"""

@@ -1,0 +1,68 @@
+# ===== Launch run L1 LaunchBCPPO (1 Dec) =====
+class LaunchBCPPO(TrackBCPPO):
+    """TrackBCPPO with every hold target = the parent (run with XT_D2_WSTAND = WSPRINT = WTURN = WREST = WFREE = 1,
+    XT_D2_TURN_PARENT=1, no XT_D2_P_JIT) EXCEPT the launch-window transitions the env flags in extras["l1_release"]
+    (recorded per transition by EstimatorPPO's masked-anchor recorder, anchor_mask_key="l1_release", the mask of the
+    step BEFORE the stored observation, Codex round 68 b): those get BC weight 0, so PPO alone moves the launch."""
+
+    def __init__(self, actor, critic, storage, **kw) -> None:
+        super().__init__(actor, critic, storage, **kw)
+        assert getattr(self, "_anchor_mask_key", None) == "l1_release", "LaunchBCPPO: anchor_mask_key must be l1_release"
+        assert not self._p_path and not self._e_flat, "LaunchBCPPO: no posture teacher / flat mask in this run"
+        ws = (self._d2_w["stand"], self._d2_w["sprint"], self._d2_w["turn"], self._d2_w["rest"], self._d2_wfree)
+        assert all(abs(v - 1.0) < 1e-9 for v in ws) and self._d2_turn_parent, f"LaunchBCPPO: hold weights must all be 1: {ws}"
+        self._l1_first = True
+        # GPT 203 (m15l moved nothing: BC on 97 % of rows pinned the launch): XT_L1_PPO_MASK=1 = PPO's actor loss only on
+        # the release rows (advantages renormalised over them, zero elsewhere, no 1 / share scaling; critic on all rows);
+        # XT_L1_FRESH_ADAM=1 = the resumed Adam moments are dropped after the checkpoint load.
+        self._l1_ppo_mask = os.environ.get("XT_L1_PPO_MASK", "0") == "1"
+        self._l1_fresh = os.environ.get("XT_L1_FRESH_ADAM", "0") == "1"
+        print(f"[INFO] LaunchBCPPO: parent hold weight 1 on every row except l1_release rows (weight 0), lambda {self._jbc_lam}, "
+              f"PPO mask {self._l1_ppo_mask}, fresh Adam {self._l1_fresh}")
+
+    def load(self, loaded_dict, load_cfg, strict):
+        out = super().load(loaded_dict, load_cfg, strict)
+        if self._l1_fresh:
+            import collections
+            self.optimizer.state = collections.defaultdict(dict)
+            print(f"[INFO] LaunchBCPPO: Adam moments cleared after load; lr {[g['lr'] for g in self.optimizer.param_groups]}")
+        return out
+
+    def _d2_target(self, obs):
+        w, tgt, sets = super()._d2_target(obs)
+        if "xt_l1" in obs.keys():
+            rel = obs["xt_l1"].reshape(-1) > 0.5
+            w = torch.where(rel, torch.zeros_like(w), w)
+            sets = dict(sets)
+            sets["l1rel"] = rel
+            sets["l1held"] = ~rel
+        return w, tgt, sets
+
+    def update(self) -> dict[str, float]:
+        buf = getattr(self, "_anchor_mask_buf", None)
+        assert buf is not None, "LaunchBCPPO: release recorder missing"
+        self.storage.observations["xt_l1"] = buf.clone().float().unsqueeze(-1)
+        info = {}
+        if self._l1_ppo_mask:
+            ms = buf.clone().bool()
+            adv = self.storage.advantages
+            a = adv.reshape(ms.shape)
+            n_s = int(ms.sum())
+            if n_s > 1:
+                mean, std = a[ms].mean(), a[ms].std().clamp_min(1e-8)
+                new = torch.where(ms, (a - mean) / std, torch.zeros_like(a))
+            else:
+                new = torch.zeros_like(a)
+            self.storage.advantages = new.reshape(adv.shape).clone()
+            info = {"l1_ppo_frac": n_s / max(ms.numel(), 1),
+                    "l1_adv_off_absmax": float(new[~ms].abs().max()) if n_s < ms.numel() else 0.0}
+        if self._l1_first:
+            self._l1_first = False
+            print(f"[INFO] LaunchBCPPO: first rollout release share {float(buf.float().mean()):.4f}")
+        out = super().update()
+        out["l1_release_frac"] = float(buf.float().mean())
+        out.update(info)
+        if "xt_l1" in self.storage.observations.keys():
+            del self.storage.observations["xt_l1"]
+        return out
+# ===== end Launch run L1 LaunchBCPPO =====

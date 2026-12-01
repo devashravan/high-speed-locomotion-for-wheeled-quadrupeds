@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Teammate B's model declares a forward limit of 0.5 m/s in deploy.yaml (curriculum start value). Eval-only copies with the
+# teammate B's model declares a forward limit of 0.5 m/s in deploy.yaml (curriculum start value). Eval-only copies with the
 # forward limit at 4 / 5 / 6 / 7 m/s, 100 m dash, 6 seeds, to find what it actually reaches.
 cd $HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; C=$PWD/ckpt
 A=""

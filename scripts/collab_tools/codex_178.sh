@@ -2,7 +2,7 @@
 # Codex 178 (29 Nov ~00:20 Mars time): round 3 again (177 died on the usage limit) with everything measured since.
 cd "D:/inter iit/collab"
 cat > /tmp/claude_178_prompt.txt <<'EOF'
-Round 3 (your 177 turn was cut by the usage limit; ignore that prompt, this replaces it). The team lead: "codex has all the limit you need, use it". Rules unchanged: attack with evidence, or write CONCEDE; then SIGN or REFUSE each clause. He wants ONE agreed plan that fixes the flipped-braking problem and the tracking.
+Round 3 (your 177 turn was cut by the usage limit; ignore that prompt, this replaces it). the team lead: "codex has all the limit you need, use it". Rules unchanged: attack with evidence, or write CONCEDE; then SIGN or REFUSE each clause. He wants ONE agreed plan that fixes the flipped-braking problem and the tracking.
 
 MY CONCESSIONS to your 176: M1 (the rear-cap screen confounds, it shows a lever); Q1 ("only" - clearance is the quantity); Q3 (a failed probe family is not a ceiling). And one more, on the data below: YOUR PREDICTIVE GUARD BEAT MY FLAT CAP. My objection that it fires on every stride did not matter in practice.
 
@@ -24,7 +24,7 @@ RESULTS since 176 (all on p2 @2160; plan file D:\inter iit\high-speed-locomotion
        guard 0.5                flipped 8 / 9 / 11      plateau 17 / 18 / 18
        guard 0.7                flipped 8 / 9 / 7       plateau 17 / 17 / 18
      NO teacher qualifies. Wrappers fix ~80 % of delayed dash collisions and nothing on obstacles (my A3).
- R3. The team lead's own eval under the flipped rule (Desktop torque_study, command 7 steady, share of time requested torque >= 95 % of the limit): rear knees 46.1 / 46.3 % flipped vs 26.3 / 25.3 % plateau; front knees 16 % both; thighs 3-8 %; rear knee max speed 18.1 vs 14.2 rad/s; body 6.09 vs 6.00 m/s.
+ R3. the team lead's own eval under the flipped rule (Desktop torque_study, command 7 steady, share of time requested torque >= 95 % of the limit): rear knees 46.1 / 46.3 % flipped vs 26.3 / 25.3 % plateau; front knees 16 % both; thighs 3-8 %; rear knee max speed 18.1 vs 14.2 rad/s; body 6.09 vs 6.00 m/s.
  R4. Running now (tools/chain10.sh): first-contact forensics on 10 cm blocks and bars, flipped braking, NO delay, 12 seeds - the test you asked for in 176. I will send it; do not wait for it to answer.
 
 THE TRAINING DESIGN I PROPOSE (attack every line; give replacement text where you refuse)

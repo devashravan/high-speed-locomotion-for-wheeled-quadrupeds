@@ -58,8 +58,10 @@ for c in TRACK:
     CASES.append((f"T__c{g(c)}", "T", (c, 0.0, 0.0), [], (0, 1, 2)))
 for lat in (0, 30):
     # XT_D1_NSEED (28 Nov night): more dash seeds when rare events (delayed self-collisions) have to be ranked
+    # XT_D1_SEED0 (30 Nov): first noise seed of the dashes, for a fresh bank next to an earlier one (default 0)
+    _s0 = int(os.environ.get("XT_D1_SEED0", "0"))
     CASES.append((f"F__lat{lat}", "F", None, ["--latency-ms", str(lat)] if lat else [],
-                  tuple(range(int(os.environ.get("XT_D1_NSEED", "12"))))))
+                  tuple(range(_s0, _s0 + int(os.environ.get("XT_D1_NSEED", "12"))))))
 if os.environ.get("XT_D1_KINDS"):                  # e.g. "F" = only the 12-seed dashes (checkpoint picking)
     CASES = [c for c in CASES if c[1] in os.environ["XT_D1_KINDS"]]
 HAVE = {c[1] for c in CASES}
@@ -143,8 +145,25 @@ def floor(out):
         x = [yg.d.xpos[b] for b in yg.WB]
         gap = min(gap, np.linalg.norm(x[0] - x[2]), np.linalg.norm(x[1] - x[3]))
     f = lambda k: float(mt[k]) if mt.get(k) is not None else float("nan")  # noqa: E731
+    # 30 Nov: travelling speed over metres 25-100 (the evaluator's "held" is the best 0.5 s window's MINIMUM, the
+    # peak is one instant), speed ripple there, and two landing numbers from the 50 Hz log: the 99th percentile of the
+    # largest single tyre load and the share of samples with no ground force at all.
+    cruise = ripple = load99 = air = float("nan")
+    try:
+        pr = z["progress"] if "progress" in z.files else z["px"] - z["px"][0]
+        i25, i100 = int(np.argmax(pr >= 25.0)), int(np.argmax(pr >= 100.0))
+        if pr.max() >= 100.0 and i100 > i25 > 0:
+            t25 = t[i25 - 1] + (25.0 - pr[i25 - 1]) / max(pr[i25] - pr[i25 - 1], 1e-9) * (t[i25] - t[i25 - 1])
+            t100 = t[i100 - 1] + (100.0 - pr[i100 - 1]) / max(pr[i100] - pr[i100 - 1], 1e-9) * (t[i100] - t[i100 - 1])
+            cruise = 75.0 / (t100 - t25)
+            ripple = float(z["vx"][i25:i100].std())
+            if "grf_foot_max" in z.files:
+                load99 = float(np.percentile(z["grf_foot_max"][i25:i100], 99))
+                air = 100.0 * float((z["grf_total"][i25:i100] < 1.0).mean())
+    except Exception:                                                # noqa: BLE001
+        pass
     return dict(peak=f("vx_peak"), held=f("vx_held"), time=f("dash_time_s"), gap=1000 * float(gap), v=verdict(mt),
-                done=bool(mt.get("completed")))
+                done=bool(mt.get("completed")), cruise=cruise, ripple=ripple, load99=load99, air=air)
 
 
 os.makedirs(OUT, exist_ok=True)
@@ -220,4 +239,6 @@ for lat in (0, 30):
               f"{min(x['gap'] for x in rs):.1f} mm (per seed {' '.join(f'{x['gap']:.0f}' for x in rs)}) | finished {sum(x['done'] for x in rs)}/{len(rs)}"
               f" | fell/self/body {bad(rs)}")
         print(f"             per-seed peak: {' '.join(f'{p:.3f}' for p in pk)}")
+        print(f"cruise {lat:2d} ms {lab:10s} | 25-100 m {np.nanmean([x['cruise'] for x in rs]):.3f} m/s | ripple sd {np.nanmean([x['ripple'] for x in rs]):.3f}"
+              f" | tyre load p99 {np.nanmean([x['load99'] for x in rs]):.0f} N | no ground force {np.nanmean([x['air'] for x in rs]):.1f} %")
 print("D1_MEAS_DONE")

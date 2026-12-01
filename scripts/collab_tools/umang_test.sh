@@ -4,7 +4,7 @@
 cd $HOME/claude_stab; PY=$HOME/venvs/dhav/bin/python; C=$PWD/ckpt; OUT=speed/umang_a10.txt; RITH=$PWD/rith
 U=$C/pkg_umang_a10/model_jit.pt; Y=$C/pkg_ys3_620_c60/model_620_jit.pt
 : > $OUT
-echo "=== $(date +%H:%M) 100 m dash at the declared cap (teammate C 5.8, ys3 6.0), 6 seeds" >> $OUT
+echo "=== $(date +%H:%M) 100 m dash at the declared cap (umang 5.8, ys3 6.0), 6 seeds" >> $OUT
 rm -rf speed/um_s0 speed/um_stops speed/um_push
 $PY tools/s0_eval.py speed/um_s0 umang=$U ys3c60=$Y 2>&1 | tail -4 >> $OUT
 $PY tools/peak_seeds.py speed/um_s0 umang ys3c60 >> $OUT 2>&1

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mars: gait and launch numbers of a run's checkpoints on the evaluator (teammate A's scripts/stride_diag_dhav1w.py, 100 m
+# Mars: gait and launch numbers of a run's checkpoints on the evaluator (rith scripts/stride_diag_dhav1w.py, 100 m
 # dash; LINEAR leg law: that harness has no measured curve, so use it to describe the gait, not to time the sprint).
 # One line per checkpoint next to Stab2-250 (tools/sd_line.py). Waits for each model_N_jit.pt.
 # Usage: gait_eval.sh <run> ["25 50 ... 174"]. Log: ~/claude_stab/speed/gait_<run>.txt

@@ -48,7 +48,7 @@ class TurnTeacher(torch.nn.Module):
                  vmax: float = 0.5, ir: float = 1.0, mv: float = 0.0, mvel: float = 4.0, hm: float = 0.05,
                  km: float = 1.0, wcm: float = 1.0, mv0: float = 3.0, vxm: float = 1.0):
         super().__init__()
-        # The team lead 26 Nov: full steps up to |vx| = mv0 (3.0), step + slide fading linearly to pure sliding at mv (4.5):
+        # the team lead 26 Nov: full steps up to |vx| = mv0 (3.0), step + slide fading linearly to pure sliding at mv (4.5):
         # lift and yaw sweep x clip((mv - |vx|) / (mv - mv0), 0, 1). vxm: W3B's forward command multiplier in moving turns.
         self.mv0, self.vxm = mv0, vxm
         # moving turns (26 Nov, the team lead): commands (vx, 0, wz) with 0.1 < |vx| < mv and |wz| > 0.3: same trot pattern

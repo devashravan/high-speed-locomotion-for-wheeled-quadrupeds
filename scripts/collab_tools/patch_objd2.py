@@ -38,6 +38,13 @@ D2_HOLD = (6.0, 10.0)
 D2_LAT = float(os.environ.get("XT_D2_LAT", 0.0))                   # m13: share of the flat cohort rows that are pure sideways
 D2_LAT_V = tuple(float(v) for v in os.environ.get("XT_D2_LAT_V", "0.15,1.0").split(","))
 assert 0.0 <= D2_LAT <= 1.0 and len(D2_LAT_V) == 2 and 0.0 < D2_LAT_V[0] < D2_LAT_V[1] <= 1.5, (D2_LAT, D2_LAT_V)
+D2_VEC = float(os.environ.get("XT_D2_VEC", 0.0))                   # m14: share of the flat cohort rows that are COMBINED commands
+D2_VEC_VX = tuple(float(v) for v in os.environ.get("XT_D2_VEC_VX", "0.5,6.5").split(","))
+assert 0.0 <= D2_VEC <= 1.0 and len(D2_VEC_VX) == 2 and 0.0 < D2_VEC_VX[0] < D2_VEC_VX[1] <= 7.0, (D2_VEC, D2_VEC_VX)
+assert D2_LAT + D2_VEC <= 1.0, (D2_LAT, D2_VEC)
+D2_TOP = float(os.environ.get("XT_D2_TOP", 0.0))                   # m14: share of the remaining straight flat rows sent to the top band
+D2_TOP_VX = tuple(float(v) for v in os.environ.get("XT_D2_TOP_VX", "5.6,7.0").split(","))
+assert 0.0 <= D2_TOP <= 1.0 and len(D2_TOP_VX) == 2 and 0.0 < D2_TOP_VX[0] < D2_TOP_VX[1] <= 9.0, (D2_TOP, D2_TOP_VX)
 D2_MIX = tuple(float(v) for v in os.environ.get("XT_D2_MIX", "0.15,0.15,0.10,0.20,0.25,0.15").split(","))
 D2_W = {k: float(os.environ.get(f"XT_D2_W_{k.upper()}", v)) for k, v in
         (("track", 1.0), ("over", 2.0), ("yaw", 1.0), ("calf", 1.0), ("tuckx", 0.5), ("trackw", 0.35), ("lin", 0.0),
@@ -231,6 +238,37 @@ def _d2_cmd_cfg(base):
                         vx = torch.where(lat, torch.zeros_like(vx), vx)
                         wz = torch.where(lat, torch.zeros_like(wz), wz)
                         k = torch.where(lat, torch.full_like(k, 2), k)
+                    if D2_VEC > 0.0:
+                        # m14 (1 Dec): COMBINED rows for the vector teacher: a forward speed U(D2_VEC_VX) together with
+                        # yaw (40 %: |wz| 0.2-1.0), with sideways (35 %: |vy| 0.15-1.0) or with both (25 %: |vy| 0.15-0.5,
+                        # |wz| 0.2-0.65), signs independent. Flat, unloaded cohort rows only, never a pure-sideways row.
+                        # Kinds: with yaw 5 (vx <= 4.5) or 6; without yaw the straight kind of that speed (2 / 3 / 4).
+                        vec = ~on_rough & (torch.rand(n, device=dev) < D2_VEC / max(1.0 - D2_LAT, 1e-6))
+                        if D2_LAT > 0.0:
+                            vec &= ~lat
+                        ldv = getattr(e, "_xt_loaded", None)
+                        if ldv is not None:
+                            vec &= ~ldv[ids]
+                        u3, u4, u5, r5 = (torch.rand(n, device=dev) for _ in range(4))
+                        sg2 = torch.where(torch.rand(n, device=dev) < 0.5, -1.0, 1.0)
+                        vxv = D2_VEC_VX[0] + (D2_VEC_VX[1] - D2_VEC_VX[0]) * u3
+                        both = r5 >= 0.75
+                        wzv = torch.where((r5 < 0.40) | both, sg * (0.2 + torch.where(both, 0.45, 0.8) * u4), torch.zeros_like(u4))
+                        vyv = torch.where(r5 >= 0.40, sg2 * (0.15 + torch.where(both, 0.35, 0.85) * u5), torch.zeros_like(u5))
+                        kv = torch.where(wzv.abs() > 0.0, torch.where(vxv <= 4.5, torch.full_like(k, 5), torch.full_like(k, 6)),
+                                         torch.where(vxv < 1.2, torch.full_like(k, 2), torch.where(vxv < 4.0, torch.full_like(k, 3), torch.full_like(k, 4))))
+                        vx = torch.where(vec, vxv, vx)
+                        vy = torch.where(vec, vyv, vy)
+                        wz = torch.where(vec, wzv, wz)
+                        k = torch.where(vec, kv, k)
+                        cv = e.__dict__.setdefault("_xt_d2_vec_n", torch.zeros(2, device=e.device))
+                        cv += torch.stack((torch.tensor(float(n), device=e.device), vec.float().sum()))
+                    if D2_TOP > 0.0:
+                        # m14 (1 Dec): straight TOP-BAND rows U(D2_TOP_VX) for the top-command map (asked 6.0-6.5 is
+                        # relabelled as 6.0-7.0): the cohort's own straight kinds stop at 5.4. Flat rows, kind 4.
+                        top = ~on_rough & (vy.abs() < 1e-6) & (wz.abs() < 1e-6) & (torch.rand(n, device=dev) < D2_TOP)
+                        vx = torch.where(top, D2_TOP_VX[0] + (D2_TOP_VX[1] - D2_TOP_VX[0]) * torch.rand(n, device=dev), vx)
+                        k = torch.where(top, torch.full_like(k, 4), k)
                     self.vel_command_b[ids, 0] = vx.to(self.vel_command_b.dtype)
                     self.vel_command_b[ids, 1] = vy.to(self.vel_command_b.dtype)
                     self.vel_command_b[ids, 2] = wz.to(self.vel_command_b.dtype)
