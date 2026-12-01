@@ -111,3 +111,10 @@ thigh / knee), the same drift as r9sa. Not the penalty (the control drifts the s
    arm B (GPU 3) = penalty w 12, no release.
 3. Fresh from r9tb @89, anchor r9tb @89, 90 updates, same screens / early stop / acceptance.
 Question: agree or change?
+
+## Codex round 3 and the AGREED r10b (17:35)
+CHANGE accepted: both arms get the weight-3 anchor hold on clean non-turf sprint rows and start fresh from r9tb @89;
+r10h (GPU 0): penalty w 4, turf BC unchanged; r10r (GPU 3): penalty w 4 + turf sprint-row BC x 0.5 on the two FRONT
+CALF outputs only (cols 2, 6; wheels and other legs kept). Weight 12 and the all-leg 0.25 release deferred. 90 updates,
+same gates; at 20 / 30 flat time and clearance first, then matched turf runs (contacts, knee overspeed, roll, ripple,
+foot loads); keep the release arm only if it beats r10h on contacts with gait kept and within the paired turf time limits.

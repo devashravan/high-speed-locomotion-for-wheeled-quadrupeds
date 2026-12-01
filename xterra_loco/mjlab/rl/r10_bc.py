@@ -30,6 +30,13 @@ class R10BCPPO(R7BCPPO):
         self._r10_w = float(os.environ.get("XT_R10_W", "1.0"))
         self._r10_turf_env = None
         self._r10_log = (0.0, 0.0)
+        self._r10_hold_w = float(os.environ.get("XT_R10_HOLD_W", "0"))       # 0 = off (round 2)
+        self._r10_turf_legs = float(os.environ.get("XT_R10_TURF_LEGS", "1"))  # 1 = no release
+        cols = os.environ.get("XT_R10_TURF_COLS", "")                         # released outputs ("" = all leg outputs)
+        self._r10_turf_cols = [int(c) for c in cols.split(",") if c] or [i for i in range(16) if i % 4 != 3]
+        self._r10_hold_frac = 0.0
+        print(f"[INFO] R10BCPPO: sprint hold weight {self._r10_hold_w} on non-turf sprint rows, turf sprint rows leg BC "
+              f"x {self._r10_turf_legs} on outputs {self._r10_turf_cols}")
         print(f"[INFO] R10BCPPO: teacher {self._r10_path} on turf cohort rows, straight, all commands >= {self._r10_cx}, "
               f"weight {self._r10_w}")
 
@@ -39,6 +46,11 @@ class R10BCPPO(R7BCPPO):
             self._r10_turf_env = f.to(self.device).float().view(-1).clone()
         super().process_env_step(obs, rewards, dones, extras)
 
+    def _r10_legmask(self, W):
+        m = torch.zeros(1, W.shape[1], dtype=torch.bool, device=W.device)
+        m[0, self._r10_turf_cols] = True                           # round 3 (Codex): front calves only (2, 6)
+        return m
+
     def _r10_teacher(self, x):
         if self._r10_jit is None:
             self._r10_jit = torch.jit.load(self._r10_path, map_location=x.device)
@@ -47,7 +59,7 @@ class R10BCPPO(R7BCPPO):
 
     def _r1_weights(self, obs):
         W, tgt, sets = super()._r1_weights(obs)
-        if KEY not in obs.keys() or not self._r10_path:          # round 2 (33): no teacher, the field cohort only
+        if KEY not in obs.keys():
             return W, tgt, sets
         a = obs["actor"]
         h = a.shape[-1] // ONE_STEP_WIDTH
@@ -55,7 +67,22 @@ class R10BCPPO(R7BCPPO):
         cx_all, cy_all, cw_all = a[:, idx], a[:, idx + 1], a[:, idx + 2]
         straight = (cy_all.abs().amax(dim=1) < 0.05) & (cw_all.abs().amax(dim=1) < 0.1)
         clean = ~sets["r1_obst"] & ~sets["r1_loaded"] & ~sets["r1_stop"]
-        rows = (obs[KEY].reshape(a.shape[0]) > 0.5) & clean & straight & (cx_all.amin(dim=1) >= self._r10_cx)
+        sprint = clean & straight & (cx_all.amin(dim=1) >= self._r10_cx)
+        turf = obs[KEY].reshape(a.shape[0]) > 0.5
+        rows = turf & sprint
+        # round 3 (33): hold the anchor's sprint on NON-turf sprint rows (all 16 outputs at XT_R10_HOLD_W; r10 drifted
+        # 0.11 s without it), and optionally release the leg BC on the turf sprint rows (XT_R10_TURF_LEGS)
+        hold = ~turf & sprint
+        if self._r10_hold_w > 0 and bool(hold.any()):
+            W = W.clone()
+            W[hold] = self._r10_hold_w
+        if self._r10_turf_legs != 1.0 and bool(rows.any()):
+            W = W.clone()
+            W[rows.unsqueeze(1) & self._r10_legmask(W)] *= self._r10_turf_legs
+        self._r10_hold_frac = float(hold.float().mean())
+        if not self._r10_path:                                     # rounds 2 / 3: no teacher on the turf rows
+            self._r10_log = (float(rows.float().mean()), float(rows.sum()))
+            return W, tgt, sets
         if bool(rows.any()):
             lab = self._r10_teacher(a[rows]).to(tgt.dtype)
             s = self._ramp()
@@ -79,4 +106,5 @@ class R10BCPPO(R7BCPPO):
             if KEY in st.observations.keys():
                 del st.observations[KEY]
         out["r10_rows"], out["r10_rows_n"] = self._r10_log
+        out["r10_hold_rows"] = self._r10_hold_frac
         return out

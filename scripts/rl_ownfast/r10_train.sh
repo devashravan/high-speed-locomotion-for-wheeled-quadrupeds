@@ -78,6 +78,8 @@ export XT_R5_LO=${XT_R5_LO:-2.75} XT_R5_HI=${XT_R5_HI:-6.5} XT_R5_TAPER=0.25 XT_
 # XT_R10_JIT empty = no teacher; XT_R10_W_KNEE > 0 = front-knee overspeed penalty (round 2 of plan 33)
 export XT_R10_JIT=${XT_R10_JIT:-} XT_R10_CX=${XT_R10_CX:-6.49} XT_R10_W=${XT_R10_W:-1.0} XT_R10_SHARE=${XT_R10_SHARE:-0.25}
 export XT_R10_W_KNEE=${XT_R10_W_KNEE:-0} XT_R10_KNEE_V0=${XT_R10_KNEE_V0:-12.0}
+# round 3: anchor sprint hold on non-turf sprint rows (weight; 0 = off), leg BC scale on turf sprint rows (1 = none)
+export XT_R10_HOLD_W=${XT_R10_HOLD_W:-0} XT_R10_TURF_LEGS=${XT_R10_TURF_LEGS:-1} XT_R10_TURF_COLS=${XT_R10_TURF_COLS:-}
 
 mkdir -p logs
 { echo "start $RN base $BASE envs $NE iterations $IT device $DEV $(date) commit $(git rev-parse --short HEAD 2>/dev/null)";
