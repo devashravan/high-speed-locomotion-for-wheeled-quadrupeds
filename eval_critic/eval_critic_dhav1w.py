@@ -1157,6 +1157,8 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--floor-friction", type=float, default=None, help="Ground (world geoms) sliding friction.")
     g.add_argument("--ground-solref", type=float, nargs=2, default=None, metavar=("TIMECONST", "DAMPRATIO"),
                    help="Soft ground (grass): contact solref of the ground and the wheels (MJCF default 0.02 1).")
+    g.add_argument("--ground-solimp", type=float, nargs=3, default=None, metavar=("DMIN", "DMAX", "WIDTH"),
+                   help="Soft ground: contact solimp of the ground and the wheels (MJCF default 0.9 0.95 0.001).")
     g.add_argument("--wheel-rolling", type=float, default=None,
                    help="Wheel rolling friction [m] (MJCF 0.01, i.e. rolling resistance ~0.12 x load at r 0.086).")
     g.add_argument("--sim-timestep", type=float, default=None, help="Override the physics timestep [s].")
@@ -1355,6 +1357,10 @@ def main():
         for _g in range(model.ngeom):
             if model.geom_bodyid[_g] == 0 or _g in _wheels:
                 model.geom_solref[_g] = args.ground_solref
+    if args.ground_solimp is not None:          # turf: soft over the first `width` of sinkage, firm soil below
+        for _g in range(model.ngeom):
+            if model.geom_bodyid[_g] == 0 or _g in _wheels:
+                model.geom_solimp[_g, :3] = args.ground_solimp
     if args.wheel_rolling is not None:
         for _g in _wheels:
             model.geom_friction[_g, 2] = args.wheel_rolling
