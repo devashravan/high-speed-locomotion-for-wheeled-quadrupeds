@@ -64,6 +64,9 @@ class R14BCPPO(R7BCPPO):
         cal = os.environ.get("XT_R14_CAL", "")
         self._r14_cal = load_cal(cal) if cal else {}
         self._r14_log: dict[str, float] = {}
+        # r14c (Codex): anchor label at this weight on all 16 outputs of obstacle rows and loaded stop rows, applied
+        # after every other teacher / relax (0 = off)
+        self._r14_hold_w = g("XT_R14_HOLD_W", "0")
         print(f"[INFO] R14BCPPO: per-delay top teachers {self._r14_paths} on straight settled rows, command >= "
               f"{self._r14_lo} (full at {self._r14_full}), weight {self._r14_w}, delays {self._r14_lags}, calibration "
               f"{cal or 'none'} (cap {self._r14_cap})")
@@ -111,7 +114,22 @@ class R14BCPPO(R7BCPPO):
                 shift += float(d.abs().mean(dim=1).sum())
                 nlab += int(m.sum())
                 tgt[m] = tgt[m] + d
+        if self._r14_hold_w > 0:
+            hold = sets["r1_obst"] | (sets["r1_loaded"] & sets["r1_stop"])
+            assert not bool((hold & rows).any())
+            if bool(hold.any()):
+                ref = self._ref()
+                k = hold.nonzero().squeeze(1)
+                ref(obs[k], stochastic_output=True)
+                tgt = tgt.clone()
+                W = W.clone()
+                tgt[k] = ref.output_distribution_params[0].detach().to(tgt.dtype)
+                W[k] = self._r14_hold_w
+            sets = dict(sets)
+            sets["r14_hold"] = hold
         log = {"r14_rows": float(rows.float().mean()), "r14_label_shift": shift / max(nlab, 1)}
+        if "r14_hold" in sets:
+            log["r14_hold_rows"] = float(sets["r14_hold"].float().mean())
         for k in self._r14_lags:
             log[f"r14_rows_lag{k}"] = float((rows & (lag == k)).float().mean())
         for nm, lo, hi in (("6.0", 6.0, 6.5), ("6.5", 6.5, 6.75), ("6.75", 6.75, 99.0)):

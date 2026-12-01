@@ -33,6 +33,7 @@ def _stub(monkeypatch, cal=None):
     m._r14_lags = [0, 2, 3, 4, 6]
     m._r14_lo, m._r14_full, m._r14_w, m._r14_cap = 6.0, 6.5, 3.0, 0.15
     m._r14_cal = cal or {}
+    m._r14_hold_w = 0.0
     m._ramp = lambda: 1.0
     seen = {}
 
@@ -72,3 +73,41 @@ def test_overlap_guard(monkeypatch):
     except AssertionError:
         return
     raise AssertionError("overlap not caught")
+
+
+class _Ref:
+    def __call__(self, obs, stochastic_output=True):
+        self.output_distribution_params = (torch.full((obs["actor"].shape[0], 16), 5.0),)
+
+
+class OT(dict):
+    def keys(self):
+        return dict.keys(self)
+
+    def __getitem__(self, k):
+        if isinstance(k, torch.Tensor):
+            return OT({kk: v[k] for kk, v in self.items()})
+        return dict.__getitem__(self, k)
+
+
+def test_obstacle_hold(monkeypatch):
+    def base(self, obs):
+        n = obs["actor"].shape[0]
+        f = torch.zeros(n, dtype=torch.bool)
+        W = torch.ones(n, 16)
+        W[1, 1] = 0.35                                          # relaxed thigh on the obstacle row
+        return W, torch.zeros(n, 16), {"r1_obst": torch.tensor([False, True, False]),
+                                        "r1_loaded": torch.tensor([False, False, True]),
+                                        "r1_stop": torch.tensor([False, False, True]), "r5_mid_teach": f.clone()}
+
+    monkeypatch.setattr(r14_bc.R7BCPPO, "_r1_weights", base)
+    m, _ = _stub(monkeypatch)
+    monkeypatch.setattr(r14_bc.R7BCPPO, "_r1_weights", base)
+    m._r14_hold_w = 3.0
+    m._ref = lambda: _Ref()
+    o = _obs([7.0, 7.0, 0.0], [0, 0, 0])
+    W, tgt, sets = r14_bc.R14BCPPO._r1_weights(m, OT(o))
+    assert sets["r14_hold"].tolist() == [False, True, True]
+    assert torch.all(W[1] == 3.0) and torch.all(W[2] == 3.0)      # all 16 outputs, relax overridden
+    assert torch.all(tgt[1] == 5.0) and torch.all(tgt[2] == 5.0)  # anchor labels
+    assert float(W[0, 0]) == 3.0 and float(tgt[0, 0]) == 1.0     # the sprint row keeps its teacher label
