@@ -66,3 +66,15 @@ obstacle fall; recheck 60 / 89. Accept: 6.5 held within 0.10 of the command at 0
 clearance >= 0.050; >= 0.10 s off r9tb's 100 m at each delay on the same command grid; obstacles >= 12/18 with zero
 gate falls, multi-seed obstacles and payload no worse; pushes 17/17; grass <= 44/96; gait, stance, low-speed tracking
 as r9tb; 30 ms reported.
+
+## r14 teacher selection and Codex round 2 (2 Dec, 00:50)
+Probes at 0 / 10 / 15 / 20 ms (6 seeds, cmd 6.5 / 7 held, min clearance): 0 ms z13 (front stroke 0.15 + rear stroke
+0.20) 6.51 / 6.58, 0.050, launch OK, obstacles 11/18 0 falls; 10 / 15 / 20 ms V3 6.50 / 6.62, 6.47 / 6.69, 6.49 / 6.67,
+0.051 / 0.050 / 0.0495; z13 has a contact at 20 ms, V3 is slower than r9tb at 0 ms -> per-delay teacher. Rejected: z7
+(launch 0.366 m / 18 deg, 3 obstacle falls), z12 (2 obstacle falls), z10 / z11 (clearance 0.009-0.020 at 15 / 20), z4.
+Calibration scripts/rl_ownfast/cal_r14_top.json (teachers overshoot +0.05..+0.13 at 6.0-6.25, on command at 6.5).
+Codex round 2: launch both arms as guarded pilots (z13 misses obstacles 12/18 by one case, V3 the 0.050 floor by
+0.5 mm); final bars unchanged. Early stop at every screen: 0.048 floor at 0 / 15 / 20 ms on both commands, any flat
+contact / fall, launch breach, any new obstacle fall vs r9tb (stricter reading of "one reproducible"). Promote only
+with unrounded clearance >= 0.050, obstacles >= 12/18 with zero gate falls, and the agreed tracking / dash / gait /
+robustness results.

@@ -4,8 +4,8 @@
 # (front stroke 0.15 + rear stroke 0.20), 10 / 15 / 20 ms V3, 30 ms the anchor. Base = anchor = r9tb @89, seed 42 both
 # arms; arm a: labels at the requested command; arm b: the same with the per-delay calibration $CAL (cap 0.15 m/s).
 # Screens at 20 / 30 / 60 / 89 (dash, dash65, gain, launch, stand, track, obst); early stop at every screen: flat-dash
-# contact / fall at 0 / 15 / 20 ms, clearance < $CLR at 15 / 20 ms, launch mu 0.2 < 0.385 m or > 15 deg, a new
-# obstacle fall (30 ms report-only). Full gate (both laws) + grass v2 + multi-seed + command sweep at 89 of each arm left.
+# contact / fall at 0 / 15 / 20 ms, clearance < $CLR at 0 / 15 / 20 ms (both commands), launch mu 0.2 < 0.385 m or
+# > 15 deg, any new obstacle fall vs r9tb @89 (30 ms report-only). Full gate (both laws) + grass v2 + multi-seed + command sweep at 89 of each arm left.
 # usage: bash scripts/rl_ownfast/r14_chain.sh <gpu a> <gpu b> <cal json> [seed a] [seed b] [jobs]
 set -u
 cd ~/arpit-rl-ownfast
@@ -40,7 +40,7 @@ for N in 20 30 60 89; do
     cp $B/deploy.yaml $R/deploy.yaml 2>/dev/null || cp $B/params/deploy.yaml $R/deploy.yaml
     $PY eval_critic/run_gate.py --policy $R/model_${N}_jit.pt --label ${RN}_$N --laws flip --groups dash,dash65,gain,launch,stand,track,obst --jobs $J >> $L 2>&1
     echo "screen ${RN}_$N done $(date)" >> $L
-    if ! XT_CHECK_HIP_DEG=15 XT_CHECK_CLR=$CLR XT_CHECK_OBST=1 $PY eval_critic/r9s_check.py ${RN}_$N >> $L 2>&1; then
+    if ! XT_CHECK_HIP_DEG=15 XT_CHECK_CLR=$CLR XT_CHECK_LAT0=1 XT_CHECK_OBST=1 XT_CHECK_OBST_N=1 $PY eval_critic/r9s_check.py ${RN}_$N >> $L 2>&1; then
       kill ${PID[$RN]} 2>/dev/null; echo "STOPPED $RN at $N $(date)" >> $L; RUN[$RN]=""
     fi
   done

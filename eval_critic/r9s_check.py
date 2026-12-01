@@ -24,7 +24,8 @@ for d in sorted(root.glob("dash*")):
     tgt = bad if ("lat30" not in d.name or HARD30) else note    # owner (1 Dec night): 30 ms is report-only
     if m.get("fell") or m.get("self_collision") or m.get("body_contact"):
         tgt.append(f"{d.name} contact/fall")
-    if ("lat15" in d.name or "lat20" in d.name) and (m.get("min_clearance_m") or 1.0) < CLR:
+    lat0 = os.environ.get("XT_CHECK_LAT0", "0") == "1" and "lat0_" in d.name    # plan 36 (Codex): 0 ms floor too
+    if ("lat15" in d.name or "lat20" in d.name or lat0) and (m.get("min_clearance_m") or 1.0) < CLR:
         bad.append(f"{d.name} clearance {m['min_clearance_m']:.3f}")
     c30 = CLR30_65 if d.name.startswith("dash65") else CLR30
     if "lat30" in d.name and c30 > 0 and (m.get("min_clearance_m") or 1.0) < c30:
@@ -51,7 +52,7 @@ if os.environ.get("XT_CHECK_OBST", "0") == "1":     # plan 36 (Codex): obstacle 
         if p.exists() and json.loads(p.read_text())["metrics"].get("fell") and not (
                 q.exists() and json.loads(q.read_text())["metrics"].get("fell")):
             new.append(nm)
-    if len(new) >= 2:                                  # one new fall is reported, two stop the arm
+    if len(new) >= int(os.environ.get("XT_CHECK_OBST_N", "2")):   # plan 36 r14 (Codex): 1
         bad.append(f"new obstacle falls vs {ref}: {', '.join(new)}")
     elif new:
         note.append(f"new obstacle fall vs {ref}: {new[0]}")
