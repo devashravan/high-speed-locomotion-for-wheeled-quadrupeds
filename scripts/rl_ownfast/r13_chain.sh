@@ -2,12 +2,12 @@
 # r13 (plan 35, Codex round 2): r12's recipe on task Phase4-R13 (rl/r13_bc.py): sprint rows weight 3, rows where V3
 # changes the target 3 -> 9 over the blend. Anchor r9tb @89, seed 42 both arms; arm a starts from r13a @89 (second
 # stage on V3), arm b from r9tb @89. Screens at 20 / 30 / 60 / 89 (dash, dash65 incl. 30 ms, gain, launch, stand,
-# track); early stop at 20 / 30 / 60 / 89 screens (flat-dash contact / fall, clearance < $CLR at 15 / 20 ms or < $CLR30
-# at 30 ms, launch mu 0.2 < 0.385 m or > 15 deg); full gate (both laws) + grass v2 + multi-seed at 89 of each arm left.
+# track); early stop at 20 / 30 / 60 / 89 screens (flat-dash contact / fall, clearance < $CLR at 15 / 20 ms or at 30 ms < $CLR30
+# (cmd 7) / $CLR30_65 (cmd 6.5), launch mu 0.2 < 0.385 m or > 15 deg); full gate (both laws) + grass v2 + multi-seed at 89 of each arm left.
 # usage: bash scripts/rl_ownfast/r13_chain.sh <gpu a> <gpu b> <teacher jit> [seed a] [seed b] [jobs]
 set -u
 cd ~/arpit-rl-ownfast
-GA=$1; GB=$2; TJ=$(realpath $3); SA=${4:-42}; SB=${5:-7}; J=${6:-24}; CLR=${CLR:-0.048}; CLR30=${CLR30:-0.040}
+GA=$1; GB=$2; TJ=$(realpath $3); SA=${4:-42}; SB=${5:-7}; J=${6:-24}; CLR=${CLR:-0.048}; CLR30=${CLR30:-0.040}; CLR30_65=${CLR30_65:-0.030}
 D=$HOME/arpit-rl-ownfast/logs/him_rsl_rl/mjlab/dhav1w/highspeed
 B=$(ls -d $D/*_r9tb | tail -1); BA=$(ls -d $D/*_r12a | tail -1)/model_89.pt; BB=$B/model_89.pt
 export PY=$HOME/.conda/envs/dhav/bin/python XT_R2_TEACHER_JIT=$D/2026-11-29_22-57-07_r1b/model_89_jit.pt \
@@ -37,7 +37,7 @@ for N in 20 30 60 89; do
     cp $B/deploy.yaml $R/deploy.yaml 2>/dev/null || cp $B/params/deploy.yaml $R/deploy.yaml
     $PY eval_critic/run_gate.py --policy $R/model_${N}_jit.pt --label ${RN}_$N --laws flip --groups dash,dash65,gain,launch,stand,track --jobs $J >> $L 2>&1
     echo "screen ${RN}_$N done $(date)" >> $L
-    if ! XT_CHECK_HIP_DEG=15 XT_CHECK_CLR=$CLR XT_CHECK_CLR30=$CLR30 $PY eval_critic/r9s_check.py ${RN}_$N >> $L 2>&1; then
+    if ! XT_CHECK_HIP_DEG=15 XT_CHECK_CLR=$CLR XT_CHECK_CLR30=$CLR30 XT_CHECK_CLR30_65=$CLR30_65 $PY eval_critic/r9s_check.py ${RN}_$N >> $L 2>&1; then
       kill ${PID[$RN]} 2>/dev/null; echo "STOPPED $RN at $N $(date)" >> $L; RUN[$RN]=""
     fi
   done

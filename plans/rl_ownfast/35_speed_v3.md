@@ -59,3 +59,16 @@ Cause, measured (teach_gate_probe.py, r9t env with noise, r12a @60, 39k R4 sprin
 34 % of the rows (true vx median 5.53; V3 active at vx ~6.26): its wheel gate 34:38 and estimator gate 5.5:6.2 are
 closed while the robot accelerates, so 66 % of the labels equal the anchor. r9tb's teacher ld30 (command gate only)
 was active on ~all rows, and r9tb was a second stage on it (base r9sb). Next: r13 plan with Codex.
+
+## r13, agreed with Codex (rounds 2-3, 22:30)
+Trainer rl/r13_bc.py (task Phase4-R13): R4 sprint rows weight 3 (XT_R9_W); rows where V3 changes the target (max |V3 -
+anchor| > 0.01, unblended) 3 -> 9 over the 30-update blend; mid / lateral teachers unchanged; logs the active share
+(newest command < / >= 6.75) and the student's rms error to V3 on active rows. Both gates of V3 kept. Anchor r9tb @89,
+seed 42 both arms: r13a from r12a @89 (second stage on V3), r13b from r9tb @89. Chain scripts/rl_ownfast/r13_chain.sh.
+New measurements: cmd 6.5 at 30 ms r9tb 17.18 s / 6.24 / clearance 0.0347, V3 17.22 / 6.30 / 0.0261; 0 ms (both
+commands) V3 gives no gain (cmd 7 17.27 vs 17.23, cmd 6.5 17.37 vs 17.33; its gates stay mostly closed at 6.3 m/s).
+Early stop at every screen (20 / 30 / 60 / 89): any flat-dash contact or fall; clearance < 0.048 at 15 / 20 ms; at 30 ms
+< 0.040 (cmd 7) or < 0.030 (cmd 6.5); launch mu 0.2 < 0.385 m or > 15 deg.
+Promotion: plan 35's rules (+0.10 held and a shorter 100 m in every cmd 6.5 / 7 x 15 / 20 ms cell, clearance >= 0.050
+at 15 / 20, gait and robustness gates) plus 30 ms clearance >= 0.044 (cmd 7) / >= 0.033 (cmd 6.5) on unrounded minima,
+and 0 ms: 0 contacts, mean 100 m <= 17.28 s (cmd 7) and <= 17.38 s (cmd 6.5), i.e. r9tb + 0.05 s.
