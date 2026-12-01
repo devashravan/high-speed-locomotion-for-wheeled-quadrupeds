@@ -40,7 +40,7 @@ for N in 20 30 60 89; do
     $PY eval_critic/run_gate.py --policy $R/model_${N}_jit.pt --label ${RN}_$N --laws flip --groups dash,dash65,gain,launch --jobs $J >> $L 2>&1
     $PY eval_critic/run_grass_battery.py --policy $R/model_${N}_jit.pt --label ${RN}_$N --jobs $J $SUB >> $L 2>&1
     echo "screen ${RN}_$N done $(date)" >> $L
-    if { [ $N = 20 ] || [ $N = 30 ]; } && ! $PY eval_critic/r9s_check.py ${RN}_$N >> $L 2>&1; then
+    if { [ $N = 20 ] || [ $N = 30 ]; } && ! XT_CHECK_HIP_DEG=${XT_CHECK_HIP_DEG:-0} $PY eval_critic/r9s_check.py ${RN}_$N >> $L 2>&1; then
       kill ${PID[$RN]} 2>/dev/null; echo "STOPPED $RN at $N $(date)" >> $L; RUN[$RN]=""
     fi
   done

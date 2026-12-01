@@ -2,6 +2,7 @@
 body, min clearance at 15 / 20 ms below 0.050 m, or the lowest launch height at mu 0.2 below 0.385 m.
     python eval_critic/r9s_check.py <label>"""
 import json
+import os
 import sys
 
 import numpy as np
@@ -20,13 +21,18 @@ for d in sorted(root.glob("dash*")):
         bad.append(f"{d.name} contact/fall")
     if ("lat15" in d.name or "lat20" in d.name) and (m.get("min_clearance_m") or 1.0) < 0.050:
         bad.append(f"{d.name} clearance {m['min_clearance_m']:.3f}")
-hh = []
+hh, hp = [], []
 for nm in ("launch_mu0.2_lat0", "launch_mu0.2_lat20", "launch4_mu0.2", "relaunch_mu0.2"):
     t = root / nm / "timeseries.npz"
     if t.exists():
         z = np.load(t)
-        hh.append(float(z["height"][z["t"] > 0.2].min()))
+        w = z["t"] > 0.2
+        hh.append(float(z["height"][w].min()))
+        hp.append(float(np.degrees(np.abs(z["jpos"][w][:, [0, 4, 8, 12]]).max())))
 if hh and min(hh) < 0.385:
     bad.append(f"launch mu0.2 height {min(hh):.3f}")
+HIP = float(os.environ.get("XT_CHECK_HIP_DEG", "0"))     # plan 34 (Codex): widest launch hip <= 15 deg; 0 = off
+if HIP > 0 and hp and max(hp) > HIP:
+    bad.append(f"launch mu0.2 hip {max(hp):.0f} deg")
 print(lab, "OK" if not bad else "STOP: " + "; ".join(bad))
 sys.exit(1 if bad else 0)
