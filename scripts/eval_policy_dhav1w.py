@@ -1603,17 +1603,18 @@ def expand_terrains(selected):
 # Live viewer.
 # --------------------------------------------------------------------------- #
 def _setup_viewer_cam(viewer, model, base_id):
-    """Lock the viewer camera onto the robot (MJCF 'tracking' cam, else track base)."""
-    cam_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "tracking")
-    if cam_id >= 0:
-        viewer.cam.type = mujoco.mjtCamera.mjCAMERA_FIXED
-        viewer.cam.fixedcamid = cam_id
-    else:
-        viewer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
-        viewer.cam.trackbodyid = base_id
-        viewer.cam.distance = 2.5
-        viewer.cam.elevation = -20.0
-        viewer.cam.azimuth = 90.0
+    """Lock the viewer camera onto the robot base, orbitable with the mouse.
+
+    A tracking cam (not the MJCF 'tracking' cam, which is fixed and ignores the
+    mouse): it follows the base while left-drag rotates and scroll zooms. The
+    values below are only the starting view (azimuth 90 = robot's right side).
+    """
+    del model
+    viewer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+    viewer.cam.trackbodyid = base_id
+    viewer.cam.distance = 2.5
+    viewer.cam.elevation = -20.0
+    viewer.cam.azimuth = 90.0
 
 
 # --------------------------------------------------------------------------- #
@@ -1697,6 +1698,12 @@ def main():
                          "Close the window to stop early.")
     ap.add_argument("--out", type=str, default=None,
                     help="Output dir (default analysis/dhav1w_benchmarked/<run-dir-name>/<checkpoint>).")
+    ap.add_argument("--stage1-wheels", action="store_true",
+                    help="Stage 1 (soft-lock) wheels, as Phase 1-2 train them: wheel kd 0 "
+                         "(the wheel motor off) and a wheel joint frictionloss of "
+                         "--wheel-lock-nm. Off: the deploy.yaml / evaluator wheels.")
+    ap.add_argument("--wheel-lock-nm", type=float, default=1.75,
+                    help="Wheel frictionloss [N m] with --stage1-wheels (Phase 1 play value).")
     add_actuator_args(ap)
     add_obs_noise_args(ap)
     args = ap.parse_args()
@@ -1739,6 +1746,10 @@ def main():
     print(f"\n[eval] loading policy from {args.policy}")
     rt = build_runtime(label, args.policy, args.deploy_cfg, args.legacy, args.cmd_pose,
                        height_min=args.height_min, actuator_args=args)
+    if args.stage1_wheels:
+        rt.kd = np.asarray(rt.kd, dtype=float).copy()
+        rt.kd[WHEEL_COLS] = 0.0
+        print(f"[eval] stage 1 wheels: wheel kd 0, frictionloss {args.wheel_lock_nm:g} N m")
     if args.actuator_report:
         return
     rt.obs_noise = ObsNoise.from_args(
@@ -1803,6 +1814,8 @@ def main():
         spawn_dz = terrain_spawn_dz(name, args.drop_height)
         data = mujoco.MjData(model)
         idx = index_model(model)
+        if args.stage1_wheels:
+            model.dof_frictionloss[[idx.dof_idx[c] for c in WHEEL_COLS]] = args.wheel_lock_nm
         probe = ContactProbe(model, drv.FOOT_GEOM_NAMES, None)
         print(f"\n[eval] === terrain {name!r} (mass={idx.mass:.2f} kg, wheel_r={idx.wheel_radius:.3f} m) ===")
 

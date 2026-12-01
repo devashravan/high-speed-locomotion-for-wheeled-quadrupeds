@@ -1077,6 +1077,12 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--video", action="store_true", help="Record video.mp4 in the output dir (headless OK).")
     g.add_argument("--video-width", type=int, default=960)
     g.add_argument("--video-height", type=int, default=544)
+    g.add_argument("--stage1-wheels", action="store_true",
+                   help="Stage 1 (soft-lock) wheels, as Phase 1-2 train them: wheel kd 0 "
+                        "(the wheel motor off) and a wheel joint frictionloss of "
+                        "--wheel-lock-nm. Off: the deploy.yaml / evaluator wheels.")
+    g.add_argument("--wheel-lock-nm", type=float, default=1.75,
+                   help="Wheel frictionloss [N m] with --stage1-wheels (Phase 1 play value).")
     add_actuator_args(ap)
     return ap
 
@@ -1214,6 +1220,8 @@ def main():
         model.opt.timestep = args.sim_timestep
     data = mujoco.MjData(model)
     idx = index_model(model)
+    if args.stage1_wheels:
+        model.dof_frictionloss[[idx.dof_idx[c] for c in WHEEL_COLS]] = args.wheel_lock_nm
 
     # ---- friction ----
     wheel_gid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, drv.FOOT_GEOM_NAMES[0])
@@ -1223,6 +1231,10 @@ def main():
     # ---- perturbations on the runtime ----
     rt.kp = rt.kp * args.kp_scale
     rt.kd = rt.kd * args.kd_scale
+    if args.stage1_wheels:
+        rt.kd = np.asarray(rt.kd, dtype=float).copy()
+        rt.kd[WHEEL_COLS] = 0.0
+        print(f"[scenario] stage 1 wheels: wheel kd 0, frictionloss {args.wheel_lock_nm:g} N m")
     rt.actuator.scale_torque(args.torque_scale)
     bias = np.zeros(NUM_JOINTS, dtype=np.float32)
     if args.encoder_bias > 0:

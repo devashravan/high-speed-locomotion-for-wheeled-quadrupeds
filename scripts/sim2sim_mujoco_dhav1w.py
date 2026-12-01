@@ -909,7 +909,8 @@ def _build_parser():
                         help="Open the interactive MuJoCo passive viewer.")
     parser.add_argument("--track-cam", action=argparse.BooleanOptionalAction, default=True,
                         help="Lock the viewer/renderer camera onto the robot base "
-                             "(uses the MJCF 'tracking' cam if present). "
+                             "(in the viewer, left-drag orbits and scroll zooms "
+                             "while it keeps following). "
                              "Pass --no-track-cam to leave the default free camera.")
     # Orbiting chase camera for --video-out (overrides the MJCF 'tracking' cam).
     # The camera sits at lookat - distance * forward, so for a +x heading
@@ -1321,16 +1322,13 @@ def build_context(args):
         from mujoco import viewer as _mj_viewer
         viewer = _mj_viewer.launch_passive(model, data)
         if args.track_cam:
-            cam_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "tracking")
-            if cam_id >= 0:
-                viewer.cam.type = mujoco.mjtCamera.mjCAMERA_FIXED
-                viewer.cam.fixedcamid = cam_id
-            else:
-                viewer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
-                viewer.cam.trackbodyid = base_id
-                viewer.cam.distance = 2.5
-                viewer.cam.elevation = -20.0
-                viewer.cam.azimuth = 90.0
+            # Tracking cam on the base (not the fixed MJCF 'tracking' cam): it
+            # follows the robot while left-drag orbits and scroll zooms.
+            viewer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+            viewer.cam.trackbodyid = base_id
+            viewer.cam.distance = 2.5
+            viewer.cam.elevation = -20.0
+            viewer.cam.azimuth = 90.0
 
     import time as _time
     wall_start = _time.perf_counter()
