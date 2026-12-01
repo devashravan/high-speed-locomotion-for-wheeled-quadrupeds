@@ -1170,7 +1170,7 @@ class Analytics:
         if self.rewards is not None:
             m["rewards"] = self.rewards.report()
             self._write_reward_csv()
-        with open(os.path.join(self.dir, "metrics.json"), "w", encoding="utf-8") as f:
+        with open(os.path.join(self.dir, "metrics.json"), "w") as f:
             json.dump(m, f, indent=2)
         if self.fmt != "none":
             try:
@@ -1242,9 +1242,21 @@ class Analytics:
         sat, v_nl = float(self.act.sat[i]), float(self.act.v_nl[i])
         vc = float(self.act.v_corner[i])
         v = np.linspace(-max(vc, dq_span) * 1.05, max(vc, dq_span) * 1.05, 400)
-        vcl = np.clip(v, -vc, vc)
-        top = np.minimum(sat * (1 - vcl / v_nl), eff)
-        bot = np.maximum(sat * (-1 - vcl / v_nl), -eff)
+        ratio = getattr(self.act, "curve_ratio", None)
+        if ratio is not None and np.isfinite(ratio[i]):
+            # measured leg curve (1 Dec fix: this used to draw the linear DC-motor line for these joints too, ~15 N m
+            # too low for the thigh at 8-10 rad/s); the same limits the simulation applies (ActuatorModel.limits)
+            from _actuator import measured_motor_limit
+            motor = np.minimum(measured_motor_limit(v, ratio[i]), eff)
+            if getattr(self.act, "brake_flip", False):
+                top, bot = motor, -motor
+            else:
+                top = np.where(v >= 0.0, motor, eff)
+                bot = -np.where(v <= 0.0, motor, eff)
+        else:
+            vcl = np.clip(v, -vc, vc)
+            top = np.minimum(sat * (1 - vcl / v_nl), eff)
+            bot = np.maximum(sat * (-1 - vcl / v_nl), -eff)
         ax.fill_between(v, bot, top, color="tab:green", alpha=0.10,
                         label="deliverable")
         ax.plot(v, top, color="crimson", lw=1.4)
@@ -1691,5 +1703,5 @@ class Analytics:
                 for k, why in r["unavailable"].items():
                     L.append(f"- `{k}` — {why}")
         L.append("")
-        with open(os.path.join(self.dir, "summary.md"), "w", encoding="utf-8") as f:
+        with open(os.path.join(self.dir, "summary.md"), "w") as f:
             f.write("\n".join(L))
