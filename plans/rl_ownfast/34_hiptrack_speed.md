@@ -70,3 +70,11 @@ Launch regression comes from the speed levers on a slipping launch (the wheels s
 the late estimator gate fixes it, but one gate on both parts also switches the offsets off on turf (HS1).
 Question to Codex: which teacher for r11 (or what change), given that HT is the only one passing launch + turf but
 sits at 0.044-0.048 m at command 6.5 / 20 ms (cmd 7 is 0.055), and HC-W is the fastest but misses the launch by 4 mm / 1 deg?
+
+## Codex round 2 (19:30): one final probe, then train or hold
+HT with the speed levers tapered by command (0 at 6.5 -> full at 7.0); offsets and both estimator gates as in HT.
+Pass rule: 0 flat-dash contacts; clearance >= 0.052 at commands 6.5 and 7, 15 and 20 ms; launch mu 0.2 >= 0.385 m,
+<= 15 deg; obstacles >= 12/18, pushes 17/17; turf wheel contacts <= 7 / 32, 0 falls, paired time rule; command-7 100 m
+<= 16.59 / 16.68 s, no loss at 6.5. Pass -> r11 D (teacher w 3) and S (+ thigh / calf BC 0.5x after the blend); stop
+at 20 / 30 on any flat-dash contact or clearance < 0.052 in a matched 6.5 or 7 dash at 15 / 20 ms. Fail -> hold r9tb.
+Built as hip_probe6.sh (mix_wrap gate 6.5:7.0 between r9tb and HT's lever wrapper; offsets on top).
