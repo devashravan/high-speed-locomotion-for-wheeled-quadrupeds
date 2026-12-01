@@ -30,3 +30,11 @@ def r13_runner_cfg():
     cfg.algorithm.class_name = "xterra_loco.mjlab.rl.r13_bc:R13BCPPO"
     cfg.run_name = "r13"
     return cfg
+
+
+def r14_runner_cfg():
+    """r14 (plan 36): r7t2's trainer (r5 band ended at 6.0 by the launcher) + a per-delay top-speed teacher above 6.0."""
+    cfg = r7t_runner_cfg()
+    cfg.algorithm.class_name = "xterra_loco.mjlab.rl.r14_bc:R14BCPPO"
+    cfg.run_name = "r14"
+    return cfg
