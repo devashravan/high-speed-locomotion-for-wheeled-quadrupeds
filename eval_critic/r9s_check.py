@@ -10,6 +10,7 @@ import numpy as np
 import run_gate
 
 lab = sys.argv[1]
+CLR = float(os.environ.get("XT_CHECK_CLR", "0.050"))        # plan 34 (Codex) r11: 0.052
 root = run_gate.OUT / lab / "flip"
 bad = []
 for d in sorted(root.glob("dash*")):
@@ -19,7 +20,7 @@ for d in sorted(root.glob("dash*")):
     m = json.loads(p.read_text())["metrics"]
     if m.get("fell") or m.get("self_collision") or m.get("body_contact"):
         bad.append(f"{d.name} contact/fall")
-    if ("lat15" in d.name or "lat20" in d.name) and (m.get("min_clearance_m") or 1.0) < 0.050:
+    if ("lat15" in d.name or "lat20" in d.name) and (m.get("min_clearance_m") or 1.0) < CLR:
         bad.append(f"{d.name} clearance {m['min_clearance_m']:.3f}")
 hh, hp = [], []
 for nm in ("launch_mu0.2_lat0", "launch_mu0.2_lat20", "launch4_mu0.2", "relaunch_mu0.2"):
