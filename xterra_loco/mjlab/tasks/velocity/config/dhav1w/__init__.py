@@ -1130,3 +1130,14 @@ register_mjlab_task(
     rl_cfg=r9t_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+# rl_ownfast stage r10 (1 Dec 2026): football-ground field cohort + turf sprint teacher; plans/rl_ownfast/31_*, 33_*
+from .phase4_r10_env_cfg import r10_env_cfg, r10_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-R10",
+    env_cfg=r10_env_cfg(),
+    play_env_cfg=r10_env_cfg(play=True),
+    rl_cfg=r10_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
