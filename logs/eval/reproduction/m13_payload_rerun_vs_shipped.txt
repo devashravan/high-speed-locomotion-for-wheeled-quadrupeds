@@ -1,0 +1,13 @@
+egj_r13_nz0_measured           7/7  (C 7/7)  all114: 28/28
+                             fails: 
+egj_r13_nz1_measured           7/7  (C 7/7)  all114: 28/28
+                             fails: 
+egj_r13_nz2_measured           7/7  (C 7/7)  all114: 28/28
+                             fails: 
+egj_m13_nz0_measured           7/7  (C 7/7)  all114: 28/28
+                             fails: 
+egj_m13_nz1_measured           7/7  (C 7/7)  all114: 28/28
+                             fails: 
+egj_m13_nz2_measured           7/7  (C 7/7)  all114: 28/28
+                             fails: 
+EGJ_DONE 04:07

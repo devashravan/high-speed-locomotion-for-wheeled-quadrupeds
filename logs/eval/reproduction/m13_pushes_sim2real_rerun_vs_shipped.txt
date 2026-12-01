@@ -1,0 +1,26 @@
+egj_r13_nz0_measured          32/34  (D 21/23 G 11/11)  all114: 32/34
+                             fails: D:max_left, D:max_right
+      D,max_left,0,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+egj_r13_nz1_measured          32/34  (D 21/23 G 11/11)  all114: 32/34
+                             fails: D:max_right, D:max_three
+      D,max_right,0,FAIL,push: not recovered
+      D,max_three,2,FAIL,push: not recovered
+egj_r13_nz2_measured          32/34  (D 21/23 G 11/11)  all114: 32/34
+                             fails: D:max_left, D:max_right
+      D,max_left,0,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+egj_m13_nz0_measured          32/34  (D 21/23 G 11/11)  all114: 32/34
+                             fails: D:max_left, D:max_right
+      D,max_left,0,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+egj_m13_nz1_measured          33/34  (D 22/23 G 11/11)  all114: 33/34
+                             fails: D:max_right
+      D,max_right,0,FAIL,push: not recovered
+egj_m13_nz2_measured          30/34  (D 19/23 G 11/11)  all114: 30/34
+                             fails: D:brake_front, D:max_left, D:max_right, D:max_three
+      D,max_left,0,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,brake_front,0,FAIL,fell (pitch) at 45.6 m; push: survived 0/1
+      D,max_three,1,FAIL,push: not recovered
+EGJ_DONE 04:02

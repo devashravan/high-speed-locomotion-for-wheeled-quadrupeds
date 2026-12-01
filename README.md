@@ -38,8 +38,9 @@ How it loads and runs: `runners/README.md`.
 
 Step-by-step guide with the expected output of every step: **`REPRODUCE.md`**.
 
-`final.pt` is the last stage (53) of a 53-stage lineage that starts from scratch (`train/LINEAGE.md`, `CHANGES.md`).
-The last stage is exactly re-runnable from the shipped parent:
+`final.pt` is the end of a 53-stage training chain that starts from random weights (`train/LINEAGE.md`, `CHANGES.md`).
+Every stage's end checkpoint is shipped, so each link can be re-trained from its shipped parent and compared with the
+shipped result (stages 36-53: one command each). The last link:
 
 ```bash
 bash train/teachers/build_m14_teacher.sh      # rebuilds the stage's teacher from m13 + the Phase4 tracker, compares with the file used: PASS
@@ -53,13 +54,14 @@ bash train/run_stage.sh 53_m14                # the stage: 310 PPO updates on 40
   settings line it produces is identical to the original run's.
 - **Output:** `logs/him_rsl_rl/mjlab/dhav1w/highspeed/<date>_m14/`. The checkpoint `model_3289.pt` and its
   TorchScript export `model_3289_jit.pt` are the `final.pt` candidates. The original export is byte-identical to `final.pt`.
-- **Checked:** a re-run from a fresh clone matched the shipped policy within run-to-run noise (`logs/eval/reproduction/`).
+- **Checked:** re-runs of the last two links (m13 → m14 and m12 → m13) from a fresh clone matched the shipped checkpoints
+  within run-to-run noise (`logs/eval/reproduction/`).
 - **Determinism:** GPU training is not bit-exact. A re-run gives a policy within run-to-run noise of the shipped one,
   not the same bytes.
 
-**Earlier stages.** Every stage's end checkpoint, written configs, settings, launch record, run log and TensorBoard
-curves are in `checkpoints/`, `configs/` and `logs/training/`. `train/LINEAGE.md` says how each stage re-runs from
-its parent; its last section lists the known gaps.
+**Earlier stages.** Every stage's end checkpoint, written configs, settings, run log and TensorBoard curves are in
+`checkpoints/`, `configs/` and `logs/training/`. `train/LINEAGE.md` gives the command of every stage; its last section
+lists the known gaps.
 
 **Training curves:** `tensorboard --logdir logs/training`.
 
@@ -74,7 +76,8 @@ python scripts/sim2sim_mujoco_dhav1w.py --help       # xTerra's MuJoCo driver
 ```
 
 Evaluation results (speed, CoT, push recovery, payload, obstacles, friction, slopes, torque use, football-pitch
-model) are in `logs/eval/` (`logs/eval/README.md`). The motor law in every evaluation is the measured leg
+model) are in `logs/eval/` (`logs/eval/README.md`). They were produced with the scenario evaluator in `eval/scenario/`; `eval/README.md` lists
+its cases (100 m dash, control, payload, pushes, terrain, friction, sim-to-real, stacked) and how to run them. The motor law in every evaluation is the measured leg
 torque-speed curve with braking limited by the same curve (`scripts/_actuator.py`, default).
 
 ## 5. Layout
@@ -86,11 +89,13 @@ submission/              final.pt, final_weights.pt (training state), deploy.yam
 runners/                 how the policy is defined, loaded and run
 xterra_loco/             environment, rewards, curricula, domain randomisation, PPO + copy term (training code)
 scripts/                 training entry point (scripts/mjlab/train.py), xTerra's evaluation scripts, export / soup tools
-train/                   run_stage.sh, stages/<stage>.env, teachers/ (rule-teacher tools + m14 teacher build), LINEAGE.md
+train/                   run_stage.sh + stages/<stage>.env (stages 36-53, one command each), teachers/ (rule-teacher
+                         tools, m14 and p2 teacher builds), LINEAGE.md (all 53 stages and their commands)
 configs/<stage>/         configs written by each run (env.yaml, agent.yaml, deploy.yaml), settings, launch records
 checkpoints/<stage>/     end checkpoint of every stage; teachers/ = the teacher files the copy stages trained with
 logs/training/<stage>/   TensorBoard curves and run logs of every stage
 logs/eval/               evaluation results behind the model card
+eval/                    the scenario evaluator behind those results and its case list (eval/README.md)
 docs/METHOD.md           rule teachers and copy training (the method of the last stages)
 tests/                   unit and runtime tests (pytest)
 CHANGES.md               every change from xTerra's baseline to m14, stage by stage

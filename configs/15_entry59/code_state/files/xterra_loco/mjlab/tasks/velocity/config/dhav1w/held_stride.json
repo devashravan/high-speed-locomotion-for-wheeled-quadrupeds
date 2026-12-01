@@ -1,0 +1,226 @@
+{
+  "source": "hold_c.json / trot_6p5_T0p20_no_overlap.npz",
+  "steady_speed_mps": 6.810027731074561,
+  "total_seconds": 60.0,
+  "forbidden_contacts": 0,
+  "tick_s": 0.02,
+  "contact_n": 10.0,
+  "legs": [
+    "FL",
+    "FR",
+    "RL",
+    "RR"
+  ],
+  "template": [
+    [
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    ],
+    [
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    ],
+    [
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    ],
+    [
+      [
+        1.0,
+        0.0,
+        0.0,
+        0.976
+      ],
+      [
+        2.5949,
+        0.0,
+        0.0,
+        2.10005
+      ]
+    ],
+    [
+      [
+        1.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      [
+        2.86554,
+        0.0,
+        0.0,
+        2.87413
+      ]
+    ],
+    [
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    ],
+    [
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    ],
+    [
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
+    ],
+    [
+      [
+        0.0,
+        1.0,
+        0.988,
+        0.0
+      ],
+      [
+        0.0,
+        2.59531,
+        2.12633,
+        0.0
+      ]
+    ],
+    [
+      [
+        0.0,
+        1.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        2.86575,
+        2.8745,
+        0.0
+      ]
+    ]
+  ],
+  "clearance": [
+    {
+      "geoms": [
+        "FL_wheel_collision",
+        "RL_wheel_collision"
+      ],
+      "exact_min_m": 0.094636,
+      "projected_min_m": 0.094498
+    },
+    {
+      "geoms": [
+        "FL_wheel_collision",
+        "RL_hip_collision"
+      ],
+      "exact_min_m": 0.179835,
+      "projected_min_m": 0.175259
+    },
+    {
+      "geoms": [
+        "FR_wheel_collision",
+        "RR_wheel_collision"
+      ],
+      "exact_min_m": 0.094619,
+      "projected_min_m": 0.094431
+    },
+    {
+      "geoms": [
+        "FR_wheel_collision",
+        "RR_hip_collision"
+      ],
+      "exact_min_m": 0.17947,
+      "projected_min_m": 0.174897
+    },
+    {
+      "geoms": [
+        "FL_calf_collision3",
+        "FL_hip_collision"
+      ],
+      "exact_min_m": 0.041388,
+      "projected_min_m": 0.030757
+    },
+    {
+      "geoms": [
+        "FR_calf_collision3",
+        "FR_hip_collision"
+      ],
+      "exact_min_m": 0.041367,
+      "projected_min_m": 0.030737
+    }
+  ],
+  "loaded_means_mps": {
+    "axle": [
+      4.12731,
+      4.12702,
+      4.34175,
+      4.33965
+    ],
+    "rim": [
+      3.09907,
+      3.09912,
+      2.79651,
+      2.79675
+    ],
+    "axle_minus_rim": [
+      1.02824,
+      1.02791,
+      1.54524,
+      1.5429
+    ]
+  }
+}
