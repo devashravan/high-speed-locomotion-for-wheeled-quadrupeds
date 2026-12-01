@@ -108,3 +108,16 @@ clearance 0.050 / 0.051, gain 3/5 (1 fall), launch equal; ld30 16.26 / 16.31 but
 Base r9tb @89, anchor r7t2 @70, r7t2's mid teacher, sprint teacher = ld20 on r9tb @89 (w 3), 90 updates. Arm B: ld15 on
 r9tb @89 (milder, for clearance). Same screens and acceptance; clearance floor stays 0.052 (so the arm may well fail it,
 since the ld20 wrapper itself is 0.050 / 0.051). Question: run it, change it, or stop at r9tb?
+
+## Codex round 3 and the acceptance checks (06:35)
+Codex: r9tb @89 provisional until (1) plateau-law matched seeds, (2) per-case failure modes, (3) a milder stacked lead
+is probed; STOP before r9u unless a probe clears 0.052 m at both target delays with zero dash contacts.
+(1) Plateau, matched seeds: mid rms 0 / 15 / 20 / 30 ms r7t2 0.164 / 0.076 / 0.046 / 0.044, r9tb 0.111 / 0.063 /
+    0.048 / 0.046; kp1.2_lat30 3/5 -> 4/5; lat40 5/5 both; obstacles 22/36 both (r9tb 2 falls on 10 cm blocks seeds 5 / 6,
+    r7t2 0; under flip r9tb 0 falls on blocks, r7t2 1); payload 65/85 both; slopes equal.
+(2) Flip per case: falls 26 -> 21 (turns and kp1.2 fixed), body contacts 35 -> 27, self-contacts 21 -> 25 (lat40 +2,
+    mixed / step10 / uneven8 / stop_c_pp_v7 +1 each); stops from 7 m/s with 10 kg fall 5/5 for both (existing weakness).
+(3) Stacked lead on r9tb @89, flip: ld10 t100 15 / 20 ms 16.44 / 16.53, clearance 0.051 / 0.053; ld15 16.38 / 16.47,
+    0.050 / 0.052 (gain 1 fall); ld20 16.35 / 16.38, 0.050 / 0.051. None clears 0.052 at both delays: r9u NOT run.
+Status: r9tb @89 = candidate for the owner's decision (package runs/rl_ownfast_r9tb_89, local); no further training tonight.
+Speed beyond it is limited by leg clearance at 15 ms (every stronger lead brings the closest limb gap to 0.050 - 0.051 m).
