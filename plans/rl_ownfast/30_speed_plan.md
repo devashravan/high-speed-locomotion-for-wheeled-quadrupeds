@@ -90,3 +90,21 @@ to need anything else in r9t, or wait for the multi-seed counts before judging t
 chain) and the same ld30-on-r7t2 teacher. (b) Add kp1.2_lat30, stop_c_pp_v5, slope30_10kg under both laws to the
 update-30 (and 89) screens; judge them on the matched multi-seed counts; reject checkpoints with a reproducible rise in
 contact / fall rate or worse slope progress on matched seeds. Recipe unchanged while the multi-seed results come in.
+
+## r9t result (1 Dec 06:10) and multi-seed check (06:22)
+r9tb @89 (base r9sb @89, anchor r7t2 @70, ld30 sprint teacher w 3 + r7t2's mid teacher), flip law:
+t100 0 / 15 / 20 / 30 ms 17.23 / 16.59 / 16.68 / 16.88 (r7t2 17.23 / 16.84 / 16.94 / 17.07); held 15 / 20 6.54 / 6.48;
+peak 6.62 / 6.56; dash65 16.96 / 17.00 (17.06 / 17.08); dash clearance 0.053 / 0.053, 36/36 clean.
+Matched multi-seed (flip): mid rms over 21 runs 0 / 15 / 20 / 30 ms r7t2 0.163 / 0.077 / 0.046 / 0.044, r9tb 0.111 /
+0.063 / 0.047 / 0.046; obstacles 14/36 vs 11/36; payload 65/85 vs 63/85; kp1.2_lat30 0/5 both (falls 0 vs 2); slope
+25 / 30 deg + 10 kg 5/5, 0/5 both (30 deg progress 17.8 / 23.6 m vs 11.4 m, flip / plateau seed 0). pushes 17/17, launch
+16/16, lateral 8/8, stance as base. r9ta @89 (from r7t2) is slower (16.61 / 16.69) with slopes 18/21 under flip.
+=> r9tb @89 passes the agreed acceptance on matched seeds: the new candidate.
+
+Round 3 probe (no training): rear-thigh lead on r9tb @89 stacks: ld20 t100 15 / 20 ms 16.35 / 16.38, held 6.66 / 6.63,
+clearance 0.050 / 0.051, gain 3/5 (1 fall), launch equal; ld30 16.26 / 16.31 but one dash self-contact.
+
+## Round 3 proposal (Claude): r9u
+Base r9tb @89, anchor r7t2 @70, r7t2's mid teacher, sprint teacher = ld20 on r9tb @89 (w 3), 90 updates. Arm B: ld15 on
+r9tb @89 (milder, for clearance). Same screens and acceptance; clearance floor stays 0.052 (so the arm may well fail it,
+since the ld20 wrapper itself is 0.050 / 0.051). Question: run it, change it, or stop at r9tb?
