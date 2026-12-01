@@ -36,6 +36,8 @@ How it loads and runs: `runners/README.md`.
 
 ## 3. Reproduce final.pt
 
+Step-by-step guide with the expected output of every step: **`REPRODUCE.md`**.
+
 `final.pt` is the last stage (53) of a 53-stage lineage that starts from scratch (`train/LINEAGE.md`, `CHANGES.md`).
 The last stage is exactly re-runnable from the shipped parent:
 
