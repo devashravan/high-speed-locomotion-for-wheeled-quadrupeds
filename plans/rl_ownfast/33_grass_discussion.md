@@ -72,3 +72,19 @@ The offline check of point 4 with a better predictor: front-knee extension speed
  <= 33 / 96, paired time rule point 5, flat 100 m <= 16.59 / 16.68 with 0 dash contacts, gait / stress not worse).
  Training log adds the cohort front-knee overspeed share per surface (does training move it?).
 Question: agree, or change?
+
+## Codex round 2 and the AGREED r10 (17:30)
+Codex: penalty on turf / long cohort rows only (not global; obstacles and loaded stops untouched); measure firing on
+clean strides and timing first; weight from a baseline rollout, held fixed; compare with the matched control at 20 / 30
+on matched turf seeds (overspeed, near-contact gaps, real contacts, dash time; lower overspeed alone is not enough);
+BC release deferred; full acceptance gates. All accepted.
+Offline (r9tb, grass v2): front knee > 10 rad/s fires on 75 % of clean turf strides (too low); > 12 rad/s fires before
+99 % of near-contacts, on 19 % of clean turf, 3.6 % of firm and 0 % of flat-gate dash strides -> V0 = 12. It first fires
+~13 ms after front touchdown and ~60 ms before the gap minimum (less than one policy step to act: the policy has to
+change the touchdown, which RL credit assignment can reach through the penalty).
+Baseline (5 updates, weight 1, 4096 envs): Episode_Reward r10_knee_over -0.0010 (all envs; ~-0.006 per turf env against
+~0.5 total, i.e. ~1.2 %); weight fixed at 4 (~5 % on turf envs). The env reproduces the turf problem: terminated share
+turf 0.21 / long 0.07 / firm 0.06, front-knee overspeed share of moving steps turf 0.008 / long 0.007 / firm 0.001.
+Bug found by the smoke and fixed before launch: R10BCPPO had shadowed R2A2BCPPO's _teacher / _t_path / _t_jit (the
+low-speed teacher); all r10 attributes now _r10-prefixed, tests/test_r10_runtime.py guards it.
+Launch: r10k (penalty w 4) on GPU 0, r10c (control) on GPU 3 (GPU 1 taken by another user), chain r10_chain.sh.
