@@ -31,3 +31,18 @@ Changes / additions:
 5. Strict "no slower on every condition" with 8 runs per condition: use the paired mean over the 12 conditions <= +0.05 s
    and no single condition worse by > 0.15 s (seed noise 0.02-0.08 s).
 Questions: agree with 1-5?
+
+## Codex round 1 and the AGREED PLAN (16:15)
+1 AGREE (front and rear trims probed separately; smallest trim that passes). 2 CHANGE accepted: the turf / long flag is
+trainer-only rollout metadata (extras -> a storage key outside obs_groups, as r6b's slope flag; no network input
+changes); verify the mask at exactly 6.5 and log eligible row counts. 3 AGREE (cohort on the flat tiles; bumpy turf is
+held-out test only). 4 CHANGE accepted: gap-penalty fallback only after an offline check that g < 0.23 predicts
+contact and rarely fires on clean strides; then penalty vs matched no-penalty control; BC release deferred. 5 AGREE,
+per delay: paired seed differences, mean over the 12 conditions <= +0.05 s at 15 and at 20 ms, no condition mean worse
+by > 0.15 s; flat dash, contact and gait bars unchanged.
+AGREED: probe rule (turf contact runs -25 %, <= +0.10 s per condition at 15 / 20 ms, gait / stress kept) picks the trim;
+r10 = warm start r9tb @89, anchor r9tb @89, lambda 100, hip hold off, r5 mid + r6 lateral teachers as r9t, the trim
+wrapper (on r9tb) as label on unloaded straight turf / long rows with all six commands >= 6.5 (30-update blend); 25 %
+field cohort on flat tiles (firm / turf / long x dry / wet), 75 % unchanged; arms weight 1 (GPU 1) / 3 (GPU 3), 90
+updates; early stop at 20 / 30 (new falls, flat dash contacts, clearance < 0.052, repeatable gait / stress loss);
+screens 50 / 70 / 89; acceptance as Codex round 0 with point 5.
