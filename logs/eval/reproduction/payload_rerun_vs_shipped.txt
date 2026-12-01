@@ -1,0 +1,14 @@
+egj_r14_nz0_measured           7/7  (C 7/7)  all114: 28/28
+                             fails: 
+egj_r14_nz1_measured           7/7  (C 7/7)  all114: 28/28
+                             fails: 
+egj_r14_nz2_measured           7/7  (C 7/7)  all114: 28/28
+                             fails: 
+egj_m14_nz0_measured           7/7  (C 7/7)  all114: 28/28
+                             fails: 
+egj_m14_nz1_measured           7/7  (C 7/7)  all114: 27/28
+                             fails: 
+      C,m25_x-7,0,FAIL,fell (roll) at 6.7 m; self-collision
+egj_m14_nz2_measured           7/7  (C 7/7)  all114: 28/28
+                             fails: 
+EGJ_DONE 01:36

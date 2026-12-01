@@ -51,6 +51,7 @@ bash train/run_stage.sh 53_m14                # the stage: 310 PPO updates on 40
   settings line it produces is identical to the original run's.
 - **Output:** `logs/him_rsl_rl/mjlab/dhav1w/highspeed/<date>_m14/`. The checkpoint `model_3289.pt` and its
   TorchScript export `model_3289_jit.pt` are the `final.pt` candidates. The original export is byte-identical to `final.pt`.
+- **Checked:** a re-run from a fresh clone matched the shipped policy within run-to-run noise (`logs/eval/reproduction/`).
 - **Determinism:** GPU training is not bit-exact. A re-run gives a policy within run-to-run noise of the shipped one,
   not the same bytes.
 
