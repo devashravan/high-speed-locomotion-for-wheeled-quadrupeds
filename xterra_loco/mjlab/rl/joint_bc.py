@@ -1,4 +1,4 @@
-"""Joint PPO + BC (26 Nov, ChatGPT Round 92, Arm21Y): one loss, one backward, one optimizer step per minibatch,
+"""Joint PPO + BC (26 Nov, design review, Arm21Y): one loss, one backward, one optimizer step per minibatch,
 
     L = L_PPO + lambda * L_BC,   L_BC = sum_j m_j mean_i (mu_i(s_j) - mu_ref,i(s_j))^2 / max(1, sum_j m_j)
 
@@ -61,7 +61,7 @@ class JointBCPPO(EstimatorPPO):
         self._jbc_first = False
         self._jbc_diag: dict[str, float] = {}
         self.symmetry = _JointBC(self, self._jbc_lam)
-        # Arm21S1 sprint mode (ChatGPT Round 97): PPO only on extras["sprint_mask"] samples (recorded per transition by
+        # Arm21S1 sprint mode (design review): PPO only on extras["sprint_mask"] samples (recorded per transition by
         # EstimatorPPO's masked-anchor recorder, anchor_mask_key="sprint_mask"; no anchor passes run, anchor_lambda 0).
         # Before PPO: advantages renormalised over sprint samples, zeroed elsewhere and scaled by 1 / sprint share (=
         # sum_m L / sum_m); BC (lambda) on every non-sprint sample through an extra observation key "xt_bc"; action std
@@ -73,7 +73,7 @@ class JointBCPPO(EstimatorPPO):
                     p.requires_grad_(False)
 
     def act(self, obs):
-        # Arm21S2 (ChatGPT Round 98): XT_STD sets the (frozen) action std once, after the checkpoint load, before the
+        # Arm21S2 (design review): XT_STD sets the (frozen) action std once, after the checkpoint load, before the
         # first rollout; with XT_STD_FREEZE=1 it stays fixed.
         v = os.environ.get("XT_STD")
         if v and not getattr(self, "_std_set", False):
@@ -86,7 +86,7 @@ class JointBCPPO(EstimatorPPO):
                         if os.environ.get("XT_STD_FREEZE", "1") == "1":
                             p.requires_grad_(False)
                         print(f"[INFO] action std {name} set to {v}")
-        # Objective B1 (Codex 116): XT_STD_KEEP=1 freezes the per-action std exactly as loaded (no overwrite)
+        # Objective B1 (design review 116): XT_STD_KEEP=1 freezes the per-action std exactly as loaded (no overwrite)
         if os.environ.get("XT_STD_KEEP", "0") == "1" and not getattr(self, "_std_kept", False):
             self._std_kept = True
             for name, p in self._raw_actor.named_parameters():
@@ -195,7 +195,7 @@ class JointBCPPO(EstimatorPPO):
         return loss_dict
 
 
-# ===== Objective D2 TrackBC (27 Nov, Codex 144 / 145) =====
+# ===== Objective D2 TrackBC (27 Nov, design review 144 / 145) =====
 class TrackBCPPO(JointBCPPO):
     """PPO + BC in one loss (JointBCPPO) with a COMMAND-gated hold, read from the newest command frame of the actor
     observation (cx, cy, cw), at every action delay:
@@ -204,7 +204,7 @@ class TrackBCPPO(JointBCPPO):
       gentle turn (|cy| < 1e-3, 0 <= cx <= 4.5, |cw| >= 0.3)         -> XT_D2_TURN_JIT (a1e_919 TorchScript), weight XT_D2_WTURN
       free (weight 0): straight |cx| < 5.5 that is not zero, hard turns (cx >= 5.0, |cw| >= 0.3)
       everything else                                                -> frozen parent, weight XT_D2_WREST
-    L_BC = sum_j w_j mse_j / max(1, number of rows with w_j > 0)   (Codex 145: divide by the row count, not by sum w)."""
+    L_BC = sum_j w_j mse_j / max(1, number of rows with w_j > 0)   (design review 145: divide by the row count, not by sum w)."""
 
     def __init__(self, actor, critic, storage, **kw) -> None:
         super().__init__(actor, critic, storage, **kw)
@@ -222,7 +222,7 @@ class TrackBCPPO(JointBCPPO):
         self._e_wproj_w = g("XT_D2_E_WPROJ_W", "1.0")
         # smoke 28 Nov: switched on at once the hinge moved the wheel means 0.8 action units in ONE update (KL 47, leg
         # outputs disturbed) -> the bound is RAMPED in over XT_D2_E_WRAMP actor updates (alpha 1.7 -> alpha, fade and
-        # the 40 rad/s target cap fading in). Codex 157: only rows commanded forward >= XT_D2_E_WPROJ_CX (stand, creep,
+        # the 40 rad/s target cap fading in). design review 157: only rows commanded forward >= XT_D2_E_WPROJ_CX (stand, creep,
         # reverse, turning in place untouched); the sprint hold keeps the HIPS at XT_D2_WSPRINT_HIP.
         self._e_ramp, self._e_cxmin = max(g("XT_D2_E_WRAMP", "60"), 1.0), g("XT_D2_E_WPROJ_CX", "2.0")
         self._e_hipw = g("XT_D2_WSPRINT_HIP", str(self._d2_w["sprint"]))
@@ -233,12 +233,25 @@ class TrackBCPPO(JointBCPPO):
         assert self._e_roff is None or (len(self._e_roff) in (2, 4) and max(abs(v) for v in self._e_roff) <= 0.3), ro
         self._e_s0 = g("XT_D2_E_S0", "0")        # e3: ramp progress to start from when continuing a distilled student
         self._e_flat = os.environ.get("XT_D2_E_FLAT", "0") == "1"
+        # s3c (29 Nov): with XT_D2_S3_ALL=1 the teacher labels every STRAIGHT row of the band (flat, rough, loaded);
+        # only turning rows keep the parent. s3a / s3b showed the flat-only mask cannot be learnt: the actor does not
+        # observe "flat, unloaded", so it settled at the row share (teacher rows 60 % of the band, copy 0.59).
+        self._s3_all = os.environ.get("XT_D2_S3_ALL", "0") == "1"
+        # m2a (29 Nov night, the team lead "Yes, two stages"; design review 190): with XT_D2_BAND_W >= 0 the rows of the band that are
+        # NOT teacher rows (rough tile, payload, steering command) no longer take the parent at weight 1; they take
+        # the TEACHER jit's own output at weight XT_D2_BAND_W (0 = free for PPO, so the contact termination on every
+        # tile can act there). Needed when the hold target (p2) is not the policy the run starts from (m1).
+        self._band_w = g("XT_D2_BAND_W", "-1")
+        # m2a: |yaw command| below which a band row counts as straight (teacher row); launch rows, see _d2_target
+        self._p_cw = g("XT_D2_P_CW", "0.1")
+        self._launch_w = g("XT_D2_LAUNCH_W", "-1")
+        self._launch_ws = g("XT_D2_LAUNCH_WS", "10")
         # e7: with XT_D2_E_FLAT_WHEEL=1 the wheel bound (label clamp + hinge) is also limited to flat, unloaded rows,
         # so on rough ground and under payload the target is the parent's own wheel command (limits there are
         # reported, not gated; the cap-only wrapper's battery showed the cap alone can cost obstacle cases).
         self._e_flat_wheel = os.environ.get("XT_D2_E_FLAT_WHEEL", "0") == "1"
         self._e_roff_straight = os.environ.get("XT_D2_E_ROFF_STRAIGHT", "0") == "1"
-        # e4 (Codex 160): the TEACHER label clamp may use its own bound (the exact wrapper, e.g. 0.90 / 38) while the
+        # e4 (design review 160): the TEACHER label clamp may use its own bound (the exact wrapper, e.g. 0.90 / 38) while the
         # student hinge uses XT_D2_E_WPROJ / XT_D2_E_WFADE (e.g. 0.94 / 39). Defaults = the student's values.
         self._e_alpha_t = g("XT_D2_E_WPROJ_T", str(self._e_alpha))
         self._e_fade_t = g("XT_D2_E_WFADE_T", str(self._e_fade))
@@ -265,7 +278,7 @@ class TrackBCPPO(JointBCPPO):
     def _e_wheel_bounds(self, a, alpha0=None, fade0=None):
         """(lo, hi) [n, 4] bounds on the wheel ACTIONS from the newest observation frame (same law as tools/gov95.py),
         ramped in; rows commanded below XT_D2_E_WPROJ_CX are unbounded. alpha0 / fade0 override the student's
-        XT_D2_E_WPROJ / XT_D2_E_WFADE (used for the TEACHER label clamp, Codex 160)."""
+        XT_D2_E_WPROJ / XT_D2_E_WFADE (used for the TEACHER label clamp, design review 160)."""
         s = max(self._e_s0, min(max((self._updates_done - self._actor_freeze) / self._e_ramp, 0.0), 1.0))
         a_fin = self._e_alpha if alpha0 is None else alpha0
         fade = self._e_fade if fade0 is None else fade0
@@ -297,7 +310,7 @@ class TrackBCPPO(JointBCPPO):
         h = a.shape[-1] // ONE_STEP_WIDTH
         cx, cy, cw = a[:, 3 * (h - 1)], a[:, 3 * (h - 1) + 1], a[:, 3 * (h - 1) + 2]
         straight = (cy.abs() < 0.05) & (cw.abs() < 0.1)
-        stand = (cx.abs() < 0.05) & (cy.abs() < 0.05) & (cw.abs() < 0.05)      # Codex 146: all three, not |wz| < 0.1
+        stand = (cx.abs() < 0.05) & (cy.abs() < 0.05) & (cw.abs() < 0.05)      # design review 146: all three, not |wz| < 0.1
         sprint = straight & (cx >= 5.5)
         turn = (cy.abs() < 1e-3) & (cx >= 0.0) & (cx <= 4.5) & (cw.abs() >= 0.3)
         free = (straight & ~stand & ~sprint) | ((cx >= 5.0) & (cw.abs() >= 0.3))
@@ -314,7 +327,7 @@ class TrackBCPPO(JointBCPPO):
         w = torch.zeros(a.shape[0], device=a.device)
         for k in ("rest", "turn", "sprint", "stand"):                # later entries take precedence
             w = torch.where(sets[k], torch.full_like(w, self._d2_w[k]), w)
-        # e2 (28 Nov, Codex 159: plain distillation of the wrapped parent): XT_D2_WFREE holds the BC-free rows to the
+        # e2 (28 Nov, design review 159: plain distillation of the wrapped parent): XT_D2_WFREE holds the BC-free rows to the
         # parent too (default 0 = free), XT_D2_TURN_PARENT=1 uses the parent instead of the a1e_919 turn teacher.
         w = torch.where(sets["free"] & ~sets["stand"] & ~sets["sprint"] & ~sets["turn"],
                         torch.full_like(w, self._d2_wfree), w)
@@ -335,6 +348,23 @@ class TrackBCPPO(JointBCPPO):
                 dd = (self._p_jit(a[~pm][:4096]).to(tgt.dtype) - tgt[~pm][:4096]).abs()
                 print(f"[INFO] TrackBCPPO: teacher vs parent on rows below the gate: max |diff| {float(dd.max()):.5f}, "
                       f"99.9 % {float(torch.quantile(dd.flatten(), 0.999)):.5f} action units ({int((~pm).sum())} rows)")
+            if self._e_flat:
+                # speed plan stage 3 (29 Nov, design review 181): the teacher is a FLAT SPRINT teacher (as a wrapper it loses
+                # obstacle cases). Its labels apply only on straight rows on a flat tile with no payload; every other
+                # row of the high-command band keeps the parent as target, at weight 1.
+                flat = obs["xt_flat"].reshape(-1).bool()
+                if self._s3_all:
+                    flat = torch.ones_like(flat)
+                if self._band_w >= 0.0:
+                    if self._band_w > 0.0 and bool(pm.any()):
+                        tgt[pm] = self._p_jit(a[pm]).to(tgt.dtype)
+                    w = torch.where(pm, torch.full_like(w, self._band_w), w)
+                else:
+                    w = torch.where(pm, torch.ones_like(w), w)
+                cy3, cw3 = a[:, 3 * (hh - 1) + 1], a[:, 3 * (hh - 1) + 2]
+                sets = dict(sets)
+                sets["pband"] = pm
+                pm = pm & flat & (cy3.abs() < 0.05) & (cw3.abs() < self._p_cw)
             if bool(pm.any()):
                 sp = min(max((self._updates_done - self._actor_freeze + 1) / self._p_ramp, 0.0), 1.0)
                 tt = self._p_jit(a[pm]).to(tgt.dtype)
@@ -342,6 +372,21 @@ class TrackBCPPO(JointBCPPO):
                 w = torch.where(pm, torch.full_like(w, self._p_w), w)
             sets = dict(sets)
             sets["pteach"] = pm
+            if os.environ.get("XT_M16", "0") == "1":                # m16 (2 Dec): read-out of the rows held to the parent
+                sets["m16_hold"] = ~pm
+            if self._launch_w >= 0.0:
+                # m2a: LAUNCH rows = commanded above the gate, straight, mean wheel speed (newest frame) still below
+                # XT_D2_LAUNCH_WS rad/s, on any tile and with any load: the teacher jit (which carries the launch
+                # correction) at its own weight XT_D2_LAUNCH_W, whatever the flat mask and the band weight say.
+                jvl = hh * 25 + 16 * (hh - 1)
+                wml = (a[:, jvl + 3] + a[:, jvl + 7] + a[:, jvl + 11] + a[:, jvl + 15]) / (4.0 * 0.05)
+                c0l = 3 * (hh - 1)
+                lm = ((a[:, c0l] > self._p_cx) & (a[:, c0l + 1].abs() < 0.05) & (a[:, c0l + 2].abs() < self._p_cw)
+                      & (wml < self._launch_ws))
+                if bool(lm.any()):
+                    tgt[lm] = self._p_jit(a[lm]).to(tgt.dtype)
+                    w = torch.where(lm, torch.full_like(w, self._launch_w), w)
+                sets["plaunch"] = lm
         # Objective E1: rear-leg offsets of the wrapper search (tools/ws_w1 / w2: rear thigh back, rear knee more
         # bent, faded in with the forward command 5 -> 6 m/s as in tools/gov95.py) on the parent's hold targets,
         # ramped in with the wheel bound. XT_D2_E_ROFF = "dthigh,dcalf" in rad (thigh / calf action scale 0.25).
@@ -401,13 +446,12 @@ class TrackBCPPO(JointBCPPO):
         flat_on = self._e_flat and getattr(self, "_anchor_mask_buf", None) is not None
         if flat_on:                              # e5: per-transition "flat tile, unloaded" flag for _d2_target
             self.storage.observations["xt_flat"] = self._anchor_mask_buf.clone().float().unsqueeze(-1)
+        assert not (self._p_path and self._e_flat) or flat_on, "stage 3: the flat mask is missing (XT_D2_E_FLAT=1 needs the recorder)"
         out = super().update()
         if flat_on:
             out["e_flat_frac"] = float(self._anchor_mask_buf.float().mean())
-            if "xt_flat" in self.storage.observations.keys():
-                del self.storage.observations["xt_flat"]
         dev = torch.device(self.device)
-        with torch.no_grad(), torch.random.fork_rng(devices=[dev] if dev.type == "cuda" else []):   # Codex 146
+        with torch.no_grad(), torch.random.fork_rng(devices=[dev] if dev.type == "cuda" else []):   # design review 146
             obs_all = self.storage.observations.flatten(0, 1)
             m = obs_all.batch_size[0]
             ids = torch.randperm(m, device=self.device)[:32768]
@@ -421,7 +465,62 @@ class TrackBCPPO(JointBCPPO):
                     out[f"d2_rmse_{k}_legs"] = float(d[s][:, list(LEGS)].square().mean().sqrt())
                     out[f"d2_rmse_{k}_wheels"] = float(d[s][:, list(WHEELS)].square().mean().sqrt())
             out["d2_bc_rows"] = float((w > 0).float().mean())
+            if "pteach" in sets and bool(sets["pteach"].any()):
+                # s3b (29 Nov, design review 185): HOW MUCH of the teacher's correction has the student copied? On the teacher
+                # rows: copy = <student - parent, label - parent> / |label - parent|^2 on the rear knees (1 = all of
+                # it) and on the front knees; and the rear-knee label error split by the rear thigh speed (the fold
+                # switches at -2 rad/s: error only near the switch = the switch is the problem, error everywhere =
+                # the objective is).
+                pm2 = sets["pteach"]
+                ref2 = self._ref()
+                ref2(o, stochastic_output=True)
+                par = ref2.output_distribution_params[0].detach()
+                stu = d + tgt
+                for nm2, cols in (("rear_knee", [10, 14]), ("front_knee", [2, 6]), ("rear_thigh", [9, 13])):
+                    dt2, ds2 = (tgt - par)[pm2][:, cols], (stu - par)[pm2][:, cols]
+                    den = float((dt2 * dt2).sum())
+                    if den > 1e-8:
+                        out[f"s3_copy_{nm2}"] = float((ds2 * dt2).sum()) / den
+                hh2 = o["actor"].shape[-1] // ONE_STEP_WIDTH
+                jv2 = hh2 * 25 + 16 * (hh2 - 1)
+                vth = o["actor"][pm2][:, [jv2 + 9, jv2 + 13]] / 0.05
+                er2 = (stu - tgt)[pm2][:, [10, 14]]
+                for nm2, m2 in (("fast", vth < -3.0), ("mid", (vth >= -3.0) & (vth <= -1.0)), ("slow", vth > -1.0)):
+                    if bool(m2.any()):
+                        out[f"s3_rk_rmse_{nm2}"] = float(er2[m2].square().mean().sqrt())
+                # m3 (30 Nov): the teacher slows the command it shows the policy while the trunk is shaken (pwrap cq=L:C).
+                # How often is a teacher row "shaken" in training (Q = largest |roll rate| + |pitch rate| over the
+                # stored frames >= XT_M2_SHAKE_L), and how well does the student copy those rows against the quiet ones?
+                m3l = float(os.environ.get("XT_M2_SHAKE_L", "0"))
+                if m3l > 0.0:
+                    av3 = o["actor"][pm2][:, 3 * hh2:6 * hh2] / 0.25
+                    q3 = torch.amax(av3[:, 0::3].abs() + av3[:, 1::3].abs(), dim=1)
+                    sh3 = q3 >= m3l
+                    e3 = (stu - tgt)[pm2][:, list(LEGS)]
+                    out["m3_shake_frac"] = float(sh3.float().mean())
+                    out["m3_q_p50"] = float(torch.quantile(q3[:20000], 0.5))
+                    out["m3_q_p95"] = float(torch.quantile(q3[:20000], 0.95))
+                    if bool(sh3.any()):
+                        out["m3_rmse_shake_legs"] = float(e3[sh3].square().mean().sqrt())
+                        out["m3_label_shift_shake"] = float((tgt - par)[pm2][sh3][:, list(LEGS)].square().mean().sqrt())
+                    if bool((~sh3).any()):
+                        out["m3_rmse_quiet_legs"] = float(e3[~sh3].square().mean().sqrt())
+                # s3c: the same copy fraction on the straight band rows that are NOT teacher rows (rough tile or
+                # payload; label = parent). About the same value as on the teacher rows = the actor cannot tell the
+                # two kinds of row apart; near 0 = it can.
+                if "pband" in sets and self._p_jit is not None:
+                    ca2 = o["actor"]
+                    off2 = sets["pband"] & ~pm2 & (ca2[:, 3 * (hh2 - 1) + 1].abs() < 0.05) & (ca2[:, 3 * (hh2 - 1) + 2].abs() < 0.1)
+                    out["s3_frac_off"] = float(off2.float().mean())
+                    if bool(off2.any()):
+                        dt3 = (self._p_jit(ca2[off2]).to(par.dtype) - par[off2])[:, [10, 14]]
+                        ds3 = (stu - par)[off2][:, [10, 14]]
+                        den3 = float((dt3 * dt3).sum())
+                        if den3 > 1e-8:
+                            out["s3_copy_rear_knee_off"] = float((ds3 * dt3).sum()) / den3
             if self._e_alpha > 0.0:
                 out["e_wheel_excess_action"], out["e_wheel_over_bound_frac"] = self._e_last
+        if flat_on and "xt_flat" in self.storage.observations.keys():     # kept until after the diagnostics above
+            del self.storage.observations["xt_flat"]
         return out
 # ===== end Objective D2 TrackBC =====
