@@ -3508,3 +3508,17 @@ branch (commit c0ee90d).
 
 **Work after `m14`, not in the submission:** launch reward runs `m15l` / `m15l2` (null, `plans/PLAN_M15_LAUNCH.md`)
 and sprint rule teachers (`wshow2.py`, `wshow3.py`, `bramp.py`; `docs/REPRODUCE_M14.md` section 4).
+
+## 2 Dec: m15 → m17a — the submission
+
+| Run | Parent | Change | Result |
+|---|---|---|---|
+| `m15` @3598 | `m14` @3289 | legs see their wheels 4 rad/s faster in the sprint (wheel cap 41 rad/s, `wshow3.py`), rear-knee stroke +10 %, braking ramp after a stop from top speed (`bramp.py`) | peak 6.65 m/s, 100 m in 16.9 s; obstacles 97 of 108; pushes 79 of 102, no fall |
+| `m16f` @3907 | `m15` @3598 | longer front-knee stroke and small calf offsets in the straight sprint | peak 6.88 m/s; obstacles 98 of 108, 4 falls |
+| `m16g` @4106 | `m16f` @3907 | rear calf kept off its hip at top speed | 72 / 72 sprint grounds clean; obstacles 88 of 108, 3 falls |
+| **`m17a` @4415** | `m16g` @4106 | quiet-ground rule on every row, `XT_D2_OBS_TOP`: some robots on obstacle and rough tiles get top commands | **submission:** 100 m in 16.6 s, peak 6.90, held 6.76; obstacles 102 of 108, no fall; pushes 74 of 102, no fall; payload 21 of 21 |
+
+**submission/ = `m17a` @4415 (2 Dec).** `final.pt` = `runs/m17a_4415/final.pt`, `final_weights.pt` = `model_4415.pt`
+of the run, `agent.yaml` of the run, `deploy.yaml` unchanged (vx −1..7, vy ±1, yaw ±1; gains and actuator values
+untouched), `MODEL_CARD.md` in the original template. The `m14` files are in the history of this branch (commit
+07dc9f5). The full reproduction record (stages 54–57) is on the `final-submission` branch.
