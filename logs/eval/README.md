@@ -1,4 +1,15 @@
-# Evaluation results of final.pt (m14 @3289)
+# Evaluation results of final.pt (m17a @4415)
+
+`m17a/` holds the results of the submitted policy. `m14/` holds those of the previous submission (m14 @3289), kept
+for comparison; the table below describes the m14 folders. `reproduction/` holds the fresh-clone re-runs of stages
+52 and 53.
+
+`m17a/`: `tracking_table/` (same command as below), `dash_100m/` (36 noise seeds, 0-30 ms delay, posture and motor
+use), `obstacles_pushes_payload/` (groups E with 6 noise seeds, C, D, G with 3), `commands_slopes_payload/` (the
+command list on flat, 15 / 25 degree slopes and with payload; command switches), `field_grounds/` (100 m at
+command 7 on 25 sports and field grounds, 3 seeds, with the parent m16g for comparison).
+
+## m14 folders
 
 All runs use xTerra's MuJoCo driver with the measured leg torque-speed curve, braking limited by the same curve, and
 sensor noise on unless the file says otherwise. These are the results behind `submission/MODEL_CARD.md`.

@@ -6,9 +6,9 @@ obs_groups:
   - actor
   critic: !!python/tuple
   - critic
-save_interval: 10
+save_interval: 100
 experiment_name: mjlab/dhav1w_phase4_arm21b1
-run_name: m14
+run_name: m17a
 logger: tensorboard
 wandb_project: mjlab
 wandb_tags: !!python/tuple []

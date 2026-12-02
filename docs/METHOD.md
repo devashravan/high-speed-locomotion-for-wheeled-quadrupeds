@@ -3,7 +3,7 @@
 The early stages (`train/LINEAGE.md`) are ordinary PPO with rewards, curricula and domain randomisation, described
 stage by stage in `CHANGES.md`. From stage 27 (`w2a`) most stages refine the policy by **copy training**: PPO (or pure
 imitation in 27–30) with a behaviour-cloning term toward a *teacher*, usually the parent policy with small
-hand-written rules around it. From stage 36 (`d2a`) this is one algorithm, `TrackBCPPO`, used unchanged up to m14.
+hand-written rules around it. From stage 36 (`d2a`) this is one algorithm, `TrackBCPPO`, used unchanged up to the submitted m17a.
 This file explains that procedure. The code of every part is in this repository.
 
 ## 1. The policy
@@ -72,7 +72,7 @@ The rules are not shipped: `final.pt` is one trained network.
   contradict each other.
 - **The result is checked like the teacher**, because copying is never perfect.
 
-## 4. The last stage, m14 (stage 53)
+## 4. The last stages, m14 to m17a (stages 53-57)
 
 - **Teacher `tv6`:**
   - built from m13 @2980 (stage 52) and the Phase4 tracker @6998 (stage 14) by `train/teachers/build_m14_teacher.sh`;
@@ -83,6 +83,19 @@ The rules are not shipped: `final.pt` is one trained network.
 - The rebuilt teacher equals the file used in training (largest action difference 0 on 20,000 inputs).
 - **Training:** `bash train/run_stage.sh 53_m14`, 310 updates from m13 @2980. The environment file is the exact
   environment of the original run.
+
+**Stages 54-57** use the same procedure; their teachers are shipped as the files used (`checkpoints/teachers/`) and
+their rules are listed in `CHANGES.md`:
+- **54 (m15):** the legs see their wheels 4 rad/s faster in the sprint while the wheels keep their own command, capped at
+  41 rad/s (`wshow3.py`); rear-knee stroke +10 % (`pwrap.py`); a gradual braking command after a stop from top speed
+  (`bramp.py`).
+- **55 (m16f):** longer front-knee stroke and small calf offsets in the straight sprint (`pwrap.py`); labels on flat,
+  straight, unloaded rows only.
+- **56 (m16g):** rear calf kept off its hip at top speed (`pwrap.py` calf offsets); labels on flat rows only.
+- **57 (m17a), the submission:** the quiet-ground rule (`qcalm.py`, shown command at most 3.0 m/s while the trunk shakes
+  below 4.4-5.0 m/s of estimated speed) on every row, and a new task option, `XT_D2_OBS_TOP`: a share of robots on
+  obstacle and rough tiles get the top commands (5.6-7 m/s) that the curriculum had kept to flat tiles. Obstacle group
+  88 -> 102 of 108, no fall, same flat top speed.
 
 ## 5. Related published work
 

@@ -132,6 +132,7 @@ class PWrap(torch.nn.Module):
         self.register_buffer("kcap", torch.zeros(1, 16))
         self.register_buffer("kcmask", torch.zeros(1, 16))
         self.cmap_on = False
+        self.cm_gate = False
         self.register_buffer("cm_x0", torch.zeros(1, 1, 1))
         self.register_buffer("cm_dx", torch.ones(1, 1, 1))
         self.register_buffer("cm_sl", torch.zeros(1, 1, 1))
@@ -300,6 +301,8 @@ class PWrap(torch.nn.Module):
             seg = (c.unsqueeze(2) - self.cm_x0).clamp(min=0.0)
             seg = torch.minimum(seg, self.cm_dx)
             bump = (seg * self.cm_sl).sum(dim=2)
+            if self.cm_gate:
+                bump = bump * og                     # cmg=1 (2 Dec): boost only where the offsets' gate is on
             first = torch.stack([c + bump, x[:, 1:3 * h:3], x[:, 2:3 * h:3]], dim=2).reshape(x.shape[0], 3 * h)
             x = torch.cat([first, x[:, 3 * h:]], dim=1)
         if self.ph != 0.0 or self.pp != 0.0:
@@ -579,6 +582,7 @@ if __name__ == "__main__":
         m.cm_dx = torch.tensor([b[0] - a[0] for a, b in zip(pts, pts[1:])]).reshape(1, 1, -1)
         m.cm_sl = torch.tensor([(b[1] - a[1]) / (b[0] - a[0]) for a, b in zip(pts, pts[1:])]).reshape(1, 1, -1)
         m.cmap_on = True
+        m.cm_gate = f("cmg") == 1.0
     # tkf / tkr = thigh drive, kkf / kkr = knee drive in stance (N m per rad/s of backward sweep / extension)
     tg, kg = torch.zeros(1, 16), torch.zeros(1, 16)
     for leg in range(4):

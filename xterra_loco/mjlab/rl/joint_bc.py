@@ -372,6 +372,8 @@ class TrackBCPPO(JointBCPPO):
                 w = torch.where(pm, torch.full_like(w, self._p_w), w)
             sets = dict(sets)
             sets["pteach"] = pm
+            if os.environ.get("XT_M16", "0") == "1":                # m16 (2 Dec): read-out of the rows held to the parent
+                sets["m16_hold"] = ~pm
             if self._launch_w >= 0.0:
                 # m2a: LAUNCH rows = commanded above the gate, straight, mean wheel speed (newest frame) still below
                 # XT_D2_LAUNCH_WS rad/s, on any tile and with any load: the teacher jit (which carries the launch

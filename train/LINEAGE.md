@@ -1,4 +1,4 @@
-# Lineage of the submitted policy (m14 @3289)
+# Lineage of the submitted policy (m17a @4415)
 
 Every stage from training from scratch to the submitted policy, in order. For stage `NN_name`:
 - `checkpoints/NN_name/` holds its end checkpoint (`model_<N>.pt`, the full training state; `_jit.pt` = TorchScript export);
@@ -67,14 +67,21 @@ Iteration numbers follow the training runner's update counter. It restarts at wa
 | 51_m12 | m11 @2499 | model_2740.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 51_m12` |
 | 52_m13 | m12 @2740 | model_2980.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 52_m13` (re-run checked) |
 | 53_m14 | m13 @2980 | model_3289.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 53_m14` (re-run checked) |
+| 54_m15 | m14 @3289 | model_3598.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 54_m15` |
+| 55_m16f | m15 @3598 | model_3907.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 55_m16f` |
+| 56_m16g | m16f @3907 | model_4106.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 56_m16g` |
+| 57_m17a | m16g @4106 | model_4415.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 57_m17a` |
 
 **Re-running** (step-by-step guide: `REPRODUCE.md`).
-- **Stages 36–53 are one command each:** `bash train/run_stage.sh NN_name`.
-  - `train/stages/NN_name.env` is the full environment of the original training process. It was rebuilt from that run's
-    own settings line through the original launch scripts; the settings line it produces is identical to the original's.
+- **Stages 36–57 are one command each:** `bash train/run_stage.sh NN_name`.
+  - `train/stages/NN_name.env` is the full environment of the original training process. For stages 36–54 it was
+    rebuilt from that run's own settings line through the original launch scripts; the settings line it produces is
+    identical to the original's. Stages 55–57 were launched with these stage files themselves.
   - `PARENT=<checkpoint>` starts from your own parent instead of the shipped one.
   - Stage 53's teacher is also rebuilt from shipped files by `bash train/teachers/build_m14_teacher.sh` (identical to the
-    teacher used), and stage 45's by `build_p2_teacher.sh`.
+    teacher used), and stage 45's by `build_p2_teacher.sh`. The teachers of stages 54–57 are the shipped files the
+    training used (built with `wshow3.py`, `bramp.py`, `pwrap.py` and `qcalm.py` in `train/teachers/`; settings in
+    `CHANGES.md`); they were not rebuilt from scripts.
 - **Stages 01–35:** the commands are in the section below: task, parent checkpoint in `checkpoints/`, updates, variables,
   and the code commit for stages 01–11.
 

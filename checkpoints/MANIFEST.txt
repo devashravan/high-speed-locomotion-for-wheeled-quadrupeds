@@ -105,9 +105,20 @@ cfeb65d5756fb93f4a75eb4987231324  checkpoints/49_m5/model_2420_jit.pt  1904370
 06a50ee3383ad1906789ee8c5cca7cb7  checkpoints/52_m13/model_2980_jit.pt  1904370
 eff2fe086fb37c8a5bfffdc37f56b1dc  checkpoints/53_m14/model_3289.pt  10245621
 c077f037fb99c4718dad0034c2e2b608  checkpoints/53_m14/model_3289_jit.pt  1904370
+83fbefaaa770c39033a32ea3f6ef7dd2  checkpoints/54_m15/model_3598.pt  10245621
+58d5b1f0f8d47d34991d2da6381291f4  checkpoints/54_m15/model_3598_jit.pt  1904370
+d18b5466c403ca30c4364c5026fc29e3  checkpoints/55_m16f/model_3907.pt  10245621
+700e2d557f43fa87c8a0fe3f6836a591  checkpoints/55_m16f/model_3907_jit.pt  1904370
+de66a7faf6def84c84a945fcd55eb317  checkpoints/56_m16g/model_4106.pt  10245621
+7f2ed9c24f27fef8823ad5e5c49ebaea  checkpoints/56_m16g/model_4106_jit.pt  1904370
+6cc030f2a3898d02a997b2e8c41440ec  checkpoints/57_m17a/model_4415.pt  10245621
+b563f289d0f67760f1359ce5244b3d8b  checkpoints/57_m17a/model_4415_jit.pt  1904370
 f75f34feff4f021aa2d54c51f2ee7ec4  checkpoints/teachers/a1e_919_turn_hold.pt  1904320
 037f4f9b2cea15b0994066cc983284cf  checkpoints/teachers/em3w_for_p1.pt  1915530
+701307c444f7f02964e3bba5ca44ac78  checkpoints/teachers/f2_for_m17.pt  2443660
 cfe6bfe0855f318c0fb4ea3ea4039c56  checkpoints/teachers/m3_for_p2_rebuilt.pt  2019368
+3bd1a97b7a531da05211c59eefa790f5  checkpoints/teachers/rc3f2_for_m16g.pt  1960400
+002e43325e54622d9e3beb9e40d5c055  checkpoints/teachers/rkl0c41_for_m15.pt  2926528
 aa78b73dd42bc2429bf7a84095839de8  checkpoints/teachers/tc7_for_s3d.pt  1933068
 da10cbcb29144368acce866e7cecd5fa  checkpoints/teachers/tl2_for_m13.pt  3808427
 26485d30b4a3468ff52e2c23048a8786  checkpoints/teachers/tm3_for_m3.pt  1941512
@@ -116,3 +127,4 @@ e38582d2d4d96485768ec754438cf9e3  checkpoints/teachers/trc2_for_s3b.pt  1933068
 5285324e766dbbaadd6589c4c55d5936  checkpoints/teachers/tub_for_m12.pt  2451116
 7e36d5a3d7508e1c0fea942b94133f74  checkpoints/teachers/tuv_for_m11.pt  2394700
 20fe67eb655de9e27cf83e3623aaea4c  checkpoints/teachers/tv6_for_m14.pt  5729889
+78ba4589abf4f50fc895e40a59c5a8f9  checkpoints/teachers/v2_for_m16.pt  1959880

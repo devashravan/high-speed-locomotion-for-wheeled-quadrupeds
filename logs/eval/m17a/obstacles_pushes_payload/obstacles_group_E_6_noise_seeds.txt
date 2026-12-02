@@ -1,0 +1,19 @@
+egk_m17a_nz0_measured         18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egk_m17a_nz1_measured         17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,1,FAIL,self-collision
+egk_m17a_nz2_measured         18/18  (E 18/18)  all114: 18/18
+                             fails: 
+egk_m17a_nz3_measured         16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,2,FAIL,self-collision
+      E,mixed,0,FAIL,self-collision
+egk_m17a_nz4_measured         16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,2,FAIL,self-collision
+      E,mixed,0,FAIL,self-collision
+egk_m17a_nz5_measured         17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,0,FAIL,self-collision
+EGK_DONE 21:39

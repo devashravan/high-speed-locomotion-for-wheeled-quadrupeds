@@ -2046,6 +2046,14 @@ assert D2_LAT + D2_VEC <= 1.0, (D2_LAT, D2_VEC)
 D2_TOP = float(os.environ.get("XT_D2_TOP", 0.0))                   # m14: share of the remaining straight flat rows sent to the top band
 D2_TOP_VX = tuple(float(v) for v in os.environ.get("XT_D2_TOP_VX", "5.6,7.0").split(","))
 assert 0.0 <= D2_TOP <= 1.0 and len(D2_TOP_VX) == 2 and 0.0 < D2_TOP_VX[0] < D2_TOP_VX[1] <= 9.0, (D2_TOP, D2_TOP_VX)
+# m17 (3 Dec): the obstacle battery's situation, a straight TOP command on a hard tile, which no training row showed
+# (the tile speed caps hold cohort commands at 3.5 / 4.0 m/s there). XT_D2_OBS_TOP = share of the unloaded cohort
+# candidates on the columns XT_D2_OBS_COLS that get (U(XT_D2_OBS_VX), 0, 0), uncapped. Default 0 = off.
+D2_OBS_TOP = float(os.environ.get("XT_D2_OBS_TOP", 0.0))
+D2_OBS_VX = tuple(float(v) for v in os.environ.get("XT_D2_OBS_VX", "5.6,7.0").split(","))
+D2_OBS_COLS = tuple(s for s in os.environ.get("XT_D2_OBS_COLS", "obstacles,random_rough").split(",") if s)
+D2_OBS_LINE = os.environ.get("XT_D2_OBS_LINE", "1") == "1"         # those rows get the evaluator's line hold as yaw command
+assert 0.0 <= D2_OBS_TOP <= 1.0 and len(D2_OBS_VX) == 2 and 0.0 < D2_OBS_VX[0] <= D2_OBS_VX[1] <= 9.0, (D2_OBS_TOP, D2_OBS_VX)
 D2_MIX = tuple(float(v) for v in os.environ.get("XT_D2_MIX", "0.15,0.15,0.10,0.20,0.25,0.15").split(","))
 D2_W = {k: float(os.environ.get(f"XT_D2_W_{k.upper()}", v)) for k, v in
         (("track", 1.0), ("over", 2.0), ("yaw", 1.0), ("calf", 1.0), ("tuckx", 0.5), ("trackw", 0.35), ("lin", 0.0),
@@ -2129,6 +2137,16 @@ def _d2_cmd_cfg(base):
             class Arm21D2Command(cls):
                 def _update_command(self):
                     super()._update_command()
+                    ob = self._env.__dict__.get("_xt_d2_obs")           # m17: the hard-tile top cohort holds its line
+                    if ob is not None and D2_OBS_LINE:
+                        io = (ob["on"] & (self.vel_command_b[:, 0] > 5.0)).nonzero(as_tuple=False).flatten()
+                        if io.numel():
+                            from .phase4_arm15_env_cfg import line_hold_wz as _lh
+                            dt = self.robot.data
+                            dxy = dt.root_link_pos_w[io, :2].to(ob["xy"].dtype) - ob["xy"][io]
+                            ry = ob["yaw"][io]
+                            dy = -torch.sin(ry) * dxy[:, 0] + torch.cos(ry) * dxy[:, 1]
+                            self.vel_command_b[io, 2] = _lh(dt.heading_w[io].to(ry.dtype), dy, ry).to(self.vel_command_b.dtype)
                     if M2["line"] <= 0.0:
                         return
                     from .phase4_arm15_env_cfg import line_hold_wz
@@ -2182,6 +2200,47 @@ def _d2_cmd_cfg(base):
                     exam = getattr(e, "_xt_arm10_exam", None)           # design review 146: speed-exam rows keep their goal
                     if exam is not None:
                         base &= ~exam[env_ids]
+                    if D2_OBS_TOP > 0.0:                                # m17: top command on hard tiles (see D2_OBS_TOP)
+                        hard = torch.zeros_like(base)
+                        for nm in D2_OBS_COLS:
+                            if nm in self.cfg.dash_terrains:
+                                hard |= col[env_ids] == self.cfg.dash_terrains.index(nm)
+                        pick = base & hard & (torch.rand(env_ids.numel(), device=self.device) < D2_OBS_TOP)
+                        ld0 = getattr(e, "_xt_loaded", None)
+                        if ld0 is not None:
+                            pick &= ~ld0[env_ids]
+                        io = env_ids[pick]
+                        no = io.numel()
+                        ob = e.__dict__.get("_xt_d2_obs")               # cohort flag + the line each row holds (evaluator: line hold)
+                        if ob is None:
+                            ob = e._xt_d2_obs = {"on": torch.zeros(e.num_envs, dtype=torch.bool, device=e.device),
+                                                 "yaw": torch.zeros(e.num_envs, device=e.device),
+                                                 "xy": torch.zeros(e.num_envs, 2, device=e.device)}
+                        ob["on"][env_ids] = False
+                        if no:
+                            ob["on"][io] = True
+                            ob["yaw"][io] = self.robot.data.heading_w[io].to(ob["yaw"].dtype)
+                            ob["xy"][io] = self.robot.data.root_link_pos_w[io, :2].to(ob["xy"].dtype)
+                            vo = D2_OBS_VX[0] + (D2_OBS_VX[1] - D2_OBS_VX[0]) * torch.rand(no, device=self.device)
+                            self.vel_command_b[io, 0] = vo.to(self.vel_command_b.dtype)
+                            self.vel_command_b[io, 1] = 0.0
+                            self.vel_command_b[io, 2] = 0.0
+                            self.vel_command_w[io] = self.vel_command_b[io]
+                            self.is_heading_env[io] = False
+                            self.is_world_env[io] = False
+                            for flag in ("is_atcap_env", "is_sprint_env"):
+                                f = getattr(self, flag, None)
+                                if f is not None:
+                                    f[io] = False
+                            st0 = getattr(e, "_xt_a20a_stand", None)
+                            if st0 is not None:
+                                st0[io] = 0.0
+                            self.time_left[io] = D2_HOLD[0] + torch.rand(no, device=self.device) * (D2_HOLD[1] - D2_HOLD[0])
+                            kind[io] = 4
+                            self._d2_set[io] = self.vel_command_b[io, :3].float()
+                        co = e.__dict__.setdefault("_xt_d2_obs_n", torch.zeros(3, device=e.device))
+                        co += torch.tensor([float(env_ids.numel()), float((base & hard).sum()), float(no)], device=e.device)
+                        base = base & ~pick
                     free = base & (col[env_ids] == self.flat_col)
                     p = torch.where(free, D2_FRAC, 0.0)
                     rough = torch.zeros_like(free)
@@ -2764,12 +2823,28 @@ def _m2_rec_mask(env):
     return (t < M2["rec_s"]) & (_m2_cmd(env)[:, 0] > 5.0)
 
 
+# m16 (2 Dec, design review 207): XT_M16=1 adds a same-side wheel-distance floor on fast, flat, unloaded rows (per action
+# delay: 310 / 282 / 260 mm at 0 / 10 / 20 ms) to the m2 gap cost, and restricts the teacher rows to an actual forward
+# speed >= 5.5 m/s and delays <= 20 ms. Off by default: every earlier stage is unchanged.
+M16 = os.environ.get("XT_M16", "0") == "1"
+M16_GAP_GAIN = float(os.environ.get("XT_M16_GAP_GAIN", "1")) if M16 else 0.0
+
+
 def _m2_gap(env):
     from .phase4_arm20a_env_cfg import _wheel_ids
     pos = env.scene["robot"].data.geom_pos_w[:, _wheel_ids(env)]                # wheel centres, order FL, RL, FR, RR
     d = torch.minimum((pos[:, 0] - pos[:, 1]).norm(dim=1), (pos[:, 2] - pos[:, 3]).norm(dim=1))
     on = (_m2_cmd(env)[:, 0] > 5.0) & (env.episode_length_buf > 1)
     cost = ((0.205 - d) / 0.033).clamp(0.0, 1.0).square()
+    if M16:
+        from .phase4_arm20g_env_cfg import _flat_tile, _loaded
+        flat_run = on & _flat_tile(env) & ~_loaded(env)
+        lag = env._xt_b1_lag
+        for steps, floor_m in ((0, 0.310), (2, 0.282), (4, 0.260)):
+            rows = flat_run & (lag == steps)
+            shortfall = ((floor_m - d) / 0.020).clamp(0.0, 3.0)
+            cost = cost + M16_GAP_GAIN * rows * shortfall.square()
+            _d2_stat(env, f"m16_gap_active_lag{steps}", rows, (d < floor_m).float())
     flip = env.__dict__.get("_xt_m2_flip")
     if flip is not None:
         _d2_stat(env, "m2_flip_share", torch.ones_like(on), flip.float())
@@ -2814,6 +2889,9 @@ def _e_flat_mask_term(env):
     m = _flat_tile(env) & ~_loaded(env)
     if M2_ON:                                    # m2a: the seconds after a push at top command are nobody's teacher rows
         m = m & ~_m2_rec_mask(env)
+    if M16:
+        vx = env.scene["robot"].data.root_link_lin_vel_b[:, 0]
+        m = m & (vx >= 5.5) & (env._xt_b1_lag <= 4)
     env.extras["e_flat_mask"] = m
     return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
 
@@ -2837,6 +2915,15 @@ def _d2_stats(env, env_ids):
             out[f"resample_kind{i + 1}_frac"] = float(c[2 + i]) / max(tot, 1.0)
         out["resample_cohort_of_free"] = tot / max(float(c[1]), 1.0)
         c.zero_()
+    co = getattr(env, "_xt_d2_obs_n", None)                   # m17: top-command rows on hard tiles
+    if co is not None and float(co[0]) > 0:
+        out["resample_obs_top_of_all"] = float(co[2] / co[0])
+        out["resample_obs_top_of_hard"] = float(co[2] / co[1].clamp(min=1.0))
+        co.zero_()
+    ob = env.__dict__.get("_xt_d2_obs")
+    if ob is not None and bool(ob["on"].any()):               # the cohort right now: share of robots, their trunk speed
+        out["obs_top_rows_frac"] = float(ob["on"].float().mean())
+        out["obs_top_mean_vx"] = float(env.scene["robot"].data.root_link_lin_vel_b[ob["on"], 0].mean())
     return out
 
 

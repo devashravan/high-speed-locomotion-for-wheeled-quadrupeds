@@ -1,0 +1,12 @@
+egj_m17a_nz0_measured         10/11  (G 10/11)  all114: 10/11
+                             fails: G:kp_1.2
+      G,kp_1.2,0,FAIL,self-collision
+egj_m17a_nz1_measured          9/11  (G 9/11)  all114: 9/11
+                             fails: G:kp_1.2, G:latency_30ms
+      G,latency_30ms,0,FAIL,self-collision
+      G,kp_1.2,0,FAIL,self-collision
+egj_m17a_nz2_measured          9/11  (G 9/11)  all114: 9/11
+                             fails: G:kp_1.2, G:latency_30ms
+      G,latency_30ms,0,FAIL,self-collision
+      G,kp_1.2,0,FAIL,self-collision
+EGJ_DONE 22:55
