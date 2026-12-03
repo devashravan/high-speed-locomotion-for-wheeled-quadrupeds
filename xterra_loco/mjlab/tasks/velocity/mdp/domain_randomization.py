@@ -434,7 +434,7 @@ def wheel_plant(
     v = w / (1.0 - (f + b * w) / torque)
 
     # passive joint terms on the wheel dofs (all four wheels share the robot's draw)
-    dof = asset.indexing.joint_v_adr[asset_cfg.joint_ids].to(dev)
+    dof = asset.indexing.joint_v_adr[asset_cfg.joint_ids].to(device=dev, dtype=torch.long)
     eg, dg = torch.meshgrid(env_ids, dof, indexing="ij")
     env.sim.model.dof_damping[eg, dg] = b.unsqueeze(1).expand(-1, dof.numel())
     env.sim.model.dof_frictionloss[eg, dg] = f.unsqueeze(1).expand(-1, dof.numel())
