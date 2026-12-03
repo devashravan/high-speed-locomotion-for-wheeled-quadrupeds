@@ -11,7 +11,8 @@ Hardware mismatch the gate does not cover, each at 0 and 20 ms:
 * sensors: noise x2 / x3, encoder bias +-0.03 / +-0.05 rad;
 * ground: a 6 m patch at mu 0.3 from 40 m; random mu 0.3-1.0 every metre;
 * combo: torque x0.85, kp x0.9, noise x2, bias 0.03, at 20 ms (the "everything a bit off" case);
-* derated stop from 7 m/s and derated dash with 10 kg in a rear corner, at 20 ms.
+* derated stop from 7 m/s and derated dash with 10 kg in a rear corner, at 20 ms;
+* 250 N pushes on a leg (calf / thigh) at 3.5 and 7 m/s; a 30 s stand with noise x2 and a 10 kg corner payload.
 Flip law, measured curve, training-level sensor noise unless stated, as in the gate. Resumable.
 
     python eval_critic/run_sim2real.py --policy runs/m22_5342/final.pt --label m22_5342 --jobs 28
@@ -69,6 +70,16 @@ def cases():
             "--heading-hold", "heading", "--latency-ms", 20, "--torque-scale", 0.85, "--seed", s)
         add("pl10_tq0.85", f"pl10_tq0.85_s{s}", *DASH, "--latency-ms", 20, "--torque-scale", 0.85,
             "--payload-kg", 10, "--com-shift", -0.07, 0.07, 0.14, "--seed", s)
+    # 250 N x 0.1 s on a leg instead of the trunk (29 Nov critique: training pushes the trunk only), and a long
+    # stand with noisy sensors and a 10 kg corner payload (creep)
+    for body in ("FL_calf_link", "RR_calf_link", "FR_thigh_link"):
+        for v, d in ((3.5, 30), (7, 100)):
+            for az in (90, 270):
+                add("legpush", f"legpush_{body}_v{v}_az{az}", "--cmd-vel", v, 0, 0, "--distance", d,
+                    "--heading-hold", "line", "--push-force", 250, "--push-dur", 0.1, "--push-body", body,
+                    "--push-angle-deg", az, "--latency-ms", 15)
+    add("stand_noisy", "stand_noise2_10kg", "--cmd-vel", 0, 0, 0, "--duration", 30, "--obs-noise", 2,
+        "--payload-kg", 10, "--com-shift", 0.07, -0.07, 0.14)
     return c
 
 
@@ -117,7 +128,8 @@ def summary(labels):
             h = f"{np.mean(hd):.2f}" if hd else " nan"
             pp = max(abs(m.get("pitch_peak_deg") or 0.0) for m, _ in ms_)
             print(f"  {g:<15} {len(ms_):>3}  fell {fell:>2}  ww {ww:>2}  self {so:>2}  t100 {t}  held {h}  "
-                  f"clr {cl:+.3f}  pitch {pp:4.1f}")
+                  f"clr {cl:+.3f}  pitch {pp:4.1f}" + (f"  creep {max(m.get('stand_creep_m') or 0.0 for m, _ in ms_):.3f}"
+                                                       if g.startswith("stand") else ""))
 
 
 def main():
