@@ -97,6 +97,29 @@ def cases():
     for k in ("wdamp2", "wfric4", "vnl0.8", "olat10"):
         add(f"mm_stop_{k}", f"mm_stop_{k}", "--cmd-schedule", "0:7,0,0", "8:0,0,0", "--duration", 13,
             "--heading-hold", "heading", "--latency-ms", 20, *mm[k])
+    # new wheel limit (organisers, 3 Dec): the wheel tops out at 33-35 rad/s instead of 40. Two ways to model it, both
+    # giving that free-spin speed: wheel joint damping x3.159 / x2.454 (the team's constants-file change), or the wheel
+    # no-load speed x0.8096 / x0.8632 at the MJCF damping (a weaker motor).
+    plants = {"D33": ["--joint-damping-scale", 1, 3.159], "D35": ["--joint-damping-scale", 1, 2.454],
+              "N33": ["--wheel-speed-scale", 0.8096], "N35": ["--wheel-speed-scale", 0.8632]}
+    for pk, pa in plants.items():
+        for ms in (0, 15, 20):
+            for s in (0, 1):
+                add(f"w_{pk}_dash_lat{ms}", f"w_{pk}_dash_lat{ms}_s{s}", *DASH, "--latency-ms", ms, *pa, "--seed", s)
+        for v in (2, 3, 4, 5, 6):
+            add(f"w_{pk}_track", f"w_{pk}_vx{v}", "--cmd-vel", v, 0, 0, "--duration", 12, "--latency-ms", 15, *pa)
+        add(f"w_{pk}_stop", f"w_{pk}_stop7", "--cmd-schedule", "0:7,0,0", "8:0,0,0", "--duration", 13,
+            "--heading-hold", "heading", "--latency-ms", 15, *pa)
+        add(f"w_{pk}_payload", f"w_{pk}_stop5_10kg", "--cmd-schedule", "0:5,0,0", "8:0,0,0", "--duration", 13,
+            "--heading-hold", "heading", "--payload-kg", 10, "--com-shift", 0.07, 0.07, 0.14, *pa)
+        add(f"w_{pk}_payload", f"w_{pk}_turn4_10kg", "--cmd-vel", 4, 0, 1, "--duration", 10, "--payload-kg", 10,
+            "--com-shift", -0.07, -0.07, 0.14, *pa)
+        add(f"w_{pk}_slope", f"w_{pk}_slope20_v2", "--cmd-vel", 2, 0, 0, "--distance", 30, "--heading-hold", "line",
+            "--terrain", "slope", "--slope-deg", 20, *pa)
+        add(f"w_{pk}_push", f"w_{pk}_push_max", *DASH, "--push-force", 250, "--push-dur", 0.1, "--push-count", 3,
+            "--push-side", "alternate", "--latency-ms", 15, *pa)
+        add(f"w_{pk}_obst", f"w_{pk}_uneven8", *DASH, "--terrain", "uneven", "--terrain-height", 0.08, *pa)
+        add(f"w_{pk}_lat", f"w_{pk}_vy0.5", "--cmd-vel", 0, 0.5, 0, "--duration", 10, *pa)
     # 250 N x 0.1 s on a leg instead of the trunk (29 Nov critique: training pushes the trunk only), and a long
     # stand with noisy sensors and a 10 kg corner payload (creep)
     for body in ("FL_calf_link", "RR_calf_link", "FR_thigh_link"):

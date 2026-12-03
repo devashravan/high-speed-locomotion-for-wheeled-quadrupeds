@@ -1205,6 +1205,8 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--wheel-radius-scale", type=float, default=1.0, help="Wheel collision radius multiplier (0.086 m).")
     g.add_argument("--motor-speed-scale", type=float, default=1.0,
                    help="Speed axis of every torque-speed curve (no-load speed) multiplier: battery sag, back-EMF.")
+    g.add_argument("--wheel-speed-scale", type=float, default=1.0,
+                   help="Extra no-load speed multiplier for the wheels only (0.809 = free spin 33 rad/s at MJCF damping).")
     g.add_argument("--gain-spread", type=float, default=0.0,
                    help="Per-joint kp and kd multipliers, independent, uniform in 1 +- this.")
     g.add_argument("--torque-spread", type=float, default=0.0,
@@ -1390,16 +1392,17 @@ def main():
         rt.actuator.effort = rt.actuator.effort * _sp
         rt.actuator.sat = rt.actuator.sat * _sp
     _tscale = args.torque_scale * fam
-    _vs = float(args.motor_speed_scale)
+    _vs = np.full(NUM_JOINTS, float(args.motor_speed_scale))
+    _vs[WHEEL_COLS] *= args.wheel_speed_scale
     _act = rt.actuator
     _mm = np.isfinite(_act.curve_ratio)
-    if _mm.any() and (args.brake_flip or np.any(_tscale[_mm] != 1.0) or _vs != 1.0):
+    if _mm.any() and (args.brake_flip or np.any(_tscale[_mm] != 1.0) or np.any(_vs != 1.0)):
         import _actuator as _am
         _orig_limits = _act.limits
         def _limits(dq, _o=_orig_limits):
             lo, hi = _o(np.asarray(dq) / _vs)
             dqa = np.asarray(dq, dtype=np.float64)
-            motor = np.minimum(_am.measured_motor_limit(dqa[_mm] / _vs, _act.curve_ratio[_mm]) * _tscale[_mm],
+            motor = np.minimum(_am.measured_motor_limit(dqa[_mm] / _vs[_mm], _act.curve_ratio[_mm]) * _tscale[_mm],
                                _act.effort[_mm])
             if args.brake_flip:
                 hi[_mm] = motor; lo[_mm] = -motor
