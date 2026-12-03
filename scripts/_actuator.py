@@ -38,36 +38,42 @@ _FALLBACK_DC = {
     "_wheel_joint": (14.0, 45.0),
 }
 
-# xTerra's measured leg-motor curve (dyno, 21 Nov 2026; dhav1w_constants.MEASURED_LEG_*),
-# motor side: tau(w) = min(PLATEAU, C0 - C1 w - C2 w^2), clipped at 0. Joint side for a
-# reduction r after the motor (knee r = 2): tau_j(w_j) = r * tau(r * w_j). The judge
-# evaluates with it and checks joint speed against its zero-torque speed (24.3 / 12.15).
-_MEASURED_CURVE = (38.71, 53.34, 0.9759, 0.04997)
-_MEASURED_ZERO_SPEED = 24.3
-_MEASURED_RATIO = {"_hip_joint": 1.0, "_thigh_joint": 1.0, "_calf_joint": 2.0}
+
+# Measured leg-actuator curve (judge, Discord 21 Nov; repo docs/judge_discord.md,
+# figure docs/figures/leg_actuator_torque_speed_p50.png): P50 fit of a dyno
+# sweep of all 12 leg units, MOTORING side, joint side, hip / thigh:
+#     tau(w) = min(38.71, 53.34 - 0.9759 w - 0.04997 w^2),  0 <= w <= 24.3 rad/s
+# (plateau 38.7 N.m to the 9.9 rad/s corner, zero at 24.3 rad/s = no-load).
+# Knee (2:1 after the motor): torque x2, speed /2. No braking-side data yet.
+MEASURED_LEG_PLATEAU = 38.71
+MEASURED_LEG_POLY = (53.34, -0.9759, -0.04997)   # c0 + c1 w + c2 w^2
+MEASURED_LEG_NO_LOAD = 24.33                      # rad/s, zero of the polynomial
+_MEASURED_LEG_GEAR = {"_hip_joint": 1.0, "_thigh_joint": 1.0, "_calf_joint": 2.0}
 
 
-def measured_motor_limit(speed, ratio):
-    """Joint-side motoring torque of the measured curve at joint speed |speed|."""
-    plateau, c0, c1, c2 = _MEASURED_CURVE
-    w = ratio * np.abs(speed)
-    return ratio * np.clip(np.minimum(plateau, c0 - c1 * w - c2 * w * w), 0.0, None)
+def measured_leg_drive_limit(w, gear=1.0):
+    """Measured motoring torque limit [N.m, joint side] at joint speed |w|
+    (array), for a joint with ``gear`` reduction after the motor (knee 2)."""
+    wm = np.abs(np.asarray(w, dtype=np.float64)) * gear      # motor-unit speed
+    c0, c1, c2 = MEASURED_LEG_POLY
+    t = np.minimum(MEASURED_LEG_PLATEAU, c0 + c1 * wm + c2 * wm * wm)
+    t = np.where(wm >= MEASURED_LEG_NO_LOAD, 0.0, np.maximum(t, 0.0))
+    return gear * t
 
 
 def add_actuator_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
-        "--actuator-model", choices=("auto", "dcmotor", "ideal", "measured"), default="auto",
+        "--actuator-model", choices=("auto", "dcmotor", "ideal"), default="auto",
         help="Torque limit law. 'auto' (default) uses the DC motor torque-speed "
              "curve whenever the checkpoint or the fallback table defines one, "
              "else the flat effort cap. 'ideal' forces the flat cap, which is "
-             "what runs before 2026-07-23 used -- pass it to reproduce them. "
-             "'measured' puts the hip / thigh / knee on xTerra's measured curve "
-             "(motoring; braking keeps the full effort limit, no data yet) and "
-             "their no-load speed at its zero (24.3 / 12.15 rad/s); wheels as 'auto'.")
+             "what runs before 2026-07-23 used -- pass it to reproduce them.")
     parser.add_argument(
-        "--brake-flip", action="store_true",
-        help="With --actuator-model measured: the measured leg curve also limits BRAKING torque "
-             "(review meet: 'flip the curve'), as eval_critic_dhav1w.py --brake-flip.")
+        "--leg-curve", choices=("linear", "measured"), default="linear",
+        help="Leg (hip / thigh / calf) torque-speed law. 'linear' (default): the DC "
+             "motor line above (dhav1w_constants, what mjlab trains with). 'measured': "
+             "the judge's dyno P50 curve (21 Nov) on the motoring side; braking keeps "
+             "the plateau torque (no braking data yet). --torque-scale scales it too.")
     parser.add_argument(
         "--actuator-report", action="store_true",
         help="Print the resolved per-joint torque-speed parameters and exit "
@@ -84,8 +90,6 @@ class ActuatorModel:
         self.sat = np.full(n, np.nan)
         self.v_nl = np.full(n, np.nan)
         self.source = ["none"] * n
-        self.curve_ratio = np.full(n, np.nan)  # measured-curve leg joints
-        self.brake_flip = bool(getattr(args, "brake_flip", False))
 
         block = (deploy_cfg or {}).get("actuator") or {}
         d_kind = block.get("kind") or []
@@ -95,14 +99,6 @@ class ActuatorModel:
         for i, jn in enumerate(self.names):
             if args.actuator_model == "ideal":
                 continue
-            if args.actuator_model == "measured":
-                r = next((v for k, v in _MEASURED_RATIO.items() if k in jn), None)
-                if r is not None:
-                    self.curve_ratio[i] = r
-                    self.sat[i] = r * _MEASURED_CURVE[0]
-                    self.v_nl[i] = _MEASURED_ZERO_SPEED / r
-                    self.source[i] = "measured"
-                    continue
             # 1. the checkpoint's own descriptor
             if (i < len(d_kind) and d_kind[i] == "dc_motor"
                     and i < len(d_sat) and d_sat[i] is not None
@@ -116,6 +112,23 @@ class ActuatorModel:
                     self.sat[i], self.v_nl[i] = s, v
                     self.source[i] = "fallback"
                     break
+
+        # Measured leg curve: replaces the line on hip / thigh / calf.
+        self.measured = np.zeros(n, dtype=bool)
+        self.gear = np.ones(n)
+        if getattr(args, "leg_curve", "linear") == "measured":
+            for i, jn in enumerate(self.names):
+                for key, g in _MEASURED_LEG_GEAR.items():
+                    if key in jn:
+                        self.measured[i], self.gear[i] = True, g
+                        # For reporting and the speed metrics (v / no-load speed).
+                        self.sat[i] = MEASURED_LEG_PLATEAU * g
+                        self.v_nl[i] = MEASURED_LEG_NO_LOAD / g
+                        self.source[i] = "measured"
+                        break
+        # --torque-scale multiplies effort (and sat) after construction; the
+        # measured curve follows the same ratio.
+        self._effort0 = self.effort.copy()
 
         self.active = np.isfinite(self.sat) & np.isfinite(self.v_nl)
         # Corner speed where the sloped curve meets the continuous cap.
@@ -139,16 +152,16 @@ class ActuatorModel:
             bot = self.sat[a] * (-1.0 - v_c / self.v_nl[a])
             hi[a] = np.minimum(top, self.effort[a])
             lo[a] = np.maximum(bot, -self.effort[a])
-        m = np.isfinite(self.curve_ratio)
-        if m.any():
-            motor = np.minimum(measured_motor_limit(dq[m], self.curve_ratio[m]), self.effort[m])
-            if self.brake_flip:
-                # flipped curve: braking is limited by the same measured curve as motoring
-                hi[m], lo[m] = motor, -motor
-            else:
-                # positive torque motors when dq >= 0; braking keeps the full effort limit
-                hi[m] = np.where(dq[m] >= 0.0, motor, self.effort[m])
-                lo[m] = -np.where(dq[m] <= 0.0, motor, self.effort[m])
+        if self.measured.any():
+            m = self.measured
+            with np.errstate(invalid="ignore", divide="ignore"):
+                scale = np.where(self._effort0[m] > 0, self.effort[m] / self._effort0[m], 1.0)
+            drive = measured_leg_drive_limit(dq[m], self.gear[m]) * scale
+            brake = MEASURED_LEG_PLATEAU * self.gear[m] * scale
+            pos = dq[m] >= 0.0
+            # Motoring (torque along the motion) follows the curve; braking keeps the plateau.
+            hi[m] = np.where(pos, drive, brake)
+            lo[m] = np.where(pos, -brake, -drive)
         return lo, hi
 
     def clip(self, tau_desired, dq):
@@ -175,9 +188,8 @@ class ActuatorModel:
             label = "/".join(kinds) + f" x{len(members)}"
             if src == "measured":
                 lines.append(
-                    f"         {label:<20s} tau_lim={eff:5.1f} N.m  measured curve, plateau={sat:5.1f}  "
-                    f"zero-torque speed={v_nl:6.2f} rad/s  "
-                    f"{'braking on the flipped curve' if self.brake_flip else 'braking at the full limit'}  [measured]")
+                    f"         {label:<20s} measured curve: plateau={sat:5.1f} N.m  "
+                    f"no-load={v_nl:6.2f} rad/s  corner={9.94 / (2.0 if 'calf' in label else 1.0):5.2f} rad/s  [measured]")
             elif np.isfinite(sat):
                 v_corner = v_nl * (1.0 + eff / sat)
                 lines.append(
@@ -186,6 +198,10 @@ class ActuatorModel:
             else:
                 lines.append(
                     f"         {label:<20s} tau_lim={eff:5.1f} N.m  (flat cap, no curve)")
+        if "measured" in srcs:
+            lines.append("         measured legs: judge's dyno P50 curve (21 Nov), motoring side "
+                         "38.7 N.m to 9.9 rad/s, zero at 24.3 (knee x2 torque, /2 speed); "
+                         "braking at the plateau (no data). sat / v_nl above = plateau / no-load.")
         if "fallback" in srcs:
             lines.append("         NOTE: this checkpoint's deploy.yaml predates the "
                          "'actuator' block; parameters came from the built-in table. "

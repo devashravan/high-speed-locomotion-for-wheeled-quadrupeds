@@ -6,8 +6,6 @@
 #   VIEWER=1 scripts/eval_course_dhav1w.sh <checkpoint.pt>     # watch it live
 #   VIDEO=1  scripts/eval_course_dhav1w.sh <checkpoint.pt>     # mp4 per speed (headless OK)
 #   HARD=1   scripts/eval_course_dhav1w.sh <checkpoint.pt>     # taller obstacles
-#   NOISE=1  scripts/eval_course_dhav1w.sh <checkpoint.pt>     # training-level sensor noise
-#   NOISE=1 NOISE_SEED=3 ...                                   # another bias / noise draw
 #   SPEEDS="1.0 2.0" scripts/eval_course_dhav1w.sh <checkpoint.pt>
 #   scripts/eval_course_dhav1w.sh <ckpt> --turn curve --push-force 200   # extra args pass through
 #
@@ -38,13 +36,6 @@ EXTRA=()
 if [[ -n "${HARD:-}" ]]; then
   EXTRA+=(--hard)
   SUFFIX="_hard"
-fi
-# Training-level sensor model: encoder bias +-0.015 rad per run plus per-step
-# obs noise at the deploy.yaml levels. Written to its own folder so it never
-# overwrites the noise-free result.
-if [[ -n "${NOISE:-}" ]]; then
-  EXTRA+=(--encoder-bias 0.015 --obs-noise 1 --noise-seed "${NOISE_SEED:-0}")
-  SUFFIX="${SUFFIX}_noise${NOISE_SEED:-0}"
 fi
 OUT="${OUT:-$REPO/analysis/hs_dhav1w_course/$RUN/$STEM$SUFFIX}"
 read -r -a SPEED_ARR <<< "${SPEEDS:-0.5 1.0 1.5 2.0}"

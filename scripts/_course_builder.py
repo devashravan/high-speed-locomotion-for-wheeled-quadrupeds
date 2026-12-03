@@ -65,7 +65,7 @@ class CourseCfg:
     corridor_width: float = 1.4
     corridor_entry_len: float = 4.0
     corridor_exit_len: float = 5.0
-    wall_height: float = 0.3
+    wall_height: float = 0.5
     wall_thickness: float = 0.10
     turn: str = "l"  # "l" (sharp 90 deg corner) or "curve" (quarter circle)
     turn_radius: float = 2.0  # centre-line radius for turn="curve"
