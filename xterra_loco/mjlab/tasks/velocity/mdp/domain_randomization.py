@@ -372,3 +372,80 @@ class constant_yaw_moment:
         torques[:, :, 2] = tz_all.unsqueeze(1)
         # forces=None: leave the push force alone, rewrite the torque only.
         self._asset.write_external_wrench_to_sim(None, torques, body_ids=self._body_ids)  # type: ignore[arg-type]
+
+
+# ===================== plan 39 W1: the 33-35 rad/s wheel plant =====================
+# The organisers (3 Dec) set the wheel's ACTUAL top speed to 33-35 rad/s, down from 40. The constants derive the free
+# spin W from T (1 - W / V) = F + b W (T saturation torque, V no-load speed, F friction loss, b viscous damping); the
+# same W can come from more damping (the team's constants change, "D") or a weaker motor ("N"). The policy cannot tell
+# the two apart from its observations, so each robot draws W and a split q between them:
+#     b_D = (T (1 - W / V0) - F) / W,   b = b0 + q (b_D - b0),   V = W / (1 - (F + b W) / T)
+# q = 1 is all damping (V = V0), q = 0 all motor (b = b0). The W band ramps from w_start to w_end over ramp_iters
+# training iterations (counted from this run's step 0), then holds. hedge_frac of the robots keep W in hedge_range.
+
+
+@requires_model_fields("dof_damping", "dof_frictionloss")
+def wheel_plant(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    w_start: tuple[float, float] = (40.0, 40.0),
+    w_end: tuple[float, float] = (33.0, 35.0),
+    ramp_iters: int = 450,
+    steps_per_iter: int = 48,
+    hedge_frac: float = 0.15,
+    hedge_range: tuple[float, float] = (35.0, 40.0),
+    d_frac: float = 0.3,
+    n_frac: float = 0.3,
+    mixed_q: tuple[float, float] = (0.2, 0.8),
+    friction_range: tuple[float, float] = (0.2, 0.2),
+    torque: float = 14.0,
+    v0: float = 45.0,
+    b0: float = 0.03388889,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot", joint_names=(".*_wheel_joint",)),
+) -> None:
+    """Draw a per-robot wheel plant (damping, friction loss, motor no-load speed) with free spin in the ramped band."""
+    asset = env.scene[asset_cfg.name]
+    if env_ids is None:
+        env_ids = torch.arange(env.num_envs, device=env.device)
+    env_ids = env_ids.to(env.device, dtype=torch.long)
+    n = env_ids.numel()
+    if n == 0:
+        return
+    dev = env.device
+
+    a = min(1.0, float(env.common_step_counter) / max(1, steps_per_iter * ramp_iters))
+    lo = w_start[0] + a * (w_end[0] - w_start[0])
+    hi = w_start[1] + a * (w_end[1] - w_start[1])
+    w = lo + (hi - lo) * torch.rand(n, device=dev)
+    if hedge_frac > 0 and a > 0:
+        hedge = torch.rand(n, device=dev) < hedge_frac
+        hl = max(hi, hedge_range[0]); hh = max(hl, hedge_range[1])
+        w = torch.where(hedge, hl + (hh - hl) * torch.rand(n, device=dev), w)
+
+    u = torch.rand(n, device=dev)
+    q = mixed_q[0] + (mixed_q[1] - mixed_q[0]) * torch.rand(n, device=dev)
+    q = torch.where(u < d_frac, torch.ones_like(q), torch.where(u < d_frac + n_frac, torch.zeros_like(q), q))
+    f = friction_range[0] + (friction_range[1] - friction_range[0]) * torch.rand(n, device=dev)
+
+    b_d = (torque * (1.0 - w / v0) - f) / w
+    b = b0 + q * (b_d - b0)
+    v = w / (1.0 - (f + b * w) / torque)
+
+    # passive joint terms on the wheel dofs (all four wheels share the robot's draw)
+    dof = asset.indexing.joint_v_adr[asset_cfg.joint_ids].to(dev)
+    eg, dg = torch.meshgrid(env_ids, dof, indexing="ij")
+    env.sim.model.dof_damping[eg, dg] = b.unsqueeze(1).expand(-1, dof.numel())
+    env.sim.model.dof_frictionloss[eg, dg] = f.unsqueeze(1).expand(-1, dof.numel())
+
+    # motor no-load speed of the wheel DC motors (in place: fused actuator params are views)
+    for act in asset.actuators:
+        vl = getattr(act, "velocity_limit_motor", None)
+        if vl is None or not all("wheel" in t for t in act.target_names):
+            continue
+        vl[env_ids, :] = v.unsqueeze(1).expand(-1, vl.shape[1])
+
+    log = env.extras.setdefault("log", {})
+    log["Plant/wheel_w_lo"] = lo
+    log["Plant/wheel_w_hi"] = hi
+    log["Plant/wheel_damping_mean"] = float(b.mean())
+    log["Plant/wheel_noload_mean"] = float(v.mean())
