@@ -413,8 +413,14 @@ def wheel_plant(
         return
     dev = env.device
 
-    # ramp clock from this run's first call: a resumed / continued checkpoint may carry a large step counter
-    step0 = env.__dict__.setdefault("_xt_wheel_plant_step0", int(env.common_step_counter))
+    # ramp clock from this run's start. A full resume restores the step counter AFTER the startup reset, so the clock
+    # re-anchors whenever the counter jumps by more than ten iterations between two calls (resets come every episode).
+    now = int(env.common_step_counter)
+    st = env.__dict__.setdefault("_xt_wheel_plant_clock", {"step0": now, "last": now})
+    if abs(now - st["last"]) > 10 * steps_per_iter:
+        st["step0"] = now
+    st["last"] = now
+    step0 = st["step0"]
     a = min(1.0, float(env.common_step_counter - step0) / max(1, steps_per_iter * ramp_iters))
     lo = w_start[0] + a * (w_end[0] - w_start[0])
     hi = w_start[1] + a * (w_end[1] - w_start[1])
