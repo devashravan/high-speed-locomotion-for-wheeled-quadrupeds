@@ -1171,3 +1171,15 @@ register_mjlab_task(
     rl_cfg=w33_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+# plan 39 R33 (4 Dec 2026): r14d @89 on the 33-35 rad/s wheel (wheel_plant at the endpoint, r14d's trainer); launcher
+# scripts/rl_ownfast/r33_train.sh
+from .phase4_r33_env_cfg import r33_env_cfg, r33_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-R33",
+    env_cfg=r33_env_cfg(),
+    play_env_cfg=r33_env_cfg(play=True),
+    rl_cfg=r33_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
