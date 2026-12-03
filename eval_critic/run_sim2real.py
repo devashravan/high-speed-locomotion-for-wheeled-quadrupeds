@@ -12,6 +12,9 @@ Hardware mismatch the gate does not cover, each at 0 and 20 ms:
 * ground: a 6 m patch at mu 0.3 from 40 m; random mu 0.3-1.0 every metre;
 * combo: torque x0.85, kp x0.9, noise x2, bias 0.03, at 20 ms (the "everything a bit off" case);
 * derated stop from 7 m/s and derated dash with 10 kg in a rear corner, at 20 ms;
+* robot-model mismatch (`mm_*`, 2 seeds, 0 / 20 ms): wheel / leg joint damping, wheel / leg friction loss, armature,
+  body and leg mass, wheel radius, no-load speed (battery sag), per-joint gain and torque spread, gyro bias,
+  IMU mount tilt, sensor delay 5-20 ms, physics timestep 1 ms; stops from 7 m/s with the worst four;
 * 250 N pushes on a leg (calf / thigh) at 3.5 and 7 m/s; a 30 s stand with noise x2 and a 10 kg corner payload.
 Flip law, measured curve, training-level sensor noise unless stated, as in the gate. Resumable.
 
@@ -70,6 +73,30 @@ def cases():
             "--heading-hold", "heading", "--latency-ms", 20, "--torque-scale", 0.85, "--seed", s)
         add("pl10_tq0.85", f"pl10_tq0.85_s{s}", *DASH, "--latency-ms", 20, "--torque-scale", 0.85,
             "--payload-kg", 10, "--com-shift", -0.07, 0.07, 0.14, "--seed", s)
+    # robot-model mismatch (plan 38, part 2): passive joint losses, inertia, battery, motor spread, IMU, sensor delay
+    mm = {"wdamp0.5": ["--joint-damping-scale", 1, 0.5], "wdamp2": ["--joint-damping-scale", 1, 2],
+          "wdamp3": ["--joint-damping-scale", 1, 3], "ldamp3": ["--joint-damping-scale", 3, 1],
+          "wfric0.5": ["--frictionloss-scale", 1, 0.5], "wfric2": ["--frictionloss-scale", 1, 2],
+          "wfric4": ["--frictionloss-scale", 1, 4], "lfric2": ["--frictionloss-scale", 2, 1],
+          "lfric4": ["--frictionloss-scale", 4, 1],
+          "arm0.7": ["--armature-scale", 0.7], "arm1.5": ["--armature-scale", 1.5],
+          "mass0.9": ["--mass-scale", 0.9], "mass1.1": ["--mass-scale", 1.1], "legmass1.2": ["--leg-mass-scale", 1.2],
+          "rad0.95": ["--wheel-radius-scale", 0.95], "rad1.03": ["--wheel-radius-scale", 1.03],
+          "vnl0.9": ["--motor-speed-scale", 0.9], "vnl0.8": ["--motor-speed-scale", 0.8],
+          "gspread0.1": ["--gain-spread", 0.1], "gspread0.2": ["--gain-spread", 0.2],
+          "tspread0.1": ["--torque-spread", 0.1], "tspread0.2": ["--torque-spread", 0.2],
+          "gyro0.05": ["--gyro-bias", 0.05], "gyro0.1": ["--gyro-bias", 0.1],
+          "tilt2": ["--imu-tilt-deg", 2, 2], "tilt4": ["--imu-tilt-deg", 4, -4],
+          "olat5": ["--obs-latency-ms", 5], "olat10": ["--obs-latency-ms", 10], "olat20": ["--obs-latency-ms", 20],
+          "dt1ms": ["--sim-timestep", 0.001]}
+    for s in (0, 1):
+        for ms in (0, 20):
+            for k, extra in mm.items():
+                add(f"mm_{k}_lat{ms}", f"mm_{k}_lat{ms}_s{s}", *DASH, "--latency-ms", ms, *extra, "--seed", s)
+    # stop from 7 m/s with the losses that hurt most, at 20 ms
+    for k in ("wdamp2", "wfric4", "vnl0.8", "olat10"):
+        add(f"mm_stop_{k}", f"mm_stop_{k}", "--cmd-schedule", "0:7,0,0", "8:0,0,0", "--duration", 13,
+            "--heading-hold", "heading", "--latency-ms", 20, *mm[k])
     # 250 N x 0.1 s on a leg instead of the trunk (29 Nov critique: training pushes the trunk only), and a long
     # stand with noisy sensors and a 10 kg corner payload (creep)
     for body in ("FL_calf_link", "RR_calf_link", "FR_thigh_link"):

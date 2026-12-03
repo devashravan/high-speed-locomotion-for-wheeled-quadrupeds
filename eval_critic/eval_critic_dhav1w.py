@@ -235,6 +235,9 @@ class Case:
     latency_jumps: list = field(default_factory=list)  # (t0, t1, ms): fixed latency inside [t0, t1) [s]
     obs_noise: dict = field(default_factory=dict)  # obs term -> (n_min, n_max) on the raw value
     encoder_bias: np.ndarray = field(default_factory=lambda: np.zeros(NUM_JOINTS, dtype=np.float32))
+    gyro_bias: np.ndarray = field(default_factory=lambda: np.zeros(3, dtype=np.float32))
+    imu_rot: np.ndarray = field(default_factory=lambda: np.eye(3, dtype=np.float32))  # IMU mount error
+    obs_lag_steps: int = 0                 # sensor (observation) delay in physics steps
     friction: FrictionMap | None = None
     fall_tilt: float = math.radians(70.0)
     track_half_width: float = 2.0
@@ -307,6 +310,14 @@ def load_scene(path, payload_kg: float = 0.0, payload_pos=PAYLOAD_POS) -> mujoco
                          rgba=[0.9, 0.4, 0.1, 1.0])
     geom.mass = float(payload_kg)
     return spec.compile()
+
+
+def _imu_rot(roll_deg: float, pitch_deg: float) -> np.ndarray:
+    """Body-to-IMU rotation for a mount error of roll then pitch (vectors in the body frame map to the IMU frame)."""
+    r, p = math.radians(roll_deg), math.radians(pitch_deg)
+    rx = np.array([[1, 0, 0], [0, math.cos(r), -math.sin(r)], [0, math.sin(r), math.cos(r)]])
+    ry = np.array([[math.cos(p), 0, math.sin(p)], [0, 1, 0], [-math.sin(p), 0, math.cos(p)]])
+    return (ry @ rx).T.astype(np.float32)
 
 
 def obs_noise_from_deploy(deploy_cfg: dict, scale: float) -> dict:
@@ -407,6 +418,13 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
     self_first = body_first = None
     end_reason, fall_cause = "duration", None
 
+    sens_hist: deque = deque(maxlen=case.obs_lag_steps + 1)   # (jpos, jvel, proj_grav, ang_vel) per physics step
+
+    def _sense():
+        r = drv._rot_from_quat(data.xquat[idx.base_id])
+        return (data.qpos[qpos_idx].astype(np.float32), data.qvel[dof_idx].astype(np.float32),
+                (r.T @ down).astype(np.float32), (r.T @ data.cvel[idx.base_id][:3]).astype(np.float32))
+
     wall_start = time.perf_counter()
     sim_anchor = data.time
     step = 0
@@ -466,9 +484,14 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
                 mu_now = float(np.mean(mus))
 
             # ---- observation (raw -> noise -> clip -> scale, the training order) ----
-            joint_pos_rel = jpos + case.encoder_bias - rt.default_joint_pos
+            # sensor delay: the state `obs_lag_steps` physics steps ago; IMU mount error and gyro bias
+            o_jpos, o_jvel, o_grav, o_angv = sens_hist[0] if case.obs_lag_steps > 0 and sens_hist else \
+                (jpos, jvel, proj_grav, ang_vel)
+            o_grav = case.imu_rot @ o_grav
+            o_angv = case.imu_rot @ o_angv + case.gyro_bias
+            joint_pos_rel = o_jpos + case.encoder_bias - rt.default_joint_pos
             joint_pos_rel[wheel_cols] = 0.0
-            jvel_for_obs = jvel[rt.legacy_jvel_perm] if rt.legacy_jvel_perm is not None else jvel
+            jvel_for_obs = o_jvel[rt.legacy_jvel_perm] if rt.legacy_jvel_perm is not None else o_jvel
 
             def _term(name: str, raw: np.ndarray, scale: float = 1.0) -> np.ndarray:
                 noise = case.obs_noise.get(name)
@@ -481,8 +504,8 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
 
             parts = [
                 _term("velocity_commands", cmd_vel),
-                _term("base_ang_vel", ang_vel, rt.ang_vel_scale),
-                _term("projected_gravity", proj_grav),
+                _term("base_ang_vel", o_angv, rt.ang_vel_scale),
+                _term("projected_gravity", o_grav),
                 _term("joint_pos_rel", joint_pos_rel),
                 _term("joint_vel_rel", jvel_for_obs, rt.joint_vel_scale),
                 _term("last_action", last_action),
@@ -584,6 +607,8 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
         data.ctrl[act_idx] = np.nan_to_num(tau_step)
         data.xfrc_applied[push_bid, :3] = push_vec if push_left > 0 else 0.0
         mujoco.mj_step(model, data)
+        if case.obs_lag_steps > 0:
+            sens_hist.append(_sense())
         if push_left > 0:
             push_left -= 1
 
@@ -1168,6 +1193,27 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--wheel-rolling", type=float, default=None,
                    help="Wheel rolling friction [m] (MJCF 0.01, i.e. rolling resistance ~0.12 x load at r 0.086).")
     g.add_argument("--sim-timestep", type=float, default=None, help="Override the physics timestep [s].")
+    g = ap.add_argument_group("robot model mismatch (plan 38)")
+    g.add_argument("--joint-damping-scale", type=float, nargs=2, default=(1.0, 1.0), metavar=("LEG", "WHEEL"),
+                   help="Passive joint damping multiplier (MJCF: legs 0.1, wheels 0.034 N.m.s/rad).")
+    g.add_argument("--frictionloss-scale", type=float, nargs=2, default=(1.0, 1.0), metavar=("LEG", "WHEEL"),
+                   help="Joint dry friction multiplier (MJCF: 0.2 N.m on every joint).")
+    g.add_argument("--armature-scale", type=float, default=1.0, help="Rotor inertia (armature) multiplier, all joints.")
+    g.add_argument("--mass-scale", type=float, default=1.0, help="Mass and inertia multiplier of every robot body.")
+    g.add_argument("--leg-mass-scale", type=float, default=1.0,
+                   help="Extra mass and inertia multiplier of the thigh / calf / wheel bodies.")
+    g.add_argument("--wheel-radius-scale", type=float, default=1.0, help="Wheel collision radius multiplier (0.086 m).")
+    g.add_argument("--motor-speed-scale", type=float, default=1.0,
+                   help="Speed axis of every torque-speed curve (no-load speed) multiplier: battery sag, back-EMF.")
+    g.add_argument("--gain-spread", type=float, default=0.0,
+                   help="Per-joint kp and kd multipliers, independent, uniform in 1 +- this.")
+    g.add_argument("--torque-spread", type=float, default=0.0,
+                   help="Per-joint torque-limit multiplier, uniform in 1 +- this (motor-to-motor variation).")
+    g.add_argument("--gyro-bias", type=float, default=0.0, help="Constant gyro bias per axis, uniform in +- this [rad/s].")
+    g.add_argument("--imu-tilt-deg", type=float, nargs=2, default=(0.0, 0.0), metavar=("ROLL", "PITCH"),
+                   help="IMU mounting error: the IMU frame is rotated by this roll / pitch [deg].")
+    g.add_argument("--obs-latency-ms", type=float, default=0.0,
+                   help="Sensor delay: joint states and IMU are this old when the policy reads them [ms].")
     g.add_argument("--fall-tilt-deg", type=float, default=70.0, help="Roll / pitch that counts as a fall.")
 
     g = ap.add_argument_group("output")
@@ -1335,16 +1381,26 @@ def main():
     fam = np.ones(NUM_JOINTS); fam[LEG_COLS] = args.leg_torque_scale; fam[WHEEL_COLS] = args.wheel_torque_scale
     rt.actuator.effort = rt.actuator.effort * fam
     rt.actuator.sat = rt.actuator.sat * fam
+    if args.gain_spread > 0:
+        rt.kp = rt.kp * rng.uniform(1 - args.gain_spread, 1 + args.gain_spread, NUM_JOINTS)
+        rt.kd = rt.kd * rng.uniform(1 - args.gain_spread, 1 + args.gain_spread, NUM_JOINTS)
+    if args.torque_spread > 0:
+        _sp = rng.uniform(1 - args.torque_spread, 1 + args.torque_spread, NUM_JOINTS)
+        fam = fam * _sp
+        rt.actuator.effort = rt.actuator.effort * _sp
+        rt.actuator.sat = rt.actuator.sat * _sp
     _tscale = args.torque_scale * fam
+    _vs = float(args.motor_speed_scale)
     _act = rt.actuator
     _mm = np.isfinite(_act.curve_ratio)
-    if _mm.any() and (args.brake_flip or np.any(_tscale[_mm] != 1.0)):
+    if _mm.any() and (args.brake_flip or np.any(_tscale[_mm] != 1.0) or _vs != 1.0):
         import _actuator as _am
         _orig_limits = _act.limits
         def _limits(dq, _o=_orig_limits):
-            lo, hi = _o(dq)
+            lo, hi = _o(np.asarray(dq) / _vs)
             dqa = np.asarray(dq, dtype=np.float64)
-            motor = np.minimum(_am.measured_motor_limit(dqa[_mm], _act.curve_ratio[_mm]) * _tscale[_mm], _act.effort[_mm])
+            motor = np.minimum(_am.measured_motor_limit(dqa[_mm] / _vs, _act.curve_ratio[_mm]) * _tscale[_mm],
+                               _act.effort[_mm])
             if args.brake_flip:
                 hi[_mm] = motor; lo[_mm] = -motor
             else:
@@ -1370,6 +1426,26 @@ def main():
     if args.wheel_rolling is not None:
         for _g in _wheels:
             model.geom_friction[_g, 2] = args.wheel_rolling
+    # ---- robot model mismatch (plan 38) ----
+    for _j in range(model.njnt):
+        if model.jnt_type[_j] != mujoco.mjtJoint.mjJNT_HINGE:
+            continue
+        _d = model.jnt_dofadr[_j]
+        _w = "wheel" in (mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, _j) or "")
+        model.dof_damping[_d] *= args.joint_damping_scale[1 if _w else 0]
+        model.dof_frictionloss[_d] *= args.frictionloss_scale[1 if _w else 0]
+        model.dof_armature[_d] *= args.armature_scale
+    for _b in range(1, model.nbody):
+        _bn = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, _b) or ""
+        if _bn == PAYLOAD_BODY:
+            continue
+        _k = args.mass_scale * (args.leg_mass_scale if any(x in _bn for x in ("thigh", "calf", "wheel")) else 1.0)
+        model.body_mass[_b] *= _k
+        model.body_inertia[_b] *= _k
+    if args.wheel_radius_scale != 1.0:
+        for _g in _wheels:
+            model.geom_size[_g, 0] *= args.wheel_radius_scale
+            model.geom_rbound[_g] = float(np.hypot(model.geom_size[_g, 0], model.geom_size[_g, 1]))
     bias = np.zeros(NUM_JOINTS, dtype=np.float32)
     if args.encoder_bias > 0:
         bias[LEG_COLS] = rng.uniform(-args.encoder_bias, args.encoder_bias, len(LEG_COLS))
@@ -1401,6 +1477,9 @@ def main():
         push_body=args.push_body, push_angle=None if args.push_angle_deg is None else math.radians(args.push_angle_deg),
         push_elev=math.radians(args.push_elev_deg),
         obs_noise=obs_noise_from_deploy(deploy_cfg, args.obs_noise), encoder_bias=bias,
+        gyro_bias=rng.uniform(-args.gyro_bias, args.gyro_bias, 3).astype(np.float32),
+        imu_rot=_imu_rot(*args.imu_tilt_deg),
+        obs_lag_steps=int(round(args.obs_latency_ms * 1e-3 / model.opt.timestep)),
         friction=friction, fall_tilt=math.radians(args.fall_tilt_deg),
         track_half_width=track.half_width, seed=args.seed,
     )
