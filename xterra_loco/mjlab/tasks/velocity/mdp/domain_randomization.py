@@ -13,6 +13,7 @@ iteration: every band applies in full from step 0.
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING
 
 import torch
@@ -421,7 +422,9 @@ def wheel_plant(
         st["step0"] = now
     st["last"] = now
     step0 = st["step0"]
-    a = min(1.0, float(env.common_step_counter - step0) / max(1, steps_per_iter * ramp_iters))
+    # XT_W33_RAMP_DONE: ramp iterations already done before a resume (the clock re-anchors on resume).
+    done = int(os.environ.get("XT_W33_RAMP_DONE", "0")) * steps_per_iter
+    a = min(1.0, float(env.common_step_counter - step0 + done) / max(1, steps_per_iter * ramp_iters))
     lo = w_start[0] + a * (w_end[0] - w_start[0])
     hi = w_start[1] + a * (w_end[1] - w_start[1])
     w = lo + (hi - lo) * torch.rand(n, device=dev)

@@ -539,7 +539,8 @@ class EstimatorPPO(PPO):
         # new reward set lost its gait within ~5-15 updates (Track run 1, Phase4 runs) while the
         # untrained donor ran fine in the same env: advantages from a mismatched critic.
         self._actor_freeze = int(actor_freeze_updates)
-        self._updates_done = 0
+        # XT_UPDATES_DONE0: updates already done before a resume, so update-counted schedules continue.
+        self._updates_done = int(os.environ.get("XT_UPDATES_DONE0", "0"))
         if not isinstance(self._raw_actor, EstimatorMLPModel):
             raise TypeError("EstimatorPPO requires an EstimatorMLPModel actor.")
         self.estimator_optimizer = torch.optim.Adam(
