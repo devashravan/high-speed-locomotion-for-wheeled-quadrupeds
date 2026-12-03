@@ -1159,3 +1159,15 @@ register_mjlab_task(
     rl_cfg=r10_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+# plan 39 W1 (3 Dec 2026): m22 @5342 on the organisers' 33-35 rad/s wheel (ramped wheel plant, m22's own task and copy
+# loss); plans/rl_ownfast/39_agreed.md, stage file scripts/rl_ownfast/w33.env
+from .phase4_w33_env_cfg import w33_env_cfg, w33_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-W33",
+    env_cfg=w33_env_cfg(),
+    play_env_cfg=w33_env_cfg(play=True),
+    rl_cfg=w33_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)

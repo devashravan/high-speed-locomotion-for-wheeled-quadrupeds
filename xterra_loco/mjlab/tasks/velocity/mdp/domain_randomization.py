@@ -381,7 +381,7 @@ class constant_yaw_moment:
 # the two apart from its observations, so each robot draws W and a split q between them:
 #     b_D = (T (1 - W / V0) - F) / W,   b = b0 + q (b_D - b0),   V = W / (1 - (F + b W) / T)
 # q = 1 is all damping (V = V0), q = 0 all motor (b = b0). The W band ramps from w_start to w_end over ramp_iters
-# training iterations (counted from this run's step 0), then holds. hedge_frac of the robots keep W in hedge_range.
+# training iterations (counted from this run's first reset), then holds. hedge_frac of the robots keep W in hedge_range.
 
 
 @requires_model_fields("dof_damping", "dof_frictionloss")
@@ -413,7 +413,9 @@ def wheel_plant(
         return
     dev = env.device
 
-    a = min(1.0, float(env.common_step_counter) / max(1, steps_per_iter * ramp_iters))
+    # ramp clock from this run's first call: a resumed / continued checkpoint may carry a large step counter
+    step0 = env.__dict__.setdefault("_xt_wheel_plant_step0", int(env.common_step_counter))
+    a = min(1.0, float(env.common_step_counter - step0) / max(1, steps_per_iter * ramp_iters))
     lo = w_start[0] + a * (w_end[0] - w_start[0])
     hi = w_start[1] + a * (w_end[1] - w_start[1])
     w = lo + (hi - lo) * torch.rand(n, device=dev)
