@@ -1,0 +1,1 @@
+open(r"D:\inter iit\collab\AUTOPILOT_LOG.md", "a", encoding="utf-8").write("- 4 Dec detector rule replay (90 scripted 3 -> 20 ms jump windows, Mars): wheel contacts m22 56, dr85 16, dr95 20 (sham 0 for all); windows below 220 mm 67 / 36 / 40. Better than the 60 mm oracle 60 ms late (25). False-trigger sweep + paired dashes running.\n")

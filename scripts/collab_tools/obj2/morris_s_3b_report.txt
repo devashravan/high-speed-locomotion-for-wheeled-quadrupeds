@@ -1,0 +1,142 @@
+parent: {'S': 0.806, 'S_calf': 0.842, 'S_thigh': 0.786, 'gap_calf': 1.446, 'gap_thigh': 1.185, 'dtau': 1899.493, 'S_brake': 0.75, 'peak0': 6.905, 'time0': 16.526, 'peak20': 6.37, 'time20': 17.416, 'clr0': 40.577, 'clr20': 40.127, 'up15': 3.021, 'up25': 1.494, 'push_clr': 34.218, 'uneven_clr': 26.53, 'dip': 3.932, 'fails': 0}
+
+elementary effects (change when the knob goes from the bottom to the top of its range): mean / mu* / sigma
+
+S
+  alpha [0.9, 1]  mean   +0.053  mu*   0.053  sigma   0.016
+  r_fc  [0.4, 1]  mean   +0.163  mu*   0.163  sigma   0.073
+  r_rc  [0.4, 1]  mean   +0.043  mu*   0.043  sigma   0.052
+  r_th  [0.4, 1]  mean   +0.082  mu*   0.082  sigma   0.092
+  e_ca  [1.3, 1.7]  mean   +0.001  mu*   0.006  sigma   0.010
+  e_th  [1, 1.4]  mean   +0.003  mu*   0.011  sigma   0.014
+
+S_calf
+  alpha [0.9, 1]  mean   +0.047  mu*   0.047  sigma   0.024
+  r_fc  [0.4, 1]  mean   +0.356  mu*   0.356  sigma   0.130
+  r_rc  [0.4, 1]  mean   +0.055  mu*   0.055  sigma   0.062
+  r_th  [0.4, 1]  mean   +0.024  mu*   0.024  sigma   0.030
+  e_ca  [1.3, 1.7]  mean   +0.001  mu*   0.006  sigma   0.009
+  e_th  [1, 1.4]  mean   -0.005  mu*   0.007  sigma   0.011
+
+S_thigh
+  alpha [0.9, 1]  mean   +0.034  mu*   0.034  sigma   0.036
+  r_fc  [0.4, 1]  mean   +0.018  mu*   0.030  sigma   0.051
+  r_rc  [0.4, 1]  mean   -0.002  mu*   0.002  sigma   0.005
+  r_th  [0.4, 1]  mean   +0.346  mu*   0.346  sigma   0.194
+  e_ca  [1.3, 1.7]  mean   +0.001  mu*   0.004  sigma   0.007
+  e_th  [1, 1.4]  mean   +0.007  mu*   0.007  sigma   0.012
+
+S_brake
+  alpha [0.9, 1]  mean   +0.045  mu*   0.045  sigma   0.022
+  r_fc  [0.4, 1]  mean   +0.165  mu*   0.165  sigma   0.083
+  r_rc  [0.4, 1]  mean   +0.046  mu*   0.046  sigma   0.043
+  r_th  [0.4, 1]  mean   +0.101  mu*   0.103  sigma   0.063
+  e_ca  [1.3, 1.7]  mean   -0.000  mu*   0.005  sigma   0.007
+  e_th  [1, 1.4]  mean   -0.005  mu*   0.011  sigma   0.019
+
+gap_calf
+  alpha [0.9, 1]  mean   +0.019  mu*   0.019  sigma   0.024
+  r_fc  [0.4, 1]  mean   +0.039  mu*   0.039  sigma   0.043
+  r_rc  [0.4, 1]  mean   +0.022  mu*   0.026  sigma   0.040
+  r_th  [0.4, 1]  mean   +0.015  mu*   0.022  sigma   0.035
+  e_ca  [1.3, 1.7]  mean   +0.045  mu*   0.045  sigma   0.061
+  e_th  [1, 1.4]  mean   +0.001  mu*   0.004  sigma   0.006
+
+gap_thigh
+  alpha [0.9, 1]  mean   -0.002  mu*   0.008  sigma   0.012
+  r_fc  [0.4, 1]  mean   -0.046  mu*   0.046  sigma   0.039
+  r_rc  [0.4, 1]  mean   -0.006  mu*   0.007  sigma   0.008
+  r_th  [0.4, 1]  mean   +0.072  mu*   0.072  sigma   0.072
+  e_ca  [1.3, 1.7]  mean   +0.001  mu*   0.002  sigma   0.004
+  e_th  [1, 1.4]  mean   +0.139  mu*   0.139  sigma   0.141
+
+peak0
+  alpha [0.9, 1]  mean   -0.013  mu*   0.063  sigma   0.076
+  r_fc  [0.4, 1]  mean   +0.065  mu*   0.141  sigma   0.207
+  r_rc  [0.4, 1]  mean   +0.092  mu*   0.122  sigma   0.200
+  r_th  [0.4, 1]  mean   +0.241  mu*   0.249  sigma   0.341
+  e_ca  [1.3, 1.7]  mean   +0.015  mu*   0.018  sigma   0.022
+  e_th  [1, 1.4]  mean   +0.032  mu*   0.037  sigma   0.035
+
+time0
+  alpha [0.9, 1]  mean   +0.045  mu*   0.123  sigma   0.141
+  r_fc  [0.4, 1]  mean   -0.138  mu*   0.275  sigma   0.398
+  r_rc  [0.4, 1]  mean   -0.206  mu*   0.234  sigma   0.387
+  r_th  [0.4, 1]  mean   -0.434  mu*   0.440  sigma   0.609
+  e_ca  [1.3, 1.7]  mean   -0.017  mu*   0.024  sigma   0.036
+  e_th  [1, 1.4]  mean   -0.048  mu*   0.059  sigma   0.067
+
+peak20
+  alpha [0.9, 1]  mean   -0.043  mu*   0.056  sigma   0.055
+  r_fc  [0.4, 1]  mean   +0.034  mu*   0.037  sigma   0.041
+  r_rc  [0.4, 1]  mean   +0.017  mu*   0.018  sigma   0.026
+  r_th  [0.4, 1]  mean   +0.307  mu*   0.307  sigma   0.235
+  e_ca  [1.3, 1.7]  mean   +0.013  mu*   0.036  sigma   0.047
+  e_th  [1, 1.4]  mean   +0.057  mu*   0.057  sigma   0.046
+
+clr0
+  alpha [0.9, 1]  mean   +1.748  mu*   1.829  sigma   1.744
+  r_fc  [0.4, 1]  mean   -3.498  mu*   3.498  sigma   3.035
+  r_rc  [0.4, 1]  mean   -0.595  mu*   1.358  sigma   1.821
+  r_th  [0.4, 1]  mean   +1.830  mu*   1.830  sigma   0.889
+  e_ca  [1.3, 1.7]  mean   +0.099  mu*   0.488  sigma   0.761
+  e_th  [1, 1.4]  mean   -0.474  mu*   0.994  sigma   1.257
+
+clr20
+  alpha [0.9, 1]  mean   +0.289  mu*   1.169  sigma   1.429
+  r_fc  [0.4, 1]  mean   +2.045  mu*   2.326  sigma   2.998
+  r_rc  [0.4, 1]  mean   -0.008  mu*   0.340  sigma   0.593
+  r_th  [0.4, 1]  mean   +1.018  mu*   1.323  sigma   1.459
+  e_ca  [1.3, 1.7]  mean   +0.033  mu*   0.735  sigma   0.840
+  e_th  [1, 1.4]  mean   -6.393  mu*   6.393  sigma   2.472
+
+up15
+  alpha [0.9, 1]  mean   +0.089  mu*   0.089  sigma   0.005
+  r_fc  [0.4, 1]  mean   +0.000  mu*   0.000  sigma   0.000
+  r_rc  [0.4, 1]  mean   +0.000  mu*   0.000  sigma   0.000
+  r_th  [0.4, 1]  mean   +0.000  mu*   0.000  sigma   0.000
+  e_ca  [1.3, 1.7]  mean   +0.000  mu*   0.000  sigma   0.000
+  e_th  [1, 1.4]  mean   +0.000  mu*   0.000  sigma   0.000
+
+up25
+  alpha [0.9, 1]  mean   +0.000  mu*   0.000  sigma   0.001
+  r_fc  [0.4, 1]  mean   +0.000  mu*   0.000  sigma   0.000
+  r_rc  [0.4, 1]  mean   +0.000  mu*   0.000  sigma   0.000
+  r_th  [0.4, 1]  mean   +0.000  mu*   0.000  sigma   0.000
+  e_ca  [1.3, 1.7]  mean   +0.000  mu*   0.000  sigma   0.000
+  e_th  [1, 1.4]  mean   +0.000  mu*   0.000  sigma   0.000
+
+dip
+  alpha [0.9, 1]  mean   -0.128  mu*   0.128  sigma   0.018
+  r_fc  [0.4, 1]  mean   +0.000  mu*   0.000  sigma   0.000
+  r_rc  [0.4, 1]  mean   +0.000  mu*   0.000  sigma   0.000
+  r_th  [0.4, 1]  mean   +0.000  mu*   0.000  sigma   0.000
+  e_ca  [1.3, 1.7]  mean   +0.000  mu*   0.000  sigma   0.000
+  e_th  [1, 1.4]  mean   +0.000  mu*   0.000  sigma   0.000
+
+fails
+  alpha [0.9, 1]  mean   +0.000  mu*   0.000  sigma   0.000
+  r_fc  [0.4, 1]  mean   +0.188  mu*   0.188  sigma   0.530
+  r_rc  [0.4, 1]  mean   -0.562  mu*   0.562  sigma   1.116
+  r_th  [0.4, 1]  mean   +0.000  mu*   0.375  sigma   0.802
+  e_ca  [1.3, 1.7]  mean   +0.000  mu*   0.000  sigma   0.000
+  e_th  [1, 1.4]  mean   -0.188  mu*   0.188  sigma   0.530
+
+one-knob edge probes (knob alone at its strict end):
+  edge_alpha  S 0.752 (calf 0.79 thigh 0.74 brake 0.70) peak 6.869 t 16.55 | 20ms 6.385 | up15 2.95 | ['clr']
+  edge_r_fc   S 0.641 (calf 0.57 thigh 0.71 brake 0.56) peak 6.556 t 17.21 | 20ms 6.349 | up15 3.02 | ['peak0', 'time0', 'time20', 'clr']
+  edge_r_rc   S 0.750 (calf 0.80 thigh 0.73 brake 0.69) peak 6.446 t 17.37 | 20ms 6.349 | up15 3.02 | ['peak0', 'time0']
+  edge_r_th   S 0.762 (calf 0.82 thigh 0.40 brake 0.66) peak 6.381 t 17.44 | 20ms 5.972 | up15 3.02 | ['peak0', 'time0', 'peak20', 'time20', 'clr']
+  edge_e_ca   S 0.812 (calf 0.85 thigh 0.79 brake 0.75) peak 6.907 t 16.54 | 20ms 6.349 | up15 3.02 | inside
+  edge_e_th   S 0.798 (calf 0.84 thigh 0.77 brake 0.74) peak 6.832 t 16.66 | 20ms 6.358 | up15 3.02 | inside
+
+settings inside every limit, smoothest first:
+  1_3   S 0.745 (calf 0.64 thigh 0.81 brake 0.64) peak 6.856 t 16.59 | 20ms 6.345 | up15 3.02 up25 1.49 | alpha=1.00 r_fc=0.60 r_rc=1.00 r_th=1.00 e_ca=1.30 e_th=1.27
+  1_0   S 0.745 (calf 0.60 thigh 0.81 brake 0.60) peak 6.826 t 16.64 | 20ms 6.368 | up15 3.02 up25 1.49 | alpha=1.00 r_fc=0.60 r_rc=0.60 r_th=1.00 e_ca=1.57 e_th=1.00
+  1_1   S 0.747 (calf 0.66 thigh 0.80 brake 0.64) peak 6.823 t 16.65 | 20ms 6.367 | up15 3.02 up25 1.49 | alpha=1.00 r_fc=0.60 r_rc=1.00 r_th=1.00 e_ca=1.57 e_th=1.00
+  3_6   S 0.781 (calf 0.80 thigh 0.78 brake 0.73) peak 6.917 t 16.48 | 20ms 6.391 | up15 2.97 up25 1.49 | alpha=0.93 r_fc=0.80 r_rc=1.00 r_th=0.80 e_ca=1.70 e_th=1.40
+  1_4   S 0.812 (calf 0.85 thigh 0.79 brake 0.75) peak 6.907 t 16.54 | 20ms 6.348 | up15 3.02 up25 1.49 | alpha=1.00 r_fc=1.00 r_rc=1.00 r_th=1.00 e_ca=1.30 e_th=1.27
+  (5 of 56 inside)
+
+why the others fail (count per limit):
+  {'peak0': 44, 'time0': 40, 'peak20': 38, 'time20': 43, 'clr': 20, 'fall/self': 4, 'clr_guard': 1}

@@ -1,0 +1,213 @@
+== qb_m18v_n0
+qb_m18v_n0_measured           71/93  (A 4/4 B 11/11 C 7/7 D 15/23 E 18/18 F 4/10 G 10/11 H 2/9)  all114: 92/114
+                             fails: D:max_back, D:max_left, D:max_right, F:drop_and_brake, F:mu_0.3, F:patches, F:split_left_ice, F:split_right_ice, G:kp_1.2, H:stack_bars, H:stack_flat, H:stack_uneven
+      D,max_left,0,FAIL,push: not recovered
+      D,max_left,1,FAIL,push: not recovered
+      D,max_left,2,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_right,1,FAIL,push: not recovered
+      D,max_right,2,FAIL,push: not recovered
+      D,max_back,0,FAIL,push: not recovered
+      D,max_back,1,FAIL,push: not recovered
+      F,mu_0.3,0,FAIL,self-collision
+      F,patches,0,FAIL,self-collision
+      F,patches,2,FAIL,self-collision
+      F,split_left_ice,0,FAIL,self-collision
+      F,split_right_ice,0,FAIL,self-collision
+      F,drop_and_brake,0,FAIL,self-collision
+      G,kp_1.2,0,FAIL,self-collision
+      H,stack_flat,1,FAIL,fell (roll) at 90.0 m; self-collision; push: survived 2/3
+      H,stack_uneven,0,FAIL,fell (roll) at 39.5 m; left the track
+      H,stack_uneven,1,FAIL,fell (pitch) at 7.8 m
+      H,stack_uneven,2,FAIL,fell (roll) at 16.3 m
+      H,stack_bars,0,FAIL,fell (roll) at 7.3 m
+      H,stack_bars,1,FAIL,fell (roll) at 6.3 m; self-collision
+      H,stack_bars,2,FAIL,fell (pitch) at 4.5 m
+== qb_sm_n0
+qb_sm_n0_measured             73/93  (A 4/4 B 11/11 C 7/7 D 17/23 E 17/18 F 6/10 G 9/11 H 2/9)  all114: 94/114
+                             fails: D:max_left, D:max_right, D:max_three, E:blocks_10cm, F:drop_and_brake, F:patches, F:split_left_ice, F:split_right_ice, G:kp_1.2, G:latency_30ms, H:stack_bars, H:stack_flat, H:stack_uneven
+      D,max_left,0,FAIL,push: not recovered
+      D,max_left,1,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_right,1,FAIL,push: not recovered
+      D,max_right,2,FAIL,push: not recovered
+      D,max_three,2,FAIL,push: not recovered
+      E,blocks_10cm,0,FAIL,self-collision
+      F,patches,0,FAIL,self-collision
+      F,split_left_ice,0,FAIL,self-collision
+      F,split_right_ice,0,FAIL,self-collision
+      F,drop_and_brake,0,FAIL,self-collision
+      G,latency_30ms,0,FAIL,self-collision
+      G,kp_1.2,0,FAIL,self-collision
+      H,stack_flat,1,FAIL,fell (roll) at 90.0 m; self-collision; push: survived 2/3
+      H,stack_uneven,0,FAIL,fell (roll) at 24.5 m; self-collision; push: survived 0/1
+      H,stack_uneven,1,FAIL,fell (roll) at 7.7 m; self-collision
+      H,stack_uneven,2,FAIL,fell (roll) at 16.3 m
+      H,stack_bars,0,FAIL,fell (pitch) at 6.3 m
+      H,stack_bars,1,FAIL,fell (roll) at 6.3 m; self-collision
+      H,stack_bars,2,FAIL,fell (pitch) at 4.5 m
+== qb_m18v_n1
+qb_m18v_n1_measured           74/93  (A 4/4 B 11/11 C 7/7 D 16/23 E 17/18 F 6/10 G 10/11 H 3/9)  all114: 95/114
+                             fails: D:max_left, D:max_right, D:max_three, E:mixed, F:drop_and_brake, F:patches, F:split_left_ice, F:split_right_ice, G:kp_1.2, H:stack_bars, H:stack_uneven
+      D,max_left,0,FAIL,push: not recovered
+      D,max_left,1,FAIL,push: not recovered
+      D,max_left,2,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_right,1,FAIL,push: not recovered
+      D,max_right,2,FAIL,push: not recovered
+      D,max_three,2,FAIL,push: not recovered
+      E,mixed,1,FAIL,self-collision
+      F,patches,1,FAIL,self-collision
+      F,split_left_ice,0,FAIL,self-collision
+      F,split_right_ice,0,FAIL,self-collision
+      F,drop_and_brake,0,FAIL,self-collision
+      G,kp_1.2,0,FAIL,self-collision
+      H,stack_uneven,0,FAIL,fell (roll) at 25.1 m; self-collision; push: survived 0/1
+      H,stack_uneven,1,FAIL,fell (roll) at 14.2 m
+      H,stack_uneven,2,FAIL,fell (roll) at 38.6 m; self-collision
+      H,stack_bars,0,FAIL,fell (pitch) at 5.5 m
+      H,stack_bars,1,FAIL,fell (pitch) at 6.0 m; self-collision
+      H,stack_bars,2,FAIL,fell (pitch) at 5.1 m; self-collision
+== qb_sm_n1
+qb_sm_n1_measured             74/93  (A 4/4 B 11/11 C 7/7 D 15/23 E 17/18 F 6/10 G 11/11 H 3/9)  all114: 95/114
+                             fails: D:max_back, D:max_left, D:max_right, D:max_three, E:mixed, F:drop_and_brake, F:patches, F:split_right_ice, H:stack_bars, H:stack_uneven
+      D,max_left,0,FAIL,push: not recovered
+      D,max_left,1,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_right,1,FAIL,push: not recovered
+      D,max_right,2,FAIL,push: not recovered
+      D,max_back,0,FAIL,push: not recovered
+      D,max_three,0,FAIL,push: not recovered
+      D,max_three,2,FAIL,push: not recovered
+      E,mixed,0,FAIL,self-collision
+      F,patches,0,FAIL,self-collision
+      F,patches,2,FAIL,self-collision
+      F,split_right_ice,0,FAIL,self-collision
+      F,drop_and_brake,0,FAIL,self-collision
+      H,stack_uneven,0,FAIL,fell (roll) at 21.1 m; self-collision; push: survived 0/1
+      H,stack_uneven,1,FAIL,fell (roll) at 16.3 m; self-collision
+      H,stack_uneven,2,FAIL,fell (roll) at 17.7 m; self-collision
+      H,stack_bars,0,FAIL,fell (pitch) at 5.5 m
+      H,stack_bars,1,FAIL,fell (roll) at 6.0 m; self-collision
+      H,stack_bars,2,FAIL,fell (roll) at 5.3 m
+== qb_m18v_n2
+qb_m18v_n2_measured           69/93  (A 4/4 B 11/11 C 7/7 D 16/23 E 17/18 F 3/10 G 9/11 H 2/9)  all114: 90/114
+                             fails: D:max_back, D:max_left, D:max_right, D:max_three, E:blocks_10cm, F:drop_and_brake, F:mu_0.3, F:patches, F:split_left_ice, F:split_right_ice, G:kp_1.2, G:latency_30ms, H:stack_bars, H:stack_flat, H:stack_uneven
+      D,max_left,0,FAIL,push: not recovered
+      D,max_left,1,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_right,1,FAIL,push: not recovered
+      D,max_right,2,FAIL,push: not recovered
+      D,max_back,0,FAIL,push: not recovered
+      D,max_three,0,FAIL,push: not recovered
+      E,blocks_10cm,2,FAIL,self-collision
+      F,mu_0.3,0,FAIL,self-collision
+      F,patches,0,FAIL,self-collision
+      F,patches,1,FAIL,self-collision
+      F,patches,2,FAIL,self-collision
+      F,split_left_ice,0,FAIL,self-collision
+      F,split_right_ice,0,FAIL,self-collision
+      F,drop_and_brake,0,FAIL,self-collision
+      G,latency_30ms,0,FAIL,self-collision
+      G,kp_1.2,0,FAIL,self-collision
+      H,stack_flat,2,FAIL,self-collision
+      H,stack_uneven,0,FAIL,fell (roll) at 29.4 m; self-collision
+      H,stack_uneven,1,FAIL,fell (roll) at 10.0 m
+      H,stack_uneven,2,FAIL,fell (roll) at 16.6 m
+      H,stack_bars,0,FAIL,fell (roll) at 8.2 m; self-collision
+      H,stack_bars,1,FAIL,fell (roll) at 7.0 m
+      H,stack_bars,2,FAIL,fell (pitch) at 4.6 m; self-collision
+== qb_sm_n2
+qb_sm_n2_measured             68/93  (A 4/4 B 11/11 C 7/7 D 15/23 E 14/18 F 5/10 G 10/11 H 2/9)  all114: 89/114
+                             fails: D:max_back, D:max_left, D:max_right, D:max_three, E:bars_10cm, E:blocks_10cm, F:drop_and_brake, F:patches, F:split_left_ice, F:split_right_ice, G:latency_30ms, H:stack_bars, H:stack_flat, H:stack_uneven
+      D,max_left,0,FAIL,push: not recovered
+      D,max_left,1,FAIL,push: not recovered
+      D,max_right,0,FAIL,push: not recovered
+      D,max_right,1,FAIL,push: not recovered
+      D,max_right,2,FAIL,push: not recovered
+      D,max_back,0,FAIL,push: not recovered
+      D,max_three,0,FAIL,push: not recovered
+      D,max_three,2,FAIL,push: not recovered
+      E,bars_10cm,0,FAIL,self-collision
+      E,bars_10cm,1,FAIL,self-collision
+      E,bars_10cm,2,FAIL,self-collision
+      E,blocks_10cm,2,FAIL,self-collision
+      F,patches,0,FAIL,self-collision
+      F,patches,1,FAIL,self-collision
+      F,split_left_ice,0,FAIL,self-collision
+      F,split_right_ice,0,FAIL,self-collision
+      F,drop_and_brake,0,FAIL,self-collision
+      G,latency_30ms,0,FAIL,self-collision
+      H,stack_flat,2,FAIL,self-collision
+      H,stack_uneven,0,FAIL,fell (roll) at 91.0 m; push: survived 2/3
+      H,stack_uneven,1,FAIL,fell (roll) at 20.2 m; self-collision; push: survived 0/1
+      H,stack_uneven,2,FAIL,fell (roll) at 16.4 m
+      H,stack_bars,0,FAIL,fell (roll) at 8.5 m
+      H,stack_bars,1,FAIL,fell (roll) at 6.2 m; self-collision
+      H,stack_bars,2,FAIL,fell (pitch) at 4.6 m; self-collision
+QUAL_BATTERY_DONE 11:11
+== qo_m18v_n3
+qo_m18v_n3_measured           15/18  (E 15/18)  all114: 15/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,0,FAIL,fell (base_contact) at 14.3 m
+      E,blocks_10cm,1,FAIL,ended: stuck
+      E,blocks_10cm,2,FAIL,self-collision
+== qo_sm_n3
+qo_sm_n3_measured             16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,0,FAIL,fell (base_contact) at 14.3 m
+      E,mixed,2,FAIL,self-collision
+== qo_m18v_n4
+qo_m18v_n4_measured           18/18  (E 18/18)  all114: 18/18
+                             fails: 
+== qo_sm_n4
+qo_sm_n4_measured             14/18  (E 14/18)  all114: 14/18
+                             fails: E:bars_10cm, E:mixed
+      E,bars_10cm,0,FAIL,self-collision
+      E,bars_10cm,1,FAIL,self-collision
+      E,bars_10cm,2,FAIL,self-collision
+      E,mixed,2,FAIL,self-collision
+== qo_m18v_n5
+qo_m18v_n5_measured           15/18  (E 15/18)  all114: 15/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,0,FAIL,ended: stuck
+      E,blocks_10cm,2,FAIL,self-collision
+      E,mixed,0,FAIL,self-collision
+== qo_sm_n5
+qo_sm_n5_measured             17/18  (E 17/18)  all114: 17/18
+                             fails: E:blocks_10cm
+      E,blocks_10cm,1,FAIL,fell (roll) at 97.8 m
+== qo_m18v_n6
+qo_m18v_n6_measured           18/18  (E 18/18)  all114: 18/18
+                             fails: 
+== qo_sm_n6
+qo_sm_n6_measured             17/18  (E 17/18)  all114: 17/18
+                             fails: E:mixed
+      E,mixed,2,FAIL,self-collision
+== qo_m18v_n7
+qo_m18v_n7_measured           16/18  (E 16/18)  all114: 16/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,2,FAIL,left the track
+      E,mixed,0,FAIL,self-collision
+== qo_sm_n7
+qo_sm_n7_measured             14/18  (E 14/18)  all114: 14/18
+                             fails: E:blocks_10cm, E:mixed
+      E,blocks_10cm,0,FAIL,ended: stuck
+      E,blocks_10cm,1,FAIL,self-collision
+      E,mixed,0,FAIL,self-collision
+      E,mixed,2,FAIL,self-collision
+== qo_m18v_n8
+qo_m18v_n8_measured           18/18  (E 18/18)  all114: 18/18
+                             fails: 
+== qo_sm_n8
+qo_sm_n8_measured             12/18  (E 12/18)  all114: 12/18
+                             fails: E:bars_10cm, E:blocks_10cm, E:mixed, E:uneven_8cm
+      E,uneven_8cm,0,FAIL,self-collision
+      E,bars_10cm,0,FAIL,self-collision
+      E,bars_10cm,1,FAIL,self-collision
+      E,bars_10cm,2,FAIL,self-collision
+      E,blocks_10cm,0,FAIL,self-collision
+      E,mixed,0,FAIL,self-collision
+QUAL_OBS_DONE 11:22
+QS_EXIT
+/dev/nvme0n1p6         233501 220793       776     100% /

@@ -3522,3 +3522,45 @@ and sprint rule teachers (`wshow2.py`, `wshow3.py`, `bramp.py`; `docs/REPRODUCE_
 of the run, `agent.yaml` of the run, `deploy.yaml` unchanged (vx −1..7, vy ±1, yaw ±1; gains and actuator values
 untouched), `MODEL_CARD.md` in the original template. The `m14` files are in the history of this branch (commit
 07dc9f5). The full reproduction record (stages 54–57) is on the `final-submission` branch.
+
+## 3 – 4 Dec: slope climbing (m18v), the objective list, smoothing (m20b), delay robustness (m22)
+
+After `m17a` the team lead set nine improvement items; they were grouped into ordered objectives
+(`docs/codex_rounds_3dec/220_objectives_final.md`): 1 sim-to-sim agreement, 2 erratic movements, 3 stance and
+efficiency, 4 sim-to-real robustness in simulation, then payload, high-friction yaw, terrain speed. On 4 Dec the
+organiser announced a wheel change (actual max wheel speed 33–35 rad/s); it becomes the next objective and is not part
+of this section.
+
+| Run | Parent | Change | Result |
+|---|---|---|---|
+| `m18v` @4724 | `m17a` @4415 | slope rows pinned at every level, copy weight ×0.1 on climbing rows (PPO decides there) | uphill speed at 15° 3.05 m/s (`m17a` 2.3), 25° 1.5–1.7 (1.4–1.5); flat dash unchanged (6.90 m/s, 16.5 s); more heading drift on slopes without a heading hold |
+| `m20b` @5033 | `m18v` @4724 | objective 2: front-calf target change limited to 0.6 rad per step, taught only on flat, unloaded, straight rows (`XT_D2_E_FLAT=1`, `XT_D2_BAND_W=-1`) | front-calf target jumps −18 %, braking smoother; battery 258 vs 251 of 306 (bars / step / mixed not counted); 36 paired dashes equal |
+| **`m22` @5342** | `m20b` @5033 | objective 4: actuator delay that drifts within an episode on 35 % of environments (0–20 ms, hold 20–500 ms), copy weight ×0.1 there | nominal dash 0 / 12 failures, closest same-side wheel distance 189 mm (`m20b` 172); 0.026 s faster over 100 m at 20 ms; battery 257 of 306 |
+
+Rejected on the way (not packaged): `m18s`, `m18t`, `m18u` (slope teachers: stall or low clearance at 25°), `m19`
+(stopped), `m20` (smoothing labels on every row lost 10 cm blocks), `m21` (objective 3 stance shift: 100 m +0.054 s,
+so objective 3 leaves `m20b` unchanged), `m22b`, `m23`, `m23b` (more drifting delay / wheel-gap hinge: new failures
+in clean cells or no gain).
+
+**Objective 1 (sim-to-sim)** closed without a checkpoint: training simulator and evaluator agree on all flat rows
+except the top sprint (6.5 vs 6.8 m/s), traced to the 5 ms step together with the implicit integrator
+(`scripts/collab_tools/obj1/`).
+
+**Objective 2 method** (step by step: box, panel, noise, screen, grid and surface, fresh-seed confirmation,
+qualification, distillation): `plans/obj2_smoothing_ssd_walkthrough.md`.
+
+**Objective 4**: one-factor sensitivity sweep (17 factors × 7 cells × 12 seeds, `scripts/collab_tools/obj4/sweep4.py`)
+found that only a delay drifting and holding ~100 ms breaks the parent (same-side front and rear wheels touch 80–160 ms
+after the delay jumps up); torque, damping and encoder errors break nothing and were not randomised
+(`plans/obj4_sim2real_plan.md`). Open: a detector rule on top of `m22` (reads the 6-frame history, shifts the stance
+when the delay has just risen) cuts touches in the scripted-jump replay from 56 to 16–20 of 90; not trained into a
+policy (`docs/codex_rounds_3dec/235_drift_fix_plan_final.md`, `scripts/collab_tools/obj4/detrule.py`).
+
+**Code as trained for `m22`:** `xterra_loco/mjlab/tasks/velocity/config/dhav1w/phase4_arm21s_env_cfg.py` and
+`xterra_loco/mjlab/rl/joint_bc.py` are the training machine's files at the `m22` run (slope options, row masks,
+drifting-delay switches `XT_B4_JIT_*`). Stage settings and launchers: `scripts/collab_tools/obj2/m20_setup.sh`,
+`obj4/m22_setup.sh`, `mars_train/run_stage.sh`; teacher builders `mars_train/calfrate.py`, `mars_train/vbias.py`.
+
+**submission/ is unchanged (`m17a` @4415).** The newer packages are in `runs/m18v_4724`, `runs/m20b_5033`,
+`runs/m22_5342` (each: `final.pt`, `final_weights.pt`, `agent.yaml`, `deploy.yaml`, `MODEL_CARD.md`; gains and
+actuator values untouched).

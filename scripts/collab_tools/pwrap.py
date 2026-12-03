@@ -69,7 +69,7 @@ class PWrap(torch.nn.Module):
         self.register_buffer("ag_kmask", torch.zeros(1, 16))
         self.vg0 = 0.0
         self.vg1 = 0.0
-        # estimator veto (ev / evo, 30 Nov, design review 194): dummies so that TorchScript compiles when it is off
+        # estimator veto (ev / evo, 30 Nov, Codex 194): dummies so that TorchScript compiles when it is off
         self.ev_on = False
         self.ev_o = False
         self.ev0 = 4.8
@@ -161,7 +161,7 @@ class PWrap(torch.nn.Module):
         h = x.shape[-1] // 60
         c_orig = x[:, 0:3 * h:3]                     # the commands as given, before any rule below changes them
         if self.ev_on:
-            # ESTIMATOR VETO ev=V0:V1 (30 Nov, design review). The sprint rules switched on from wheel speed and a
+            # ESTIMATOR VETO ev=V0:V1 (30 Nov, Codex round 194). The sprint rules switched on from wheel speed and a
             # leg-odometry estimate; on obstacle courses, where the robot rolls at ~3.2 m/s with the wheels near
             # 34 rad/s, single fast leg samples let them through (55 of 502 slow rows on recorded runs). The base
             # policy carries its own frozen forward-speed estimator; its output on the input as given and on the
@@ -284,7 +284,7 @@ class PWrap(torch.nn.Module):
             og = og * (1.0 - ((cx - self.go_lo) / (self.go_hi - self.go_lo)).clamp(0.0, 1.0))
         if self.wg_hi > 0.0:
             # second gate on the mean wheel speed (rad/s), so the corrections are off at the very start of a launch
-            # from standing even when the command is already at maximum. NOTE (design review 167): the wheel radius is
+            # from standing even when the command is already at maximum. NOTE (Codex 167): the wheel radius is
             # 0.086 m and in the sprint the wheels spin near their ceiling whatever the body speed, so this is a
             # "wheels have spun up" gate, not a body-speed gate.
             jvw = h * 25 + 16 * (h - 1)
@@ -294,7 +294,7 @@ class PWrap(torch.nn.Module):
             og = og * evf                            # evo=1: the estimator veto also gates the constant offsets
         og = og.unsqueeze(1)
         if self.cmap_on:
-            # command calibration (28 Nov evening, tracking; the W2A idea, design review 170): the base under-tracks mid
+            # command calibration (28 Nov evening, tracking; the W2A idea, Codex 170): the base under-tracks mid
             # commands (4 -> 3.32), so it is fed command + bump(command), a piecewise-linear table, in EVERY history
             # frame (each frame's own command is remapped, so the history stays consistent).
             c = x[:, 0:3 * h:3]
@@ -348,7 +348,7 @@ class PWrap(torch.nn.Module):
             bent = ((self.th0 - qa2) / 0.1).clamp(0.0, 1.0)
             res = res + og * (self.tgain * dqa + self.kgain * dqa * bent) / 40.0 / self.s
         if self.s1_on:
-            # SPEED PLAN STAGE 1 probes (29 Nov, rules from design review 180). They act only on a straight sprint: newest
+            # SPEED PLAN STAGE 1 probes (29 Nov, rules from Codex 180). They act only on a straight sprint: newest
             # command cx >= 5.5, |cy| < 0.05, |cw| < 0.1, mean wheel speed >= 34 rad/s; otherwise the base is untouched.
             jv4 = h * 25 + 16 * (h - 1)
             jp4 = h * 9 + 16 * (h - 1)
@@ -457,7 +457,7 @@ class PWrap(torch.nn.Module):
                 res = res + torch.stack([z6, lt6 * (-0.48 * self.s1_rq / 0.25), lt6 * (self.s1_rq / 0.25), z6],
                                         dim=2).reshape(res.shape[0], 16)
             if self.s1_x2 > 0.0:
-                # x2 thigh track (29 Nov, design review 181): in the forward swing of a REAR leg the knee does positive work
+                # x2 thigh track (29 Nov, Codex 181): in the forward swing of a REAR leg the knee does positive work
                 # (20-24 W) while the same leg's thigh absorbs. Where the thigh swings forward faster than 2 rad/s,
                 # the wheel is spinning up (unloaded: + 0.5 rad/s in one 20 ms step) and the knee makes more than
                 # 10 W: thigh target - min(0.03, 3 / (40 |v_thigh|)) rad (up to 3 W more thigh power), knee target
@@ -475,7 +475,7 @@ class PWrap(torch.nn.Module):
                 z7 = torch.zeros_like(dt7)
                 res = res + torch.stack([z7, dt7 / 0.25, dk7 / 0.25, z7], dim=2).reshape(res.shape[0], 16)
         if self.kc_on:
-            # knee target LEAD cap (28 Nov night, flipped braking curve; design review 175). With kp 40 a stance knee
+            # knee target LEAD cap (28 Nov night, flipped braking curve; Claude / Codex 175). With kp 40 a stance knee
             # torque of 35-39 N m means the calf target sits ~0.9 rad beyond the knee; at lift-off the load goes and
             # the motor itself launches the knee. Cap: the calf target never leads the observed knee angle by more
             # than kcap rad in the EXTENDING direction (fkc front, rkc rear). Feed-forward, needs no braking torque.
@@ -483,7 +483,7 @@ class PWrap(torch.nn.Module):
             lead_max = (x[:, jp3:jp3 + 16] + self.kcap) / self.s
             res = torch.where(self.kcmask > 0.5, torch.minimum(res, lead_max), res)
         if self.pg_on:
-            # PREDICTIVE same-side wheel guard (28 Nov night, design review 176). Forensics (tools/s4_p2m.txt): under mirrored
+            # PREDICTIVE same-side wheel guard (28 Nov night, Codex 176). Forensics (tools/s4_p2m.txt): under mirrored
             # braking + 30 ms delay the FRONT knee whips straight (16.5 rad/s, no torque available past 12.2) and
             # throws the front wheel into the same-side rear wheel. Guard: axle distance d of each side by forward
             # kinematics from the observed joint angles, its rate from the last two frames; when the distance
@@ -524,7 +524,7 @@ class PWrap(torch.nn.Module):
             wheel = 1.0 - self.pos
             res = wheel * torch.min(res, whi) + (1.0 - wheel) * res
         if self.qg > 0.0:
-            # SHAKE GATE (29 Nov, design review 183; stage 3 students and teachers lose 10 cm blocks: the front wheel reaches
+            # SHAKE GATE (29 Nov, Codex 183; stage 3 students and teachers lose 10 cm blocks: the front wheel reaches
             # the same-side rear wheel). Q = largest |roll rate| + |pitch rate| (rad/s) over the stored frames. The
             # WHOLE correction (every offset above) fades out from Q = qg to Q = 1.25 qg, so on a quiet flat sprint
             # the wrapper acts and after a hit the output is the base policy's own for at least the history length.
@@ -615,7 +615,7 @@ if __name__ == "__main__":
     t0[0, 10] = t0[0, 14] = float(kv.get("thr", -1.35))
     m.th0 = t0
     # speed plan stage 1: ua = thigh swing un-braking fraction (0.1 = 10 % toward zero torque), rl = rear-leg lag
-    # fraction (0.2 ~ 5 ms), yt = wheel trim gain against yaw rate (2 = design review rule)
+    # fraction (0.2 ~ 5 ms), yt = wheel trim gain against yaw rate (2 = Codex's rule)
     m.s1_ua, m.s1_rl, m.s1_yt = f("ua"), f("rl"), f("yt")
     assert 0.0 <= m.s1_ua <= 0.5 and 0.0 <= m.s1_rl <= 0.6 and 0.0 <= m.s1_yt <= 10.0
     # kf = deeper knee fold in swing (rad), rq = rear knee target shift before touchdown (rad; thigh compensated)
@@ -661,7 +661,7 @@ if __name__ == "__main__":
         m.gq_lo, m.gq_hi, m.gq_cf, m.gq_dd = qp[0], qp[1], qp[2], qp[3]
     m.qg = f("qg")                     # qg = shake gate threshold (rad/s, |roll rate| + |pitch rate|; 0 = off)
     assert 0.0 <= m.qg <= 20.0
-    m.s1_x2 = f("x2")                    # x2 = rear thigh / knee power shift in forward swing (1 = design review rule)
+    m.s1_x2 = f("x2")                    # x2 = rear thigh / knee power shift in forward swing (1 = Codex's rule)
     assert 0.0 <= m.s1_x2 <= 4.0
     # ld = phase lead fraction (see forward); ldm = which outputs: rt rear thighs, rk rear knees, rtk both,
     # ft / fk / ftk the same for the front legs, all = all thighs and knees

@@ -1,0 +1,6 @@
+train ticks 85856, positives 3972 (4.6 %)
+thr 0.50: rises detected 136/142; crossings after detection 18, >= 40 ms lead 17 (median 120 ms); false alarms per s: const3 3.06, fix20 5.16, jit 15.20, push 5.47, brake 2.93, uneven 1.60, brakedrift 12.30, turn 13.64
+thr 0.70: rises detected 131/142; crossings after detection 18, >= 40 ms lead 17 (median 120 ms); false alarms per s: const3 1.40, fix20 1.17, jit 10.93, push 1.35, brake 1.40, uneven 0.44, brakedrift 4.27, turn 3.55
+thr 0.85: rises detected 119/142; crossings after detection 18, >= 40 ms lead 17 (median 110 ms); false alarms per s: const3 0.43, fix20 0.35, jit 5.49, push 0.28, brake 0.20, uneven 0.11, brakedrift 2.13, turn 0.14
+thr 0.95: rises detected 91/142; crossings after detection 16, >= 40 ms lead 15 (median 90 ms); false alarms per s: const3 0.03, fix20 0.00, jit 3.23, push 0.06, brake 0.00, uneven 0.11, brakedrift 0.80, turn 0.00
+saved det_model.pt

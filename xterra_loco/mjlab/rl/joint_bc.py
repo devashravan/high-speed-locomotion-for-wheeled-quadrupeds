@@ -405,6 +405,19 @@ class TrackBCPPO(JointBCPPO):
                 cols += [(1, ro[2]), (5, ro[2]), (2, ro[3]), (6, ro[3])]
             for col, d in cols:
                 tgt[:, col] = tgt[:, col] + og * (d / 0.25)
+        bcw = float(os.environ.get("XT_D2_SLOPE_BCW", "1.0"))
+        if bcw != 1.0:                            # m18v: weaker copy pull on climbing rows, PPO decides more there
+            hs = a.shape[-1] // ONE_STEP_WIDTH
+            inc = -a[:, 6 * hs + 3 * (hs - 1)]
+            climb = (inc > float(os.environ.get("XT_D2_SLOPE_BC_SIN", "0.17"))) & (a[:, 3 * (hs - 1)] > 2.5)
+            w = torch.where(climb, w * bcw, w)
+            sets = dict(sets)
+            sets["slope_climb"] = climb
+        if "xt_jit" in obs.keys():                 # m22: drifting-delay rows, weaker copy pull (PPO decides there)
+            jm = obs["xt_jit"].reshape(-1) > 0.5
+            w = torch.where(jm, w * float(os.environ.get("XT_B4_JIT_BCW", "0.1")), w)
+            sets = dict(sets)
+            sets["b4_jit"] = jm
         return w, tgt, sets
 
     def _bc_loss(self, batch, n):
@@ -442,10 +455,29 @@ class TrackBCPPO(JointBCPPO):
             self._grad_diag(batch, n, bc)
         return bc
 
+    def process_env_step(self, obs, rewards, dones, extras) -> None:
+        if float(os.environ.get("XT_B4_JIT_FRAC", "0")) > 0.0:        # m22: record the drifting-delay flag
+            st = self.storage
+            if getattr(self, "_b4_buf", None) is None:
+                self._b4_buf = torch.zeros(st.num_transitions_per_env, st.num_envs, dtype=torch.bool, device=self.device)
+                self._b4_pending = None
+            row = self._b4_buf[st.step]
+            if self._b4_pending is None:
+                row.zero_()
+            else:
+                row.copy_(self._b4_pending)
+            m = extras.get("b4_jit_mask") if extras else None
+            self._b4_pending = (None if m is None else
+                                m.to(row.device).bool().view(-1) & ~dones.to(row.device).bool().view(-1))
+        super().process_env_step(obs, rewards, dones, extras)
+
     def update(self) -> dict[str, float]:
         flat_on = self._e_flat and getattr(self, "_anchor_mask_buf", None) is not None
         if flat_on:                              # e5: per-transition "flat tile, unloaded" flag for _d2_target
             self.storage.observations["xt_flat"] = self._anchor_mask_buf.clone().float().unsqueeze(-1)
+        jit_on = getattr(self, "_b4_buf", None) is not None
+        if jit_on:
+            self.storage.observations["xt_jit"] = self._b4_buf.clone().float().unsqueeze(-1)
         assert not (self._p_path and self._e_flat) or flat_on, "stage 3: the flat mask is missing (XT_D2_E_FLAT=1 needs the recorder)"
         out = super().update()
         if flat_on:
@@ -522,5 +554,9 @@ class TrackBCPPO(JointBCPPO):
                 out["e_wheel_excess_action"], out["e_wheel_over_bound_frac"] = self._e_last
         if flat_on and "xt_flat" in self.storage.observations.keys():     # kept until after the diagnostics above
             del self.storage.observations["xt_flat"]
+        if jit_on:
+            out["b4_jit_frac"] = float(self._b4_buf.float().mean())
+            if "xt_jit" in self.storage.observations.keys():
+                del self.storage.observations["xt_jit"]
         return out
 # ===== end Objective D2 TrackBC =====

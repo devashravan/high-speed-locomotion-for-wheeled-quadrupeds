@@ -942,6 +942,47 @@ B1_MAX_LAG = 7
 assert len(B1_LAGS) == len(B1_LAGP) and all(0 <= v <= B1_MAX_LAG for v in B1_LAGS), (B1_LAGS, B1_LAGP)
 
 
+B4_FRAC = float(os.environ.get("XT_B4_JIT_FRAC", "0"))
+B4_MAX = int(os.environ.get("XT_B4_JIT_MAX", "4"))
+B4_TAU = tuple(float(v) for v in os.environ.get("XT_B4_TAU", "20,500").split(","))
+
+
+def _b4_reset(env, env_ids):
+    """m22: at reset, a share B4_FRAC of the reset envs gets a drifting delay with its own hold time tau."""
+    n, dev = env.num_envs, env.device
+    if not hasattr(env, "_xt_b4_jit"):
+        env._xt_b4_jit = torch.zeros(n, dtype=torch.bool, device=dev)
+        env._xt_b4_p = torch.zeros(n, device=dev)
+    k = int(len(env_ids))
+    env._xt_b4_jit[env_ids] = torch.rand(k, device=dev) < B4_FRAC
+    lo, hi = B4_TAU
+    tau = torch.exp(torch.empty(k, device=dev).uniform_(float(torch.log(torch.tensor(lo))), float(torch.log(torch.tensor(hi)))))
+    env._xt_b4_p[env_ids] = 1.0 - torch.exp(-20.0 / tau)
+
+
+def _b4_step(env, env_ids):
+    """m22: every policy step, drifting-delay envs redraw their lag with probability p (uniform 0..B4_MAX)."""
+    if not hasattr(env, "_xt_b4_jit") or not hasattr(env, "_xt_b1_lag"):
+        return
+    ids = torch.arange(env.num_envs, device=env.device) if env_ids is None else env_ids
+    ids = ids[env._xt_b4_jit[ids]]
+    if ids.numel() == 0:
+        return
+    ids = ids[torch.rand(ids.numel(), device=env.device) < env._xt_b4_p[ids]]
+    if ids.numel() == 0:
+        return
+    lag = torch.randint(0, B4_MAX + 1, (ids.numel(),), device=env.device)
+    env._xt_b1_lag[ids] = lag
+    for a in env.scene["robot"].actuators:
+        a.set_lags(lag, ids)
+
+
+def _b4_mask_term(env):
+    m = getattr(env, "_xt_b4_jit", None)
+    env.extras["b4_jit_mask"] = m.clone() if m is not None else torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+
+
 def _b1_set_lag(env, env_ids):
     """Reset event: one lag (physics steps) per env, the same on every actuator group, held for the episode."""
     n, dev = env.num_envs, env.device
@@ -956,6 +997,8 @@ def _b1_set_lag(env, env_ids):
     env._xt_b1_lag[env_ids] = lag
     for a in env.scene["robot"].actuators:
         a.set_lags(lag, env_ids)
+    if B4_FRAC > 0.0:
+        _b4_reset(env, env_ids)
 
 
 def _b1_stats(env, env_ids):
@@ -2054,6 +2097,18 @@ D2_OBS_VX = tuple(float(v) for v in os.environ.get("XT_D2_OBS_VX", "5.6,7.0").sp
 D2_OBS_COLS = tuple(s for s in os.environ.get("XT_D2_OBS_COLS", "obstacles,random_rough").split(",") if s)
 D2_OBS_LINE = os.environ.get("XT_D2_OBS_LINE", "1") == "1"         # those rows get the evaluator's line hold as yaw command
 assert 0.0 <= D2_OBS_TOP <= 1.0 and len(D2_OBS_VX) == 2 and 0.0 < D2_OBS_VX[0] <= D2_OBS_VX[1] <= 9.0, (D2_OBS_TOP, D2_OBS_VX)
+# m18s (3 Dec): slope climbing. XT_D2_SLOPE = proportion of a new inverted-pyramid column "d2_slope" (appended last);
+# XT_D2_SLOPE_TOP = share of its unloaded cohort rows given (U(XT_D2_SLOPE_VX), 0, 0). Default 0 = off.
+D2_SLOPE = float(os.environ.get("XT_D2_SLOPE", 0.0))
+D2_SLOPE_RANGE = tuple(float(v) for v in os.environ.get("XT_D2_SLOPE_RANGE", "0.05,0.47").split(","))
+D2_SLOPE_TOP = float(os.environ.get("XT_D2_SLOPE_TOP", 1.0))
+D2_SLOPE_VX = tuple(float(v) for v in os.environ.get("XT_D2_SLOPE_VX", "3.0,7.0").split(","))
+D2_SLOPE_NAME = "d2_slope"
+D2_SLOPE_WHEAD = float(os.environ.get("XT_D2_SLOPE_WHEAD", 0.0))
+D2_SLOPE_LINE = os.environ.get("XT_D2_SLOPE_LINE", "0") == "1"
+D2_SLOPE_PIN = tuple(int(v) for v in os.environ.get("XT_D2_SLOPE_PIN", "").split(",") if v)
+assert 0.0 <= D2_SLOPE < 1.0 and 0.0 <= D2_SLOPE_TOP <= 1.0 and len(D2_SLOPE_VX) == 2 and len(D2_SLOPE_RANGE) == 2, \
+    (D2_SLOPE, D2_SLOPE_TOP, D2_SLOPE_VX, D2_SLOPE_RANGE)
 D2_MIX = tuple(float(v) for v in os.environ.get("XT_D2_MIX", "0.15,0.15,0.10,0.20,0.25,0.15").split(","))
 D2_W = {k: float(os.environ.get(f"XT_D2_W_{k.upper()}", v)) for k, v in
         (("track", 1.0), ("over", 2.0), ("yaw", 1.0), ("calf", 1.0), ("tuckx", 0.5), ("trackw", 0.35), ("lin", 0.0),
@@ -2137,6 +2192,13 @@ def _d2_cmd_cfg(base):
             class Arm21D2Command(cls):
                 def _update_command(self):
                     super()._update_command()
+                    sh = self._env.__dict__.get("_xt_d2_slope_hd")      # m18u: climbing rows get a heading hold
+                    if sh is not None and D2_SLOPE_LINE:
+                        isl = sh["on"].nonzero(as_tuple=False).flatten()
+                        if isl.numel():
+                            hd = self.robot.data.heading_w[isl].to(sh["yaw"].dtype)
+                            err = torch.remainder(sh["yaw"][isl] - hd + torch.pi, 2 * torch.pi) - torch.pi
+                            self.vel_command_b[isl, 2] = (2.0 * err).clamp(-1.0, 1.0).to(self.vel_command_b.dtype)
                     ob = self._env.__dict__.get("_xt_d2_obs")           # m17: the hard-tile top cohort holds its line
                     if ob is not None and D2_OBS_LINE:
                         io = (ob["on"] & (self.vel_command_b[:, 0] > 5.0)).nonzero(as_tuple=False).flatten()
@@ -2241,6 +2303,43 @@ def _d2_cmd_cfg(base):
                         co = e.__dict__.setdefault("_xt_d2_obs_n", torch.zeros(3, device=e.device))
                         co += torch.tensor([float(env_ids.numel()), float((base & hard).sum()), float(no)], device=e.device)
                         base = base & ~pick
+                    if D2_SLOPE > 0.0 and D2_SLOPE_NAME in self.cfg.dash_terrains:   # m18s: climbing command on slopes
+                        sc = self.cfg.dash_terrains.index(D2_SLOPE_NAME)
+                        pk = base & (col[env_ids] == sc) & (torch.rand(env_ids.numel(), device=self.device) < D2_SLOPE_TOP)
+                        ld1 = getattr(e, "_xt_loaded", None)
+                        if ld1 is not None:
+                            pk &= ~ld1[env_ids]
+                        isl = env_ids[pk]
+                        nsl = isl.numel()
+                        sh = e.__dict__.get("_xt_d2_slope_hd")          # m18t: climbing rows and their start heading
+                        if sh is None:
+                            sh = e._xt_d2_slope_hd = {"on": torch.zeros(e.num_envs, dtype=torch.bool, device=e.device),
+                                                      "yaw": torch.zeros(e.num_envs, device=e.device)}
+                        sh["on"][env_ids] = False
+                        if nsl:
+                            sh["on"][isl] = True
+                            sh["yaw"][isl] = self.robot.data.heading_w[isl].to(sh["yaw"].dtype)
+                        if nsl:
+                            vs = D2_SLOPE_VX[0] + (D2_SLOPE_VX[1] - D2_SLOPE_VX[0]) * torch.rand(nsl, device=self.device)
+                            self.vel_command_b[isl, 0] = vs.to(self.vel_command_b.dtype)
+                            self.vel_command_b[isl, 1] = 0.0
+                            self.vel_command_b[isl, 2] = 0.0
+                            self.vel_command_w[isl] = self.vel_command_b[isl]
+                            self.is_heading_env[isl] = False
+                            self.is_world_env[isl] = False
+                            for flag in ("is_atcap_env", "is_sprint_env"):
+                                f = getattr(self, flag, None)
+                                if f is not None:
+                                    f[isl] = False
+                            st1 = getattr(e, "_xt_a20a_stand", None)
+                            if st1 is not None:
+                                st1[isl] = 0.0
+                            self.time_left[isl] = D2_HOLD[0] + torch.rand(nsl, device=self.device) * (D2_HOLD[1] - D2_HOLD[0])
+                            kind[isl] = 4
+                            self._d2_set[isl] = self.vel_command_b[isl, :3].float()
+                        cs = e.__dict__.setdefault("_xt_d2_slope_n", torch.zeros(3, device=e.device))
+                        cs += torch.tensor([float(env_ids.numel()), float((base & (col[env_ids] == sc)).sum()), float(nsl)], device=e.device)
+                        base = base & ~pk
                     free = base & (col[env_ids] == self.flat_col)
                     p = torch.where(free, D2_FRAC, 0.0)
                     rough = torch.zeros_like(free)
@@ -2963,6 +3062,9 @@ def arm21d2_env_cfg(play=False):
             r["e_trk"] = RewardTermCfg(func=_e_term("trk"), weight=-E["w_trk"])
     if E_FLAT:
         cfg.terminations["e_flat_mask"] = TerminationTermCfg(func=_e_flat_mask_term)
+    if B4_FRAC > 0.0:
+        cfg.events["b4_step"] = _C1EventTermCfg(func=_b4_step, mode="interval", interval_range_s=(0.02, 0.02))
+        cfg.terminations["b4_jit_mask"] = TerminationTermCfg(func=_b4_mask_term)
     import dataclasses as _m2dc
     if M2["mirror"] > 0.0:
         cfg.events["leg_motor_law"] = _m2dc.replace(cfg.events["leg_motor_law"], func=_m2_leg_law)
@@ -2975,7 +3077,75 @@ def arm21d2_env_cfg(play=False):
     if M2["w_rec"] > 0.0:
         r["m2_rec"] = RewardTermCfg(func=_m2_rec, weight=-M2["w_rec"])
     cfg.curriculum["d2_stats"] = CurriculumTermCfg(func=_d2_stats)
+    if D2_SLOPE > 0.0:                                                    # m18s: slope column, appended last
+        from mjlab.terrains.heightfield_terrains import HfPyramidSlopedTerrainCfg
+        gen = cfg.scene.terrain.terrain_generator
+        ref = gen.sub_terrains["flat"]
+        gen.sub_terrains[D2_SLOPE_NAME] = HfPyramidSlopedTerrainCfg(
+            proportion=D2_SLOPE / max(1e-9, 1.0 - D2_SLOPE) * sum(float(v.proportion) for v in gen.sub_terrains.values()),
+            size=ref.size, slope_range=D2_SLOPE_RANGE, platform_width=2.0, border_width=0.25, inverted=True)
+        gen.num_cols = len(gen.sub_terrains)
+        tw2 = cfg.commands["twist"]
+        tw2.dash_terrains = tuple(gen.sub_terrains)
+        tw2.dash_frac_by_terrain = {**tw2.dash_frac_by_terrain, D2_SLOPE_NAME: 0.0}
+        cfg.curriculum["d2_slope_stats"] = CurriculumTermCfg(func=_d2_slope_stats)
+        if D2_SLOPE_WHEAD > 0.0:
+            cfg.rewards["d2_slope_head"] = RewardTermCfg(func=_d2_slope_head, weight=-D2_SLOPE_WHEAD)
+        if D2_SLOPE_PIN:
+            cfg.curriculum["d2_slope_pin"] = CurriculumTermCfg(func=_d2_slope_pin)
     return cfg
+
+
+def _d2_slope_pin(env, env_ids):
+    """m18v: robots on the slope column get a fixed-distribution terrain level at reset (runs after terrain_levels)."""
+    names = tuple(env.cfg.scene.terrain.terrain_generator.sub_terrains)
+    terr = env.scene.terrain
+    if D2_SLOPE_NAME not in names or env_ids is None or len(env_ids) == 0:
+        return {}
+    ids = env_ids if torch.is_tensor(env_ids) else torch.as_tensor(env_ids, device=env.device)
+    ids = ids.to(env.device, dtype=torch.long)
+    on = ids[terr.terrain_types[ids] == names.index(D2_SLOPE_NAME)]
+    if on.numel():
+        lo, hi = D2_SLOPE_PIN
+        hi = min(hi, terr.terrain_origins.shape[0] - 1)
+        lv = torch.randint(lo, hi + 1, (on.numel(),), device=env.device)
+        terr.terrain_levels[on] = lv.to(terr.terrain_levels.dtype)
+        terr.env_origins[on] = terr.terrain_origins[terr.terrain_levels[on], terr.terrain_types[on]]
+    return {"pinned_now": float(on.numel())}
+
+
+def _d2_slope_head(env):
+    """m18t: |heading error| (rad, capped at 1) of the slope cohort's climbing rows against their start heading."""
+    sh = env.__dict__.get("_xt_d2_slope_hd")
+    if sh is None:
+        return torch.zeros(env.num_envs, device=env.device)
+    err = torch.remainder(env.scene["robot"].data.heading_w - sh["yaw"] + torch.pi, 2 * torch.pi) - torch.pi
+    return sh["on"].float() * err.abs().clamp(max=1.0)
+
+
+def _d2_slope_stats(env, env_ids):
+    """m18s: how many reset rows landed on the slope column and got a climbing command; mean forward speed and
+    pitch of the robots on that column now (signed nose-up incline from projected gravity)."""
+    out = {}
+    cs = env.__dict__.get("_xt_d2_slope_n")
+    if cs is not None and float(cs[0]) > 0:
+        out["slope_rows_of_resets"] = float(cs[1] / cs[0])
+        out["slope_climb_of_resets"] = float(cs[2] / cs[0])
+    names = tuple(env.cfg.scene.terrain.terrain_generator.sub_terrains)
+    if D2_SLOPE_NAME in names:
+        on = env.scene.terrain.terrain_types == names.index(D2_SLOPE_NAME)
+        if bool(on.any()):
+            d = env.scene["robot"].data
+            out["slope_envs_frac"] = float(on.float().mean())
+            out["slope_vx"] = float(d.root_link_lin_vel_b[on, 0].mean())
+            out["slope_incline"] = float((-d.projected_gravity_b[on, 0]).mean())
+            out["slope_level"] = float(env.scene.terrain.terrain_levels[on].float().mean())
+            sh = env.__dict__.get("_xt_d2_slope_hd")
+            if sh is not None and bool(sh["on"].any()):
+                err = torch.remainder(d.heading_w - sh["yaw"] + torch.pi, 2 * torch.pi) - torch.pi
+                out["slope_head_err_deg"] = float(torch.rad2deg(err[sh["on"]].abs()).mean())
+                out["slope_climb_rows_frac"] = float(sh["on"].float().mean())
+    return out
 
 
 def arm21d2_runner_cfg():

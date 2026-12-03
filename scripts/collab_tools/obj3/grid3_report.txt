@@ -1,0 +1,30 @@
+energy: % change vs parent (paired, mean of seeds) of E300 (pos work + 300 x copper proxy) and mech W; moving cells per metre
+cand               stand    stand_pf    stand_pr  stand_up15  stand_dn15         v05          v1      gostop | dash0 peak/time  dash20 peak/time | brake pitch | worst drift / pitch on stands | fails
+parent              +0.0%       +0.0%       +0.0%       +0.0%       +0.0%       +0.0%       +0.0%       +0.0% | +0.000/+0.000 +0.000/+0.000 |   8.9 | 1.72 m / 7.6 deg | none
+r20_f0_g0.0        -17.2%       -6.4%      -17.7%       -4.1%      -12.6%       +0.0%       -0.0%       -2.5% | +0.016/+0.026 -0.000/+0.020 |   9.8 | 1.63 m / 7.8 deg | none
+r20_f0_g0.5        -17.2%       -6.4%      -17.7%       -4.1%      -12.6%       -3.3%       -0.0%       -2.5% | +0.016/+0.026 -0.000/+0.020 |   9.8 | 1.63 m / 7.8 deg | none
+r20_f15_g0.0       -24.0%      +15.4%       +7.0%       +1.8%       -4.9%       +0.0%       +0.0%       -4.3% | +0.004/+0.004 -0.002/-0.004 |   7.3 | 2.32 m / 7.8 deg | none
+r20_f15_g0.5       -24.0%      +15.4%       +7.0%       +1.8%       -4.9%       -2.6%       +0.0%       -4.3% | +0.004/+0.004 -0.002/-0.004 |   7.3 | 2.32 m / 7.8 deg | none
+r40_f0_g0.0        -33.6%      -14.6%      -34.2%       -7.6%      -29.5%       +0.0%       -0.0%       -4.6% | -0.007/+0.042 -0.005/+0.018 |   9.9 | 1.02 m / 7.9 deg | none
+r40_f0_g0.5        -33.6%      -14.6%      -34.2%       -7.6%      -29.5%       -4.5%       -0.0%       -4.6% | -0.007/+0.042 -0.005/+0.018 |   9.9 | 1.02 m / 7.9 deg | none
+r40_f15_g0.0       -34.8%      +43.0%      -16.2%       -2.3%      -24.2%       +0.1%       +0.0%       -5.8% | +0.004/+0.024 -0.002/+0.007 |   7.4 | 1.64 m / 7.9 deg | none
+r40_f15_g0.5       -34.8%      +43.0%      -16.2%       -2.3%      -24.2%       -4.4%       +0.0%       -5.8% | +0.004/+0.024 -0.002/+0.007 |   7.4 | 1.64 m / 7.9 deg | none
+r60_f0_g0.0        -38.3%      -19.4%      -37.6%       -7.9%      -41.4%       +0.0%       +0.0%       -5.5% | +0.006/+0.030 +0.031/+0.014 |   7.7 | 0.20 m / 8.0 deg | none
+r60_f0_g0.5        -38.3%      -19.4%      -37.6%       -7.9%      -41.4%       -3.8%       +0.0%       -5.5% | +0.006/+0.030 +0.031/+0.014 |   7.7 | 0.20 m / 8.0 deg | none
+r60_f15_g0.0       -41.8%      +74.7%      -35.5%       -5.0%      -39.8%       +0.0%       -0.0%       -6.5% | -0.009/+0.042 +0.001/+0.013 |   7.8 | 0.93 m / 8.0 deg | none
+r60_f15_g0.5       -41.8%      +74.7%      -35.5%       -5.0%      -39.8%       -2.1%       -0.0%       -6.5% | -0.009/+0.042 +0.001/+0.013 |   7.8 | 0.93 m / 8.0 deg | none
+
+tracking: achieved vx at v05 / v1 (parent) 0.519 / 1.001
+  parent       v05 0.519  v1 1.001  gap(stand) 537 mm  rear fa(stand) -117 mm
+  r20_f0_g0.0  v05 0.519  v1 1.001  gap(stand) 536 mm  rear fa(stand) -97 mm
+  r20_f0_g0.5  v05 0.524  v1 1.001  gap(stand) 536 mm  rear fa(stand) -97 mm
+  r20_f15_g0.0 v05 0.519  v1 1.001  gap(stand) 533 mm  rear fa(stand) -123 mm
+  r20_f15_g0.5 v05 0.584  v1 1.001  gap(stand) 533 mm  rear fa(stand) -123 mm
+  r40_f0_g0.0  v05 0.519  v1 1.001  gap(stand) 528 mm  rear fa(stand) -74 mm
+  r40_f0_g0.5  v05 0.514  v1 1.001  gap(stand) 528 mm  rear fa(stand) -74 mm
+  r40_f15_g0.0 v05 0.519  v1 1.001  gap(stand) 524 mm  rear fa(stand) -99 mm
+  r40_f15_g0.5 v05 0.565  v1 1.001  gap(stand) 524 mm  rear fa(stand) -99 mm
+  r60_f0_g0.0  v05 0.519  v1 1.001  gap(stand) 518 mm  rear fa(stand) -51 mm
+  r60_f0_g0.5  v05 0.488  v1 1.001  gap(stand) 518 mm  rear fa(stand) -51 mm
+  r60_f15_g0.0 v05 0.519  v1 1.001  gap(stand) 507 mm  rear fa(stand) -72 mm
+  r60_f15_g0.5 v05 0.522  v1 1.001  gap(stand) 507 mm  rear fa(stand) -72 mm

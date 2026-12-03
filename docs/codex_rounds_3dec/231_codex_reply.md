@@ -1,0 +1,5 @@
+# Objective 3 decision
+
+**C — Use the parent m18v stance for distillation.** Across 12 paired simulation seeds, +40 mm and +60 mm cut the standing energy proxy by 35% and 40%, respectively. At 0 ms delay they added 17 ms and 25 ms to the 100 m dash (t = 2.5 and 2.9). At 20 ms delay, +60 mm still added 21 ms (t = 3.0), while the +40 mm result was inconclusive. The dash starts after a one-second stand, so its time captures the cost of launching from the shifted pose. With zero tolerance for a dash regression, those results decide the choice. [Paired simulation report](obj3/confirm3b_report.txt)
+
+The command, six-frame history, and wheel speeds give the rule no advance signal to ramp out the offset before launch. A ramp triggered by the command starts with the wheels already shifted. A distilled student could learn a different launch from that pose. Reconsider the shift only if paired simulation dashes show that a student distilled from the shifted teacher matches the parent-stance student's dash performance.

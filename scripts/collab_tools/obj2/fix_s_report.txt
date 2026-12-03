@@ -1,0 +1,22 @@
+rates for the release threshold (deg/s, from logged attitude): parent dash0 pitch / roll p99 nan / nan, bars10 148 / 151
+max pitch / roll rate in the 0.4 s before each first self-contact (obstacle cells): ct bars10 s4 201/183; ct bars10 s8 245/155; ct mixed s4 155/180; ct mixed s5 187/270; ct mixed s7 200/260; ct mixed s8 42/114; c bars10 s4 201/183; c bars10 s8 245/155; c mixed s4 155/180; c mixed s5 187/270; c mixed s7 200/260; c mixed s8 42/114; ct_rel80 mixed s7 39/104; c_rel80 mixed s7 39/104; ct_rel120 mixed s5 34/49; ct_rel120 blocks10 s4 139/53; ct_rel120 blocks10 s8 25/37; c_rel120 mixed s5 34/49; c_rel120 blocks10 s4 139/53; c_rel120 blocks10 s8 25/37; ct_rel160 mixed s3 28/67; ct_rel160 blocks10 s8 124/191; c_rel160 mixed s3 28/67; c_rel160 blocks10 s8 124/191
+
+cand       | smooth calf thigh brake | peak0  t0     | peak20 t20    | obstacles ok bars/mixed/blocks (of 6) | panel fails | d peak0 d t0 d peak20 d t20 (paired, mean +- sd)
+parent     | 0.821 0.85 0.81 0.75 | 6.900 16.53 | 6.378 17.42 | 6 / 6 / 6  (total 18/18)            | 0  | +0.000+-0.000 +0.000+-0.000 +0.000+-0.000 +0.000+-0.000
+ct         | 0.700 0.65 0.70 0.64 | 6.874 16.56 | 6.335 17.51 | 4 / 2 / 6  (total 12/18)            | 0  | -0.026+-0.022 +0.029+-0.060 -0.044+-0.037 +0.087+-0.016
+c          | 0.760 0.65 0.82 0.63 | 6.877 16.56 | 6.386 17.40 | 4 / 2 / 6  (total 12/18)            | 0  | -0.023+-0.014 +0.026+-0.024 +0.007+-0.015 -0.018+-0.019
+ct_rel80   | 0.791 0.82 0.80 0.74 | 6.888 16.54 | 6.357 17.46 | 6 / 5 / 5  (total 16/18)            | 0  | -0.012+-0.029 +0.004+-0.049 -0.022+-0.023 +0.040+-0.015
+c_rel80    | 0.801 0.83 0.81 0.76 | 6.883 16.53 | 6.387 17.42 | 6 / 5 / 5  (total 16/18)            | 0  | -0.016+-0.020 -0.005+-0.037 +0.009+-0.018 +0.001+-0.012
+ct_rel120  | 0.700 0.66 0.73 0.66 | 6.873 16.56 | 6.349 17.50 | 6 / 5 / 4  (total 15/18)            | 0  | -0.027+-0.028 +0.029+-0.072 -0.030+-0.028 +0.078+-0.015
+c_rel120   | 0.764 0.66 0.83 0.65 | 6.886 16.54 | 6.385 17.40 | 6 / 5 / 4  (total 15/18)            | 0  | -0.014+-0.009 +0.005+-0.036 +0.007+-0.016 -0.017+-0.012
+ct_rel160  | 0.700 0.65 0.70 0.64 | 6.874 16.56 | 6.335 17.51 | 6 / 5 / 5  (total 16/18)            | 0  | -0.026+-0.022 +0.029+-0.060 -0.044+-0.037 +0.087+-0.016
+c_rel160   | 0.758 0.65 0.83 0.63 | 6.879 16.56 | 6.386 17.40 | 6 / 5 / 5  (total 16/18)            | 0  | -0.021+-0.017 +0.024+-0.030 +0.007+-0.015 -0.018+-0.019
+  parent failures: none
+  ct failures: [('bars10', 4, 'self'), ('bars10', 8, 'self'), ('mixed', 4, 'self'), ('mixed', 5, 'self'), ('mixed', 7, 'self'), ('mixed', 8, 'self')]
+  c failures: [('bars10', 4, 'self'), ('bars10', 8, 'self'), ('mixed', 4, 'self'), ('mixed', 5, 'self'), ('mixed', 7, 'self'), ('mixed', 8, 'self')]
+  ct_rel80 failures: [('mixed', 7, 'self'), ('blocks10', 8, 'not done')]
+  c_rel80 failures: [('mixed', 7, 'self'), ('blocks10', 8, 'not done')]
+  ct_rel120 failures: [('mixed', 5, 'self'), ('blocks10', 4, 'self'), ('blocks10', 8, 'self')]
+  c_rel120 failures: [('mixed', 5, 'self'), ('blocks10', 4, 'self'), ('blocks10', 8, 'self')]
+  ct_rel160 failures: [('mixed', 3, 'self'), ('blocks10', 8, 'self')]
+  c_rel160 failures: [('mixed', 3, 'self'), ('blocks10', 8, 'self')]

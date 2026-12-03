@@ -1,0 +1,66 @@
+{
+ "0.5": {
+  "detected": "136/142",
+  "crossings": 18,
+  "lead_ok": 17,
+  "median_lead_ms": 120.0,
+  "fa_per_s": {
+   "const3": 3.059,
+   "fix20": 5.163,
+   "jit": 15.204,
+   "push": 5.474,
+   "brake": 2.933,
+   "uneven": 1.595,
+   "brakedrift": 12.3,
+   "turn": 13.636
+  }
+ },
+ "0.7": {
+  "detected": "131/142",
+  "crossings": 18,
+  "lead_ok": 17,
+  "median_lead_ms": 120.0,
+  "fa_per_s": {
+   "const3": 1.401,
+   "fix20": 1.168,
+   "jit": 10.927,
+   "push": 1.354,
+   "brake": 1.4,
+   "uneven": 0.44,
+   "brakedrift": 4.267,
+   "turn": 3.545
+  }
+ },
+ "0.85": {
+  "detected": "119/142",
+  "crossings": 18,
+  "lead_ok": 17,
+  "median_lead_ms": 110.0,
+  "fa_per_s": {
+   "const3": 0.429,
+   "fix20": 0.353,
+   "jit": 5.491,
+   "push": 0.282,
+   "brake": 0.2,
+   "uneven": 0.11,
+   "brakedrift": 2.133,
+   "turn": 0.136
+  }
+ },
+ "0.95": {
+  "detected": "91/142",
+  "crossings": 16,
+  "lead_ok": 15,
+  "median_lead_ms": 90.0,
+  "fa_per_s": {
+   "const3": 0.029,
+   "fix20": 0.0,
+   "jit": 3.228,
+   "push": 0.056,
+   "brake": 0.0,
+   "uneven": 0.11,
+   "brakedrift": 0.8,
+   "turn": 0.0
+  }
+ }
+}

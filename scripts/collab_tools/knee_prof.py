@@ -38,7 +38,9 @@ def run(job):
     lab, pol, seed = job
     out = os.path.join(EV, "out", f"kp_{lab}_s{seed}_l{LAT}")
     sub = os.path.join(out, "sub.npz")
-    if not os.path.exists(sub):
+    # 2 Dec: a cached run counts only if it is newer than the policy file (labels get reused: on 2 Dec three "slow mode"
+    # results were 30 Nov caches of other policies with the same label)
+    if not os.path.exists(sub) or os.path.getmtime(sub) < os.path.getmtime(pol):
         os.makedirs(out, exist_ok=True)
         a = [PY, "-W", "ignore", "scripts/eval_scenario_dhav1w_sub.py", "--policy", pol, "--deploy-cfg", DEPLOY, "--name", "dash",
              "--leg-curve", "measured", "--obs-noise", "1", "--noise-seed", seed, "--seed", "0", "--no-plot", "--out", out,

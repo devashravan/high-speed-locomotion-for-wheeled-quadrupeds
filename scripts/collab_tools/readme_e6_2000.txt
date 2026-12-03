@@ -34,7 +34,7 @@ Weaker than the base (not explained by noise):
 Everything listed for d2g @1528 in LEFT_FOR_LATER.md still applies (yaw D.6 parked, payload C parked, ...).
 
 VERIFICATION OF THIS PACKAGE (28 Nov, after the team lead chose it as the working base; weights frozen; fallback = d2g_1528_c70.zip)
-A. The team lead's eval (evalhs/run_hs.sh, legs on the dyno curve, wheels on the deploy line), ONE run per case, no noise,
+A. the team lead's eval (evalhs/run_hs.sh, legs on the dyno curve, wheels on the deploy line), ONE run per case, no noise,
    no delay. Share of time with requested torque >= 95 % of the limit, wheel / knee / thigh, worst leg; wheel speed max:
      flat steady, command 7          6.2 / 30.2 / 18.8 %   38.4 rad/s     (base 100 / 28.2 / 14.3 %, 40.8)
      flat steady, command 6          7.6 / 22.5 / 13.2 %   38.0           (base 100 / 11.2 / 1.5 %, 40.9)

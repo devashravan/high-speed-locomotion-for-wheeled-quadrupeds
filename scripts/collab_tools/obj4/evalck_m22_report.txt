@@ -1,0 +1,22 @@
+seeds 3-14 (12), parent = m20b_5033
+m20b_5033    S 0.746 calf 0.693 thigh 0.809 brake 0.678 | peak0 6.901 t0 16.53 | peak20 6.388 t20 17.40 | up15 3.04 up25 1.52 | clr 42.2/39.4 push 33.5 | panel fails 1 dash0 | obstacles ok blocks10 10/12 uneven8 12/12
+m22          S 0.756 calf 0.665 thigh 0.817 brake 0.649 | peak0 6.892 t0 16.50 | peak20 6.383 t20 17.39 | up15 3.05 up25 1.54 | clr 42.5/39.1 push 34.0 | panel fails 0  | obstacles ok blocks10 11/12 uneven8 12/12
+
+paired vs parent (mean +- sd, t):
+  m22
+    dash0   smooth         +0.010 +-  0.028  t   +1.2
+    dash0   smooth_calf    -0.028 +-  0.007  t  -13.3
+    dash0   smooth_thigh   +0.008 +-  0.021  t   +1.3
+    brake   smooth         -0.029 +-  0.006  t  -15.5
+    dash0   peak           -0.009 +-  0.026  t   -1.2
+    dash0   time           -0.029 +-  0.069  t   -1.5
+    dash20  peak           -0.004 +-  0.027  t   -0.6
+    dash20  time           -0.014 +-  0.033  t   -1.5
+    dash0   clr            +0.315 +-  0.777  t   +1.4
+    dash20  clr            -0.279 +-  1.224  t   -0.8
+    slope15 up             +0.009 +-  0.006  t   +5.1
+    slope25 up             +0.022 +-  0.001  t  +75.6
+    dash0   dip            +0.007 +-  0.020  t   +1.2
+    push    push_lat       -0.010 +-  0.039  t   -0.9
+  m20b_5033 failures: [('dash0', 5, 'self'), ('blocks10', 4, 'self'), ('blocks10', 5, 'not done')]
+  m22 failures: [('blocks10', 4, 'self')]

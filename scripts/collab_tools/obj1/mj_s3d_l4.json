@@ -1,0 +1,50 @@
+{
+ "policy": "D:/inter iit/collab/submission_backup_s3d_2270/final.pt",
+ "lag_steps": 4,
+ "dt": 0.02,
+ "n_flipped_actuators": 2,
+ "rows": {
+  "vx4": {
+   "cmd": [
+    4.0,
+    0.0,
+    0.0
+   ],
+   "axis": "vx",
+   "peak": 3.7330336570739746,
+   "late_mean": 3.664790630340576,
+   "vx_late": 3.664790630340576,
+   "vy_late": 0.0016659146640449762,
+   "wz_late": -0.0018966320203617215,
+   "h_mean": 0.46487879753112793,
+   "pitch_deg": -1.502907395362854,
+   "seen_cmd_last": [
+    4.0,
+    0.0,
+    0.0
+   ],
+   "terminated_at_s": null
+  },
+  "vx7": {
+   "cmd": [
+    7.0,
+    0.0,
+    0.0
+   ],
+   "axis": "vx",
+   "peak": 6.2635817527771,
+   "late_mean": 6.132135391235352,
+   "vx_late": 6.132135391235352,
+   "vy_late": 0.02432640641927719,
+   "wz_late": -0.015932701528072357,
+   "h_mean": 0.404290109872818,
+   "pitch_deg": -2.390469789505005,
+   "seen_cmd_last": [
+    7.0,
+    0.0,
+    0.0
+   ],
+   "terminated_at_s": null
+  }
+ }
+}

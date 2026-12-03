@@ -1,5 +1,5 @@
 """Banked-turn teacher probe for the trot (1 Dec, team lead: turn with the normal dash gait, feet lifting a bit more than
-m13's turn, not teammate E's flying trot). TEACHER / measurement tool around a policy jit, stateless.
+m13's turn, not Helnah's flying trot). TEACHER / measurement tool around a policy jit, stateless.
 
 m13 at (5, 0, 0.5) leaves its trot (4.02 m/s, 0.36 rad/s, rear wheels mostly on the ground and dragged); its straight
 trot at 5 m/s lifts 60 / 40 mm and holds 4.96. The rule keeps the straight trot and turns the frame it runs in:
