@@ -232,6 +232,7 @@ class Case:
     push_angle: float | None = None        # force azimuth in the heading frame [rad]; None = use side
     push_elev: float = 0.0                 # force elevation [rad], +up
     latency_ms: tuple[float, float] = (0.0, 0.0)
+    latency_jumps: list = field(default_factory=list)  # (t0, t1, ms): fixed latency inside [t0, t1) [s]
     obs_noise: dict = field(default_factory=dict)  # obs term -> (n_min, n_max) on the raw value
     encoder_bias: np.ndarray = field(default_factory=lambda: np.zeros(NUM_JOINTS, dtype=np.float32))
     friction: FrictionMap | None = None
@@ -522,6 +523,9 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
             # ---- actuator latency: the new targets take effect `lag` later ----
             lag_ms = float(rng.uniform(*case.latency_ms)) if case.latency_ms[1] > case.latency_ms[0] \
                 else float(case.latency_ms[0])
+            for j0, j1, jms in case.latency_jumps:
+                if j0 <= t < j1:
+                    lag_ms = jms
             last_apply = max(last_apply, step + int(round(lag_ms * 1e-3 / sim_dt)))
             pending.append((last_apply, targets))
 
@@ -1144,6 +1148,8 @@ def build_parser() -> argparse.ArgumentParser:
     g = ap.add_argument_group("sim-to-real perturbations")
     g.add_argument("--latency-ms", type=float, nargs="+", default=[0.0], metavar="MS",
                    help="Actuator latency: one value, or LO HI resampled for every action.")
+    g.add_argument("--latency-jump", type=float, nargs=3, action="append", default=None, metavar=("T0", "DUR", "MS"),
+                   help="Latency held at MS for DUR seconds from time T0 (overrides --latency-ms there); repeatable.")
     g.add_argument("--obs-noise", type=float, default=0.0,
                    help="Observation noise as a multiple of the training noise in deploy.yaml (1 = same).")
     g.add_argument("--encoder-bias", type=float, default=0.0,
@@ -1368,6 +1374,7 @@ def main():
     if args.encoder_bias > 0:
         bias[LEG_COLS] = rng.uniform(-args.encoder_bias, args.encoder_bias, len(LEG_COLS))
     latency = (args.latency_ms[0], args.latency_ms[-1])
+    latency_jumps = [(t0, t0 + dur, ms) for t0, dur, ms in (args.latency_jump or [])]
 
     # ---- pushes: explicit times, or spread evenly (with jitter) over the run ----
     pushes = []
@@ -1390,7 +1397,7 @@ def main():
         profile=profile, settle_s=args.settle_s, duration=duration, distance=args.distance,
         stuck_s=args.stuck_s, transient_s=args.transient_s, heading_hold=args.heading_hold, heading_gain=args.heading_gain,
         heading_wz_max=args.heading_wz_max, lookahead=args.lookahead,
-        push_force=args.push_force, push_dur=args.push_dur, pushes=pushes, latency_ms=latency,
+        push_force=args.push_force, push_dur=args.push_dur, pushes=pushes, latency_ms=latency, latency_jumps=latency_jumps,
         push_body=args.push_body, push_angle=None if args.push_angle_deg is None else math.radians(args.push_angle_deg),
         push_elev=math.radians(args.push_elev_deg),
         obs_noise=obs_noise_from_deploy(deploy_cfg, args.obs_noise), encoder_bias=bias,
