@@ -97,6 +97,9 @@ def run_one(item):
         fh.write(" ".join(cmd) + "\n")
         fh.flush()
         rc = subprocess.call(cmd, stdout=fh, stderr=subprocess.STDOUT, env=env, cwd=REPO)
+    if rc != 0 or not (out / "metrics.json").exists():   # scene files are shared: one retry covers a write race
+        with open(out / "run.log", "a") as fh:
+            rc = subprocess.call(cmd, stdout=fh, stderr=subprocess.STDOUT, env=env, cwd=REPO)
     return "ok" if rc == 0 and (out / "metrics.json").exists() else "ERROR"
 
 
