@@ -191,12 +191,14 @@ def main():
     ap.add_argument("--label")
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     ap.add_argument("--summary", nargs="+", default=None)
+    ap.add_argument("--groups", default=None, help="comma-separated group-name prefixes to run (e.g. w_ for the wheel plants)")
     a = ap.parse_args()
     if a.summary:
         summary(a.summary)
         return
     policy = Path(a.policy).resolve()
-    todo = [(policy, a.label, g, n, args) for g, n, args in cases()]
+    pre = tuple(a.groups.split(",")) if a.groups else ("",)
+    todo = [(policy, a.label, g, n, args) for g, n, args in cases() if g.startswith(pre)]
     print(f"{a.label}: {len(todo)} runs", flush=True)
     res = {"ok": 0, "skip": 0, "ERROR": 0}
     with ThreadPoolExecutor(a.jobs) as ex:
