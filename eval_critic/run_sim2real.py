@@ -1,14 +1,21 @@
-"""Delay-jump battery (plan 38): 100 m dash at command 7 while the actuator delay changes mid-run.
+"""Sim-to-real battery (plan 38): the 100 m dash at command 7 under changing delay and hardware mismatch.
 
 m22's card names one open risk: a delay that jumps to ~20 ms mid-sprint and stays there 100-200 ms can make the
 same-side wheels touch. Constant delays are in the gate; this battery covers the changing ones:
 * jump: base 0 ms, a single window of 20 or 30 ms lasting 0.1 / 0.2 / 0.5 s, starting 2-8 s into the dash;
 * drop: base 20 ms, a 0.2 s window at 0 ms;
 * jitter: a new delay every action, uniform in [0, 20] or [10, 30] ms.
-Flip law, measured curve, training-level sensor noise, as in the gate. Resumable.
+Hardware mismatch the gate does not cover, each at 0 and 20 ms:
+* motor derating: all torque x0.85 / x0.7, legs only x0.8, wheels only x0.8;
+* gains: damping x0.7 / x1.3; leg kp x0.9 combined with the rest in `combo`;
+* sensors: noise x2 / x3, encoder bias +-0.03 / +-0.05 rad;
+* ground: a 6 m patch at mu 0.3 from 40 m; random mu 0.3-1.0 every metre;
+* combo: torque x0.85, kp x0.9, noise x2, bias 0.03, at 20 ms (the "everything a bit off" case);
+* derated stop from 7 m/s and derated dash with 10 kg in a rear corner, at 20 ms.
+Flip law, measured curve, training-level sensor noise unless stated, as in the gate. Resumable.
 
-    python eval_critic/run_delayjump.py --policy runs/m22_5342/final.pt --label m22_5342 --jobs 28
-    python eval_critic/run_delayjump.py --summary m22_5342 m15_3598 r14d_89
+    python eval_critic/run_sim2real.py --policy runs/m22_5342/final.pt --label m22_5342 --jobs 28
+    python eval_critic/run_sim2real.py --summary m22_5342 m15_3598 r14d_89
 """
 import argparse
 import json
@@ -21,7 +28,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 EVAL = HERE / "eval_critic_dhav1w.py"
-OUT = REPO / "analysis" / "delayjump"
+OUT = REPO / "analysis" / "sim2real"
 NOISE = ["--obs-noise", 1, "--encoder-bias", 0.015]
 DASH = ["--cmd-vel", 7, 0, 0, "--distance", 100, "--heading-hold", "line"]
 SETTLE = 1.0                                      # eval default --settle-s: jump times below are dash time + this
@@ -47,6 +54,21 @@ def cases():
                 "--latency-jump", at + SETTLE, 0.2, 0, "--seed", s)
         add("jit0_20", f"jit0_20_s{s}", *DASH, "--latency-ms", 0, 20, "--seed", s)
         add("jit10_30", f"jit10_30_s{s}", *DASH, "--latency-ms", 10, 30, "--seed", s)
+        for ms in (0, 20):
+            hw = {"torque0.85": ["--torque-scale", 0.85], "torque0.7": ["--torque-scale", 0.7],
+                  "legtq0.8": ["--leg-torque-scale", 0.8], "whltq0.8": ["--wheel-torque-scale", 0.8],
+                  "kd0.7": ["--kd-scale", 0.7], "kd1.3": ["--kd-scale", 1.3],
+                  "noise2": ["--obs-noise", 2], "noise3": ["--obs-noise", 3],
+                  "bias0.03": ["--encoder-bias", 0.03], "bias0.05": ["--encoder-bias", 0.05],
+                  "patch0.3": ["--friction-strips", "40:46:0.3"], "murand": ["--friction-random", 0.3, 1.0, 1.0]}
+            for k, extra in hw.items():
+                add(f"{k}_lat{ms}", f"{k}_lat{ms}_s{s}", *DASH, "--latency-ms", ms, *extra, "--seed", s)
+        add("combo_lat20", f"combo_lat20_s{s}", *DASH, "--latency-ms", 20, "--torque-scale", 0.85, "--kp-scale", 0.9,
+            "--obs-noise", 2, "--encoder-bias", 0.03, "--seed", s)
+        add("stop_tq0.85", f"stop_tq0.85_s{s}", "--cmd-schedule", "0:7,0,0", "8:0,0,0", "--duration", 13,
+            "--heading-hold", "heading", "--latency-ms", 20, "--torque-scale", 0.85, "--seed", s)
+        add("pl10_tq0.85", f"pl10_tq0.85_s{s}", *DASH, "--latency-ms", 20, "--torque-scale", 0.85,
+            "--payload-kg", 10, "--com-shift", -0.07, 0.07, 0.14, "--seed", s)
     return c
 
 
@@ -88,10 +110,14 @@ def summary(labels):
             fell = sum(bool(m["fell"]) for m, _ in ms_)
             ww = sum(any("wheel_collision | R" in k for k in sp) for _, sp in ms_)
             so = sum(bool(m["self_collision"]) and not any("wheel_collision | R" in k for k in sp) for m, sp in ms_)
-            ok = [m["dash_time_s"] for m, _ in ms_ if m["completed"] and not m["fell"]]
+            ok = [m["dash_time_s"] for m, _ in ms_ if m["completed"] and not m["fell"] and m.get("dash_time_s") is not None]
             cl = min((m["min_clearance_m"] if m["min_clearance_m"] is not None else 1.0) for m, _ in ms_)
-            t = f"{np.mean(ok):.2f}" if ok else "nan"
-            print(f"  {g:<10} {len(ms_):>3}  fell {fell:>2}  ww {ww:>2}  self {so:>2}  t100 {t}  clr {cl:+.3f}")
+            hd = [m["vx_held"] for m, _ in ms_ if m["completed"] and not m["fell"] and m.get("vx_held") is not None]
+            t = f"{np.mean(ok):.2f}" if ok else "  nan"
+            h = f"{np.mean(hd):.2f}" if hd else " nan"
+            pp = max(abs(m.get("pitch_peak_deg") or 0.0) for m, _ in ms_)
+            print(f"  {g:<15} {len(ms_):>3}  fell {fell:>2}  ww {ww:>2}  self {so:>2}  t100 {t}  held {h}  "
+                  f"clr {cl:+.3f}  pitch {pp:4.1f}")
 
 
 def main():
