@@ -28,7 +28,7 @@ import numpy as np
 class ReplayRecorder:
     def __init__(self, path: str, num_joints: int, num_one_step: int, num_hist: int):
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        self._f = open(path, "w", encoding="utf-8")
+        self._f = open(path, "w")
         cols = (
             ["step", "reset"]
             + ["quat_w", "quat_x", "quat_y", "quat_z"]

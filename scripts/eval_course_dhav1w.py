@@ -60,6 +60,7 @@ import mujoco  # noqa: E402
 import sim2sim_mujoco_dhav1w as drv  # noqa: E402
 import _course_builder as course_builder  # noqa: E402
 from _actuator import add_actuator_args  # noqa: E402
+from _obs_noise import ObsNoise, add_obs_noise_args  # noqa: E402
 from _scene_load import load_model  # noqa: E402
 from _contacts import ContactProbe  # noqa: E402
 from eval_policy_dhav1w import (  # noqa: E402
@@ -160,6 +161,8 @@ def rollout_course(model, data, rt: PolicyRuntime, idx: ModelIndex, course, path
     for i in range(NUM_JOINTS):
         data.qpos[idx.qpos_idx[i]] = rt.default_joint_pos[i]
     mujoco.mj_forward(model, data)
+    noise = rt.obs_noise or ObsNoise(LEG_COLS, NUM_JOINTS)
+    noise.reset()
 
     obs_history = np.zeros(rt.num_obs_history, dtype=np.float32)
     history_primed = False
@@ -168,8 +171,9 @@ def rollout_course(model, data, rt: PolicyRuntime, idx: ModelIndex, course, path
     for i in range(NUM_JOINTS):
         if rt.per_joint_kind[i] == "velocity":
             targets[i] = 0.0
-    ctrl_targets = targets
+    ctrl_targets = noise.pd_target(targets)
     cmd_vel = np.zeros(3, dtype=np.float32)
+    push_vec = (0.0, 0.0, 0.0)
 
     log = {k: [] for k in ("t", "s", "lat", "px", "py", "pz", "vx", "vy", "wz", "cmd_vx", "cmd_wz",
                            "roll", "pitch", "wheel_slip", "power", "wall_contact", "pushing")}
@@ -219,14 +223,19 @@ def rollout_course(model, data, rt: PolicyRuntime, idx: ModelIndex, course, path
             # Left of the travel direction (world frame), same convention as --push-dir.
             tdir = path.point(s + 0.5) - path.point(s)
             tdir = tdir / max(np.hypot(*tdir), 1e-9)
-            data.xfrc_applied[idx.base_id, :3] = (
-                (-tdir[1] * push_force, tdir[0] * push_force, 0.0) if pushing else (0.0, 0.0, 0.0))
+            # Re-applied every physics step below: the passive viewer's sync()
+            # clears xfrc_applied, so a once-per-tick write would last one substep.
+            push_vec = ((-tdir[1] * push_force, tdir[0] * push_force, 0.0) if pushing
+                        else (0.0, 0.0, 0.0))
 
             # ---- observation -> policy -> targets: eval_policy_dhav1w.rollout verbatim ----
             joint_pos_rel = jpos - rt.default_joint_pos
             for j in WHEEL_COLS:
                 joint_pos_rel[j] = 0.0
             jvel_for_obs = jvel[rt.legacy_jvel_perm] if rt.legacy_jvel_perm is not None else jvel
+            # Sensor model (off by default): the policy sees these, logs keep the truth.
+            jpos_obs, jvel_obs, ang_vel_obs, grav_obs = noise.observe(
+                joint_pos_rel, jvel_for_obs, ang_vel, proj_grav)
 
             def _term(name: str, raw: np.ndarray, scale: float = 1.0) -> np.ndarray:
                 clip = rt.term_clips.get(name)
@@ -236,10 +245,10 @@ def rollout_course(model, data, rt: PolicyRuntime, idx: ModelIndex, course, path
 
             parts = [
                 _term("velocity_commands", cmd_vel),
-                _term("base_ang_vel", ang_vel, rt.ang_vel_scale),
-                _term("projected_gravity", proj_grav),
-                _term("joint_pos_rel", joint_pos_rel),
-                _term("joint_vel_rel", jvel_for_obs, rt.joint_vel_scale),
+                _term("base_ang_vel", ang_vel_obs, rt.ang_vel_scale),
+                _term("projected_gravity", grav_obs),
+                _term("joint_pos_rel", jpos_obs),
+                _term("joint_vel_rel", jvel_obs, rt.joint_vel_scale),
                 _term("last_action", last_action),
             ]
             if rt.has_pose_cmd:
@@ -273,9 +282,9 @@ def rollout_course(model, data, rt: PolicyRuntime, idx: ModelIndex, course, path
                 else:
                     raw_t = float(actions[a_i]) * float(rt.per_joint_scale[j])
                 targets[j] = float(np.clip(raw_t, rt.target_lo[j], rt.target_hi[j]))
-            ctrl_targets = targets
-            tau = rt.actuator.clip(np.where(pos_mask, rt.kp * (targets - jpos) + rt.kd * (-jvel),
-                                            rt.kd * (targets - jvel)), jvel)[0]
+            ctrl_targets = noise.pd_target(targets)
+            tau = rt.actuator.clip(np.where(pos_mask, rt.kp * (ctrl_targets - jpos) + rt.kd * (-jvel),
+                                            rt.kd * (ctrl_targets - jvel)), jvel)[0]
 
             wall_hit = 0
             if wall_ids:
@@ -308,6 +317,7 @@ def rollout_course(model, data, rt: PolicyRuntime, idx: ModelIndex, course, path
         for i in range(NUM_JOINTS):
             if idx.act_idx[i] >= 0 and np.isfinite(tau_step[i]):
                 data.ctrl[idx.act_idx[i]] = tau_step[i]
+        data.xfrc_applied[idx.base_id, :3] = push_vec
         mujoco.mj_step(model, data)
 
         if step % decimation == 0:
@@ -509,6 +519,7 @@ def main():
     ap.add_argument("--out", type=str, default=None,
                     help="Output dir (default analysis/dhav1w_course/<run-dir-name>/<checkpoint>).")
     add_actuator_args(ap)
+    add_obs_noise_args(ap)
     args = ap.parse_args()
 
     label = args.label or Path(args.policy).stem
@@ -541,6 +552,9 @@ def main():
                        height_min=args.height_min, actuator_args=args)
     if args.actuator_report:
         return
+    rt.obs_noise = ObsNoise.from_args(
+        args, LEG_COLS, NUM_JOINTS, drv._resolve_deploy_cfg(args.policy, args.deploy_cfg))
+    print(f"[course] sensor noise: {rt.obs_noise.describe()}")
     model = load_model(str(scene), args.payload_kg, args.payload_com_z)
     data = mujoco.MjData(model)
     idx = index_model(model)

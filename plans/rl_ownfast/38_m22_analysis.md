@@ -158,4 +158,4 @@ There were no falls anywhere in the sweep. Every parameter costs speed, not stab
 If the wheel losses or the sag come out at least 1.5× the model, or the total delay is at least 15 ms, r14d is the safer choice.
 If they match the model and the loop delay is under about 10 ms, m22 is fastest.
 
-**A training-side fix (not launched):** randomise wheel damping (×0.5–3) and no-load speed (×0.8–1.05) in training. The current training randomises neither.
+**A training-side fix (not launched):** randomise wheel damping (×0.5–3) and no-load speed (×0.8–1.05) in training. The rl_ownfast env configs randomise neither (checked: no dof_damping or motor-speed DR term). The MoE configs that produced m22 were not checked.
