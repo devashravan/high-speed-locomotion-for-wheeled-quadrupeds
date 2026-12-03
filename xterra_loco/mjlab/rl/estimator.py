@@ -420,23 +420,32 @@ def risk_loss(mu, ref):
 
 def load_anchor_reference(actor, path, device):
     """A frozen copy of ``actor`` with the actor weights of checkpoint ``path`` (the anchor donor)."""
-    # Outputs cached on the actor during an update (e.g. output_distribution_params) are graph tensors that deepcopy
-    # refuses; this happens when the first copy is made mid-update (a resume past the critic warm-up). Detach them
-    # for the copy only, then put the originals back.
-    def _nonleaf(v):
-        return torch.is_tensor(v) and not v.is_leaf
-    stash = []
-    for m in actor.modules():
-        for k, v in list(vars(m).items()):
-            if _nonleaf(v) or (isinstance(v, (tuple, list)) and any(_nonleaf(x) for x in v)):
-                stash.append((m, k, v))
-                d = v.detach() if torch.is_tensor(v) else type(v)(x.detach() if torch.is_tensor(x) else x for x in v)
-                object.__setattr__(m, k, d)
-    try:
-        ref = copy.deepcopy(actor)
-    finally:
-        for m, k, v in stash:
-            object.__setattr__(m, k, v)
+    # Outputs cached on the actor during an update (output_distribution_params, a distribution object, ...) are graph
+    # tensors that deepcopy refuses; this happens when the first copy is made mid-update (a resume past the critic
+    # warm-up). Pre-seed deepcopy's memo with detached copies of them; the live actor is not touched.
+    memo, seen = {}, set()
+
+    def _seed(o, depth):
+        if id(o) in seen or depth > 8:
+            return
+        seen.add(id(o))
+        if torch.is_tensor(o):
+            if not o.is_leaf:
+                memo[id(o)] = o.detach().clone()
+            return
+        if isinstance(o, dict):
+            items = list(o.values())
+        elif isinstance(o, (list, tuple, set)):
+            items = list(o)
+        elif hasattr(o, "__dict__") and not isinstance(o, type):
+            items = list(vars(o).values())
+        else:
+            return
+        for v in items:
+            _seed(v, depth + 1)
+
+    _seed(actor, 0)
+    ref = copy.deepcopy(actor, memo)
     sd = torch.load(os.path.expanduser(str(path)), map_location=device, weights_only=False)["actor_state_dict"]
     ref.load_state_dict(sd)
     ref.eval()
