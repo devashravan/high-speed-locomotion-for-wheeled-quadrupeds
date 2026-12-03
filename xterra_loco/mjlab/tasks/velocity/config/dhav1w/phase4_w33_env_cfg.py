@@ -11,11 +11,27 @@ from __future__ import annotations
 
 import os
 
+import dataclasses
+
+import torch
 from mjlab.managers import EventTermCfg
 
 from xterra_loco.mjlab.tasks.velocity.mdp.domain_randomization import wheel_plant
 
-from .phase4_m22_env_cfg import arm21d2_env_cfg, arm21d2_runner_cfg
+from .phase4_m22_env_cfg import _e_flat_mask_term, arm21d2_env_cfg, arm21d2_runner_cfg
+
+SLOW_ONLY = os.environ.get("XT_W33_FLAT_SLOW", "0") == "1"
+SLOW_W = float(os.environ.get("XT_W33_SLOW_W", "35.0"))
+
+
+def _e_flat_slow_mask_term(env):
+    """Arm c (Codex round 2): teacher rows only on the slow plant, i.e. m22's flat-row mask without the hedge robots
+    (free spin above XT_W33_SLOW_W) and without robots still early in the ramp."""
+    out = _e_flat_mask_term(env)
+    ww = env.__dict__.get("_xt_wheel_w")
+    if ww is not None and "e_flat_mask" in env.extras:
+        env.extras["e_flat_mask"] = env.extras["e_flat_mask"] & (ww <= SLOW_W + 1e-6)
+    return out
 
 
 def _floats(name: str, default: str) -> tuple[float, ...]:
@@ -42,6 +58,8 @@ def w33_env_cfg(play: bool = False):
             "friction_range": _floats("XT_W33_FRICTION", "0.2,0.2"),
         },
     )
+    if SLOW_ONLY and "e_flat_mask" in cfg.terminations:
+        cfg.terminations["e_flat_mask"] = dataclasses.replace(cfg.terminations["e_flat_mask"], func=_e_flat_slow_mask_term)
     return cfg
 
 

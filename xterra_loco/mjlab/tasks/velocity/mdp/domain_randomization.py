@@ -452,6 +452,10 @@ def wheel_plant(
             continue
         vl[env_ids, :] = v.unsqueeze(1).expand(-1, vl.shape[1])
 
+    ww = env.__dict__.get("_xt_wheel_w")                 # per-robot free spin, read by label masks (training only)
+    if ww is None:
+        ww = env.__dict__["_xt_wheel_w"] = torch.full((env.num_envs,), w_start[1], device=dev)
+    ww[env_ids] = w
     log = env.extras.setdefault("log", {})
     log["Plant/wheel_w_lo"] = lo
     log["Plant/wheel_w_hi"] = hi
