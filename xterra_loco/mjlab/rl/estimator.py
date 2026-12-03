@@ -420,7 +420,23 @@ def risk_loss(mu, ref):
 
 def load_anchor_reference(actor, path, device):
     """A frozen copy of ``actor`` with the actor weights of checkpoint ``path`` (the anchor donor)."""
-    ref = copy.deepcopy(actor)
+    # Outputs cached on the actor during an update (e.g. output_distribution_params) are graph tensors that deepcopy
+    # refuses; this happens when the first copy is made mid-update (a resume past the critic warm-up). Detach them
+    # for the copy only, then put the originals back.
+    def _nonleaf(v):
+        return torch.is_tensor(v) and not v.is_leaf
+    stash = []
+    for m in actor.modules():
+        for k, v in list(vars(m).items()):
+            if _nonleaf(v) or (isinstance(v, (tuple, list)) and any(_nonleaf(x) for x in v)):
+                stash.append((m, k, v))
+                d = v.detach() if torch.is_tensor(v) else type(v)(x.detach() if torch.is_tensor(x) else x for x in v)
+                object.__setattr__(m, k, d)
+    try:
+        ref = copy.deepcopy(actor)
+    finally:
+        for m, k, v in stash:
+            object.__setattr__(m, k, v)
     sd = torch.load(os.path.expanduser(str(path)), map_location=device, weights_only=False)["actor_state_dict"]
     ref.load_state_dict(sd)
     ref.eval()
