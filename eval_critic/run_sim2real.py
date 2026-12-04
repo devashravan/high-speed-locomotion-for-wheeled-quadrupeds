@@ -106,6 +106,11 @@ def cases():
         for ms in (0, 15, 20):
             for s in (0, 1):
                 add(f"w_{pk}_dash_lat{ms}", f"w_{pk}_dash_lat{ms}_s{s}", *DASH, "--latency-ms", ms, *pa, "--seed", s)
+        # plan 40: transition cells between the 0 ms and 15-20 ms regimes, plus 30 ms (separate prefix, so --groups w_
+        # still selects exactly the original wheel cells)
+        for ms in (5, 10, 30):
+            for s in (0, 1):
+                add(f"wt_{pk}_dash_lat{ms}", f"wt_{pk}_dash_lat{ms}_s{s}", *DASH, "--latency-ms", ms, *pa, "--seed", s)
         for v in (2, 3, 4, 5, 6):
             add(f"w_{pk}_track", f"w_{pk}_vx{v}", "--cmd-vel", v, 0, 0, "--duration", 12, "--latency-ms", 15, *pa)
         add(f"w_{pk}_stop", f"w_{pk}_stop7", "--cmd-schedule", "0:7,0,0", "8:0,0,0", "--duration", 13,

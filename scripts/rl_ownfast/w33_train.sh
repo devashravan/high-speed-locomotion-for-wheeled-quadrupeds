@@ -18,6 +18,9 @@ if [ -n "${W33_FROM:-}" ]; then
 fi
 if [ "${3:-}" = smoke ]; then ITERS=13; ENVS=256; RUN=${RUN}_smoke; export XT_D2_UPDATES=13; fi
 export XT_D2_RUN=$RUN
+# XT_NO_EXPANDABLE=1: plain CUDA allocator. Expandable segments call NVML, which fails while the server's NVIDIA
+# kernel driver and user library versions differ (4 Dec 2026: 580.178 vs 580.196, until a reboot).
+[ "${XT_NO_EXPANDABLE:-0}" = 1 ] && unset PYTORCH_CUDA_ALLOC_CONF
 for f in "$STAGE_RESUME" "$XT_D2_TURN_JIT" ${XT_D2_P_JIT:+"$XT_D2_P_JIT"}; do [ -f "$f" ] || { echo "missing $f" >&2; exit 1; }; done
 echo "w33 arm ${XT_W33_ARM:-a} run $RUN (done before: ${W33_DONE:-0}): task $STAGE_TASK, start $STAGE_RESUME, $ITERS updates, $ENVS envs, seed $STAGE_SEED, commit $(git rev-parse --short HEAD), teacher '${XT_D2_P_JIT}'"
 exec ${PY:-$HOME/.conda/envs/dhav/bin/python} -u scripts/mjlab/train.py --task "$STAGE_TASK" --device "$DEV" \

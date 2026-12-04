@@ -19,6 +19,9 @@ PY=${PY:-python}
 
 export PYTHONPATH=$PWD XT_STAGE=5 MUJOCO_GL=egl PYOPENGL_PLATFORM=egl PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+# XT_NO_EXPANDABLE=1: plain CUDA allocator. Expandable segments call NVML, which fails while the server's NVIDIA
+# kernel driver and user library versions differ (4 Dec 2026: 580.178 vs 580.196, until a reboot).
+[ "${XT_NO_EXPANDABLE:-0}" = 1 ] && unset PYTORCH_CUDA_ALLOC_CONF
 # ---- trainer (b1_run.sh / d5_go.sh): BC anchor = the base, lambda 100, lr 2e-5 fixed, std frozen as loaded ----
 # r9t: the BC anchor may differ from the start weights (arm r9tb starts from r9sb @89, anchor r7t2 @70)
 export XT_Y_ANCHOR=$(realpath ${XT_R9_ANCHOR:-$BASE}) XT_Y_BC=100 XT_B_LR=2e-5 XT_B_FAIL=100 XT_B_BCMASK=0 XT_B_TERM_ALL=1
