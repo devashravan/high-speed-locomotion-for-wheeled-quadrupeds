@@ -305,7 +305,12 @@ def main():
     ap.add_argument("--summary", nargs="+", default=None)
     ap.add_argument("--groups", default=None, help="comma-separated group-name prefixes to run (e.g. mc,lat)")
     ap.add_argument("--count", action="store_true", help="print the number of runs per group and exit")
+    ap.add_argument("--seeds", default=None, help="comma-separated seeds for the sweeps (default 0,1); extra seeds add "
+                    "cells, so pass the same list to --summary")
     a = ap.parse_args()
+    if a.seeds:
+        global SEEDS
+        SEEDS = tuple(int(v) for v in a.seeds.split(","))
     if a.count:
         from collections import Counter
         cnt = Counter(g for g, *_ in cases())
