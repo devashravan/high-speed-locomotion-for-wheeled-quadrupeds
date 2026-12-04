@@ -2663,7 +2663,8 @@ E_ON = os.environ.get("XT_D2_E_ON", "0") == "1"
 E = {k: float(os.environ.get(f"XT_D2_E_{k.upper()}", v)) for k, v in (
     ("b95", 0.30), ("b985", 0.005), ("eta95", 0.05), ("eta985", 0.1), ("max95", 1.5), ("max985", 3.0),
     ("leg0", 0.05), ("wheel0", 0.1), ("l985", 0.05), ("w_over", 2.0), ("wcap", 40.0), ("vmin", 3.0), ("start", 480.0),
-    ("w_speed", 0.0), ("w_fa", 0.0), ("fa_min", 0.282), ("w_trk", 0.0), ("trk_min", 0.333), ("every", 48.0))}
+    ("w_speed", 0.0), ("w_fa", 0.0), ("fa_min", 0.282), ("w_trk", 0.0), ("trk_min", 0.333), ("every", 48.0),
+    ("legonly", 0.0))}  # legonly=1 (plan 42): the 95 % budget dual acts on the 12 leg motors only, wheel duals stay 0
 
 
 class _EState:
@@ -2772,6 +2773,8 @@ def _e_update(env):
         if env.common_step_counter - st.t0 >= int(E["start"]):   # design review 157: no dual wind-up while the actor is frozen
             st.lam95 = (st.lam95 + E["eta95"] * (sh[0] - E["b95"])).clamp(0.0, E["max95"])
             st.lam985 = (st.lam985 + E["eta985"] * (sh[1] - E["b985"])).clamp(0.0, E["max985"])
+            if E["legonly"] > 0.0:
+                st.lam95 = torch.where(st.base.wheel, torch.zeros_like(st.lam95), st.lam95)
         st.share = sh.clone()
         st.acc.zero_()
         st.cnt.zero_()

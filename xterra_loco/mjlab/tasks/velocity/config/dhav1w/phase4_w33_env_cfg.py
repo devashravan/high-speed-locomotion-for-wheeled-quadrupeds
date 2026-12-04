@@ -119,6 +119,7 @@ def w33_env_cfg(play: bool = False):
                 "sag_range": _floats("XT_W41_SAG", "0.85,0.95"),
                 "tq_frac": float(os.environ.get("XT_W41_TQ_FRAC", "0.25")),
                 "tq_range": _floats("XT_W41_TQ", "0.8,1.0"),
+                "sag_tq_couple": float(os.environ.get("XT_W41_SAG_TQ", "0")),
             },
         )
         assert list(cfg.events)[-1] == "leg_motor_dr" and list(cfg.events).index("leg_motor_law") < list(cfg.events).index("wheel_plant")

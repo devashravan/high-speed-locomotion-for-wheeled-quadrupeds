@@ -486,8 +486,11 @@ def leg_motor_dr(
     sag_range: tuple[float, float] = (0.85, 0.95),
     tq_frac: float = 0.25,
     tq_range: tuple[float, float] = (0.8, 1.0),
+    sag_tq_couple: float = 0.0,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ) -> None:
+    """sag_tq_couple c > 0 (plan 42): one supply draw lowers both axes, the leg torque factor is at most 1 - c (1 - sag)
+    on every sagged robot (on top of the independent torque draw)."""
     from xterra_loco.mjlab.actuator.measured_leg import MeasuredLegActuator
 
     asset = env.scene[asset_cfg.name]
@@ -515,6 +518,8 @@ def leg_motor_dr(
     p_tq = min(1.0, tq_frac / max(frac, 1e-6))
     sag = torch.where(dr & (torch.rand(n, device=dev) < p_sag), u(sag_range, n), one)
     tq = torch.where(dr & (torch.rand(n, device=dev) < p_tq), u(tq_range, n), one)
+    if sag_tq_couple > 0.0:
+        tq = torch.minimum(tq, 1.0 - sag_tq_couple * (1.0 - sag))
     env._xt_dr_flag[ids] = dr
     env._xt_dr_sag[ids], env._xt_dr_kp[ids], env._xt_dr_kd[ids], env._xt_dr_tq[ids] = sag, kp, kd, tq
 
@@ -539,7 +544,8 @@ def leg_motor_dr(
     if not env.__dict__.get("_xt_dr_said"):
         env._xt_dr_said = True
         print(f"[INFO] leg_motor_dr: {n_leg} leg joints, {n_wheel} wheel joints; frac {frac}, kp {kp_range}, kd {kd_range}, "
-              f"spread {joint_spread}, sag {sag_frac} x {sag_range}, torque {tq_frac} x {tq_range}", flush=True)
+              f"spread {joint_spread}, sag {sag_frac} x {sag_range}, torque {tq_frac} x {tq_range}, sag-torque couple "
+              f"{sag_tq_couple}", flush=True)
     assert n_leg == 12 and n_wheel == 4, ("leg_motor_dr: expected 12 leg and 4 wheel joints", n_leg, n_wheel)
     log = env.extras.setdefault("log", {})
     f = env._xt_dr_flag
