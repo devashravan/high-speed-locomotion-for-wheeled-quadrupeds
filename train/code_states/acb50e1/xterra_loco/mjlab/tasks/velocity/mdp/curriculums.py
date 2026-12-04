@@ -1,0 +1,229 @@
+"""Speed curriculum keyed on terrain difficulty."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import torch
+
+if TYPE_CHECKING:
+    from mjlab.envs import ManagerBasedRlEnv
+
+
+def speed_from_terrain_level(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    command_name: str,
+    x_min: float,
+    x_max: float,
+) -> dict[str, torch.Tensor]:
+    """Raise the forward speed ceiling as the fleet earns harder terrain.
+
+    One ceiling for the whole fleet, linear in the mean terrain level:
+    ``cap = x_min + (x_max - x_min) * mean_level / (max_level - 1)``. Terrain
+    levels are promoted per environment by the ``terrain_levels`` curriculum,
+    so this ties "how fast may I be asked to go" to "how rough a surface the
+    fleet has shown it can cross".
+    """
+    del env_ids  # fleet-wide
+
+    terrain = env.scene.terrain
+    assert terrain is not None
+    command_term = env.command_manager.get_term(command_name)
+    assert command_term is not None
+
+    levels = terrain.terrain_levels.float()
+    span = max(int(terrain.max_terrain_level) - 1, 1)
+    frac = (levels.mean() / span).clamp(0.0, 1.0)
+    cap = x_min + (x_max - x_min) * float(frac)
+
+    command_term.cfg.ranges.lin_vel_x = (-cap, cap)
+
+    return {
+        "speed_cap_x": torch.tensor(cap),
+        "terrain_level_mean": levels.mean(),
+    }
+
+
+def terrain_levels_tracking(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    command_name: str,
+    promote_ratio: float = 0.8,
+    demote_ratio: float = 0.4,
+    min_expected_m: float = 4.0,
+) -> dict[str, torch.Tensor]:
+    """Promote/demote terrain level on how much of the COMMANDED run was done.
+
+    mjlab's ``terrain_levels_vel`` promotes on a fixed net distance (half a
+    tile). With short random-direction command segments net displacement is a
+    random walk, so a fixed bar measures command luck, not skill: a perfect
+    slow tracker fails it and a sloppy fast one passes. Here the bar is the
+    displacement the command stream itself asked for,
+    ``E = sum R(yaw) @ cmd_xy * dt`` (the twist term's ``expected_net_*``
+    metrics, read before the command reset zeroes them), and
+
+        r = (d . E/|E|) / |E|       d = actual net displacement
+
+    Promote: not fallen, |E| >= min_expected_m, r >= promote_ratio.
+    Demote:  fallen, or (|E| >= min_expected_m and r < demote_ratio).
+    Episodes that asked for less than ``min_expected_m`` (standing, slow,
+    circling) test nothing and leave the level alone.
+    """
+    terrain = env.scene.terrain
+    assert terrain is not None
+    term = env.command_manager.get_term(command_name)
+    assert term is not None
+    robot = env.scene["robot"]
+
+    actual = robot.data.root_link_pos_w[env_ids, :2] - env.scene.env_origins[env_ids, :2]
+    expected = torch.stack(
+        (term.metrics["expected_net_dx"][env_ids], term.metrics["expected_net_dy"][env_ids]),
+        dim=1,
+    )
+    exp_norm = torch.norm(expected, dim=1)
+    progress = (actual * expected).sum(dim=1) / exp_norm.clamp(min=1e-6)
+    ratio = progress / exp_norm.clamp(min=1e-6)
+
+    fell = env.termination_manager.terminated[env_ids]
+    tested = exp_norm >= min_expected_m
+    move_up = ~fell & tested & (ratio >= promote_ratio)
+    move_down = fell | (tested & (ratio < demote_ratio))
+
+    # First reset happens before any step: positions are spawn poses, not runs.
+    if env.common_step_counter == 0:
+        move_up = torch.zeros_like(move_up)
+        move_down = torch.zeros_like(move_down)
+
+    terrain.update_env_origins(env_ids, move_up, move_down)
+
+    levels = terrain.terrain_levels.float()
+    n = max(int(env_ids.numel()), 1)
+    return {
+        "mean": levels.mean(),
+        "max": levels.max(),
+        "promoted_frac": move_up.float().sum() / n,
+        "demoted_frac": move_down.float().sum() / n,
+    }
+
+
+def speed_from_tracking(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor,
+    command_name: str,
+    x_min: float,
+    x_max: float,
+    x_reverse: float = 1.0,
+    step: float = 0.1,
+    promote_err: float = 0.15,
+    demote_err: float = 0.35,
+    max_fall_frac_up: float = 0.05,
+    min_fall_frac_down: float = 0.15,
+    min_count: int = 5000,
+    min_episodes: int = 1,
+    promote_abs_err: float = 0.0,
+    exam_terrains: tuple[str, ...] | None = None,
+    cooldown_steps: int = 480,
+) -> dict[str, torch.Tensor]:
+    """Fleet-wide forward speed cap gated on tracking AT the cap.
+
+    The twist term accumulates, per episode, the forward error of steps whose
+    command sits near the cap (``band_x_*``: |cmd_x| > max(0.75*cap, 0.5),
+    probe envs excluded), using the simulator's TRUE velocity. Finished
+    episodes are pooled into a window; once the window holds ``min_count``
+    band steps it is judged on
+
+        rel_err   = sum|cmd_x - v_x| / sum|cmd_x|     (relative, so the bar does
+                                                       not tighten as cap grows)
+        fall_frac = falls / episodes that spent time in the band
+
+    Raise the cap by ``step`` if rel_err < promote_err and fall_frac <
+    max_fall_frac_up; lower it if rel_err > demote_err or fall_frac >
+    min_fall_frac_down; at most one change per ``cooldown_steps`` env steps.
+    Reverse is capped at ``x_reverse`` (the dash is forward).
+
+    A window is judged only once it also holds ``min_episodes`` finished
+    episodes (a fall fraction over 15 episodes is noise). ``promote_abs_err``
+    (m/s) also passes the error test when the MEAN absolute error is below it:
+    exploration noise on the wheels is a roughly constant absolute error, which
+    is a large relative error only at low caps. ``exam_terrains`` restricts
+    the exam to envs spawned on those sub-terrain columns (e.g. flat + rough),
+    so slope/obstacle falls are charged to the terrain curriculum, not speed.
+
+    State lives on ``env._xt_speed_*`` so the runner checkpoints it.
+    """
+    term = env.command_manager.get_term(command_name)
+    assert term is not None
+    if exam_terrains and env_ids.numel() > 0:
+        terrain = env.scene.terrain
+        gen = terrain.cfg.terrain_generator if terrain is not None else None
+        if gen is not None and getattr(terrain, "terrain_types", None) is not None:
+            names = list(gen.sub_terrains.keys())
+            keep_ids = [names.index(n) for n in exam_terrains if n in names]
+            types = terrain.terrain_types[env_ids]
+            mask = torch.zeros_like(types, dtype=torch.bool)
+            for k in keep_ids:
+                mask |= types == k
+            env_ids = env_ids[mask]
+
+    if not hasattr(env, "_xt_speed_cap_x"):
+        env._xt_speed_cap_x = float(x_min)
+        env._xt_speed_last_change = 0
+        env._xt_speed_win_err = 0.0
+        env._xt_speed_win_mag = 0.0
+        env._xt_speed_win_cnt = 0.0
+        env._xt_speed_win_eps = 0.0
+        env._xt_speed_win_falls = 0.0
+        env._xt_speed_rel_err = float("nan")
+        env._xt_speed_abs_err = float("nan")
+        env._xt_speed_fall_frac = float("nan")
+
+    if env.common_step_counter > 0:
+        cnt = term.metrics["band_x_cnt"][env_ids]
+        in_band = cnt > 0
+        fell = env.termination_manager.terminated[env_ids] & in_band
+        # One host sync per curriculum call, not per term.
+        sums = torch.stack((
+            term.metrics["band_x_err"][env_ids].sum(),
+            term.metrics["band_x_mag"][env_ids].sum(),
+            cnt.sum(),
+            in_band.float().sum(),
+            fell.float().sum(),
+        )).tolist()
+        env._xt_speed_win_err += sums[0]
+        env._xt_speed_win_mag += sums[1]
+        env._xt_speed_win_cnt += sums[2]
+        env._xt_speed_win_eps += sums[3]
+        env._xt_speed_win_falls += sums[4]
+
+    if env._xt_speed_win_cnt >= min_count and env._xt_speed_win_eps >= min_episodes:
+        rel_err = env._xt_speed_win_err / max(env._xt_speed_win_mag, 1e-6)
+        abs_err = env._xt_speed_win_err / max(env._xt_speed_win_cnt, 1.0)
+        fall_frac = env._xt_speed_win_falls / max(env._xt_speed_win_eps, 1.0)
+        env._xt_speed_rel_err = rel_err
+        env._xt_speed_abs_err = abs_err
+        env._xt_speed_fall_frac = fall_frac
+        env._xt_speed_win_err = env._xt_speed_win_mag = env._xt_speed_win_cnt = 0.0
+        env._xt_speed_win_eps = env._xt_speed_win_falls = 0.0
+        if env.common_step_counter - env._xt_speed_last_change >= cooldown_steps:
+            cap = env._xt_speed_cap_x
+            err_ok = rel_err < promote_err or abs_err < promote_abs_err
+            err_bad = rel_err > demote_err and abs_err > 2.0 * promote_abs_err
+            if err_ok and fall_frac < max_fall_frac_up:
+                cap += step
+            elif err_bad or fall_frac > min_fall_frac_down:
+                cap -= step
+            cap = min(max(cap, x_min), x_max)
+            if cap != env._xt_speed_cap_x:
+                env._xt_speed_cap_x = cap
+                env._xt_speed_last_change = env.common_step_counter
+
+    cap = env._xt_speed_cap_x
+    term.cfg.ranges.lin_vel_x = (-min(x_reverse, cap), cap)
+
+    return {
+        "speed_cap_x": torch.tensor(cap),
+        "atcap_rel_err": torch.tensor(env._xt_speed_rel_err),
+        "atcap_abs_err": torch.tensor(getattr(env, "_xt_speed_abs_err", float("nan"))),
+        "atcap_fall_frac": torch.tensor(env._xt_speed_fall_frac),
+    }

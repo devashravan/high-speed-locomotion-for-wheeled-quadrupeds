@@ -1,0 +1,6 @@
+# Exact copies of earlier commits (see README.md): store every byte as it is, no line-ending conversion.
+* -text -eol
+README.md text eol=lf
+TREES.txt text eol=lf
+verify.sh text eol=lf
+.gitattributes text eol=lf

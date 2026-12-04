@@ -1,0 +1,491 @@
+"""dhav1w ``phase3`` env: Phase2 + steps, energy, turning and sideways fixes.
+
+Registered as ``xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3``. Builds on
+:func:`.phase2_env_cfg.dhav1w_phase2_env_cfg`, so Phase2 (and the
+``runs/p2_run5/model_3500`` it produced) stays reproducible. Observation and
+action widths are unchanged, so every stage resumes from the previous one.
+
+Stages are CUMULATIVE and chosen with the env var ``XT_STAGE`` (1-8, default 8),
+read when the task is registered (i.e. at import):
+
+1. Cheap fixes + match the PS envelope + energy:
+   - directional_progress pays at most 1.05 * |cmd_xy| (no overshoot bonus).
+   - energy_cot = sum_16 max(0, tau*qdot) / (m g max(|v_cmd|, 0.5)), weight -0.05
+     (-0.1 at stage 5).
+   - wheel_slip (sideways scrub only), joint_torque_rate_l2,
+     joint_pos_limits (parity rewards).
+   - yaw tracking std back to clip(0.4|cmd|, 0.1, 0.5) (tight near zero).
+   - axis-only lane down to 10% of the axis cap (slow turns / sidesteps).
+   - velocity-kick pushes up to +-0.8 m/s in x/y (stage 2 replaces them with
+     the PS force push); payload COM +-0.07 m x/y and
+     -0.03..+0.14 m z (PS envelope).
+   - speed gate: raising also needs a mean absolute at-cap error < 0.35 m/s,
+     and the cap is lowered while that error is > 0.50 m/s.
+2. Stairs, PS push, energy bonus (resume from runs/p3_s1d/model_4299):
+   - 6th terrain column "stairs": repeated short staircases over the whole
+     tile (terrains/stair_hills.py), 1 step x 1 cm at level 0 -> 4 steps x
+     11 cm at level 19, box risers; 20% of envs; commands there capped at
+     ||cmd_xy|| <= 1.5 m/s so the terrain promotion is reachable.
+   - energy: the linear CoT penalty is replaced by a bounded, tracking-gated
+     bonus  K_track * exp(-CoT/0.4),  CoT from sum_16 |tau*qdot|  (+0.5).
+   - stepping: lift_limb_on_face trigger widened (stalled below 70% of the
+     command, was 30%), body_lift_when_stalled (+0.25), wheel_stumble (-0.5),
+     thigh/calf load on terrain (-1.0), self-collisions (-1.0).
+   - push: the velocity kick is replaced by the PS push as a force: 150-250 N
+     in a random horizontal direction for 0.1 s, every 5-10 s.
+   - runner cfg: entropy 0.005 -> 0.003, action std cap 0.6 -> 0.5.
+   - payload drawn once per episode (was re-drawn every 4-6 s mid-run).
+3. Stair stepping (resume from model_5800). A per-wheel RISER FLAG (horizontal-
+   dominant wheel force; held 0.5 s or until the wheel lands higher; one wheel
+   per pair eligible at a time, larger face force first) gates everything:
+   - riser_lift (+1): an eligible wheel's swing (<= 0.4 s) and upward speed;
+     replaces lift_limb_on_face. riser_push (-1): a wheel pressing on a riser
+     > 0.3 s without lifting; replaces wheel_stumble. pair_double_lift (-1):
+     both wheels of a pair airborne (the hop). terrain_rise (+3 per 10 cm the
+     ground under the base rises; hop-proof). heading_hold (-0.5 per rad of
+     heading error, clipped at 0.5 rad, straight commands only |wz| <= 0.35):
+     turning away from a riser is charged for as long as the heading is
+     wrong. body_lift removed.
+   - while flagged: wheel_air_dwell ramp 0.04 -> 0.30 s and x0.2,
+     joint_pos_penalty x0.4, wheel_contact_cycles x0.2.
+   - stairs: risers 0.05 -> 0.12 m (the <= 6 cm levels were rollable and taught
+     pushing), treads 0.40 m at level 0 -> 0.20 m at the top (+-10 %); stairs
+     column promoted at 50 % of the
+     commanded displacement, commands there capped at 1.0 m/s and 0.3 rad/s.
+4. Yaw (resume from model_7299, which climbs the stairs but turns left at
+   +0.09 rad/s on a straight 3 m/s command in MuJoCo from a lopsided rear
+   stance):
+   - mirror-symmetric actor (rl_cfg: actor.mirror) removes any built-in turn
+     by construction (post-hoc on model_7299: 14.6 m -> 0.4 m drift over 31 m).
+   - constant_yaw_moment: per episode tau_z ~ U(-1.5, 1.5) N m on the base
+     (0 in 30 % of envs) so the policy learns to null REAL asymmetry (payload
+     COM up to 7 cm off-centre, motor spread). The first Stage 4 run used
+     +-4 N m plus a stance_symmetry penalty: the drift swung between
+     checkpoints (+14 m .. -20 m) and 10 kg stair climbing was lost.
+5. Sprint (resume from the mirrored model_7800; leaderboard: ours 3.7 m/s,
+   1st 5.15, xTerra's baseline 5.54). The wheels roll out at 3.44 m/s and a
+   grounded wheel above 45 rad/s is FORCED to brake (mjlab's dc_motor_clip
+   torque ceiling goes negative past the no-load speed, and the velocity
+   target is clipped at 45), while a rolling wheel can only push with tau/R.
+   So past ~3.9 m/s the legs have to propel: a stance leg sweeps its axle
+   backward (the wheel rolls slower than the body, freeing torque), then
+   lifts for the forward swing.
+   The first run (x_max 6 on the speed exam) never got a command above 4.2:
+   the exam needs |v - cap| < 0.35 at the cap, impossible by rolling.
+   - sprint lane: 70 % of the eligible flat/rough envs (~19 % of all) commanded 3.5-6 m/s straight
+     ahead, whatever the cap; never certify. Exam ceiling stays 4.0.
+   - terrain mix: flat 0.30, rough 0.20 (capped 4.5 m/s), slopes 0.05 + 0.05,
+     obstacles 0.20, stairs 0.20.
+   - speed gate g = clip((|vx_cmd| - 3.2) / 1.0, 0, 1) relaxes what charged a
+     stride: joint_pos_penalty x0.1, wheel_air_dwell and wheel_contact_cycles
+     off, lin_vel_z x0.1, ang_vel_xy x0.2, flat_orientation / base_height /
+     action_rate / smoothness x0.5, energy bonus off (all at g = 1).
+   - sprint_speed (+1 per m/s above 3.0, sprint commands only),
+     stance_retraction (+0.5 x g, body outruns the stance axles),
+     wheel_air_time (+0.3 x g, swing), bound_gait (+0.25 x g),
+     wheel_overspeed (-0.005 per rad/s over 44).
+   Stairs (still capped at 1.0 m/s), pushes, payload, yaw moment and the
+   70 deg fall stay as they are.
+6. Sideways: diagonal-trot guidance under lateral commands; touchdown and
+   landing penalties relaxed under lateral commands.
+7. Nominal wheel speeds inside the actor (skid-steer feed-forward, ramped in).
+   Not for use with the speed stage: a running stance holds the wheel.
+8. Hardware polish (runner cfg): entropy 0.001, std cap 0.4; energy bonus +0.75.
+"""
+
+import dataclasses
+import os
+
+from mjlab.envs import ManagerBasedRlEnvCfg
+from mjlab.managers import EventTermCfg
+from mjlab.managers.reward_manager import RewardTermCfg
+from mjlab.managers.scene_entity_config import SceneEntityCfg
+from mjlab.sensor import ContactMatch, ContactSensorCfg
+
+from xterra_loco.mjlab.tasks.velocity.mdp import domain_randomization as xdr
+from xterra_loco.mjlab.tasks.velocity.mdp import go2_parity_rewards as gpr
+from xterra_loco.mjlab.tasks.velocity.mdp import rewards as xr
+from xterra_loco.mjlab.terrains import BoxStairHillsTerrainCfg
+
+from .env_cfgs import AXLE_SITES, LEG_JOINT_NAMES
+from .phase2_env_cfg import dhav1w_phase2_env_cfg
+
+
+def phase3_stage() -> int:
+    """The active stage, from ``XT_STAGE`` (default 8 = everything)."""
+    return max(1, min(8, int(os.environ.get("XT_STAGE", "8"))))
+
+
+_STEP_HEIGHT = (0.01, 0.11)   # m riser, terrain level 0 -> top
+_STAIR_MAX_STEPS = 4          # risers per staircase at the top level (1 at level 0)
+_STAIRS_SPEED_CAP = 1.5       # m/s, max ||cmd_xy|| on the stairs column (stage 2)
+_STEP_HEIGHT_S3 = (0.05, 0.12)  # stage 3: skip the rollable levels
+_TREAD_S3 = (0.20, 0.40)
+_STAIRS_SPEED_CAP_S3 = 1.0
+_STAIRS_YAW_CAP_S3 = 0.3
+_ROBOT_MASS_KG = 22.9
+_LEGS = ("FL", "FR", "RL", "RR")
+_X_SPRINT = 6.0               # stage 5: top of the sprint lane / progress cap
+_SPRINT_RANGE = (3.5, 6.0)    # stage 5: sprint-lane command range [m/s]
+_SPRINT_TERRAINS = ("flat", "random_rough")
+_SPEED_V0 = 3.2     # stage 5: speed gate 0 at this commanded |vx| ...
+_SPEED_V1 = 4.2     # ... and 1 from here on (the wheels roll out at 3.44)
+
+
+def _speed_relax(R: dict, name: str, relax: float) -> None:
+    """Wrap ``R[name]`` in :func:`xr.speed_relaxed` so it fades by ``relax`` with
+    the commanded speed (gate ``_SPEED_V0 -> _SPEED_V1``). Params stay at the top
+    level (the manager resolves SceneEntityCfg values there)."""
+    t = R[name]
+    assert "_inner" not in t.params, f"{name} is already speed-relaxed"
+    t.params = {
+        "_inner": f"{t.func.__module__}.{t.func.__qualname__}",
+        "_cmd": "twist", "_v0": _SPEED_V0, "_v1": _SPEED_V1, "_relax": relax,
+        **t.params,
+    }
+    t.func = xr.speed_relaxed
+
+
+
+def dhav1w_phase3_env_cfg(play: bool = False, stage: int | None = None) -> ManagerBasedRlEnvCfg:
+    stage = phase3_stage() if stage is None else stage
+    cfg = dhav1w_phase2_env_cfg(play=play)
+    R = cfg.rewards
+    axles = SceneEntityCfg("robot", site_names=AXLE_SITES)
+
+    # ================= stage 1 =================
+    R["directional_progress"].params = {
+        **R["directional_progress"].params, "cmd_cap_factor": 1.05,
+    }
+    R["energy_cot"] = RewardTermCfg(
+        func=xr.mechanical_cot,
+        # -0.1 in the first stage-1 run; halved with the slip change below
+        # (energy + full slip together removed the leg-assisted gait).
+        weight=-0.1 if stage >= 8 else -0.05,
+        params={"command_name": "twist", "mass_kg": _ROBOT_MASS_KG, "min_speed": 0.5},
+    )
+    # Sideways wheel scrub only. (gpr.feet_slide summed the axle speed, i.e.
+    # penalised driving fast; the full slip version also charged the leg-push
+    # gait that gives speed above the wheels' rolling limit.)
+    R["wheel_slip"] = RewardTermCfg(
+        func=xr.wheel_slip, weight=-0.05,
+        params={
+            "sensor_name": "wheels_ground_contact",
+            "site_cfg": SceneEntityCfg("robot", site_names=AXLE_SITES, preserve_order=True),
+            "wheel_cfg": SceneEntityCfg(
+                "robot",
+                joint_names=tuple(f"{leg}_wheel_joint" for leg in ("FL", "FR", "RL", "RR")),
+                preserve_order=True,
+            ),
+            "lateral_only": True,
+        },
+    )
+    R["joint_torque_rate"] = RewardTermCfg(
+        func=gpr.joint_torque_rate_l2, weight=-5.0e-8, params={},
+    )
+    R["joint_pos_limits"] = RewardTermCfg(
+        func=gpr.joint_pos_limits, weight=-1.0,
+        params={"asset_cfg": SceneEntityCfg("robot", joint_names=LEG_JOINT_NAMES)},
+    )
+    R["track_ang_vel_z"].params = {
+        **R["track_ang_vel_z"].params, "std_min": 0.1, "std_max": 0.5,
+    }
+
+    if not play:
+        twist = cfg.commands["twist"]
+        twist.axis_only_min_frac = 0.1
+        push = cfg.events["push_robot"]
+        push.params["velocity_range"] = {
+            **push.params["velocity_range"],
+            "x": (-0.8, 0.8),
+            "y": (-0.8, 0.8),
+        }
+        inertia = cfg.events.get("base_inertia")
+        if inertia is not None:
+            inertia.params = {
+                **inertia.params,
+                "t1_range": (-0.07, 0.07),
+                "t2_range": (-0.07, 0.07),
+                "t3_range": (-0.03, 0.14),
+            }
+        cfg.curriculum["speed_levels"].params = {
+            **cfg.curriculum["speed_levels"].params,
+            "max_abs_err_up": 0.35,
+            "max_abs_err_down": 0.50,
+        }
+
+    # ================= stage 2: stairs, PS push, energy bonus =================
+    if stage >= 2:
+        gen = cfg.scene.terrain.terrain_generator
+        subs = dict(gen.sub_terrains)
+        subs["random_rough"].proportion = 0.20
+        subs["hf_pyramid_slope"].proportion = 0.10
+        subs["hf_pyramid_slope_inv"].proportion = 0.10
+        # Appended LAST so the existing column ids keep their meaning.
+        subs["stairs"] = BoxStairHillsTerrainCfg(
+            proportion=0.20,
+            step_height_range=_STEP_HEIGHT,
+            max_steps=_STAIR_MAX_STEPS,
+        )
+        gen.sub_terrains = subs
+        if not play:
+            cfg.commands["twist"].terrain_speed_caps = {"stairs": _STAIRS_SPEED_CAP}
+
+        # ---- energy: bounded, tracking-gated bonus instead of the penalty ----
+        R.pop("energy_cot", None)
+        R["energy_eff"] = RewardTermCfg(
+            func=xr.cot_efficiency,
+            weight=0.75 if stage >= 8 else 0.5,
+            params={"command_name": "twist", "mass_kg": _ROBOT_MASS_KG,
+                    "min_speed": 0.5, "cot_scale": 0.4},
+        )
+
+        # ---- stepping ----
+        R["lift_limb_on_face"] = RewardTermCfg(
+            func=gpr.lift_limb_on_face_contact, weight=0.5,
+            params={
+                "sensor_name": "wheels_ground_contact",
+                "asset_cfg": axles,
+                "command_name": "twist",
+                "projected_velocity_frac": 0.7,
+                "projected_velocity_max": 1.5,
+            },
+        )
+        R["body_lift_when_stalled"] = RewardTermCfg(
+            func=gpr.body_lift_when_stalled, weight=0.25,
+            params={"command_name": "twist"},
+        )
+        R["wheel_stumble"] = RewardTermCfg(
+            func=xr.wheel_stumble, weight=-0.5,
+            params={"sensor_name": "wheels_ground_contact"},
+        )
+        R["wheel_air_dwell"].params = {
+            **R["wheel_air_dwell"].params,
+            "command_name": "twist",
+            "stall_relax": 0.8,
+            "stall_relax_hold": 0.5,
+        }
+
+        # ---- self-collisions ON in training ----
+        # The robot entity's CollisionCfg sets conaffinity 0 (robot geoms only
+        # collide with the terrain), so in training the legs passed through
+        # each other freely, while the MJCF that sim2sim and xTerra's
+        # evaluator load collides every leg geom with every other. Matching
+        # the evaluator also lets the self-contact sensor below see anything.
+        # Copies, not in-place edits: the entity cfg is shared with Phase1/2.
+        robot = cfg.scene.entities["robot"]
+        cfg.scene.entities["robot"] = dataclasses.replace(
+            robot,
+            collisions=tuple(dataclasses.replace(c, conaffinity=1) for c in robot.collisions),
+        )
+
+        # ---- contacts that must not happen (reward-only sensors) ----
+        cfg.scene.sensors = (cfg.scene.sensors or ()) + (
+            ContactSensorCfg(
+                name="leg_terrain_contact",
+                primary=ContactMatch(
+                    mode="geom", entity="robot",
+                    pattern=r"(FL|FR|RL|RR)_(hip|thigh|calf)_collision\d*",
+                ),
+                secondary=ContactMatch(mode="body", pattern="terrain"),
+                fields=("found", "force"),
+                reduce="netforce",
+                num_slots=1,
+                history_length=4,
+            ),
+            ContactSensorCfg(
+                name="self_contact",
+                primary=ContactMatch(
+                    mode="subtree", entity="robot",
+                    pattern=tuple(f"{leg}_hip_link" for leg in _LEGS),
+                ),
+                secondary=ContactMatch(mode="subtree", entity="robot", pattern="base"),
+                fields=("found", "force"),
+                reduce="netforce",
+                num_slots=1,
+            ),
+        )
+        R["leg_terrain_contact"] = RewardTermCfg(
+            func=gpr.undesired_load_bearing_contacts, weight=-1.0,
+            params={"sensor_name": "leg_terrain_contact", "threshold": 5.0,
+                    "horizontal_ratio": 1.0, "any_direction_threshold": 100.0},
+        )
+        R["self_collision"] = RewardTermCfg(
+            func=xr.contact_count, weight=-1.0,
+            params={"sensor_name": "self_contact"},
+        )
+
+        if not play:
+            # ---- the PS push as a force (mass-dependent), not a velocity kick ----
+            cfg.events.pop("push_robot", None)
+            cfg.events["push_force"] = EventTermCfg(
+                func=xdr.horizontal_push_impulse,
+                mode="step",
+                params={
+                    "asset_cfg": SceneEntityCfg("robot", body_names=("base",)),
+                    # 150-300 N in the first Stage 2 run; the top 50 N buy
+                    # robustness the PS does not test and cost top speed.
+                    "force_magnitude": (150.0, 250.0),
+                    "duration_s": (0.1, 0.1),
+                    "cooldown_s": (5.0, 10.0),
+                },
+            )
+            # ---- payload: one draw per episode, as on the robot ----
+            inertia = cfg.events.get("base_inertia")
+            if inertia is not None:
+                inertia.mode = "reset"
+                inertia.interval_range_s = None
+                inertia.params = {**inertia.params, "fixed_zero": False}
+
+    # ================= stage 3: stair stepping =================
+    if stage >= 3:
+        stairs = cfg.scene.terrain.terrain_generator.sub_terrains["stairs"]
+        stairs.step_height_range = _STEP_HEIGHT_S3
+        stairs.tread_range = _TREAD_S3
+        if not play:
+            cfg.commands["twist"].terrain_speed_caps = {"stairs": _STAIRS_SPEED_CAP_S3}
+            cfg.commands["twist"].terrain_yaw_caps = {"stairs": _STAIRS_YAW_CAP_S3}
+            cfg.curriculum["terrain_levels"].params = {
+                **cfg.curriculum["terrain_levels"].params,
+                "promote_ratio_by_terrain": {"stairs": 0.5},
+            }
+        for name in ("lift_limb_on_face", "wheel_stumble", "body_lift_when_stalled"):
+            R.pop(name, None)
+        riser = {"sensor_name": "wheels_ground_contact", "asset_cfg": axles}
+        R["riser_lift"] = RewardTermCfg(func=xr.riser_lift, weight=1.0, params=dict(riser))
+        R["riser_push"] = RewardTermCfg(func=xr.riser_push, weight=-1.0, params=dict(riser))
+        R["pair_double_lift"] = RewardTermCfg(func=xr.pair_double_lift, weight=-1.0, params=dict(riser))
+        R["terrain_rise"] = RewardTermCfg(
+            func=xr.terrain_rise, weight=3.0,
+            params={"height_sensor_name": "base_clearance", "h_ref": 0.10},
+        )
+        R["heading_hold"] = RewardTermCfg(
+            func=xr.heading_hold, weight=-0.5, params={"command_name": "twist"},
+        )
+        R["wheel_air_dwell"].params = {
+            **R["wheel_air_dwell"].params, "riser_relax": 0.8, "riser_ramp": 0.30,
+        }
+        R["joint_pos_penalty"].params = {**R["joint_pos_penalty"].params, "riser_relax": 0.6}
+        R["wheel_contact_cycles"].params = {**R["wheel_contact_cycles"].params, "riser_relax": 0.8}
+
+    # ================= stage 4: yaw robustness =================
+    if stage >= 4:
+        if not play:
+            # After push_force in the dict, so it runs after it each step.
+            cfg.events["yaw_moment"] = EventTermCfg(
+                func=xdr.constant_yaw_moment,
+                mode="step",
+                params={
+                    "asset_cfg": SceneEntityCfg("robot", body_names=("base",)),
+                    "torque_range": (-1.5, 1.5),
+                    "zero_frac": 0.3,
+                },
+            )
+
+    # ================= stage 5: sprint (legs past the rolling limit) =================
+    # The first Stage 5 run raised the speed-exam ceiling to 6 m/s and relaxed
+    # stride penalties above 3.2 m/s. The exam never raised the cap past 4.2:
+    # raising needs |v - cap| < 0.35 m/s at the cap, and rolling tops out at
+    # ~3.6-3.8, so the policy never saw a 5-6 m/s command and the fastest
+    # checkpoint rolled at 3.59 m/s with all four wheels down. This version:
+    #   - SPRINT LANE: 70 % of the eligible flat/rough envs are commanded 3.5-6 m/s
+    #     straight ahead whatever the cap (never certify); the exam keeps its
+    #     4.0 m/s ceiling for everything else.
+    #   - speed pays directly: sprint_speed (+1 per m/s above 3.0) on top of
+    #     directional_progress (cap 6), and the two halves of a stride get
+    #     clock-free shaping: stance_retraction (body outruns the stance
+    #     axles) and wheel_air_time (swing).
+    #   - the stride penalties fade with the commanded speed as before.
+    if stage >= 5:
+        for term, std_max in (("track_lin_vel_x", 0.4 * _X_SPRINT),
+                              ("track_avg_lin_vel_xy", 0.27 * _X_SPRINT)):
+            R[term].params = {**R[term].params, "std_max": std_max}
+        R["directional_progress"].params = {
+            **R["directional_progress"].params, "max_progress_rate": _X_SPRINT,
+        }
+        if play:
+            cfg.commands["twist"].ranges.lin_vel_x = (-1.0, _X_SPRINT)
+        else:
+            twist = cfg.commands["twist"]
+            twist.rel_sprint_envs = 0.7
+            twist.sprint_range = _SPRINT_RANGE
+            twist.sprint_terrains = _SPRINT_TERRAINS
+            twist.terrain_speed_caps = {**twist.terrain_speed_caps, "random_rough": 4.5}
+            # More flat ground to sprint on; the stairs column keeps its share.
+            subs = cfg.scene.terrain.terrain_generator.sub_terrains
+            subs["flat"].proportion = 0.30
+            subs["random_rough"].proportion = 0.20
+            subs["hf_pyramid_slope"].proportion = 0.05
+            subs["hf_pyramid_slope_inv"].proportion = 0.05
+            subs["obstacles"].proportion = 0.20
+            subs["stairs"].proportion = 0.20
+        # What charged a stride fades with the commanded speed.
+        gate = {"speed_v0": _SPEED_V0, "speed_v1": _SPEED_V1}
+        R["joint_pos_penalty"].params = {
+            **R["joint_pos_penalty"].params, "speed_relax": 0.9, **gate,
+        }
+        R["wheel_air_dwell"].params = {
+            **R["wheel_air_dwell"].params, "command_name": "twist",
+            "speed_relax": 1.0, **gate,
+        }
+        R["wheel_contact_cycles"].params = {
+            **R["wheel_contact_cycles"].params, "command_name": "twist",
+            "speed_relax": 1.0, **gate,
+        }
+        for name, relax in (("lin_vel_z", 0.9), ("ang_vel_xy", 0.8),
+                            ("flat_orientation", 0.5), ("base_height", 0.5),
+                            ("action_rate", 0.5), ("smoothness", 0.5),
+                            ("energy_eff", 1.0)):
+            _speed_relax(R, name, relax)
+        # Speed itself, past the rolling limit.
+        R["sprint_speed"] = RewardTermCfg(
+            func=xr.sprint_speed, weight=1.0,
+            params={"command_name": "twist", "cmd_min": 3.5, "v_floor": 3.0,
+                    "v_ceiling": _X_SPRINT},
+        )
+        # The two halves of a stride, clock-free.
+        R["stance_retraction"] = RewardTermCfg(
+            func=xr.stance_retraction, weight=0.5,
+            params={"sensor_name": "wheels_ground_contact",
+                    "site_cfg": SceneEntityCfg("robot", site_names=AXLE_SITES, preserve_order=True),
+                    "command_name": "twist", "v0": _SPEED_V0, "v1": _SPEED_V1,
+                    "max_rate": 2.0},
+        )
+        R["wheel_air_time"] = RewardTermCfg(
+            func=xr.wheel_air_time, weight=0.3,
+            params={"sensor_name": "wheels_ground_contact", "command_name": "twist",
+                    "v0": _SPEED_V0, "v1": _SPEED_V1, "max_air": 0.25},
+        )
+        R["bound_gait"] = RewardTermCfg(
+            func=xr.bound_gait, weight=0.25,
+            params={"sensor_name": "wheels_ground_contact", "command_name": "twist",
+                    "v0": _SPEED_V0, "v1": _SPEED_V1},
+        )
+        R["wheel_overspeed"] = RewardTermCfg(
+            func=xr.wheel_overspeed, weight=-0.005,
+            params={
+                "asset_cfg": SceneEntityCfg(
+                    "robot",
+                    joint_names=tuple(f"{leg}_wheel_joint" for leg in _LEGS),
+                    preserve_order=True,
+                ),
+                "limit": 44.0,
+            },
+        )
+
+    # ================= stage 6: sideways =================
+    if stage >= 6:
+        R["lateral_trot_sync"] = RewardTermCfg(
+            func=xr.lateral_trot_sync, weight=0.5,
+            params={"sensor_name": "wheels_ground_contact", "command_name": "twist"},
+        )
+        R["wheel_contact_cycles"].params = {
+            **R["wheel_contact_cycles"].params,
+            "command_name": "twist", "lateral_relax_max": 0.9, "vy_ref": 0.3,
+        }
+        R["soft_landing"].params = {
+            **R["soft_landing"].params, "lateral_relax_max": 0.9, "vy_ref": 0.3,
+        }
+
+    # Stage 7 lives in the actor (rl_cfg); stage 8 in the PPO cfg and energy weight.
+    return cfg

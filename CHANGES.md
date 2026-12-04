@@ -1155,8 +1155,9 @@ evaluator.
 - **Phase1 to Phase3 code changed after those runs.** Stage numbers in `phase3_env_cfg.py` were renumbered while
   the work went on (old stages 3 / 4 / 5 became 4 / 5 / 6, then the speed stage was inserted as 5), and the first
   Stage 2 variant was reverted. Today's `phase3_env_cfg.py` at a given `XT_STAGE` is therefore not byte-for-byte
-  what ran. The code each of stages 01 to 14 actually ran on is a commit in this repository's git history (other
-  branches); `train/LINEAGE.md` lists the commit per stage and the command that re-runs it on that commit. Some of
+  what ran. The code each of stages 01 to 14 actually ran on is copied, exactly, into `train/code_states/<commit>/`
+  (`bash train/code_states/verify.sh` checks the copies); `train/LINEAGE.md` lists the commit per stage and the command
+  that re-runs it from that copy. Some of
   those commits were made shortly after the run, so a few early stages are reconstructed rather than exact; the
   command notes say which.
 - **Entry 59 (stage 15)** ran on a separate code line. Its code state is in `configs/15_entry59/code_state/`: the
