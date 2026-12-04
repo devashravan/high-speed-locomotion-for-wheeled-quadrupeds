@@ -1,0 +1,29 @@
+deploy.yaml
+final.pt
+done subon x6k3 W34 L0 s1
+done subon xk90m0 W34 L0 s1
+done subon xk90m5 W34 L0 s1
+done subon xk85m5 W34 L0 s1
+done subon xk90m10 W34 L0 s1
+== W 34, 0 ms, dash window (command step -> 100 m): worst joint's share of time at >= 95 % of its limit (rule < 35 %), wheel speed above 35 / above W
+  x6k3     s1: hip  0.0 % thigh 24.0 % knee 36.8 % wheel 96.5 % -> FAIL | any wheel > 35 rad/s 12.8 % of the time, > W 81.3 %
+  xk90m0   s1: hip  0.0 % thigh  7.2 % knee 18.5 % wheel 89.9 % -> FAIL | any wheel > 35 rad/s 23.3 % of the time, > W 74.8 %
+  xk90m5   s1: hip  0.0 % thigh  2.3 % knee 15.3 % wheel 87.1 % -> FAIL | any wheel > 35 rad/s 20.9 % of the time, > W 71.2 %
+  xk85m5   s1: hip  0.0 % thigh  2.0 % knee 15.4 % wheel 86.5 % -> FAIL | any wheel > 35 rad/s 22.5 % of the time, > W 70.5 %
+  xk90m10  s1: hip  0.0 % thigh  1.2 % knee 14.8 % wheel 86.7 % -> FAIL | any wheel > 35 rad/s 20.4 % of the time, > W 66.7 %
+rt_runs/x6k3/subon_w34_l0_s1                  rear calf min  -11.9 max  +23.3 | >11.4  54.0% >12.2  28.9% >13  26.3% | front calf >12.2   0.0% | rear thigh max |dq|  10.5
+rt_runs/xk90m0/subon_w34_l0_s1                rear calf min  -11.7 max  +19.7 | >11.4  40.2% >12.2  27.3% >13  21.9% | front calf >12.2   0.0% | rear thigh max |dq|  10.2
+rt_runs/xk90m5/subon_w34_l0_s1                rear calf min  -11.5 max  +17.6 | >11.4  32.4% >12.2  20.5% >13  14.2% | front calf >12.2   0.0% | rear thigh max |dq|   9.2
+rt_runs/xk85m5/subon_w34_l0_s1                rear calf min  -11.6 max  +17.9 | >11.4  31.4% >12.2  21.5% >13  15.0% | front calf >12.2   0.0% | rear thigh max |dq|  11.1
+rt_runs/xk90m10/subon_w34_l0_s1               rear calf min  -11.6 max  +17.9 | >11.4  28.7% >12.2  16.8% >13  10.5% | front calf >12.2   0.0% | rear thigh max |dq|   9.5
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+x6k3 [scenario] dash0: settle 1 s, then t=0: (7, 0, 0); stop at 100 m (cap 53 s)            mean    peak    held  err rms   pose           : height 0.390 m, roll peak 4.9 deg, pitch peak 3.9 deg, margin to fall 65.1 deg 
+xk90m0 [scenario] dash0: settle 1 s, then t=0: (7, 0, 0); stop at 100 m (cap 53 s)            mean    peak    held  err rms   pose           : height 0.405 m, roll peak 5.8 deg, pitch peak 3.9 deg, margin to fall 64.2 deg 
+xk90m5 [scenario] dash0: settle 1 s, then t=0: (7, 0, 0); stop at 100 m (cap 53 s)            mean    peak    held  err rms   pose           : height 0.416 m, roll peak -5.1 deg, pitch peak 3.9 deg, margin to fall 64.9 deg 
+xk85m5 [scenario] dash0: settle 1 s, then t=0: (7, 0, 0); stop at 100 m (cap 53 s)            mean    peak    held  err rms   pose           : height 0.414 m, roll peak 4.9 deg, pitch peak 3.9 deg, margin to fall 65.1 deg 
+xk90m10 [scenario] dash0: settle 1 s, then t=0: (7, 0, 0); stop at 100 m (cap 53 s)            mean    peak    held  err rms   pose           : height 0.416 m, roll peak 5.4 deg, pitch peak 3.9 deg, margin to fall 64.6 deg 
+KCAP1_DONE

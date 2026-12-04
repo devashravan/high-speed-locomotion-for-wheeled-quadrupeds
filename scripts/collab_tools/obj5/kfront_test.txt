@@ -1,0 +1,26 @@
+saved pk/m32kf/final.pt [0.12, 8.0, 2.0, 0.08, 1.1, 0.24]
+saved pk/rt03kf/final.pt [0.12, 8.0, 2.0, 0.08, 1.1, 0.24]
+done subon m32kf W34 L0 s9
+done subon m32kf W33 L0 s1
+done subon rt03kf W33 L0 s1
+done subon rt03kf W34 L0 s1
+rt_runs/m32_6100/subon_w33_l0_s1              peak 6.373  100 m  17.94 s  20 m  5.02 s  mean vx 5.57  |pitch| max 0-3 s  3.4 deg  gap 236
+rt_runs/m32kf/subon_w33_l0_s1                 peak 6.331  100 m  17.88 s  20 m  5.00 s  mean vx 5.59  |pitch| max 0-3 s  3.4 deg  gap 297
+rt_runs/m32_6100/subon_w34_l0_s9              peak 6.435  100 m  17.62 s  20 m  4.86 s  mean vx 5.68  |pitch| max 0-3 s  3.3 deg  gap 291
+rt_runs/m32kf/subon_w34_l0_s9                 peak 6.399  100 m  17.68 s  20 m  4.84 s  mean vx 5.66  |pitch| max 0-3 s  3.3 deg  gap 294
+rt_runs/rt03/subon_w34_l0_s1                  peak 6.425  100 m  17.70 s  20 m  4.94 s  mean vx 5.65  |pitch| max 0-3 s  3.0 deg  gap 298
+rt_runs/rt03kf/subon_w34_l0_s1                peak 6.357  100 m  17.76 s  20 m  4.90 s  mean vx 5.63  |pitch| max 0-3 s  3.0 deg  gap 300
+rt_runs/rt03/subon_w33_l0_s1                  peak 6.337  100 m  17.92 s  20 m  4.98 s  mean vx 5.58  |pitch| max 0-3 s  3.0 deg  gap 294
+rt_runs/rt03kf/subon_w33_l0_s1                peak 6.303  100 m  17.94 s  20 m  4.94 s  mean vx 5.57  |pitch| max 0-3 s  3.0 deg  gap 298
+197 runs, 28 with front-calf extension above 12.17 rad/s
+== W 33, 0 ms, dash window (command step -> 100 m): worst joint's share of time at >= 95 % of its limit (rule < 35 %), wheel speed above 35 / above W
+  m32kf    s1: hip  0.0 % thigh 17.7 % knee 35.3 % wheel 41.6 % -> FAIL | any wheel > 35 rad/s  2.8 % of the time, > W 36.8 %
+  rt03kf   s1: hip  0.0 % thigh 19.9 % knee 34.7 % wheel 27.0 % -> PASS | any wheel > 35 rad/s  1.8 % of the time, > W 21.9 %
+== W 34, 0 ms, dash window (command step -> 100 m): worst joint's share of time at >= 95 % of its limit (rule < 35 %), wheel speed above 35 / above W
+  m32kf    s9: hip  0.0 % thigh 18.8 % knee 35.7 % wheel 32.6 % -> FAIL | any wheel > 35 rad/s  8.7 % of the time, > W 27.0 %
+  rt03kf   s1: hip  0.0 % thigh 20.6 % knee 35.1 % wheel 25.3 % -> FAIL | any wheel > 35 rad/s  7.6 % of the time, > W 24.3 %
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+KFRONT_DONE

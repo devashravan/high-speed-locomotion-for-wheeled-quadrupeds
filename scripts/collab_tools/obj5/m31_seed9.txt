@@ -1,0 +1,21 @@
+done subon m31_6100 W34 L0 s9
+done subon rt03 W34 L0 s9
+rt_runs/m31_6100/subon_w34_l0_s9              peak 6.454  100 m  17.58 s  20 m  4.88 s  mean vx 5.68  |pitch| max 0-3 s  3.3 deg  gap 237
+rt_runs/rt03/subon_w34_l0_s9                  peak 6.413  100 m  17.62 s  20 m  4.86 s  mean vx 5.67  |pitch| max 0-3 s  3.2 deg  gap 294
+== rt_runs/m31_6100/subon_w34_l0_s9
+   L: min 260.1 p1 297.0 p5 311.1 med 571.8 @t  14.41 front thigh/calf +1.15/-1.16 rear thigh/calf +1.00/-1.91
+   R: min 227.3 p1 297.1 p5 311.0 med 571.9 @t  14.05 front thigh/calf +1.14/-0.75 rear thigh/calf +1.19/-1.90
+== rt_runs/rt03/subon_w34_l0_s9
+   L: min 293.1 p1 303.2 p5 317.6 med 577.8 @t  16.64 front thigh/calf +1.24/-1.38 rear thigh/calf +1.06/-1.93
+   R: min 296.8 p1 305.2 p5 318.3 med 579.9 @t  13.57 front thigh/calf +1.22/-1.37 rear thigh/calf +1.07/-1.95
+rt_runs/m31_6100/subon_w34_l0_s9         FLthigh +0.47..+1.26 FRthigh +0.46..+1.26 RLthigh +1.04..+1.41 RRthigh +1.01..+1.41 | RLcalf -1.95..-0.71 | stride 4.54 Hz
+rt_runs/rt03/subon_w34_l0_s9             FLthigh +0.45..+1.24 FRthigh +0.44..+1.25 RLthigh +1.04..+1.41 RRthigh +1.04..+1.40 | RLcalf -1.95..-0.71 | stride 4.78 Hz
+== W 34, 0 ms, dash window (command step -> 100 m): worst joint's share of time at >= 95 % of its limit (rule < 35 %), wheel speed above 35 / above W
+  m31_6100 s1: hip  0.0 % thigh 19.0 % knee 34.2 % wheel 31.0 % -> PASS | any wheel > 35 rad/s  5.3 % of the time, > W 19.1 %
+  m31_6100 s2: hip  0.0 % thigh 19.9 % knee 34.8 % wheel 31.5 % -> PASS | any wheel > 35 rad/s  4.7 % of the time, > W 14.6 %
+  m31_6100 s9: hip  0.0 % thigh 18.8 % knee 34.2 % wheel 30.6 % -> PASS | any wheel > 35 rad/s  4.4 % of the time, > W 16.5 %
+  rt03     s1: hip  0.0 % thigh 20.7 % knee 34.0 % wheel 24.3 % -> PASS | any wheel > 35 rad/s  4.3 % of the time, > W 16.9 %
+  rt03     s2: hip  0.0 % thigh 21.2 % knee 33.7 % wheel 24.3 % -> PASS | any wheel > 35 rad/s  5.0 % of the time, > W 17.2 %
+  rt03     s3: hip  0.0 % thigh 20.8 % knee 34.5 % wheel 24.8 % -> PASS | any wheel > 35 rad/s  5.4 % of the time, > W 17.8 %
+  rt03     s9: hip  0.0 % thigh 21.2 % knee 34.4 % wheel 25.2 % -> PASS | any wheel > 35 rad/s  4.6 % of the time, > W 16.3 %
+SEED9_DONE

@@ -1,0 +1,45 @@
+done subon m30_6100 W34 L0 s2
+done subon m30_6100 W34 L0 s1
+== W 34, 0 ms, dash window (command step -> 100 m): worst joint's share of time at >= 95 % of its limit (rule < 35 %), wheel speed above 35 / above W
+  m26      s0: hip  0.0 % thigh 25.5 % knee 38.2 % wheel 43.4 % -> FAIL | any wheel > 35 rad/s 11.5 % of the time, > W 47.8 %
+  m26      s1: hip  0.0 % thigh 25.4 % knee 37.8 % wheel 46.0 % -> FAIL | any wheel > 35 rad/s 10.7 % of the time, > W 46.3 %
+  m26      s2: hip  0.0 % thigh 25.6 % knee 37.5 % wheel 44.4 % -> FAIL | any wheel > 35 rad/s 11.2 % of the time, > W 46.3 %
+  x6k3     s1: hip  0.0 % thigh 24.0 % knee 36.8 % wheel 96.5 % -> FAIL | any wheel > 35 rad/s 12.8 % of the time, > W 81.3 %
+  x6k3     s2: hip  0.0 % thigh 24.4 % knee 37.1 % wheel 96.2 % -> FAIL | any wheel > 35 rad/s 12.8 % of the time, > W 80.4 %
+  xr119    s1: hip  0.0 % thigh 21.1 % knee 33.2 % wheel 30.9 % -> PASS | any wheel > 35 rad/s  4.4 % of the time, > W 20.0 %
+  xr119    s2: hip  0.0 % thigh 22.2 % knee 34.8 % wheel 30.6 % -> PASS | any wheel > 35 rad/s  4.2 % of the time, > W 19.3 %
+  xr119    s3: hip  0.0 % thigh 21.1 % knee 34.4 % wheel 31.1 % -> PASS | any wheel > 35 rad/s  5.6 % of the time, > W 20.0 %
+  xr119    s4: hip  0.0 % thigh 18.9 % knee 32.6 % wheel 31.4 % -> PASS | any wheel > 35 rad/s  5.2 % of the time, > W 23.6 %
+  m30_6100 s1: hip  0.0 % thigh 22.2 % knee 37.5 % wheel 92.9 % -> FAIL | any wheel > 35 rad/s 17.6 % of the time, > W 78.4 %
+  m30_6100 s2: hip  0.0 % thigh 22.1 % knee 37.6 % wheel 93.1 % -> FAIL | any wheel > 35 rad/s 14.1 % of the time, > W 77.6 %
+rt_runs/m26/subon_w34_l0_s1                   peak 6.474  100 m  17.60 s  20 m  4.98 s  mean vx 5.69  |pitch| max 0-3 s  3.5 deg  gap 289
+rt_runs/m30_6100/subon_w34_l0_s1              peak 6.588  100 m  17.30 s  20 m  4.92 s  mean vx 5.78  |pitch| max 0-3 s  3.6 deg  gap 282
+rt_runs/m30_6100/subon_w34_l0_s2              peak 6.604  100 m  17.24 s  20 m  4.90 s  mean vx 5.81  |pitch| max 0-3 s  3.6 deg  gap 288
+== rt_runs/m26/subon_w34_l0_s1
+   L: min 288.6 p1 302.2 p5 316.0 med 575.0 @t  17.32 front thigh/calf +1.25/-1.37 rear thigh/calf +1.10/-1.99
+   R: min 293.6 p1 303.2 p5 315.3 med 573.9 @t  11.30 front thigh/calf +1.27/-1.41 rear thigh/calf +1.10/-2.00
+== rt_runs/m26/subon_w34_l0_s2
+   L: min 288.6 p1 301.1 p5 314.0 med 574.0 @t  12.57 front thigh/calf +1.26/-1.40 rear thigh/calf +1.09/-2.02
+   R: min 289.7 p1 302.6 p5 314.3 med 573.4 @t  15.15 front thigh/calf +1.27/-1.43 rear thigh/calf +1.08/-2.00
+== rt_runs/x6k3/subon_w34_l0_s1
+   L: min 298.1 p1 308.1 p5 319.7 med 579.5 @t   9.66 front thigh/calf +1.23/-1.37 rear thigh/calf +1.11/-1.99
+   R: min 292.7 p1 307.1 p5 319.8 med 580.6 @t  13.93 front thigh/calf +1.23/-1.39 rear thigh/calf +1.07/-2.00
+== rt_runs/x6k3/subon_w34_l0_s2
+   L: min 298.2 p1 308.2 p5 317.9 med 578.8 @t  12.05 front thigh/calf +1.25/-1.39 rear thigh/calf +1.12/-2.00
+   R: min 295.6 p1 306.7 p5 319.1 med 581.7 @t  17.55 front thigh/calf +1.26/-1.42 rear thigh/calf +1.08/-1.98
+== rt_runs/xr119/subon_w34_l0_s1
+   L: min 288.1 p1 299.8 p5 314.1 med 571.3 @t   6.00 front thigh/calf +1.18/-1.35 rear thigh/calf +1.00/-1.94
+   R: min 283.6 p1 299.4 p5 312.8 med 570.0 @t   5.87 front thigh/calf +1.16/-1.30 rear thigh/calf +0.99/-1.93
+== rt_runs/xr119/subon_w34_l0_s2
+   L: min 288.2 p1 299.9 p5 313.0 med 570.8 @t  12.04 front thigh/calf +1.25/-1.34 rear thigh/calf +1.11/-1.97
+   R: min 289.2 p1 298.3 p5 313.9 med 572.3 @t   7.29 front thigh/calf +1.19/-1.28 rear thigh/calf +1.07/-1.96
+== rt_runs/m30_6100/subon_w34_l0_s1
+   L: min 281.8 p1 295.5 p5 309.3 med 572.0 @t  16.78 front thigh/calf +1.28/-1.33 rear thigh/calf +1.14/-1.99
+   R: min 284.9 p1 296.2 p5 308.5 med 572.0 @t  15.93 front thigh/calf +1.26/-1.38 rear thigh/calf +1.10/-2.02
+== rt_runs/m30_6100/subon_w34_l0_s2
+   L: min 283.2 p1 297.9 p5 309.8 med 572.2 @t  12.05 front thigh/calf +1.27/-1.37 rear thigh/calf +1.11/-2.02
+   R: min 286.8 p1 296.8 p5 310.0 med 572.4 @t  17.55 front thigh/calf +1.26/-1.37 rear thigh/calf +1.11/-2.01
+== rt_runs/m30_6100/subon_w34_l0_s1
+   knee 10: total 37.5 % (drive/brake by |dq| band, % of dash time) 0-6:  0.0/0.0 | 6-9:  0.5/0.2 | 9-10:  1.5/0.3 | 10-10.5:  1.3/0.2 | 10.5-11:  2.4/0.3 | 11-11.5: 16.2/0.4 | 11.5-12.2: 13.9/0.5 | 12.2-99:  0.0/0.0
+   knee 14: total 37.3 % (drive/brake by |dq| band, % of dash time) 0-6:  0.0/0.0 | 6-9:  0.4/0.2 | 9-10:  1.5/0.3 | 10-10.5:  1.2/0.2 | 10.5-11:  2.4/0.3 | 11-11.5: 16.3/0.4 | 11.5-12.2: 13.7/0.5 | 12.2-99:  0.0/0.0
+M30C_LAPTOP_DONE

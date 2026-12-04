@@ -1,0 +1,21 @@
+done subon m26 W34 L30 s3
+done subon m26 W34 L30 s2
+done subon x6k3 W34 L30 s2
+done subon x6k3 W34 L30 s6
+rt_runs\m26\subon_w34_l30_s2\metrics.json
+   self_collision=None total_s=None first_s=None
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+rt_runs\m26\subon_w34_l30_s3\metrics.json
+   self_collision=None total_s=None first_s=None
+   pairs={'FL_calf_collision3 | FL_hip_collision': 145} min_clear=FL_calf_collision1 | trunk_collision
+rt_runs\x6k3\subon_w34_l30_s2\metrics.json
+   self_collision=None total_s=None first_s=None
+   pairs={'FL_calf_collision3 | FL_hip_collision': 93} min_clear=FR_calf_collision1 | trunk_collision
+rt_runs\x6k3\subon_w34_l30_s6\metrics.json
+   self_collision=None total_s=None first_s=None
+   pairs={'FL_calf_collision3 | FL_hip_collision': 115} min_clear=FL_calf_collision1 | trunk_collision
+rt_runs/m26/subon_w34_l30_s2                  rear calf min  -11.8 max  +23.8 | >11.4  38.7% >12.2  29.1% >13  26.0% | front calf >12.2   1.3% | rear thigh max |dq|  11.3
+rt_runs/m26/subon_w34_l30_s3                  rear calf min  -11.9 max  +26.2 | >11.4  39.3% >12.2  29.6% >13  26.2% | front calf >12.2   1.5% | rear thigh max |dq|  11.1
+rt_runs/x6k3/subon_w34_l30_s2                 rear calf min  -11.9 max  +25.2 | >11.4  38.6% >12.2  28.7% >13  25.6% | front calf >12.2   1.6% | rear thigh max |dq|  12.3
+rt_runs/x6k3/subon_w34_l30_s6                 rear calf min  -11.9 max  +24.1 | >11.4  35.9% >12.2  26.5% >13  24.2% | front calf >12.2   1.3% | rear thigh max |dq|  12.1
+PAIR30_DONE

@@ -1,0 +1,34 @@
+saved pk/rt3x/final.pt [0.08, 8.0, 2.0, 0.08, 1.1, 0.24]
+saved pk/m32kf8/final.pt [0.08, 8.0, 2.0, 0.08, 1.1, 0.24]
+done subon rt3x W34 L0 s1
+done subon rt3x W34 L0 s2
+done subon rt3x W35 L0 s1
+done subon rt3x W33 L0 s1
+done subon m32kf8 W33 L0 s1
+== W 34, 0 ms, dash window (command step -> 100 m): worst joint's share of time at >= 95 % of its limit (rule < 35 %), wheel speed above 35 / above W
+  rt03     s1: hip  0.0 % thigh 20.7 % knee 34.0 % wheel 24.3 % -> PASS | any wheel > 35 rad/s  4.3 % of the time, > W 16.9 %
+  rt03     s2: hip  0.0 % thigh 21.2 % knee 33.7 % wheel 24.3 % -> PASS | any wheel > 35 rad/s  5.0 % of the time, > W 17.2 %
+  rt03     s3: hip  0.0 % thigh 20.8 % knee 34.5 % wheel 24.8 % -> PASS | any wheel > 35 rad/s  5.4 % of the time, > W 17.8 %
+  rt03     s9: hip  0.0 % thigh 21.2 % knee 34.4 % wheel 25.2 % -> PASS | any wheel > 35 rad/s  4.6 % of the time, > W 16.3 %
+  rt3x     s1: hip  0.0 % thigh 19.6 % knee 34.2 % wheel 24.7 % -> PASS | any wheel > 35 rad/s  6.1 % of the time, > W 24.3 %
+  rt3x     s2: hip  0.0 % thigh 19.6 % knee 34.3 % wheel 25.3 % -> PASS | any wheel > 35 rad/s  6.0 % of the time, > W 23.2 %
+== W 35, 0 ms, dash window (command step -> 100 m): worst joint's share of time at >= 95 % of its limit (rule < 35 %), wheel speed above 35 / above W
+  rt03     s1: hip  0.0 % thigh 20.8 % knee 34.4 % wheel 24.0 % -> PASS | any wheel > 35 rad/s 20.2 % of the time, > W 20.2 %
+  rt03     s2: hip  0.0 % thigh 21.0 % knee 34.6 % wheel 23.7 % -> PASS | any wheel > 35 rad/s 18.4 % of the time, > W 18.4 %
+  rt3x     s1: hip  0.0 % thigh 20.2 % knee 34.7 % wheel 23.5 % -> PASS | any wheel > 35 rad/s 23.8 % of the time, > W 23.8 %
+== W 33, 0 ms, dash window (command step -> 100 m): worst joint's share of time at >= 95 % of its limit (rule < 35 %), wheel speed above 35 / above W
+  rt03     s1: hip  0.0 % thigh 19.9 % knee 33.7 % wheel 27.2 % -> PASS | any wheel > 35 rad/s  1.5 % of the time, > W 16.5 %
+  rt03     s2: hip  0.0 % thigh 20.5 % knee 33.6 % wheel 25.7 % -> PASS | any wheel > 35 rad/s  1.3 % of the time, > W 15.8 %
+  rt3x     s1: hip  0.0 % thigh 20.2 % knee 33.9 % wheel 27.1 % -> PASS | any wheel > 35 rad/s  1.4 % of the time, > W 20.7 %
+  m32kf8   s1: hip  0.0 % thigh 17.9 % knee 34.7 % wheel 40.2 % -> FAIL | any wheel > 35 rad/s  2.3 % of the time, > W 39.2 %
+rt_runs/rt3x/subon_w34_l0_s1                  peak 6.360  100 m  17.78 s  20 m  4.90 s  mean vx 5.62  |pitch| max 0-3 s  3.0 deg  gap 301
+rt_runs/rt3x/subon_w34_l0_s2                  peak 6.362  100 m  17.86 s  20 m  4.98 s  mean vx 5.60  |pitch| max 0-3 s  3.0 deg  gap 297
+rt_runs/rt3x/subon_w35_l0_s1                  peak 6.433  100 m  17.54 s  20 m  4.84 s  mean vx 5.70  |pitch| max 0-3 s  3.0 deg  gap 296
+rt_runs/rt3x/subon_w33_l0_s1                  peak 6.312  100 m  17.92 s  20 m  4.94 s  mean vx 5.58  |pitch| max 0-3 s  3.0 deg  gap 293
+rt_runs/m32kf8/subon_w33_l0_s1                peak 6.361  100 m  17.94 s  20 m  5.00 s  mean vx 5.57  |pitch| max 0-3 s  3.4 deg  gap 291
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+RT3X_DONE

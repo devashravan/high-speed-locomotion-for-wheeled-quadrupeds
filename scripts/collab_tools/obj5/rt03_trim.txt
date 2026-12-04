@@ -1,0 +1,26 @@
+done subon rt03a12 W35 L0 s1
+done subon rt03a15 W35 L0 s1
+done subon rt03a12 W34 L0 s1
+done subon rt03a15 W34 L0 s1
+== W 35, 0 ms, dash window (command step -> 100 m): worst joint's share of time at >= 95 % of its limit (rule < 35 %), wheel speed above 35 / above W
+  rt03     s1: hip  0.0 % thigh 20.8 % knee 34.4 % wheel 24.0 % -> PASS | any wheel > 35 rad/s 20.2 % of the time, > W 20.2 %
+  rt03     s2: hip  0.0 % thigh 21.0 % knee 34.6 % wheel 23.7 % -> PASS | any wheel > 35 rad/s 18.4 % of the time, > W 18.4 %
+  rt03a12  s1: hip  0.0 % thigh 20.1 % knee 34.6 % wheel 24.2 % -> PASS | any wheel > 35 rad/s 20.7 % of the time, > W 20.7 %
+  rt03a15  s1: hip  0.0 % thigh 17.7 % knee 33.6 % wheel 23.4 % -> PASS | any wheel > 35 rad/s 24.2 % of the time, > W 24.2 %
+== W 34, 0 ms, dash window (command step -> 100 m): worst joint's share of time at >= 95 % of its limit (rule < 35 %), wheel speed above 35 / above W
+  rt03     s1: hip  0.0 % thigh 20.7 % knee 34.0 % wheel 24.3 % -> PASS | any wheel > 35 rad/s  4.3 % of the time, > W 16.9 %
+  rt03     s2: hip  0.0 % thigh 21.2 % knee 33.7 % wheel 24.3 % -> PASS | any wheel > 35 rad/s  5.0 % of the time, > W 17.2 %
+  rt03     s3: hip  0.0 % thigh 20.8 % knee 34.5 % wheel 24.8 % -> PASS | any wheel > 35 rad/s  5.4 % of the time, > W 17.8 %
+  rt03a12  s1: hip  0.0 % thigh 20.1 % knee 33.8 % wheel 24.9 % -> PASS | any wheel > 35 rad/s  5.5 % of the time, > W 17.8 %
+  rt03a15  s1: hip  0.0 % thigh 18.5 % knee 33.1 % wheel 24.3 % -> PASS | any wheel > 35 rad/s  5.7 % of the time, > W 21.1 %
+rt_runs/rt03/subon_w35_l0_s1                  peak 6.500  100 m  17.48 s  20 m  4.86 s  mean vx 5.72  |pitch| max 0-3 s  3.0 deg  gap 299
+rt_runs/rt03/subon_w34_l0_s1                  peak 6.425  100 m  17.70 s  20 m  4.94 s  mean vx 5.65  |pitch| max 0-3 s  3.0 deg  gap 298
+rt_runs/rt03a12/subon_w35_l0_s1               peak 6.416  100 m  17.60 s  20 m  4.86 s  mean vx 5.68  |pitch| max 0-3 s  3.0 deg  gap 299
+rt_runs/rt03a12/subon_w34_l0_s1               peak 6.377  100 m  17.74 s  20 m  4.92 s  mean vx 5.63  |pitch| max 0-3 s  3.0 deg  gap 291
+rt_runs/rt03a15/subon_w35_l0_s1               peak 6.393  100 m  17.72 s  20 m  4.88 s  mean vx 5.64  |pitch| max 0-3 s  3.0 deg  gap 295
+rt_runs/rt03a15/subon_w34_l0_s1               peak 6.272  100 m  17.92 s  20 m  4.94 s  mean vx 5.58  |pitch| max 0-3 s  3.0 deg  gap 295
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+RT03TRIM_DONE

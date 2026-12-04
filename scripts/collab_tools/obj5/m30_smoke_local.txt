@@ -1,0 +1,86 @@
+== parity on the Mars GPU
+teacher file vs screened x6k3: max |diff| 0.0
+cuda vs laptop CPU: max |diff| 4.76837158203125e-06
+ok on cuda 2.13.0+cu130
+== smoke
+0 %, 214 MiB
+---
+> export XT_D2_RUN="m30"
+134c134
+< export XT_Y_ANCHOR="${REPO}/checkpoints/m25/model_5651.pt"
+---
+> export XT_Y_ANCHOR="${REPO}/checkpoints/m26/model_6000.pt"
+166c166,176
+< export XT_W5_OUT="0.2,31.5,37.5"
+---
+> export XT_W5_OUT=""
+> # m30 (4 Dec, objective 5): from m26 @6000; teacher X6 k3 on straight flat / climbing rows; W at reset as m29; own calf-hip termination + knee flexion hinge at no-load (weight 0.25); no wheel bound
+> export XT_W8="0.5,33.0,35.0,26.0,40.0"
+> export XT_W8_RAMP="100,30.0"
+> export XT_W8_CHG=""
+> export XT_W8_TEACH=""
+> export XT_W8_TURN="0"
+> export XT_W9_WB=""
+> export XT_M30_CALFHIP="1"
+> export XT_M30_W_FLEX="0.25"
+> export XT_M30_FLEX_WIDTH="1.0"
+8:STAGE_RESUME="${REPO}/checkpoints/m26/model_6000.pt"
+29:export XT_D2_BAND_W="-1"
+35:export XT_D2_E_FLAT="1"
+54:export XT_D2_LAUNCH_W="-1"
+55:export XT_D2_LAUNCH_WS="10"
+60:export XT_D2_P_CX="-100"
+61:export XT_D2_P_CXMAX="1e9"
+62:export XT_D2_P_JIT="${REPO}/checkpoints/teachers/x6k3_for_m30.pt"
+98:export XT_M2_MIRROR="0.75"
+153:# m20b (3 Dec night, autopilot): m20 lost 10 cm blocks (17/57 vs 5/57 fails); smoothing teacher labels now only on flat unloaded straight rows (XT_D2_E_FLAT=1, as m16g), every other row held to m18v (XT_D2_BAND_W=-1)
+165:export XT_W6_SLOPE_TEACH="1"
+/dev/nvme0n1p6         233501 218627      2943      99% /
+                mean d2_rmse_pteach_legs loss: 0.1891
+              mean d2_rmse_pteach_wheels loss: 0.4697
+                        mean w8_buf_mean loss: 34.5245
+                                 limb_contact: -0.0022
+                                     m30_flex: -0.0005
+                                   b1_contact: 0.0000
+                                  c1_calf_hip: 0.0769
+                     d2_stats/m30_flex_excess: 0.0072
+                 d2_stats/m30_flex_over_share: 0.0072
+[1m                          Learning iteration 6010/6013                          [0m
+                                     Run name: m30smk_smoke
+                     mean d2_frac_pteach loss: 0.2187
+                mean d2_rmse_pteach_legs loss: 0.1430
+              mean d2_rmse_pteach_wheels loss: 0.3124
+                        mean w8_buf_mean loss: 34.4717
+                                 limb_contact: -0.0004
+                                     m30_flex: -0.0004
+                                   b1_contact: 0.0556
+                                  c1_calf_hip: 0.0000
+                     d2_stats/m30_flex_excess: 0.0029
+                 d2_stats/m30_flex_over_share: 0.0044
+[1m                          Learning iteration 6011/6013                          [0m
+                                     Run name: m30smk_smoke
+                     mean d2_frac_pteach loss: 0.2290
+                mean d2_rmse_pteach_legs loss: 0.1292
+              mean d2_rmse_pteach_wheels loss: 0.2720
+                        mean w8_buf_mean loss: 34.5079
+                                 limb_contact: -0.0029
+                                     m30_flex: -0.0011
+                                   b1_contact: 0.0000
+                                  c1_calf_hip: 0.1538
+                     d2_stats/m30_flex_excess: 0.0048
+                 d2_stats/m30_flex_over_share: 0.0056
+[1m                          Learning iteration 6012/6013                          [0m
+                                     Run name: m30smk_smoke
+                     mean d2_frac_pteach loss: 0.2205
+                mean d2_rmse_pteach_legs loss: 0.0936
+              mean d2_rmse_pteach_wheels loss: 0.1821
+                        mean w8_buf_mean loss: 34.5060
+                                 limb_contact: 0.0000
+                                     m30_flex: -0.0006
+                                   b1_contact: 0.0000
+                                  c1_calf_hip: 0.0000
+                     d2_stats/m30_flex_excess: 0.0025
+                 d2_stats/m30_flex_over_share: 0.0037
+                                          ETA: 0:00:00
+
+SMOKE_EXIT 0

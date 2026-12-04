@@ -1,0 +1,42 @@
+subon_w34_l0_s0 events 458 (rear 253 )
+  5.5-5.8    n   6 | J_brake20 med +0.000 N s (noise +0.0000) | v_t -0.43 v_n -1.27 m/s | phidot -5.06 rad/s | stance 33 ms | stance J- +0.000 J+ +0.820
+  6.1-6.3    n  20 | J_brake20 med +0.000 N s (noise +0.0000) | v_t -0.13 v_n -0.64 m/s | phidot -5.09 rad/s | stance 22 ms | stance J- +0.000 J+ +0.206
+  sprint>5.5 n 231 | J_brake20 med -0.039 N s (noise +0.0000) | v_t -0.11 v_n -0.73 m/s | phidot -4.70 rad/s | stance 24 ms | stance J- -0.039 J+ +0.262
+subon_w34_l0_s1 events 464 (rear 254 )
+  5.5-5.8    n   7 | J_brake20 med +0.000 N s (noise +0.0000) | v_t -1.16 v_n -2.05 m/s | phidot -5.25 rad/s | stance 45 ms | stance J- +0.000 J+ +1.664
+  6.1-6.3    n  26 | J_brake20 med +0.000 N s (noise +0.0000) | v_t -0.13 v_n -0.60 m/s | phidot -4.96 rad/s | stance 22 ms | stance J- +0.000 J+ +0.190
+  sprint>5.5 n 232 | J_brake20 med -0.031 N s (noise +0.0000) | v_t -0.13 v_n -0.70 m/s | phidot -4.89 rad/s | stance 24 ms | stance J- -0.031 J+ +0.281
+subon_w34_l0_s2 events 472 (rear 259 )
+  5.5-5.8    n   9 | J_brake20 med +0.000 N s (noise +0.0000) | v_t -0.56 v_n -0.58 m/s | phidot -5.36 rad/s | stance 22 ms | stance J- +0.000 J+ +0.245
+  6.1-6.3    n  36 | J_brake20 med +0.000 N s (noise +0.0000) | v_t -0.17 v_n -0.61 m/s | phidot -5.25 rad/s | stance 22 ms | stance J- +0.000 J+ +0.181
+  sprint>5.5 n 236 | J_brake20 med -0.023 N s (noise +0.0000) | v_t -0.12 v_n -0.70 m/s | phidot -4.81 rad/s | stance 23 ms | stance J- -0.023 J+ +0.228
+subon_w34_l20_s0 events 525 (rear 316 )
+  5.5-5.8    n  26 | J_brake20 med -0.433 N s (noise +0.0000) | v_t +1.31 v_n -0.37 m/s | phidot +0.26 rad/s | stance 47 ms | stance J- -0.456 J+ +0.689
+  sprint>5.5 n 294 | J_brake20 med -0.412 N s (noise +0.0000) | v_t +1.11 v_n -0.39 m/s | phidot -0.23 rad/s | stance 22 ms | stance J- -0.418 J+ +0.505
+subon_w34_l20_s1 events 530 (rear 323 )
+  5.5-5.8    n  28 | J_brake20 med -0.439 N s (noise +0.0000) | v_t +1.27 v_n -0.37 m/s | phidot +0.21 rad/s | stance 39 ms | stance J- -0.404 J+ +0.661
+  sprint>5.5 n 304 | J_brake20 med -0.372 N s (noise +0.0000) | v_t +1.09 v_n -0.40 m/s | phidot -0.24 rad/s | stance 22 ms | stance J- -0.396 J+ +0.499
+subon_w34_l20_s2 events 528 (rear 318 )
+  5.5-5.8    n  13 | J_brake20 med -0.415 N s (noise +0.0000) | v_t +1.07 v_n -1.77 m/s | phidot +0.31 rad/s | stance 47 ms | stance J- -0.415 J+ +1.416
+  sprint>5.5 n 299 | J_brake20 med -0.379 N s (noise +0.0000) | v_t +1.15 v_n -0.38 m/s | phidot -0.22 rad/s | stance 20 ms | stance J- -0.389 J+ +0.467
+subon_w34_l0_s0 events 477 (rear 282 )
+  5.5-5.8    n   6 | J_brake20 med +0.000 N s (noise +0.0000) | v_t -0.67 v_n -1.27 m/s | phidot -5.05 rad/s | stance 34 ms | stance J- +0.000 J+ +1.004
+  6.1-6.3    n  70 | J_brake20 med +0.000 N s (noise +0.0000) | v_t -0.22 v_n -0.60 m/s | phidot -5.23 rad/s | stance 22 ms | stance J- +0.000 J+ +0.205
+  sprint>5.5 n 259 | J_brake20 med -0.040 N s (noise +0.0000) | v_t -0.14 v_n -0.66 m/s | phidot -4.62 rad/s | stance 22 ms | stance J- -0.040 J+ +0.257
+subon_w34_l0_s1 events 454 (rear 264 )
+  5.5-5.8    n  10 | J_brake20 med +0.000 N s (noise +0.0000) | v_t -0.57 v_n -0.60 m/s | phidot -5.44 rad/s | stance 22 ms | stance J- +0.000 J+ +0.219
+  6.1-6.3    n  34 | J_brake20 med +0.000 N s (noise +0.0000) | v_t -0.19 v_n -0.62 m/s | phidot -5.13 rad/s | stance 22 ms | stance J- +0.000 J+ +0.215
+  sprint>5.5 n 244 | J_brake20 med -0.057 N s (noise +0.0000) | v_t -0.09 v_n -0.71 m/s | phidot -4.60 rad/s | stance 23 ms | stance J- -0.057 J+ +0.285
+subon_w34_l0_s2 events 478 (rear 278 )
+  5.5-5.8    n   8 | J_brake20 med -0.001 N s (noise +0.0000) | v_t -0.45 v_n -0.59 m/s | phidot -4.49 rad/s | stance 22 ms | stance J- -0.001 J+ +0.245
+  6.1-6.3    n  78 | J_brake20 med -0.032 N s (noise +0.0000) | v_t -0.14 v_n -0.61 m/s | phidot -4.89 rad/s | stance 22 ms | stance J- -0.032 J+ +0.204
+  sprint>5.5 n 255 | J_brake20 med -0.042 N s (noise +0.0000) | v_t -0.17 v_n -0.66 m/s | phidot -4.61 rad/s | stance 23 ms | stance J- -0.042 J+ +0.268
+subon_w34_l20_s0 events 543 (rear 325 )
+  5.5-5.8    n 210 | J_brake20 med -0.482 N s (noise +0.0000) | v_t +1.42 v_n -0.46 m/s | phidot +0.46 rad/s | stance 45 ms | stance J- -0.498 J+ +0.719
+  sprint>5.5 n 307 | J_brake20 med -0.408 N s (noise +0.0000) | v_t +1.20 v_n -0.43 m/s | phidot +0.15 rad/s | stance 22 ms | stance J- -0.439 J+ +0.687
+subon_w34_l20_s1 events 518 (rear 310 )
+  5.5-5.8    n 173 | J_brake20 med -0.520 N s (noise +0.0000) | v_t +1.44 v_n -0.56 m/s | phidot +0.52 rad/s | stance 46 ms | stance J- -0.533 J+ +0.801
+  sprint>5.5 n 292 | J_brake20 med -0.389 N s (noise +0.0000) | v_t +1.13 v_n -0.44 m/s | phidot -0.09 rad/s | stance 28 ms | stance J- -0.439 J+ +0.675
+subon_w34_l20_s2 events 557 (rear 345 )
+  5.5-5.8    n 146 | J_brake20 med -0.475 N s (noise +0.0000) | v_t +1.43 v_n -0.45 m/s | phidot +0.45 rad/s | stance 23 ms | stance J- -0.469 J+ +0.621
+  sprint>5.5 n 320 | J_brake20 med -0.403 N s (noise +0.0000) | v_t +1.27 v_n -0.44 m/s | phidot +0.11 rad/s | stance 20 ms | stance J- -0.411 J+ +0.550

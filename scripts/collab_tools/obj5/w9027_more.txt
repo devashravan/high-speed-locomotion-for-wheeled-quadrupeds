@@ -1,0 +1,19 @@
+done subon r10w90t27 W35 L0 s1
+done subon r10w90t27 W35 L0 s2
+done subon r10w90t27 W34 L0 s3
+done subon r10w90t27 W34 L0 s2
+done subon r10w85 W35 L0 s1
+== W 35, 0 ms, dash window (command step -> 100 m): worst joint's share of time at >= 95 % of its limit (rule < 35 %), wheel speed above 35 / above W
+  r10w90t27 s1: hip  0.0 % thigh 20.5 % knee 33.8 % wheel 21.6 % -> PASS | any wheel > 35 rad/s 13.7 % of the time, > W 13.7 %
+  r10w90t27 s2: hip  0.0 % thigh 21.0 % knee 34.0 % wheel 21.3 % -> PASS | any wheel > 35 rad/s 13.9 % of the time, > W 13.9 %
+  r10w85   s1: hip  0.0 % thigh 21.2 % knee 33.8 % wheel 24.4 % -> PASS | any wheel > 35 rad/s  7.7 % of the time, > W  7.7 %
+== W 34, 0 ms, dash window (command step -> 100 m): worst joint's share of time at >= 95 % of its limit (rule < 35 %), wheel speed above 35 / above W
+  r10w90t27 s1: hip  0.0 % thigh 20.0 % knee 33.3 % wheel 22.5 % -> PASS | any wheel > 35 rad/s  3.0 % of the time, > W 14.0 %
+  r10w90t27 s2: hip  0.0 % thigh 20.5 % knee 33.6 % wheel 22.3 % -> PASS | any wheel > 35 rad/s  3.4 % of the time, > W 14.7 %
+  r10w90t27 s3: hip  0.0 % thigh 20.6 % knee 33.7 % wheel 22.7 % -> PASS | any wheel > 35 rad/s  2.6 % of the time, > W 11.9 %
+rt_runs/r10w90t27/subon_w35_l0_s1             peak 6.532  100 m  17.52 s  20 m  4.98 s  mean vx 5.71  |pitch| max 0-3 s  3.8 deg  gap 290
+rt_runs/r10w90t27/subon_w35_l0_s2             peak 6.518  100 m  17.44 s  20 m  4.92 s  mean vx 5.74  |pitch| max 0-3 s  4.0 deg  gap 291
+rt_runs/r10w90t27/subon_w34_l0_s2             peak 6.416  100 m  17.72 s  20 m  5.00 s  mean vx 5.64  |pitch| max 0-3 s  3.9 deg  gap 288
+rt_runs/r10w90t27/subon_w34_l0_s3             peak 6.426  100 m  17.66 s  20 m  4.98 s  mean vx 5.67  |pitch| max 0-3 s  3.7 deg  gap 288
+rt_runs/r10w85/subon_w35_l0_s1                peak 6.498  100 m  17.56 s  20 m  4.98 s  mean vx 5.70  |pitch| max 0-3 s  3.7 deg  gap 291
+W9027_DONE

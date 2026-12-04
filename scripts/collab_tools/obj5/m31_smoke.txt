@@ -1,0 +1,45 @@
+9c9
+< STAGE_RUN_NAME="m30"
+---
+> STAGE_RUN_NAME="m31"
+62c62
+< export XT_D2_P_JIT="${REPO}/checkpoints/teachers/x6k3_for_m30.pt"
+---
+> export XT_D2_P_JIT="${REPO}/checkpoints/teachers/m31_teacher.pt"
+66c66
+< export XT_D2_RUN="m30"
+---
+> export XT_D2_RUN="m31"
+176a177,178
+> # m31 (4 Dec night, objective 5 stage 2): start checkpoints/m26/model_6000.pt; teacher = rule-compliant X6 wrapper (/home/mars/claude_stab/obj5/pk/rt03/final.pt); wheel-gap floor per lag "0.290,0.270,0.250,0.210,0.210,0.02,2.0"
+> export XT_M31_GAP="0.290,0.270,0.250,0.210,0.210,0.02,2.0"
+8:STAGE_RESUME="${REPO}/checkpoints/m26/model_6000.pt"
+17:export XT_B_ANCHOR="${REPO}/checkpoints/m26/model_6000.pt"
+20:export XT_B_INIT="${REPO}/checkpoints/m26/model_6000.pt"
+26:export XT_D2_ANCHOR="${REPO}/checkpoints/m26/model_6000.pt"
+49:export XT_D2_INIT="${REPO}/checkpoints/m26/model_6000.pt"
+62:export XT_D2_P_JIT="${REPO}/checkpoints/teachers/m31_teacher.pt"
+134:export XT_Y_ANCHOR="${REPO}/checkpoints/m26/model_6000.pt"
+168:export XT_W8="0.5,33.0,35.0,26.0,40.0"
+174:export XT_M30_CALFHIP="1"
+175:export XT_M30_W_FLEX="0.25"
+176:export XT_M30_FLEX_WIDTH="1.0"
+178:export XT_M31_GAP="0.290,0.270,0.250,0.210,0.210,0.02,2.0"
+/dev/nvme0n1p6         233501 218763      2806      99% /
+[INFO] m30: own calf-hip termination on (c1_own_hip_fl, c1_own_hip_fr, c1_own_hip_rl, c1_own_hip_rr); b1_contact_fail charges B1 or C1: True
+[INFO] m31: wheel-gap floor per lag (0.29, 0.27, 0.25, 0.21) m, push-recovery floor 0.21 m, width 0.02, weight 2.0
+[INFO] m30: knee flexion hinge weight 0.25 width 1.0 rad/s at v_nl 12.165 x speed scale
+[INFO] full resume requested: /home/mars/claude_stab/m16p/checkpoints/m26/model_6000.pt
+[INFO] TrackBCPPO: posture teacher /home/mars/claude_stab/m16p/checkpoints/teachers/m31_teacher.pt on rows -100.0 < cx < 1000000000.0, weight 1.0, ramp 1.0
+[INFO] full resume from /home/mars/claude_stab/m16p/checkpoints/m26/model_6000.pt
+c1_calf_hip:  0.0000 0.0000 0.0000 0.0000 0.0000 0.0714 0.0000 0.0000 0.0000 0.0000 0.0526 0.0909 0.0000
+b1_contact:  0.0000 0.0000 0.0000 0.0000 0.2000 0.0000 0.0000 0.0000 0.0000 0.0769 0.0000 0.0000 0.0667
+m31_gap:  0.0000 0.0000 0.0000 -0.0000 0.0000 -0.0000 -0.0009 -0.0025 -0.0003 -0.0046 -0.0003 0.0000 -0.0018
+m31_gap_below_lag0  0.0000 0.0000 0.0025 0.0021 0.0000 0.0000 0.0000 0.0037 0.0014 0.0085 0.0020 0.0070 0.0000
+m31_gap_below_lag2  0.0000 0.0000 0.0032 0.0087 0.0167 0.0000 0.0104 0.0020 0.0000 0.0128 0.0000 0.0000 0.0000
+m31_gap_d_mean  0.5339 0.4304 0.4012 0.4096 0.4386 0.4485 0.4541 0.4411 0.4347 0.4355 0.4370 0.4429 0.4438
+d2_frac_pteach  0.1881 0.2323 0.2711 0.2699 0.2645 0.2648 0.2623 0.2593 0.2415 0.2424 0.2377 0.2387 0.2227
+d2_rmse_pteach_legs  0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.1720 0.1303 0.1211 0.1015
+d2_rmse_pteach_wheels  0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.0000 0.3153 0.2059 0.2124 0.1868
+
+SMOKE_EXIT 0

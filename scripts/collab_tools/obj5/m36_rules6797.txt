@@ -1,0 +1,43 @@
+done subon m36_6797 W34 L0 s1
+done subon m36_6797 W34 L0 s2
+done subon m36_6797 W34 L0 s3
+done subon m36_6797 W33 L0 s1
+done subon m36_6797 W33 L0 s2
+done subon m36_6797 W33 L0 s3
+done subon m36_6797 W35 L0 s2
+done subon m36_6797 W35 L0 s1
+done subon m36_6797 W35 L0 s3
+done subon m36_6797 W34 L20 s1
+== W 34, 0 ms, dash window (command step -> 100 m): worst joint's share of time at >= 95 % of its limit (rule < 35 %), wheel speed above 35 / above W
+  m36_6797 s1: hip  0.0 % thigh 19.4 % knee 34.0 % wheel 24.9 % -> PASS | any wheel > 35 rad/s  4.6 % of the time, > W 15.9 %
+  m36_6797 s2: hip  0.0 % thigh 19.9 % knee 34.0 % wheel 24.7 % -> PASS | any wheel > 35 rad/s  4.3 % of the time, > W 14.1 %
+  m36_6797 s3: hip  0.0 % thigh 19.9 % knee 34.3 % wheel 25.4 % -> PASS | any wheel > 35 rad/s  4.9 % of the time, > W 15.1 %
+== W 33, 0 ms, dash window (command step -> 100 m): worst joint's share of time at >= 95 % of its limit (rule < 35 %), wheel speed above 35 / above W
+  m36_6797 s1: hip  0.0 % thigh 19.0 % knee 34.1 % wheel 28.3 % -> PASS | any wheel > 35 rad/s  1.9 % of the time, > W 17.3 %
+  m36_6797 s2: hip  0.0 % thigh 19.0 % knee 33.9 % wheel 28.4 % -> PASS | any wheel > 35 rad/s  1.6 % of the time, > W 16.4 %
+  m36_6797 s3: hip  0.0 % thigh 18.5 % knee 33.7 % wheel 29.2 % -> PASS | any wheel > 35 rad/s  1.5 % of the time, > W 18.4 %
+== W 35, 0 ms, dash window (command step -> 100 m): worst joint's share of time at >= 95 % of its limit (rule < 35 %), wheel speed above 35 / above W
+  m36_6797 s1: hip  0.0 % thigh 19.6 % knee 34.6 % wheel 21.5 % -> PASS | any wheel > 35 rad/s 12.9 % of the time, > W 12.9 %
+  m36_6797 s2: hip  0.0 % thigh 20.8 % knee 34.5 % wheel 21.2 % -> PASS | any wheel > 35 rad/s 12.2 % of the time, > W 12.2 %
+  m36_6797 s3: hip  0.0 % thigh 21.2 % knee 34.7 % wheel 22.3 % -> PASS | any wheel > 35 rad/s 12.3 % of the time, > W 12.3 %
+rt_runs/m36_6797/subon_w34_l0_s1              peak 6.348  100 m  17.86 s  20 m  4.94 s  mean vx 5.60  |pitch| max 0-3 s  3.4 deg  gap 293
+rt_runs/m36_6797/subon_w34_l0_s2              peak 6.346  100 m  17.84 s  20 m  4.94 s  mean vx 5.60  |pitch| max 0-3 s  3.3 deg  gap 294
+rt_runs/m36_6797/subon_w34_l0_s3              peak 6.378  100 m  17.74 s  20 m  4.84 s  mean vx 5.63  |pitch| max 0-3 s  3.5 deg  gap 298
+rt_runs/m36_6797/subon_w33_l0_s1              peak 6.260  100 m  18.02 s  20 m  4.98 s  mean vx 5.55  |pitch| max 0-3 s  3.4 deg  gap 293
+rt_runs/m36_6797/subon_w33_l0_s2              peak 6.312  100 m  18.08 s  20 m  5.04 s  mean vx 5.53  |pitch| max 0-3 s  3.3 deg  gap 298
+rt_runs/m36_6797/subon_w33_l0_s3              peak 6.276  100 m  17.98 s  20 m  4.90 s  mean vx 5.56  |pitch| max 0-3 s  3.5 deg  gap 293
+rt_runs/m36_6797/subon_w35_l0_s1              peak 6.408  100 m  17.68 s  20 m  4.88 s  mean vx 5.65  |pitch| max 0-3 s  3.4 deg  gap 297
+rt_runs/m36_6797/subon_w35_l0_s2              peak 6.436  100 m  17.64 s  20 m  4.88 s  mean vx 5.67  |pitch| max 0-3 s  3.3 deg  gap 291
+rt_runs/m36_6797/subon_w35_l0_s3              peak 6.453  100 m  17.50 s  20 m  4.76 s  mean vx 5.72  |pitch| max 0-3 s  3.5 deg  gap 288
+rt_runs/m36_6797/subon_w34_l20_s1             peak 5.752  100 m  19.08 s  20 m  4.80 s  mean vx 5.24  |pitch| max 0-3 s  3.4 deg  gap 278
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+M36R_6797_DONE

@@ -1,0 +1,26 @@
+done subon xkv115 W34 L0 s1
+done subon xkv110 W34 L0 s1
+done subon xkv94 W34 L0 s1
+done subon xkv105 W34 L0 s1
+== W 34, 0 ms, dash window (command step -> 100 m): worst joint's share of time at >= 95 % of its limit (rule < 35 %), wheel speed above 35 / above W
+  x6k3     s1: hip  0.0 % thigh 24.0 % knee 36.8 % wheel 96.5 % -> FAIL | any wheel > 35 rad/s 12.8 % of the time, > W 81.3 %
+  xkv105   s1: hip  0.0 % thigh  6.1 % knee 18.0 % wheel 90.1 % -> FAIL | any wheel > 35 rad/s 21.4 % of the time, > W 75.0 %
+  xkv110   s1: hip  0.0 % thigh  6.9 % knee 18.6 % wheel 90.5 % -> FAIL | any wheel > 35 rad/s 21.0 % of the time, > W 74.2 %
+  xkv115   s1: hip  0.0 % thigh 11.8 % knee 21.9 % wheel 92.3 % -> FAIL | any wheel > 35 rad/s 19.6 % of the time, > W 78.9 %
+  xkv94    s1: hip  0.0 % thigh  6.9 % knee 18.0 % wheel 90.3 % -> FAIL | any wheel > 35 rad/s 23.2 % of the time, > W 76.6 %
+rt_runs/x6k3/subon_w34_l0_s1                  peak 6.571  100 m  17.24 s  20 m  4.84 s  mean vx 5.80  |pitch| max 0-3 s  3.9 deg  gap 298
+rt_runs/xkv105/subon_w34_l0_s1                peak 5.956  100 m  18.90 s  20 m  4.96 s  mean vx 5.29  |pitch| max 0-3 s  3.9 deg  gap 297
+rt_runs/xkv110/subon_w34_l0_s1                peak 6.072  100 m  18.70 s  20 m  4.96 s  mean vx 5.35  |pitch| max 0-3 s  3.9 deg  gap 282
+rt_runs/xkv115/subon_w34_l0_s1                peak 6.263  100 m  18.26 s  20 m  4.90 s  mean vx 5.48  |pitch| max 0-3 s  3.9 deg  gap 282
+rt_runs/xkv94/subon_w34_l0_s1                 peak 6.021  100 m  18.74 s  20 m  4.96 s  mean vx 5.34  |pitch| max 0-3 s  3.9 deg  gap 288
+== rt_runs/xkv110/subon_w34_l0_s1
+   knee 10: total 14.8 % (drive/brake by |dq| band, % of dash time) 0-6:  0.0/0.0 | 6-9:  0.1/0.1 | 9-10:  1.0/0.2 | 10-10.5:  1.0/0.1 | 10.5-11:  2.0/0.2 | 11-11.5:  6.7/0.2 | 11.5-12.2:  2.9/0.3 | 12.2-99:  0.0/0.0
+   knee 14: total 14.3 % (drive/brake by |dq| band, % of dash time) 0-6:  0.0/0.0 | 6-9:  0.1/0.1 | 9-10:  1.0/0.2 | 10-10.5:  1.0/0.1 | 10.5-11:  1.9/0.1 | 11-11.5:  6.2/0.1 | 11.5-12.2:  3.1/0.3 | 12.2-99:  0.0/0.0
+== rt_runs/xkv115/subon_w34_l0_s1
+   knee 10: total 21.9 % (drive/brake by |dq| band, % of dash time) 0-6:  0.0/0.0 | 6-9:  0.2/0.1 | 9-10:  1.1/0.2 | 10-10.5:  1.1/0.1 | 10.5-11:  2.0/0.2 | 11-11.5: 10.7/0.2 | 11.5-12.2:  5.7/0.3 | 12.2-99:  0.0/0.0
+   knee 14: total 20.9 % (drive/brake by |dq| band, % of dash time) 0-6:  0.0/0.0 | 6-9:  0.2/0.1 | 9-10:  1.1/0.2 | 10-10.5:  1.1/0.1 | 10.5-11:  1.9/0.2 | 11-11.5: 10.1/0.2 | 11.5-12.2:  5.4/0.3 | 12.2-99:  0.0/0.0
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+KCAP2_DONE

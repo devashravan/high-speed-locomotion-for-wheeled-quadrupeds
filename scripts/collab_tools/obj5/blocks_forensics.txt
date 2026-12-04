@@ -1,0 +1,43 @@
+done subon m34_6399 W34 L0 s6
+done subon m34_6399 W34 L0 s8
+done subon m34_6399 W34 L0 s3
+done subon m34_6399 W33 L0 s0
+done subon m26 W34 L0 s5
+== m34_6399/subon_w34_l0_s6_blk
+   pairs={} min_clear=FR_calf_collision2 | trunk_collision
+  end            : fell (base_contact)   completed=False
+  time, distance : 8.06 s, 17.03 m   dash - s (- m/s)
+  pose           : height 0.440 m, roll peak 25.7 deg, pitch peak 20.2 deg, margin to fall 44.3 deg
+  contacts       : self collision=False (0.00 s), body contact=True (0.42 s), min clearance 0.024 m
+== m34_6399/subon_w34_l0_s8_blk
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+  end            : distance   completed=True
+  time, distance : 52.68 s, 100.03 m   dash 52.67 s (1.90 m/s)
+  pose           : height 0.454 m, roll peak -27.0 deg, pitch peak 16.6 deg, margin to fall 43.0 deg
+  contacts       : self collision=False (0.00 s), body contact=True (1.58 s), min clearance 0.025 m
+== m34_6399/subon_w34_l0_s3_blk
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+  end            : distance   completed=True
+  time, distance : 48.84 s, 100.00 m   dash 48.84 s (2.05 m/s)
+  pose           : height 0.453 m, roll peak 15.2 deg, pitch peak 13.3 deg, margin to fall 54.8 deg
+  contacts       : self collision=False (0.00 s), body contact=True (1.11 s), min clearance 0.028 m
+== m34_6399/subon_w33_l0_s0_blk
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+  end            : distance   completed=True
+  time, distance : 49.24 s, 100.01 m   dash 49.24 s (2.03 m/s)
+  pose           : height 0.454 m, roll peak 17.8 deg, pitch peak 17.0 deg, margin to fall 52.2 deg
+  contacts       : self collision=False (0.00 s), body contact=True (0.86 s), min clearance 0.028 m
+== m26/subon_w34_l0_s5_blk
+   pairs={} min_clear=FL_wheel_collision | RL_wheel_collision
+  end            : fell (base_contact)   completed=False
+  time, distance : 28.94 s, 58.03 m   dash - s (- m/s)
+  pose           : height 0.457 m, roll peak -26.4 deg, pitch peak 28.3 deg, margin to fall 41.7 deg
+  contacts       : self collision=False (0.00 s), body contact=True (0.42 s), min clearance 0.001 m
+221 runs, 38 with front-calf extension above 12.17 rad/s
+  m26\subon_w34_l0_s5_blk                  max ext  25.0 rad/s  steps>12.17  660  max calf -0.68  gap  181.7
+  m26\subon_w33_l0_s5_blk                  max ext  24.8 rad/s  steps>12.17  518  max calf -0.69  gap  207.2
+  m26\subon_w33_l0_s10_blk                 max ext  24.5 rad/s  steps>12.17  578  max calf -0.69  gap  213.3
+  m34_6399\subon_w34_l0_s3_blk             max ext  23.6 rad/s  steps>12.17  391  max calf -0.70  gap  221.5
+  m34_6399\subon_w34_l0_s8_blk             max ext  23.8 rad/s  steps>12.17  530  max calf -0.70  gap  237.9
+  m34_6399\subon_w33_l0_s0_blk             max ext  23.6 rad/s  steps>12.17  473  max calf -0.69  gap  239.0
+BLKF_DONE

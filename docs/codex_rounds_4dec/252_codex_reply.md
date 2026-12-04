@@ -1,0 +1,5 @@
+1. **Restart as m33 from m26 @6000.** Keep m32 @6100 for a matched +100 comparison. W34 wheel duty is 7–8 percentage points above rt03 on all three seeds, and W33 reaches 39.4%. That warrants testing the hinge now.
+
+2. **Use `XT_W9_WB="0.88,0.80,30,2.0"` for the first trial.** At 32 rad/s the 0.95 duty line is only 0.081 action units above the m32 cap, close to the 0.085 wheel RMSE on cap-fired rows. That makes overshoot plausible. Its frequency needs signed per-wheel errors. Alpha 0.88 widens that margin to 0.113. W9 also clamps hold targets, and its hinge can fire on turns and zero-BC-weight rows. Check `w9_alpha` reaches 0.88, then compare W33/W34 duty, 100 m time and turn tracking before increasing the weight.
+
+3. **Keep the leg settings for this trial.** Use the saved W33 trace to compare rt03 and student front-left calf requests on the same observations just before 17.31 s. If the student repeatedly misses a teacher flexion there, upweight those pre-dip teacher examples. A 236 mm minimum with a 298.6 mm first percentile gives little reason for a global posture change.

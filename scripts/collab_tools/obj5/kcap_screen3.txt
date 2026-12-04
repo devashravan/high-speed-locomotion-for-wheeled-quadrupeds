@@ -1,0 +1,13 @@
+done subon xkv120 W34 L0 s1
+done subon xkv118 W34 L0 s1
+== W 34, 0 ms, dash window (command step -> 100 m): worst joint's share of time at >= 95 % of its limit (rule < 35 %), wheel speed above 35 / above W
+  x6k3     s1: hip  0.0 % thigh 24.0 % knee 36.8 % wheel 96.5 % -> FAIL | any wheel > 35 rad/s 12.8 % of the time, > W 81.3 %
+  xkv118   s1: hip  0.0 % thigh 18.2 % knee 30.9 % wheel 93.8 % -> FAIL | any wheel > 35 rad/s 19.7 % of the time, > W 80.4 %
+  xkv120   s1: hip  0.0 % thigh 24.6 % knee 35.7 % wheel 94.8 % -> FAIL | any wheel > 35 rad/s 12.6 % of the time, > W 80.3 %
+rt_runs/x6k3/subon_w34_l0_s1                  peak 6.571  100 m  17.24 s  20 m  4.84 s  mean vx 5.80  |pitch| max 0-3 s  3.9 deg  gap 298
+rt_runs/xkv118/subon_w34_l0_s1                peak 6.381  100 m  17.78 s  20 m  4.86 s  mean vx 5.63  |pitch| max 0-3 s  3.9 deg  gap 285
+rt_runs/xkv120/subon_w34_l0_s1                peak 6.552  100 m  17.30 s  20 m  4.84 s  mean vx 5.78  |pitch| max 0-3 s  3.9 deg  gap 296
+== rt_runs/xkv118/subon_w34_l0_s1
+   knee 10: total 30.9 % (drive/brake by |dq| band, % of dash time) 0-6:  0.0/0.0 | 6-9:  0.3/0.2 | 9-10:  1.2/0.3 | 10-10.5:  1.2/0.1 | 10.5-11:  2.2/0.2 | 11-11.5: 14.5/0.2 | 11.5-12.2: 10.2/0.3 | 12.2-99:  0.0/0.0
+   knee 14: total 30.4 % (drive/brake by |dq| band, % of dash time) 0-6:  0.0/0.0 | 6-9:  0.3/0.2 | 9-10:  1.4/0.3 | 10-10.5:  1.2/0.1 | 10.5-11:  2.3/0.2 | 11-11.5: 13.4/0.3 | 11.5-12.2: 10.5/0.4 | 12.2-99:  0.0/0.0
+KCAP3_DONE

@@ -3564,3 +3564,26 @@ drifting-delay switches `XT_B4_JIT_*`). Stage settings and launchers: `scripts/c
 **submission/ is unchanged (`m17a` @4415).** The newer packages are in `runs/m18v_4724`, `runs/m20b_5033`,
 `runs/m22_5342` (each: `final.pt`, `final_weights.pt`, `agent.yaml`, `deploy.yaml`, `MODEL_CARD.md`; gains and
 actuator values untouched).
+
+## 4 – 5 Dec
+
+**Objective 5 — the organiser's wheel limit (actual max wheel speed 33-35 rad/s).** Training from m22 under the new
+limit (W randomised 33-35), with the motor rule "every joint at >= 95 % of its torque limit for < 35 % of the dash":
+- m26 @6000 / @6050: gsat teacher on flat rows, W 33-35 training.
+- m30 @6399: fastest under the limit but fails the wheel-gap and motor rules (kept for reference).
+- m34 → m35 @6500 / @6698: the team lead's proportional shake rule (command drop grows with the shake above the
+  flat-ground level) and a rough-ground speed-estimate bias; much faster on uneven ground and 5 cm blocks.
+- **m36b @6997 = new submission**: rough tiles released to the teacher at full copy weight. Peak 6.37-6.49 m/s, 100 m
+  17.5-17.9 s at W 33-35; uneven 4 cm 4.03 m/s, blocks 5 cm 3.32, blocks 10 cm 14 failures in 108 runs; 0 falls /
+  self-contacts in the gate batteries; knee 34.9-35.3 % at >= 95 % torque.
+
+**Speed push (paused).** Trot levers on m36b (rear-knee swing relief, rear-thigh timing lead) gave no speed. A gait
+search ("gear 3") inside the evaluator: m36b's sprint fitted as a periodic pattern, taken over at speed by a scripted
+controller (`scripts/collab_tools/evaluator/g3_takeover.py`), tuned by CMA-ES (pycma) per leg timing. Best timing
+(rear legs 0.45 of a stride behind front-left) ties m36b at 0 ms (12 seeds: peak 6.41 vs 6.37, 100 m 17.75 vs 17.72 s)
+and is +0.67 m/s peak / -1.05 s at 20 ms delay; bound-type timings ran 4.0-4.6 m/s. Not distilled. Research report on
+fast gaits: `reports/Fast gait options for DHAV Hy.md`.
+
+**Real robot at 5 m/s+ (plan).** `plans/hw5_real_robot_plan.md`. Step 1 command map of m36b (576 dashes, commands 5-7,
+W 33-35, 0 / 20 ms): 0 failures; the lowest command holding >= 5.2 m/s mean and >= 5.0 m/s 10 m splits everywhere is
+5.75 (6.0 gives 0.2 m/s more margin); below ~5.2 m/s the robot mostly rolls, above it the rear knees carry the load.

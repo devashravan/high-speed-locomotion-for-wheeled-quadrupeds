@@ -1,0 +1,120 @@
+[INFO] m30: own calf-hip termination on (c1_own_hip_fl, c1_own_hip_fr, c1_own_hip_rl, c1_own_hip_rr); b1_contact_fail charges B1 or C1: True
+[INFO] m31: wheel-gap floor per lag (0.288, 0.279, 0.254, 0.21) m, push-recovery floor 0.218 m, width 0.02, weight 2.0
+[INFO] m34: front-knee extension hinge weight 1.0 width 2.0 rad/s, onset 0.8 x v_nl 12.165 x speed scale
+[INFO] m30: knee flexion hinge weight 0.25 width 1.0 rad/s at v_nl 12.165 x speed scale
+WARNING: Attach conflict when attaching 'dhav1w' to 'mjlab scene', policy is 'warning'
+timestep: parent has 0.002, child has 0.0005, keeping parent value
+impratio: parent has 1, child has 100, keeping parent value
+integrator: parent has 0, child has 1, keeping parent value
+cone: parent has 0, child has 1, keeping parent value
+
+task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2
+generator: rows 20 cols 5 size (24.0, 24.0) curriculum True difficulty (0.0, 1.0)
+  col 0 obstacles: HfDiscreteObstaclesTerrainCfg(proportion=0.29, size=(10.0, 10.0), flat_patch_sampling=None, obstacle_height_mode='choice', obstacle_width_range=(0.3, 1.0), obstacle_height_range=(0.02, 0.1), num_obstacles=150, platform_width=3.0, horizontal_scale=0.2, vertical_scale=0.005, base_thickness_ratio=1.0, border_width=0.0, square_obstacles=False, origin_z_offset=0.0)
+  col 1 flat: BoxFlatTerrainCfg(proportion=0.36, size=(10.0, 10.0), flat_patch_sampling=None)
+  col 2 random_rough: HfRandomUniformTerrainCfg(proportion=0.31, size=(10.0, 10.0), flat_patch_sampling=None, noise_range=(0.005, 0.1), noise_step=0.005, downsampled_scale=0.2, horizontal_scale=0.2, vertical_scale=0.005, base_thickness_ratio=1.0, border_width=0.0, scale_with_difficulty=True)
+  col 3 a15_uneven: _ScaledCourseCfg(proportion=0.04, size=(10.0, 10.0), flat_patch_sampling=None, num_rows=20)
+  col 4 d2_slope: HfPyramidSlopedTerrainCfg(proportion=0.17647058823529413, size=(10.0, 10.0), flat_patch_sampling=None, slope_range=(0.25, 0.47), platform_width=2.0, inverted=True, border_width=0.25, horizontal_scale=0.1, vertical_scale=0.005, base_thickness_ratio=1.0)
+terrain_origins (20, 5, 3)
+col name            row  tilt_deg  detr_p2p98_cm  max_above_p10_cm  cover>2cm_%  hit_%
+   0 obstacles          0     0.06           3.6              2.0         0.0  100.0
+   0 obstacles          1     0.02           1.6              2.0         0.0  100.0
+   0 obstacles          2     0.02           1.6              2.5         0.4  100.0
+   0 obstacles          3     0.01           1.5              1.5         0.0  100.0
+   0 obstacles          4     0.01           0.1              1.3         0.0  100.0
+   0 obstacles          5     0.01           2.9              3.6         0.4  100.0
+   0 obstacles          6     0.04           1.9              1.8         0.0  100.0
+   0 obstacles          7     0.09           6.1              5.0         4.6  100.0
+   0 obstacles          8     0.09           7.4              4.6         3.8  100.0
+   0 obstacles          9     0.07          10.8              5.7         9.5  100.0
+   0 obstacles         10     0.03           0.3              5.8         1.2  100.0
+   0 obstacles         11     0.02           0.2              2.9         0.3  100.0
+   0 obstacles         12     0.09           2.1              6.3         2.2  100.0
+   0 obstacles         13     0.03           7.1              7.0         3.9  100.0
+   0 obstacles         14     0.10           5.4              7.5         4.1  100.0
+   0 obstacles         15     0.06           6.1              8.0         2.5  100.0
+   0 obstacles         16     0.04           3.5              7.7         1.3  100.0
+   0 obstacles         17     0.38          12.0              9.7         4.1  100.0
+   0 obstacles         18     0.14           8.2              9.5         4.1  100.0
+   0 obstacles         19     0.03           1.9              0.0         0.0  100.0
+   1 flat               0     0.00           0.0              0.0         0.0  100.0
+   1 flat               1     0.00           0.0              0.0         0.0  100.0
+   1 flat               2     0.00           0.0              0.0         0.0  100.0
+   1 flat               3     0.00           0.0              0.0         0.0  100.0
+   1 flat               4     0.00           0.0              0.0         0.0  100.0
+   1 flat               5     0.00           0.0              0.0         0.0  100.0
+   1 flat               6     0.00           0.0              0.0         0.0  100.0
+   1 flat               7     0.00           0.0              0.0         0.0  100.0
+   1 flat               8     0.00           0.0              0.0         0.0  100.0
+   1 flat               9     0.00           0.0              0.0         0.0  100.0
+   1 flat              10     0.00           0.0              0.0         0.0  100.0
+   1 flat              11     0.00           0.0              0.0         0.0  100.0
+   1 flat              12     0.00           0.0              0.0         0.0  100.0
+   1 flat              13     0.00           0.0              0.0         0.0  100.0
+   1 flat              14     0.00           0.0              0.0         0.0  100.0
+   1 flat              15     0.00           0.0              0.0         0.0  100.0
+   1 flat              16     0.00           0.0              0.0         0.0  100.0
+   1 flat              17     0.00           0.0              0.0         0.0  100.0
+   1 flat              18     0.00           0.0              0.0         0.0  100.0
+   1 flat              19     0.00           0.0              0.0         0.0  100.0
+   2 random_rough       0     0.00           0.0              0.0         0.0  100.0
+   2 random_rough       1     0.00           0.5              0.5         0.0  100.0
+   2 random_rough       2     0.01           1.0              1.0         0.0  100.0
+   2 random_rough       3     0.03           1.5              1.4         0.0  100.0
+   2 random_rough       4     0.03           2.0              1.8         0.0  100.0
+   2 random_rough       5     0.02           2.4              2.0         1.2  100.0
+   2 random_rough       6     0.03           2.8              2.6        11.1  100.0
+   2 random_rough       7     0.02           3.2              2.9        20.0  100.0
+   2 random_rough       8     0.05           3.7              3.4        28.5  100.0
+   2 random_rough       9     0.06           4.1              3.7        31.3  100.0
+   2 random_rough      10     0.01           4.5              4.2        39.4  100.0
+   2 random_rough      11     0.02           5.0              4.5        41.1  100.0
+   2 random_rough      12     0.03           5.4              4.8        46.4  100.0
+   2 random_rough      13     0.06           5.6              5.3        50.4  100.0
+   2 random_rough      14     0.04           6.1              5.7        53.8  100.0
+   2 random_rough      15     0.06           6.5              6.2        56.4  100.0
+   2 random_rough      16     0.06           6.7              6.3        59.1  100.0
+   2 random_rough      17     0.04           7.4              6.8        63.8  100.0
+   2 random_rough      18     0.02           7.9              7.1        64.0  100.0
+   2 random_rough      19     0.02           8.4              7.7        67.5  100.0
+   3 a15_uneven         0     0.00           0.0              0.0         0.0  100.0
+   3 a15_uneven         1     0.03           4.8              5.9        71.7  100.0
+   3 a15_uneven         2     0.05           5.0              5.9        73.2  100.0
+   3 a15_uneven         3     0.00           0.0              0.0         0.0  100.0
+   3 a15_uneven         4     0.04           4.7              5.8        70.9  100.0
+   3 a15_uneven         5     0.05           5.0              5.9        72.3  100.0
+   3 a15_uneven         6     0.00           0.0              0.0         0.0  100.0
+   3 a15_uneven         7     0.06          10.5             11.6        71.3  100.0
+   3 a15_uneven         8     0.09          10.2             11.8        73.9  100.0
+   3 a15_uneven         9     0.00           0.0              0.0         0.0  100.0
+   3 a15_uneven        10     0.08          10.1             11.6        72.1  100.0
+   3 a15_uneven        11     0.07          10.2             11.6        72.0  100.0
+   3 a15_uneven        12     0.00           0.0              0.0         0.0  100.0
+   3 a15_uneven        13     0.14          17.2             19.7        73.9  100.0
+   3 a15_uneven        14     0.17          17.7             19.8        74.4  100.0
+   3 a15_uneven        15     0.00           0.0              0.0         0.0  100.0
+   3 a15_uneven        16     0.11          17.6             19.6        76.2  100.0
+   3 a15_uneven        17     0.15          18.0             19.0        75.9  100.0
+   3 a15_uneven        18     0.00           0.0              0.0         0.0  100.0
+   3 a15_uneven        19     0.14          18.1             19.7        76.6  100.0
+   4 d2_slope           0     0.44          56.3             65.4        67.5  100.0
+   4 d2_slope           1     0.46          58.9             68.6        68.0  100.0
+   4 d2_slope           2     0.48          61.3             71.3        67.8  100.0
+   4 d2_slope           3     0.50          64.0             74.3        68.2  100.0
+   4 d2_slope           4     0.52          66.9             77.8        68.5  100.0
+   4 d2_slope           5     0.54          69.2             80.5        68.2  100.0
+   4 d2_slope           6     0.57          71.9             83.5        68.5  100.0
+   4 d2_slope           7     0.58          74.5             86.5        68.3  100.0
+   4 d2_slope           8     0.61          77.2             89.7        68.6  100.0
+   4 d2_slope           9     0.63          79.4             92.2        68.2  100.0
+   4 d2_slope          10     0.65          82.5             95.7        68.6  100.0
+   4 d2_slope          11     0.67          85.0             98.9        68.9  100.0
+   4 d2_slope          12     0.69          87.5            101.6        68.6  100.0
+   4 d2_slope          13     0.71          90.4            105.1        69.2  100.0
+   4 d2_slope          14     0.73          92.6            107.6        68.8  100.0
+   4 d2_slope          15     0.75          95.5            110.8        69.2  100.0
+   4 d2_slope          16     0.77          97.8            113.8        68.9  100.0
+   4 d2_slope          17     0.79         100.6            116.8        69.4  100.0
+   4 d2_slope          18     0.81         103.3            120.3        69.7  100.0
+   4 d2_slope          19     0.83         105.9            123.0        69.7  100.0
+TPROBE_EXIT 0

@@ -1,0 +1,13 @@
+done subon rt3r25 W34 L0 s2
+done subon rt3r15 W34 L0 s2
+done subon rt3r25 W34 L0 s4
+done subon rt3r15 W34 L0 s4
+robust3   s2: T  15.9s  vx 3.79  height 0.434+-0.077  pitch sd 10.8  roll sd  9.6 deg  airborne 36.0 %  stride 3.17 Hz  range thigh F/R 2.07/1.40  calf F/R 1.56/1.15 rad  wheel |w| 26.1  self-contact steps 25
+robust3   s4: T  24.0s  vx 4.74  height 0.458+-0.067  pitch sd  5.9  roll sd  6.5 deg  airborne 46.7 %  stride 3.24 Hz  range thigh F/R 2.01/1.08  calf F/R 1.55/1.04 rad  wheel |w| 26.1  self-contact steps 27
+m35_6500  s2: T  50.6s  vx 2.01  height 0.452+-0.043  pitch sd  4.2  roll sd  4.0 deg  airborne  1.8 %  stride 1.62 Hz  range thigh F/R 0.62/0.61  calf F/R 0.58/0.51 rad  wheel |w| 26.9  self-contact steps 0
+m35_6500  s4: T  49.5s  vx 2.06  height 0.456+-0.036  pitch sd  3.7  roll sd  3.6 deg  airborne  2.0 %  stride 1.48 Hz  range thigh F/R 0.57/0.56  calf F/R 0.64/0.51 rad  wheel |w| 27.3  self-contact steps 0
+rt3r15    s2: T  45.1s  vx 2.27  height 0.451+-0.035  pitch sd  3.8  roll sd  3.6 deg  airborne  3.6 %  stride 0.90 Hz  range thigh F/R 0.57/0.57  calf F/R 0.68/0.64 rad  wheel |w| 28.7  self-contact steps 0
+rt3r15    s4: T  44.0s  vx 2.33  height 0.452+-0.039  pitch sd  3.9  roll sd  4.3 deg  airborne  2.9 %  stride 1.56 Hz  range thigh F/R 0.64/0.59  calf F/R 0.70/0.64 rad  wheel |w| 28.8  self-contact steps 0
+rt3r25    s2: T  41.9s  vx 2.46  height 0.445+-0.041  pitch sd  4.2  roll sd  4.2 deg  airborne  4.8 %  stride 3.70 Hz  range thigh F/R 0.61/0.59  calf F/R 0.74/0.68 rad  wheel |w| 28.7  self-contact steps 0
+rt3r25    s4: T  42.4s  vx 2.42  height 0.451+-0.039  pitch sd  3.8  roll sd  3.4 deg  airborne  5.6 %  stride 0.84 Hz  range thigh F/R 0.61/0.61  calf F/R 0.69/0.68 rad  wheel |w| 29.0  self-contact steps 0
+RGAIT_DONE

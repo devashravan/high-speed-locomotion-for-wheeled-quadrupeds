@@ -1,0 +1,30 @@
+done subon xr1185 W34 L0 s1
+done subon xr119 W34 L0 s1
+done subon xr1185 W34 L0 s2
+done subon xr119 W34 L0 s2
+done subon xw90 W34 L0 s2
+done subon xw90 W34 L0 s1
+== W 34, 0 ms, dash window (command step -> 100 m): worst joint's share of time at >= 95 % of its limit (rule < 35 %), wheel speed above 35 / above W
+  x6k3     s1: hip  0.0 % thigh 24.0 % knee 36.8 % wheel 96.5 % -> FAIL | any wheel > 35 rad/s 12.8 % of the time, > W 81.3 %
+  x6k3     s2: hip  0.0 % thigh 24.4 % knee 37.1 % wheel 96.2 % -> FAIL | any wheel > 35 rad/s 12.8 % of the time, > W 80.4 %
+  xw90     s1: hip  0.0 % thigh 23.5 % knee 36.1 % wheel 31.8 % -> FAIL | any wheel > 35 rad/s  6.0 % of the time, > W 21.9 %
+  xw90     s2: hip  0.0 % thigh 23.7 % knee 36.1 % wheel 31.9 % -> FAIL | any wheel > 35 rad/s  5.8 % of the time, > W 20.8 %
+  xr119    s1: hip  0.0 % thigh 21.1 % knee 33.2 % wheel 30.9 % -> PASS | any wheel > 35 rad/s  4.4 % of the time, > W 20.0 %
+  xr119    s2: hip  0.0 % thigh 22.2 % knee 34.8 % wheel 30.6 % -> PASS | any wheel > 35 rad/s  4.2 % of the time, > W 19.3 %
+  xr1185   s1: hip  0.0 % thigh 20.0 % knee 31.9 % wheel 31.5 % -> PASS | any wheel > 35 rad/s  4.4 % of the time, > W 20.4 %
+  xr1185   s2: hip  0.0 % thigh 19.0 % knee 31.7 % wheel 30.6 % -> PASS | any wheel > 35 rad/s  4.6 % of the time, > W 19.7 %
+rt_runs/x6k3/subon_w34_l0_s1                  peak 6.571  100 m  17.24 s  20 m  4.84 s  mean vx 5.80  |pitch| max 0-3 s  3.9 deg  gap 298
+rt_runs/x6k3/subon_w34_l0_s2                  peak 6.576  100 m  17.18 s  20 m  4.84 s  mean vx 5.82  |pitch| max 0-3 s  4.2 deg  gap 301
+rt_runs/xw90/subon_w34_l0_s1                  peak 6.463  100 m  17.56 s  20 m  4.96 s  mean vx 5.70  |pitch| max 0-3 s  3.6 deg  gap 291
+rt_runs/xw90/subon_w34_l0_s2                  peak 6.482  100 m  17.52 s  20 m  4.94 s  mean vx 5.71  |pitch| max 0-3 s  4.0 deg  gap 290
+rt_runs/xr119/subon_w34_l0_s1                 peak 6.401  100 m  17.72 s  20 m  4.96 s  mean vx 5.64  |pitch| max 0-3 s  3.6 deg  gap 285
+rt_runs/xr119/subon_w34_l0_s2                 peak 6.438  100 m  17.66 s  20 m  4.94 s  mean vx 5.66  |pitch| max 0-3 s  4.0 deg  gap 289
+rt_runs/xr1185/subon_w34_l0_s1                peak 6.408  100 m  17.80 s  20 m  4.96 s  mean vx 5.62  |pitch| max 0-3 s  3.6 deg  gap 284
+rt_runs/xr1185/subon_w34_l0_s2                peak 6.349  100 m  17.84 s  20 m  4.94 s  mean vx 5.61  |pitch| max 0-3 s  4.0 deg  gap 286
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+   pairs={} min_clear=FR_calf_collision1 | trunk_collision
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+   pairs={} min_clear=FL_calf_collision1 | trunk_collision
+COMBO_DONE

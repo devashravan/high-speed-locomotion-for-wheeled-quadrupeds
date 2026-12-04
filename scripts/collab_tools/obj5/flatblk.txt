@@ -1,0 +1,9 @@
+done subon m35_6698 W34 L0 s2
+done subon m35_6698 W34 L0 s1
+done subon rt3q10 W34 L0 s1
+done subon rt3q10 W34 L0 s2
+m35_6698\subon_w34_l0_s1_fb    flat 20-30 m 6.10 | blocks first 11 m 2.96 | blocks section 1.88 m/s over 66 m | airborne  1.8 % | stride 0.87 Hz | thigh swing 0.66 rad | end x 100 m t 43.6 s
+m35_6698\subon_w34_l0_s2_fb    flat 20-30 m 6.07 | blocks first 11 m 1.98 | blocks section 2.04 m/s over 67 m | airborne  1.2 % | stride 1.41 Hz | thigh swing 0.54 rad | end x 100 m t 40.8 s
+rt3q10\subon_w34_l0_s1_fb      flat 20-30 m 6.10 | blocks first 11 m 3.13 | blocks section 1.73 m/s over 31 m | airborne  1.8 % | stride 1.49 Hz | thigh swing 0.60 rad | end x 65 m t 26.3 s
+rt3q10\subon_w34_l0_s2_fb      flat 20-30 m 6.08 | blocks first 11 m 2.72 | blocks section 2.05 m/s over 66 m | airborne  1.7 % | stride 1.30 Hz | thigh swing 0.57 rad | end x 100 m t 40.6 s
+FB_DONE
