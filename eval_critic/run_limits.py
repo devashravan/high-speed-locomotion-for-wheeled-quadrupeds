@@ -13,7 +13,7 @@ Sweeps (2 seeds, both plants, actuator delay 0 and 20 ms unless stated):
   lat      actuator delay 0-50 ms                      olat     sensor delay 0-30 ms
   legtq    leg torque limit x0.9-0.5                   vnl      no-load speed of every motor x0.95-0.7 (battery sag)
   wheelW   wheel free spin 28-38 rad/s (N model)       kp / kd  leg gains x0.6-1.4 / x0.5-1.6
-  mu       ground and wheel friction 0.2-1.0           pl       payload 2.5-12.5 kg, rear corner (+-7 cm, z 14 cm)
+  mu       ground and wheel friction 0.2-1.0           pl       payload 2.5-12.5 kg on a rear trunk corner
   noise / bias / gyro / tilt     sensor errors         soft / roll   soft ground, rolling resistance
   spread   per-joint gain and torque spread            cmd      commanded speed 5-8 m/s
   uneven / blocks / step / slope   terrain at 15 ms   push      150-450 N trunk pushes at 3.5 and 7 m/s
@@ -44,6 +44,9 @@ DASH = ["--cmd-vel", 7, 0, 0, "--distance", 100, "--heading-hold", "line"]
 W0 = 33.0 / 0.8096                                   # free spin [rad/s] at wheel-speed-scale 1 (N33 = 0.8096)
 PLANTS = {"D33": ["--joint-damping-scale", 1, 3.159], "N35": ["--wheel-speed-scale", 0.8632]}
 SEEDS = (0, 1)
+# payload on the trunk top at a corner (trunk box half-size 0.178 x 0.10 x 0.057 m). --com-shift is not used: it places
+# the payload wherever the whole-robot shift needs, i.e. metres out for a light payload.
+PL_X, PL_Y, PL_Z = 0.15, 0.08, 0.10
 MC_N = 120
 
 
@@ -83,8 +86,9 @@ def mc_args(d):
           "--gyro-bias", round(d["gyro"], 3), "--imu-tilt-deg", round(d["tilt"], 2), round(-d["tilt"], 2),
           "--gain-spread", round(d["gspread"], 3), "--torque-spread", round(d["tspread"], 3),
           "--mass-scale", round(d["mass"], 3), "--wheel-radius-scale", round(d["rad"], 3)]
-    if d["pl"] > 0:
-        a += ["--payload-kg", round(d["pl"], 2), "--com-shift", d["plx"], d["ply"], 0.14]
+    if d["pl"] > 0:          # on the trunk top at a corner (plx, ply are the corner signs x 0.07)
+        a += ["--payload-kg", round(d["pl"], 2), "--payload-pos", round(d["plx"] / 0.07 * PL_X, 3),
+              round(d["ply"] / 0.07 * PL_Y, 3), PL_Z]
     return a
 
 
@@ -115,8 +119,8 @@ def cases():
                 for v in (0.2, 0.3, 0.4, 0.5, 0.6, 1.0):
                     add(f"mu@{ms}", v, f"mu{v}_{tag}", *DASH, "--friction", v, "--floor-friction", v, *L)
                 for kg in (2.5, 5, 7.5, 10, 12.5):
-                    add(f"pl@{ms}", kg, f"pl{kg}_{tag}", *DASH, "--payload-kg", kg, "--com-shift", -0.07,
-                        0.07 if s == 0 else -0.07, 0.14, *L)
+                    add(f"pl@{ms}", kg, f"pl{kg}_{tag}", *DASH, "--payload-kg", kg, "--payload-pos", -PL_X,
+                        PL_Y if s == 0 else -PL_Y, PL_Z, *L)
                 for v in (2, 3, 4, 5):
                     add(f"noise@{ms}", v, f"noise{v}_{tag}", *DASH, *L, "--obs-noise", v)
                 for v in (0.03, 0.05, 0.08):
@@ -145,7 +149,7 @@ def cases():
                 add(f"stop@{ms}", "7>-2", f"rev7_{tag}", "--cmd-schedule", "0:7,0,0", "8:-2,0,0", "--duration", 13,
                     "--heading-hold", "heading", *L)
                 add(f"stop@{ms}", "7>0 10kg", f"stop7pl_{tag}", "--cmd-schedule", "0:7,0,0", "8:0,0,0", "--duration",
-                    13, "--heading-hold", "heading", "--payload-kg", 10, "--com-shift", 0.07, 0.07, 0.14, *L)
+                    13, "--heading-hold", "heading", "--payload-kg", 10, "--payload-pos", PL_X, PL_Y, PL_Z, *L)
                 add(f"side@{ms}", "5/0.5", f"side5_{tag}", "--cmd-vel", 5, 0.5, 0, "--duration", 10, *L)
             # wheel free-spin speed itself (N model, so damping stays nominal)
             for W in (28, 30, 31, 32, 33, 34, 35, 36, 38):
