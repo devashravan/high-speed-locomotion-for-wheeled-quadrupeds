@@ -434,6 +434,13 @@ class TrackBCPPO(JointBCPPO):
             w = torch.where(jm, w * float(os.environ.get("XT_B4_JIT_BCW", "0.1")), w)
             sets = dict(sets)
             sets["b4_jit"] = jm
+        if "xt_dr" in obs.keys():                  # plan 41: sprint rows of robots with randomised leg motors, weaker
+            dm = (obs["xt_dr"].reshape(-1) > 0.5) & sets["sprint"]   # copy pull; not stacked on drifting-delay rows
+            if "b4_jit" in sets:
+                dm = dm & ~sets["b4_jit"]
+            w = torch.where(dm, w * float(os.environ.get("XT_W41_BCW", "0.1")), w)
+            sets = dict(sets)
+            sets["w41_dr_sprint"] = dm
         return w, tgt, sets
 
     def _bc_loss(self, batch, n):
@@ -485,6 +492,21 @@ class TrackBCPPO(JointBCPPO):
             m = extras.get("b4_jit_mask") if extras else None
             self._b4_pending = (None if m is None else
                                 m.to(row.device).bool().view(-1) & ~dones.to(row.device).bool().view(-1))
+        if os.environ.get("XT_W41_DR", "0") == "1":                    # plan 41: record the randomised-robot flag
+            st = self.storage                                            # (same timing as the m22 flag above: the
+            if getattr(self, "_dr_buf", None) is None:                   # mask of the obs that chose this action)
+                self._dr_buf = torch.zeros(st.num_transitions_per_env, st.num_envs, dtype=torch.bool, device=self.device)
+                self._dr_pending = None
+            row = self._dr_buf[st.step]
+            if self._dr_pending is None:
+                row.zero_()
+            else:
+                row.copy_(self._dr_pending)
+            m = extras.get("dr_mask") if extras else None
+            # the mask is computed before the reset: rows that just ended start a new robot whose draw is not known
+            # here, so they count as unflagged for one step (full copy weight; as the m22 flag does)
+            self._dr_pending = (None if m is None else
+                                m.to(row.device).bool().view(-1) & ~dones.to(row.device).bool().view(-1))
         super().process_env_step(obs, rewards, dones, extras)
 
     def update(self) -> dict[str, float]:
@@ -494,6 +516,9 @@ class TrackBCPPO(JointBCPPO):
         jit_on = getattr(self, "_b4_buf", None) is not None
         if jit_on:
             self.storage.observations["xt_jit"] = self._b4_buf.clone().float().unsqueeze(-1)
+        dr_on = getattr(self, "_dr_buf", None) is not None
+        if dr_on:
+            self.storage.observations["xt_dr"] = self._dr_buf.clone().float().unsqueeze(-1)
         assert not (self._p_path and self._e_flat) or flat_on, "stage 3: the flat mask is missing (XT_D2_E_FLAT=1 needs the recorder)"
         out = super().update()
         if flat_on:
@@ -574,5 +599,9 @@ class TrackBCPPO(JointBCPPO):
             out["b4_jit_frac"] = float(self._b4_buf.float().mean())
             if "xt_jit" in self.storage.observations.keys():
                 del self.storage.observations["xt_jit"]
+        if dr_on:
+            out["w41_dr_frac"] = float(self._dr_buf.float().mean())
+            if "xt_dr" in self.storage.observations.keys():
+                del self.storage.observations["xt_dr"]
         return out
 # ===== end Objective D2 TrackBC =====

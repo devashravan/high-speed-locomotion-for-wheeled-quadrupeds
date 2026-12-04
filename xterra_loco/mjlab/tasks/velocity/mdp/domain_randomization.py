@@ -464,3 +464,86 @@ def wheel_plant(
     log["Plant/wheel_w_hi"] = hi
     log["Plant/wheel_damping_mean"] = float(b.mean())
     log["Plant/wheel_noload_mean"] = float(v.mean())
+
+
+# Plan 41 (5 Dec 2026, Claude + Codex): per-robot leg PD gain spread, supply sag and leg torque derating, drawn at reset
+# AFTER leg_motor_law (which, with exact_frac 1, restores every leg motor to nominal) and wheel_plant (which writes the
+# wheel no-load speed for this reset). Every value is written from a nominal / freshly written base, so scales never
+# compound across resets. Training only: deploy gains are unchanged.
+#   share `frac` of the robots is randomised (flag env._xt_dr_flag); the rest are nominal reference robots;
+#   kp, kd: one multiplier per robot, times a per-joint spread U(1 - joint_spread, 1 + joint_spread);
+#   sag (shares of ALL robots, drawn inside the randomised group): the speed axis of every motor (leg
+#   velocity_limit_motor, so the measured curve and the knee's zero-torque speed shrink; wheel no-load speed, so the
+#   free spin drops below the plant's W at the plant's damping); torque: leg saturation_effort (scales the measured law).
+def leg_motor_dr(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    frac: float = 0.7,
+    kp_range: tuple[float, float] = (0.75, 1.2),
+    kd_range: tuple[float, float] = (0.7, 1.3),
+    joint_spread: float = 0.05,
+    sag_frac: float = 0.5,
+    sag_range: tuple[float, float] = (0.85, 0.95),
+    tq_frac: float = 0.25,
+    tq_range: tuple[float, float] = (0.8, 1.0),
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> None:
+    from xterra_loco.mjlab.actuator.measured_leg import MeasuredLegActuator
+
+    asset = env.scene[asset_cfg.name]
+    n_all, dev = env.num_envs, env.device
+    if env_ids is None:
+        env_ids = torch.arange(n_all, device=dev)
+    ids = env_ids.to(dev, dtype=torch.long)
+    n = ids.numel()
+    if n == 0:
+        return
+    for name, v in (("_xt_dr_flag", False), ("_xt_dr_sag", 1.0), ("_xt_dr_kp", 1.0), ("_xt_dr_kd", 1.0),
+                    ("_xt_dr_tq", 1.0)):
+        if name not in env.__dict__:
+            env.__dict__[name] = (torch.zeros(n_all, dtype=torch.bool, device=dev) if isinstance(v, bool)
+                                  else torch.full((n_all,), v, device=dev))
+
+    def u(lo_hi, k):
+        return lo_hi[0] + torch.rand(k, device=dev) * (lo_hi[1] - lo_hi[0])
+
+    dr = torch.rand(n, device=dev) < frac
+    one = torch.ones(n, device=dev)
+    kp = torch.where(dr, u(kp_range, n), one)
+    kd = torch.where(dr, u(kd_range, n), one)
+    p_sag = min(1.0, sag_frac / max(frac, 1e-6))
+    p_tq = min(1.0, tq_frac / max(frac, 1e-6))
+    sag = torch.where(dr & (torch.rand(n, device=dev) < p_sag), u(sag_range, n), one)
+    tq = torch.where(dr & (torch.rand(n, device=dev) < p_tq), u(tq_range, n), one)
+    env._xt_dr_flag[ids] = dr
+    env._xt_dr_sag[ids], env._xt_dr_kp[ids], env._xt_dr_kd[ids], env._xt_dr_tq[ids] = sag, kp, kd, tq
+
+    n_leg, n_wheel = 0, 0
+    for a in asset.actuators:
+        if isinstance(a, MeasuredLegActuator):
+            nj = a.stiffness.shape[1]
+            sp_p = torch.where(dr[:, None], 1.0 + (torch.rand(n, nj, device=dev) * 2 - 1) * joint_spread,
+                               torch.ones(n, nj, device=dev))
+            sp_d = torch.where(dr[:, None], 1.0 + (torch.rand(n, nj, device=dev) * 2 - 1) * joint_spread,
+                               torch.ones(n, nj, device=dev))
+            a.stiffness[ids] = a.default_stiffness[ids] * kp[:, None] * sp_p
+            a.damping[ids] = a.default_damping[ids] * kd[:, None] * sp_d
+            a.saturation_effort[ids] = a.sat_nominal[ids] * tq[:, None]
+            a.velocity_limit_motor[ids] = a.vel_nominal[ids] * sag[:, None]
+            n_leg += nj
+        else:
+            vl = getattr(a, "velocity_limit_motor", None)
+            if vl is not None and all("wheel" in t for t in a.target_names):
+                vl[ids] = vl[ids] * sag[:, None]       # wheel_plant wrote it this reset (absolute), so no compounding
+                n_wheel += vl.shape[1]
+    if not env.__dict__.get("_xt_dr_said"):
+        env._xt_dr_said = True
+        print(f"[INFO] leg_motor_dr: {n_leg} leg joints, {n_wheel} wheel joints; frac {frac}, kp {kp_range}, kd {kd_range}, "
+              f"spread {joint_spread}, sag {sag_frac} x {sag_range}, torque {tq_frac} x {tq_range}", flush=True)
+    assert n_leg == 12 and n_wheel == 4, ("leg_motor_dr: expected 12 leg and 4 wheel joints", n_leg, n_wheel)
+    log = env.extras.setdefault("log", {})
+    f = env._xt_dr_flag
+    log["DR/frac"] = float(f.float().mean())
+    log["DR/kp_mean_dr"] = float(env._xt_dr_kp[f].mean()) if bool(f.any()) else 1.0
+    log["DR/sag_share"] = float((env._xt_dr_sag < 0.999).float().mean())
+    log["DR/tq_share"] = float((env._xt_dr_tq < 0.999).float().mean())
