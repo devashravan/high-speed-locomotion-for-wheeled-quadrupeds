@@ -1,6 +1,7 @@
 # Evaluation: the scenario evaluator and its cases
 
-All robustness numbers in `submission/MODEL_CARD.md` and `logs/eval/` come from `eval/scenario/eval_scenario_dhav1w.py`:
+The robustness numbers of the m17a and m14 submissions (`logs/eval/m17a/`, `logs/eval/m14/`) come from
+`eval/scenario/eval_scenario_dhav1w.py`:
 dashes, pushes, obstacles, payload, friction, slopes, delay and the football pitch. The tracking table and CoT come from
 xTerra's `scripts/eval_policy_dhav1w.py`.
 
@@ -62,6 +63,22 @@ folder.
 
 **Push recovery rule:** recovered = the planar speed error is back inside max(0.2, 1.5 × its mean in the second before
 the push), for 0.5 s, within 4 s.
+
+## The m36b battery under the wheel limit: `eval/scenario/zero5.py`
+
+The numbers of the current submission (`submission/MODEL_CARD.md`, `logs/eval/m36b/`) come from `eval/scenario/zero5.py`,
+which runs `eval/scenario/eval_obj4.py` once per (W, cell, seed). `eval_obj4.py` is `eval_scenario_dhav1w.py` plus
+the organiser's actual wheel speed limit W (`XT_WHEEL_W`, as wheel joint damping) and the delay options of the
+sim-to-real work (`--latency-ms lo hi` with `XT_LAT_TAU_MS` for a delay that drifts within a run; stale sensors).
+`zero5.py` always sets `XT_LEG_BRAKE=mirror`, the measured leg curve and sensor noise; cells and seeds are listed at the
+top of the file.
+
+```bash
+mkdir -p /tmp/pkg && cp final.pt deploy.yaml /tmp/pkg/
+Z5_JOBS=8 python eval/scenario/zero5.py run m36b=/tmp/pkg 0-11 35,34,33   # all default cells, seeds 0-11, W 35 / 34 / 33
+Z5_CELLS=blocks10,push python eval/scenario/zero5.py run m36b=/tmp/pkg 12-35 35,34,33
+python eval/scenario/zero5.py report m36b
+```
 
 ## How the results in `logs/eval/` were produced
 

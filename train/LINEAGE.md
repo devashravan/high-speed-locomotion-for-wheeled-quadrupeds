@@ -1,4 +1,4 @@
-# Lineage of the submitted policy (m17a @4415)
+# Lineage of the submitted policy (m36b @6997)
 
 Every stage from training from scratch to the submitted policy, in order. For stage `NN_name`:
 - `checkpoints/NN_name/` holds its end checkpoint (`model_<N>.pt`, the full training state; `_jit.pt` = TorchScript export);
@@ -7,6 +7,7 @@ Every stage from training from scratch to the submitted policy, in order. For st
 - `logs/training/NN_name/` holds the TensorBoard event files and the run log.
 
 Teachers used by the copy stages: `checkpoints/teachers/` (`<teacher>_for_<stage>.pt`), listed in `CHANGES.md` per stage.
+The teachers of stages 58–66 keep the names the stage files use (`m32_teacher.pt` ... `m36b_teacher.pt` for stages 63–66).
 `checkpoints/MANIFEST.txt` lists the md5 of every checkpoint file.
 
 Iteration numbers follow the training runner's update counter. It restarts at warm starts (stages 02, 13, 15, 16, 18,
@@ -71,17 +72,32 @@ Iteration numbers follow the training runner's update counter. It restarts at wa
 | 55_m16f | m15 @3598 | model_3907.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 55_m16f` |
 | 56_m16g | m16f @3907 | model_4106.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 56_m16g` |
 | 57_m17a | m16g @4106 | model_4415.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 57_m17a` |
+| 58_m18v | m17a @4415 | model_4724.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 58_m18v` |
+| 59_m20b | m18v @4724 | model_5033.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 59_m20b` |
+| 60_m22 | m20b @5033 | model_5342.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 60_m22` |
+| 61_m25 | m22 @5342 | model_5651.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 61_m25` |
+| 62_m26 | m25 @5651 | model_6000.pt (run ended at 6050; 6000 used) | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 62_m26` |
+| 63_m32 | m26 @6000 | model_6100.pt (stopped at 6134; 6100 used) | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 63_m32` |
+| 64_m34 | m32 @6100 | model_6399.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 64_m34` |
+| 65_m35 | m34 @6399 | model_6698.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 65_m35` |
+| 66_m36b | m35 @6698 | model_6997.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 66_m36b` |
 
 **Re-running** (step-by-step guide: `REPRODUCE.md`).
-- **Stages 36–57 are one command each:** `bash train/run_stage.sh NN_name`.
+- **Stages 36–66 are one command each:** `bash train/run_stage.sh NN_name`.
   - `train/stages/NN_name.env` is the full environment of the original training process. For stages 36–54 it was
     rebuilt from that run's own settings line through the original launch scripts; the settings line it produces is
-    identical to the original's. Stages 55–57 were launched with these stage files themselves.
+    identical to the original's. Stages 55–66 were launched with these stage files themselves (stages 58–66: comment
+    lines replaced by a header, checkpoint paths rewritten to `checkpoints/NN_name/`).
   - `PARENT=<checkpoint>` starts from your own parent instead of the shipped one.
   - Stage 53's teacher is also rebuilt from shipped files by `bash train/teachers/build_m14_teacher.sh` (identical to the
     teacher used), and stage 45's by `build_p2_teacher.sh`. The teachers of stages 54–57 are the shipped files the
     training used (built with `wshow3.py`, `bramp.py`, `pwrap.py` and `qcalm.py` in `train/teachers/`; settings in
     `CHANGES.md`); they were not rebuilt from scripts.
+  - The nine teachers of stages 58–66 are rebuilt from shipped files by `bash train/teachers/build_teachers_58_66.sh`,
+    which compares each with the shipped file: largest action difference 0 for all nine. Stages 63–66 wrap
+    `model_5500` (`checkpoints/teachers/inputs/`, see its README), a checkpoint outside this chain.
+  - Stages 63–66 hold their payload and steering rows to m26 @6000 (`checkpoints/62_m26/model_6000.pt`), the anchor
+    named in their stage files.
 - **Stages 01–35:** the commands are in the section below: task, parent checkpoint in `checkpoints/`, updates, variables,
   and the code commit for stages 01–11.
 
@@ -109,6 +125,8 @@ it out.
 - Stage 15 ran on a separate code line; its code state and recorded demonstrations are in `configs/15_entry59/code_state/`.
 - The teacher file of stage 45 (p2) was lost and is rebuilt from its recorded settings
   (`train/teachers/build_p2_teacher.sh`, `checkpoints/teachers/m3_for_p2_rebuilt.pt`).
+- Stages 58–66 have not yet been re-run from a fresh clone. The training code in `xterra_loco/` is the tree that trained
+  stage 66; the options of earlier stages default to off in it.
 
 ## Commands for stages 01-35
 

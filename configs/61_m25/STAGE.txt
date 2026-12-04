@@ -1,0 +1,6 @@
+stage 61_m25
+parent: 60_m22 @5342
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2
+end checkpoints: 5651
+updates: 310 updates (5342 to 5651)
+teacher: g1_for_m25.pt, f112_turn_for_m25.pt

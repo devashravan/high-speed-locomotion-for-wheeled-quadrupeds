@@ -1,0 +1,6 @@
+stage 59_m20b
+parent: 58_m18v @4724
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2
+end checkpoints: 5033
+updates: 310 updates (4724 to 5033)
+teacher: smoothc06_for_m20.pt

@@ -1,6 +1,6 @@
 seed: 42
 num_steps_per_env: 48
-max_iterations: 310
+max_iterations: 300
 obs_groups:
   actor: !!python/tuple
   - actor
@@ -8,7 +8,7 @@ obs_groups:
   - critic
 save_interval: 100
 experiment_name: mjlab/dhav1w_phase4_arm21b1
-run_name: m17a
+run_name: m36b
 logger: tensorboard
 wandb_project: mjlab
 wandb_tags: !!python/tuple []
@@ -82,7 +82,7 @@ algorithm:
   anchor_lambda_end: 0.0
   anchor_decay_updates: 1000
   live_learning_epochs: null
-  anchor_mask_key: null
+  anchor_mask_key: e_flat_mask
   anchor_learning_rate: 1.0e-05
   anchor_epochs: 1
   anchor_action_weights: null

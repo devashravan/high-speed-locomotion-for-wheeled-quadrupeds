@@ -1,7 +1,10 @@
 # Model card — DHAV-Hy high-speed locomotion
 
-A velocity-tracking policy for DHAV-Hy (forward, sideways and yaw), checkpoint 4415
-of run `m17a`. It reaches 6.90 m/s peak on flat ground (100 m from standing in 16.6 s).
+A blind velocity-tracking policy for DHAV-Hy (forward, sideways and yaw): checkpoint 6997 of run `m36b`. It is
+trained and tested under the organiser's actual wheel speed limit (33-35 rad/s, modelled as wheel-joint damping), the
+measured leg torque-speed curve and braking = the flipped motoring curve. On flat ground at the top forward command
+(7 m/s) it peaks at 6.37-6.49 m/s and covers 100 m from standing in 17.5-17.9 s (W 35 / 34 / 33). Every joint stays
+at >= 95 % of its torque limit for at most ~35 % of the dash. It is a single trained network.
 
 ## Overview
 
@@ -9,10 +12,10 @@ of run `m17a`. It reaches 6.90 m/s peak on flat ground (100 m from standing in 1
 - **Robot:** DHAV-Hy wheeled quadruped, 16 DoF — 12 leg joints
   (FL/FR/RL/RR × hip/thigh/calf) + 4 driven wheels
 - **Algorithm:** `rsl_rl` PPO (rsl-rl-lib 5.4.0) with a behaviour-cloning term
-  (`TrackBCPPO`); actor MLP `[512, 256, 128]` fed by a velocity-estimator MLP
-  `[256, 128]`, critic MLP `[512, 256, 128]`, ELU, fixed LR
+  (`TrackBCPPO`, copy from a rule-wrapped teacher on selected rows); actor MLP `[512, 256, 128]` fed by a
+  velocity-estimator MLP `[256, 128]`, critic MLP `[512, 256, 128]`, ELU, fixed LR
 - **Control:** 50 Hz. Leg joints take position targets, wheels take velocity
-  targets. Action scales: hip 0.125, thigh/calf 0.25, wheel 5.0.
+  targets. Action scales: hip 0.125, thigh/calf 0.25, wheel 5.0. Gains as in `deploy.yaml` (unchanged).
 
 ## Interfaces
 
@@ -43,67 +46,78 @@ The authoritative machine-readable version of all of this is `deploy.yaml`.
 
 ## Training
 
-- **Command:** `scripts/mjlab/train.py` (task above), `--num_envs 4096`, one run per
-  stage (`bash train/run_stage.sh 57_m17a` for the last one)
-- **Stages:** 57 stages from scratch, each resumed from the previous one; the last
-  runs 310 iterations from checkpoint 4106 to 4415, ~40 min wall clock.
-- **Seed:** 42 · **num_steps_per_env:** 48 · **LR:** 2e-5 fixed · **epochs:** 5 ·
-  **minibatches:** 8 · **γ** 0.99 · **λ** 0.95 · **entropy** 0.001 · **clip** 0.2
-- **Curriculum:** terrain levels (distance-based); forward commands up to 7 m/s on
-  flat, rough and obstacle terrain.
-- **Stack:** mjlab 1.5.3, MuJoCo 3.10.0, MuJoCo-Warp 3.10.0.3, Warp 1.15.0,
-  rsl-rl-lib 5.4.0, PyTorch 2.13.0, NumPy 2.4.6, Python 3.12.7
-- **Hardware:** 1× NVIDIA GeForce RTX 4070 SUPER (12 GB)
+- **Command:** `scripts/mjlab/train.py` (task above), `--num_envs 4096`, one run per stage
+  (`bash train/run_stage.sh 66_m36b`; stage file `train/stages/66_m36b.env`; all 66 stages in `train/LINEAGE.md`).
+- **Lineage:** ... → m22 @5342 (drifting delay) → m26 @6000 (wheel limit 33-35) → m34 → m35 @6698 (shake rule) →
+  **m36b @6997**: 300 iterations from 6698.
+- **Teacher of the last stage:** rt3r25 (`checkpoints/teachers/m36b_teacher.pt`, rebuilt by `train/teachers/build_teachers_58_66.sh`): model_5500 wrapped by the slope rule, a
+  rough-ground speed-estimate bias, X6 command feedback, the proportional shake rule and motor-rule trims; copied on
+  flat unloaded straight rows, true climbs and unloaded rough tiles; payload and steering rows held to m26.
+- **PPO:** **num_steps_per_env** 48 · **LR** 2e-5 fixed · **epochs** 5 · **minibatches** 8 · **γ** 0.99 · **λ** 0.95 ·
+  **entropy** 0.001 · **clip** 0.2 · wheel limit randomised 33-35 rad/s.
+- **Stack:** mjlab 1.5.3, MuJoCo 3.10.0, MuJoCo-Warp 3.10.0.3, Warp 1.15.0, rsl-rl-lib 5.4.0, PyTorch 2.13.0.
 
 ## Artifacts
 
 | File | Purpose | SHA256 |
 |---|---|---|
-| `final.pt` | TorchScript policy, iteration 4415 | `ebeedd460de542ff49b0842cb12afd7721e61ca2c392dcd74f746e73e763683a` |
-| `deploy.yaml` | action/observation/gain contract (schema v2) | `76a1c669be6cc558665f8a81cd7ff015f54953cec0aadcbeb03b93dd3c8a7f3d` |
-| `agent.yaml` | runner config, incl. the activation function | `e1940f19371cd113d96d3f6c3fe9b3228b0fe61b75b43e1075a31698337b8c7f` |
+| `final.pt` | TorchScript policy, iteration 6997 | `fec7bab4f2842e5df6b267cd9ca94c0a1bbef4e500185c6e9802725c824f8e38` |
+| `final_weights.pt` | full checkpoint (actor, critic, estimator) = `checkpoints/66_m36b/model_6997.pt` | `64f841b58ae6669c8bb48b03ad79660d65cff357c7a11c5a6a30752202fc44f7` |
+| `deploy.yaml` | action/observation/gain contract | `d039fa4b58240d32e46a317b8a875bebd036fe202fed7f76bf22f1904753c1e9` |
+| `agent.yaml` | runner config | `3e763c7d23654b3ade0890508af052301fa3b33b8663238f1c9c75b6e830002d` |
 
 ## Evaluation
 
-`scripts/eval_policy_dhav1w.py`, flat terrain, 8 s per command, 2.5 s
-transient discarded. Nominal stance height 0.44049 m.
+**1. Command sweep** — `scripts/eval_policy_dhav1w.py` as shipped (its own motor model), flat terrain, 8 s per
+command, 2.5 s transient discarded (means include the acceleration for the fast rows). No run fell.
 
-| Command | Measured | Height (m) | Fell |
+| Command | Measured mean | Height (m) |
+|---|---|---|
+| vx −1.00 | vx −0.969 | 0.466 |
+| vx −0.50 | vx −0.481 | 0.455 |
+| vx 0.00 | vx +0.000 | 0.437 |
+| vx +0.50 | vx +0.461 | 0.432 |
+| vx +1.00 | vx +0.932 | 0.442 |
+| vx +2.00 | vx +1.929 | 0.461 |
+| vx +3.00 | vx +2.828 | 0.458 |
+| vx +4.00 | vx +3.819 | 0.457 |
+| vx +5.00 | vx +4.607 | 0.446 |
+| vx +6.00 | vx +5.323 | 0.428 |
+| vx +7.00 | vx +6.196 | 0.395 |
+| vy −1.00 | vy −0.911 | 0.471 |
+| vy −0.50 | vy −0.517 | 0.459 |
+| vy +0.50 | vy +0.517 | 0.459 |
+| vy +1.00 | vy +0.915 | 0.471 |
+| ωz −1.00 | ωz −0.895 | 0.447 |
+| ωz −0.50 | ωz −0.445 | 0.435 |
+| ωz +0.50 | ωz +0.446 | 0.435 |
+| ωz +1.00 | ωz +0.895 | 0.447 |
+
+**2. 100 m dash and robustness** — scenario evaluator (`eval/scenario/eval_obj4.py`, battery `eval/scenario/zero5.py`), measured leg curve,
+braking = flipped curve, wheel limit W, observation noise, 12-36 seeds per cell (results: `logs/eval/m36b/`).
+
+| | W 35 | W 34 | W 33 |
 |---|---|---|---|
-| vx −1.00 | vx −0.980 (err 0.020) | 0.467 | no |
-| vx −0.50 | vx −0.487 (err 0.013) | 0.455 | no |
-| vx 0.00 | vx +0.001 (err 0.001) | 0.438 | no |
-| vx +0.50 | vx +0.507 (err 0.007) | 0.435 | no |
-| vx +1.00 | vx +0.991 (err 0.009) | 0.446 | no |
-| vx +2.00 | vx +2.000 (err 0.000) | 0.465 | no |
-| vx +3.00 | vx +2.916 (err 0.084) | 0.461 | no |
-| vx +4.00 | vx +3.856 (err 0.144) | 0.459 | no |
-| vx +5.00 | vx +4.972 (err 0.028) | 0.449 | no |
-| vx +6.00 | vx +5.803 (err 0.197) | 0.423 | no |
-| vx +7.00 | vx +6.176 (err 0.824) | 0.401 | no |
-| vy −1.00 | vy −0.932 | 0.472 | no |
-| vy −0.50 | vy −0.515 | 0.459 | no |
-| vy +0.50 | vy +0.515 | 0.459 | no |
-| vy +1.00 | vy +0.930 | 0.472 | no |
-| ωz −1.00 | yaw err RMS 0.145 | 0.447 | no |
-| ωz −0.50 | yaw err RMS 0.085 | 0.435 | no |
-| ωz +0.50 | yaw err RMS 0.085 | 0.435 | no |
-| ωz +1.00 | yaw err RMS 0.145 | 0.447 | no |
+| 100 m dash, command 7 | 17.53 s | 17.72 s | 17.92 s |
+| peak forward speed | 6.41-6.49 | 6.37-6.41 | 6.28-6.32 |
+| same command, 20 ms action delay | peak 5.78, 18.9 s | 5.73, 19.1 s | 5.68, 19.2 s |
 
-Aggregate over 19 runs: `vx_err_rms` 0.150 m/s, `track_lin_exp` 0.908,
-CoT 1.10, `alive_frac` 1.00, no falls.
+- Uneven ground at command 7: 2 / 4 / 6 / 8 cm → 4.98 / 4.03 / 3.05 / 2.50 m/s, no falls. Blocks 5 cm: 3.32 m/s.
+  Blocks 10 cm: 14 failures in 108 runs (rolls at ~2.1 m/s).
+- Slopes 15 / 25 deg uphill: 3.48 / 2.17 m/s. 10 kg payload, flat: 4.84 m/s. 250 N side push at top speed: 0 failures
+  in 36 runs per W.
+- Commands 5-6.5 (576 dashes, 0 / 20 ms): 0 falls or self-contacts; command 5.75 holds >= 5.2 m/s mean and >= 5.0 m/s
+  over every 10 m.
+- Motor rule (share of the dash at >= 95 % torque, < 35 %): knee 34.9 % at W 33 / 34, 35.1-35.3 % at W 35; others lower.
 
 ## Known limitations
 
-- **Top speed is about 6.9 m/s** (100 m dash peak). The 7 m/s row above is an 8 s
-  mean that still includes the acceleration.
-- **Sideways and yaw are slightly under-tracked at ±1:** ±0.93 m/s and ±0.90 rad/s.
-- **Slower on rough soft ground:** 100 m takes 19–23.5 s on mud, wood chips, farm
-  field and long grass (16.6 s on flat).
-- **Pushes at top speed** are not always recovered within the tolerance (none falls).
-  At 30 ms action delay or 20 % higher joint gains a leg or wheel can touch another.
+- **Top speed is about 6.4 m/s** under the 33-35 rad/s wheel limit; the 7 m/s row of the sweep is a mean incl. acceleration.
+- **Delay that changes during a run** (0-20 ms, held ~100 ms) makes same-side front and rear wheels touch in the
+  sprint in 13-22 of 36 runs; fixed 0 or 20 ms and per-step jitter are clean.
+- **10 cm blocks:** rolls at ~2 m/s and fails 14 of 108 runs.
+- **Under-commanded tracking at high speed:** command 6 gives ~5.3-5.7 m/s, command 5 ~4.6-4.8 m/s.
 - **Not hardware-validated.** Simulation only.
-- **Zero-command stance sits ~0.003 m below nominal** (0.438 vs 0.44049).
 
 ## Reproducing
 

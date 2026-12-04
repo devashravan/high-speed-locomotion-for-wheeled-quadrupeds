@@ -1,18 +1,25 @@
 # DHAV-Hy high-speed locomotion: final submission
 
 A blind (proprioception-only) velocity-tracking policy for xTerra's DHAV-Hy wheeled quadruped.
-**`final.pt`** (repository root, identical to `submission/final.pt`) is checkpoint 4415 of run `m17a`: one TorchScript
-network, 360 inputs (6-frame history of command, IMU and joint states) → 16 joint targets at 50 Hz.
+**`final.pt`** (repository root, identical to `submission/final.pt`) is checkpoint 6997 of run `m36b`: one TorchScript
+network, 360 inputs (6-frame history of command, IMU and joint states) → 16 joint targets at 50 Hz. It is trained
+and tested under the organiser's actual wheel speed limit W (33-35 rad/s), the measured leg torque-speed curve and
+braking limited by the same curve.
 
-| | |
-|---|---|
-| 100 m from standing, command 7 m/s (36 seeds) | 16.6 s, peak 6.90 m/s, held 6.76 m/s; 16.6 s / 6.80 m/s with 10 ms action delay |
-| Tracking (8 s runs, flat) | forward within 0.15 m/s up to 5 m/s, reverse −1 m/s, sideways ±1 m/s (0.93), yaw ±1 rad/s (0.90) |
-| Obstacles at the 7 m/s command (uneven 4 / 8 cm, 10 cm blocks / bars / step, mixed) | 102 of 108 pass, no fall |
-| Pushes 250 N / 0.1 s and sim-to-real cases | 74 of 102 pass, no fall |
-| 10 kg payload, centred and COM shifted | 21 of 21 pass (3 seeds) |
+| | W 35 | W 34 | W 33 |
+|---|---|---|---|
+| 100 m from standing, command 7 m/s | 17.53 s | 17.72 s | 17.92 s |
+| peak forward speed | 6.41-6.49 m/s | 6.37-6.41 m/s | 6.28-6.32 m/s |
+| the same with 20 ms action delay | 18.9 s, peak 5.78 | 19.1 s, 5.73 | 19.2 s, 5.68 |
 
-Details and limitations: `submission/MODEL_CARD.md`. All numbers come from `logs/eval/m17a/`.
+- Uneven ground at command 7 (2 / 4 / 6 / 8 cm): 4.98 / 4.03 / 3.05 / 2.50 m/s, no fall. 5 cm blocks: 3.32 m/s.
+  10 cm blocks: 14 failures in 108 runs.
+- 15 / 25 degree slopes uphill: 3.48 / 2.17 m/s. 10 kg payload: 4.84 m/s. 250 N push at top speed: 0 failures in 36
+  runs per W.
+- Motor rule (share of the dash at >= 95 % of a joint's torque limit, target < 35 %): knee 34.9 % at W 33 / 34,
+  35.1-35.3 % at W 35; every other joint lower.
+
+Details and limitations: `submission/MODEL_CARD.md`. All numbers come from `logs/eval/m36b/` (12-36 seeds per cell).
 
 ## 1. Setup
 
@@ -38,22 +45,24 @@ How it loads and runs: `runners/README.md`.
 
 Step-by-step guide with the expected output of every step: **`REPRODUCE.md`**.
 
-`final.pt` is the end of a 57-stage training chain that starts from random weights (`train/LINEAGE.md`, `CHANGES.md`).
+`final.pt` is the end of a 66-stage training chain that starts from random weights (`train/LINEAGE.md`, `CHANGES.md`).
 Every stage's end checkpoint is shipped, so each link can be re-trained from its shipped parent and compared with the
-shipped result (stages 36-57: one command each). The last link:
+shipped result (stages 36-66: one command each). The last link:
 
 ```bash
-bash train/run_stage.sh 57_m17a smoke         # 13 updates on 256 envs (2-3 min): checks the setup
-bash train/run_stage.sh 57_m17a               # the stage: 310 PPO updates on 4096 envs from m16g @4106 (about 40 min on one RTX 4070 SUPER)
+bash train/run_stage.sh 66_m36b smoke         # 13 updates on 256 envs (2-3 min): checks the setup
+bash train/run_stage.sh 66_m36b               # the stage: 300 PPO updates on 4096 envs from m35 @6698
 ```
 
-- **Start:** `checkpoints/56_m16g/model_4106.pt`. Teacher: `checkpoints/teachers/f2_for_m17.pt`.
-- **Environment:** `train/stages/57_m17a.env` holds every variable of the original training process (the stage file
+- **Start:** `checkpoints/65_m35/model_6698.pt`. Teacher: `checkpoints/teachers/m36b_teacher.pt` (rebuilt and checked by
+  `bash train/teachers/build_teachers_58_66.sh`). Hold and anchor policy: `checkpoints/62_m26/model_6000.pt`.
+- **Environment:** `train/stages/66_m36b.env` holds every variable of the original training process (the stage file
   the run was launched with).
-- **Output:** `logs/him_rsl_rl/mjlab/dhav1w/highspeed/<date>_m17a/`. The checkpoint `model_4415.pt` and its
-  TorchScript export `model_4415_jit.pt` are the `final.pt` candidates. The original export is byte-identical to `final.pt`.
+- **Output:** `logs/him_rsl_rl/mjlab/dhav1w/highspeed/<date>_m36b/`. The checkpoint `model_6997.pt` and its
+  TorchScript export `model_6997_jit.pt` are the `final.pt` candidates. The original export is byte-identical to `final.pt`.
 - **Checked:** re-runs of the links m13 → m14 and m12 → m13 from a fresh clone matched the shipped checkpoints
-  within run-to-run noise (`logs/eval/reproduction/`).
+  within run-to-run noise (`logs/eval/reproduction/`). The links of stages 58-66 have not yet been re-run from a fresh
+  clone.
 - **Determinism:** GPU training is not bit-exact. A re-run gives a policy within run-to-run noise of the shipped one,
   not the same bytes.
 
@@ -71,12 +80,15 @@ python scripts/eval_policy_dhav1w.py --policy final.pt --terrain flat \
   --duration 8 --transient 2.5                       # the tracking table of the model card
 scripts/eval_hs_dhav1w.sh final.pt                   # xTerra's command sweep
 python scripts/sim2sim_mujoco_dhav1w.py --help       # xTerra's MuJoCo driver
+mkdir -p /tmp/pkg && cp final.pt deploy.yaml /tmp/pkg/ &&   python eval/scenario/zero5.py run m36b=/tmp/pkg 0-11 35,34,33   # the m36b battery under the wheel limit (logs/eval/m36b/)
 ```
 
-Evaluation results (speed, CoT, push recovery, payload, obstacles, friction, slopes, torque use, football-pitch
-model) are in `logs/eval/m17a/` (`logs/eval/README.md`). They were produced with the scenario evaluator in `eval/scenario/`; `eval/README.md` lists
-its cases (100 m dash, control, payload, pushes, terrain, friction, sim-to-real, stacked) and how to run them. The motor law in every evaluation is the measured leg
-torque-speed curve with braking limited by the same curve (`scripts/_actuator.py`, default).
+Evaluation results of m36b (100 m dash at 0 / 20 ms delay, braking, pushes, turning, uneven ground, blocks, slopes,
+payload, steady commands, motor-rule shares, each at W 35 / 34 / 33) are in `logs/eval/m36b/` (`logs/eval/m36b/README.md`).
+They were produced with `eval/scenario/eval_obj4.py` (the scenario evaluator with the wheel limit `XT_WHEEL_W` and the
+delay options) driven by `eval/scenario/zero5.py`, with braking limited by the motoring curve (`XT_LEG_BRAKE=mirror`).
+The results of the earlier submissions m17a and m14 are in `logs/eval/m17a/` and `logs/eval/m14/`; `eval/README.md`
+lists the scenario cases and how to run them.
 
 ## 5. Layout
 
@@ -87,16 +99,16 @@ submission/              final.pt, final_weights.pt (training state), deploy.yam
 runners/                 how the policy is defined, loaded and run
 xterra_loco/             environment, rewards, curricula, domain randomisation, PPO + copy term (training code)
 scripts/                 training entry point (scripts/mjlab/train.py), xTerra's evaluation scripts, export / soup tools
-train/                   run_stage.sh + stages/<stage>.env (stages 36-57, one command each), teachers/ (rule-teacher
-                         tools, m14 and p2 teacher builds), LINEAGE.md (all 57 stages and their commands)
+train/                   run_stage.sh + stages/<stage>.env (stages 36-66, one command each), teachers/ (rule-teacher
+                         tools, m14, p2 and stage 58-66 teacher builds), LINEAGE.md (all 66 stages and their commands)
 configs/<stage>/         configs written by each run (env.yaml, agent.yaml, deploy.yaml), settings, launch records
 checkpoints/<stage>/     end checkpoint of every stage; teachers/ = the teacher files the copy stages trained with
 logs/training/<stage>/   TensorBoard curves and run logs of every stage
-logs/eval/               evaluation results behind the model card (m17a/; m14/ = the previous submission)
-eval/                    the scenario evaluator behind those results and its case list (eval/README.md)
+logs/eval/               evaluation results behind the model card (m36b/; m17a/, m14/ = earlier submissions)
+eval/                    the scenario evaluator behind those results (eval/scenario/, zero5.py battery) and its case list
 docs/METHOD.md           rule teachers and copy training (the method of the last stages)
 tests/                   unit and runtime tests (pytest)
-CHANGES.md               every change from xTerra's baseline to m17a, stage by stage
+CHANGES.md               every change from xTerra's baseline to m36b, stage by stage
 report/, presentation/   technical report and novelty slides
 ```
 

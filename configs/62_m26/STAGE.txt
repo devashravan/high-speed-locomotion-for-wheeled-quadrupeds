@@ -1,0 +1,6 @@
+stage 62_m26
+parent: 61_m25 @5651
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2
+end checkpoints: 6000
+updates: 349 of 400 updates (5651 to 6000; the run continued to 6050, not used)
+teacher: g1_for_m25.pt, f112_turn_for_m25.pt

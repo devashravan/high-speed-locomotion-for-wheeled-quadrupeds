@@ -195,6 +195,43 @@ class JointBCPPO(EstimatorPPO):
         return loss_dict
 
 
+
+def _w8_teach(base, x, W, mode: int, r0: float, r1: float, k: float):
+    """m28: W-aware teacher on the m22 jit `base` for a batch x [n, 360] with per-row wheel limit W [n] (wteach.py)."""
+    h = x.shape[-1] // ONE_STEP_WIDTH
+    n = x.shape[0]
+    wh = [3, 7, 11, 15]
+    jv = x[:, 25 * h:41 * h].reshape(n, h, 16).clone()
+    w = jv[:, :, wh] * 20.0
+    g = (40.0 / W.clamp(min=10.0)).view(n, 1, 1)
+    Wv = W.clamp(min=10.0).view(n, 1, 1)
+    if mode == 0:
+        f = g.expand_as(w)
+    else:
+        f = 1.0 + (g - 1.0) * ((w.abs() / Wv - r0) / (r1 - r0)).clamp(0.0, 1.0)
+    ws = w * f
+    jv[:, :, wh] = ws / 20.0
+    x2 = x.clone()
+    x2[:, 25 * h:41 * h] = jv.reshape(n, -1)
+    out = base(x2)
+    if mode < 2:
+        return out
+    lim = lambda v: 14.0 * (1.0 - v / 45.0).clamp(0.05, 1.0)   # noqa: E731
+    t = 5.0 * out[:, wh]
+    wn = w[:, h - 1]
+    if mode == 2:
+        wsn = ws[:, h - 1]
+        rho = 0.5 * (t - wsn) / lim(wsn)
+        if k > 0.0:
+            rho = rho.clamp(max=k)
+        t2 = torch.where(rho > 0.0, wn + 2.0 * rho * lim(wn), t)
+    else:
+        t2 = torch.where(wn > 5.0, torch.minimum(t, wn + k * lim(wn) / 0.5), t)
+    out2 = out.clone()
+    out2[:, wh] = t2.clamp(-45.0, 45.0) / 5.0
+    return out2
+
+
 # ===== Objective D2 TrackBC (27 Nov, design review 144 / 145) =====
 class TrackBCPPO(JointBCPPO):
     """PPO + BC in one loss (JointBCPPO) with a COMMAND-gated hold, read from the newest command frame of the actor
@@ -333,10 +370,19 @@ class TrackBCPPO(JointBCPPO):
                         torch.full_like(w, self._d2_wfree), w)
         t = sets["turn"] & (not self._d2_turn_parent)
         if bool(t.any()):
-            if self._d2_jit is None:
-                self._d2_jit = torch.jit.load(self._d2_path, map_location=a.device)
-                self._d2_jit.eval()
-            tgt[t] = self._d2_jit(a[t]).to(tgt.dtype)
+            w8t = os.environ.get("XT_W8_TEACH", "")
+            if os.environ.get("XT_W8_TURN", "0") == "1" and w8t and "xt_w8" in obs.keys():   # m28: W-aware turn labels
+                if getattr(self, "_w8_base", None) is None:
+                    self._w8_base = torch.jit.load(os.environ["XT_W8_BASE"], map_location=a.device)
+                    self._w8_base.eval()
+                md, r0, r1, kk = (float(v) for v in w8t.split(","))
+                tgt[t] = _w8_teach(self._w8_base, a[t], obs["xt_w8"].reshape(-1)[t].to(a.dtype), int(md), r0, r1, kk).to(tgt.dtype)
+            else:
+                if self._d2_jit is None:
+                    self._d2_jit = torch.jit.load(self._d2_path, map_location=a.device)
+                    self._d2_jit.eval()
+                tgt[t] = self._d2_jit(a[t]).to(tgt.dtype)
+        m35_sets = {}
         if self._p_path:                             # P1: posture teacher labels on the sprint-command rows
             if self._p_jit is None:
                 self._p_jit = torch.jit.load(self._p_path, map_location=a.device)
@@ -353,8 +399,25 @@ class TrackBCPPO(JointBCPPO):
                 # obstacle cases). Its labels apply only on straight rows on a flat tile with no payload; every other
                 # row of the high-command band keeps the parent as target, at weight 1.
                 flat = obs["xt_flat"].reshape(-1).bool()
+                m35_sets = {}
                 if self._s3_all:
                     flat = torch.ones_like(flat)
+                if os.environ.get("XT_W6_SLOPE_TEACH", "0") == "1":    # m26: climbing rows also get the teacher's labels
+                    sin6 = float(os.environ.get("XT_D2_SLOPE_BC_SIN", "0.17"))
+                    inc6 = -a[:, 6 * hh + 3 * (hh - 1)]
+                    old6 = (inc6 > sin6) & (a[:, 3 * (hh - 1)] > 2.5)
+                    if "xt_m35" in obs.keys():
+                        # m35 (design review 254): climb = recorded slope column (unloaded, no push recovery) AND the least nose-up
+                        # tilt over all stored frames (as VBias) above the gate; mild = admitted mild-rough tile, cmd > gate
+                        c35 = obs["xt_m35"].reshape(-1).round().long()
+                        incm = (-a[:, 6 * hh:9 * hh:3]).min(dim=1).values
+                        climb35 = ((c35 & 1) > 0) & (incm > sin6) & (a[:, 3 * (hh - 1)] > 2.5)
+                        mild35 = ((c35 & 2) > 0) & (a[:, 3 * (hh - 1)] > float(os.environ.get("XT_M35_MILD_CX", "3.0")))
+                        m35_sets = {"m35_climb": climb35, "m35_mild": mild35, "m35_old_only": old6 & ~climb35,
+                                    "m35_new_only": climb35 & ~old6}
+                        flat = flat | climb35 | mild35
+                    else:
+                        flat = flat | old6
                 if self._band_w >= 0.0:
                     if self._band_w > 0.0 and bool(pm.any()):
                         tgt[pm] = self._p_jit(a[pm]).to(tgt.dtype)
@@ -364,14 +427,35 @@ class TrackBCPPO(JointBCPPO):
                 cy3, cw3 = a[:, 3 * (hh - 1) + 1], a[:, 3 * (hh - 1) + 2]
                 sets = dict(sets)
                 sets["pband"] = pm
+                sets.update(m35_sets)
                 pm = pm & flat & (cy3.abs() < 0.05) & (cw3.abs() < self._p_cw)
             if bool(pm.any()):
                 sp = min(max((self._updates_done - self._actor_freeze + 1) / self._p_ramp, 0.0), 1.0)
-                tt = self._p_jit(a[pm]).to(tgt.dtype)
+                w8t = os.environ.get("XT_W8_TEACH", "")
+                if w8t and "xt_w8" in obs.keys():           # m28: W-aware teacher with each row's recorded wheel limit
+                    if getattr(self, "_w8_base", None) is None:
+                        self._w8_base = torch.jit.load(os.environ["XT_W8_BASE"], map_location=a.device)
+                        self._w8_base.eval()
+                    md, r0, r1, kk = (float(v) for v in w8t.split(","))
+                    tt = _w8_teach(self._w8_base, a[pm], obs["xt_w8"].reshape(-1)[pm].to(a.dtype), int(md), r0, r1, kk).to(tgt.dtype)
+                else:
+                    tt = self._p_jit(a[pm]).to(tgt.dtype)
                 tgt[pm] = tgt[pm] + sp * (tt - tgt[pm])
                 w = torch.where(pm, torch.full_like(w, self._p_w), w)
+            m36w = os.environ.get("XT_M36_ROUGH_W", "")
+            if m36w and "m35_mild" in m35_sets:
+                v36 = [float(v) for v in m36w.split(",")]
+                cx36 = v36[1] if len(v36) > 1 else 3.0
+                sel36 = m35_sets["m35_mild"]
+                if os.environ.get("XT_M36_REL", "") and "xt_m35" in obs.keys():   # released tiles only (bit 4)
+                    sel36 = (obs["xt_m35"].reshape(-1).round().long() & 4) > 0
+                r36 = pm & sel36 & (a[:, 3 * (hh - 1)] > cx36)
+                w = torch.where(r36, w * v36[0], w)
+                m35_sets["m36_rough"] = r36
             sets = dict(sets)
             sets["pteach"] = pm
+            if "m36_rough" in m35_sets:
+                sets["m36_rough"] = m35_sets["m36_rough"]
             if os.environ.get("XT_M16", "0") == "1":                # m16 (2 Dec): read-out of the rows held to the parent
                 sets["m16_hold"] = ~pm
             if self._launch_w >= 0.0:
@@ -405,6 +489,60 @@ class TrackBCPPO(JointBCPPO):
                 cols += [(1, ro[2]), (5, ro[2]), (2, ro[3]), (6, ro[3])]
             for col, d in cols:
                 tgt[:, col] = tgt[:, col] + og * (d / 0.25)
+        hf32 = os.environ.get("XT_M32_HOLDFIX", "")
+        if hf32 and "pteach" in sets:              # m32: straight held rows get the teacher's motor-rule / gap corrections
+            v32 = [float(v) for v in hf32.split(",")]
+            wa32, wt32, ta32, to32, rp32, cm32 = v32[:6]
+            fa32 = v32[6] if len(v32) > 6 else 0.0     # m34: front-knee early-flexion trim amplitude (kfront.py, design review 253)
+            s32 = min(max((self._updates_done - self._actor_freeze + 1) / max(rp32, 1.0), 0.0), 1.0)
+            h32 = a.shape[-1] // ONE_STEP_WIDTH
+            c032 = 3 * (h32 - 1)
+            cx32, cy32, cw32 = a[:, c032], a[:, c032 + 1], a[:, c032 + 2]
+            band32 = sets.get("pband", torch.ones_like(w, dtype=torch.bool))
+            launch32 = sets.get("plaunch", torch.zeros_like(w, dtype=torch.bool))
+            hold32 = (band32 & ~sets["pteach"] & ~launch32 & (cy32.abs() < 0.05) & (cw32.abs() < self._p_cw)
+                      & (cx32 > cm32))
+            jp32 = h32 * 9 + 16 * (h32 - 1)
+            jv32 = h32 * 25 + 16 * (h32 - 1)
+            g32 = hold32.to(tgt.dtype) * s32
+            wn32 = a[:, jv32:jv32 + 16][:, list(WHEELS)] / 0.05
+            hi32 = (wn32 + wa32 * 14.0 * (1.0 - wn32 / 45.0).clamp(0.0, 2.0) / 0.5) / 5.0
+            tw32 = tgt[:, list(WHEELS)]
+            capd32 = torch.where(wn32 > wt32, torch.minimum(tw32, hi32), tw32).clamp(-9.0, 9.0)
+            tgt[:, list(WHEELS)] = tw32 + g32.unsqueeze(1) * (capd32 - tw32)
+            trim_any = torch.zeros_like(hold32)
+            for col in (10, 14):
+                q32 = a[:, jp32 + col] - 1.37528
+                dq32 = a[:, jv32 + col] / 0.05
+                tr32 = ((-q32 - 1.45) / 0.20).clamp(0.0, 1.0) * ((-dq32 - 8.0) / 2.0).clamp(0.0, 1.0)
+                tgt[:, col] = tgt[:, col] + g32 * ta32 * tr32 / 0.25
+                trim_any = trim_any | (tr32 > 0.0)
+            for col in (9, 13):
+                tgt[:, col] = tgt[:, col] + g32 * to32 / 0.25
+            if fa32 > 0.0:                         # front calves 2 / 6: delta_q = -A C((v-8)/2) C((q+0.08v+1.10)/0.24)
+                for col in (2, 6):
+                    qf32 = a[:, jp32 + col] - 1.44
+                    vf32 = a[:, jv32 + col] / 0.05
+                    gf32 = ((vf32 - 8.0) / 2.0).clamp(0.0, 1.0) * ((qf32 + 0.08 * vf32 + 1.10) / 0.24).clamp(0.0, 1.0)
+                    tgt[:, col] = tgt[:, col] - g32 * fa32 * gf32 / 0.25
+            sets = dict(sets)
+            sets["m32_hold"] = hold32
+            sets["m32_cap"] = hold32 & ((capd32 - tw32).abs() > 1e-6).any(dim=1)
+            sets["m32_trim"] = hold32 & trim_any
+        bcw = float(os.environ.get("XT_D2_SLOPE_BCW", "1.0"))
+        if bcw != 1.0:                            # m18v: weaker copy pull on climbing rows, PPO decides more there
+            hs = a.shape[-1] // ONE_STEP_WIDTH
+            inc = -a[:, 6 * hs + 3 * (hs - 1)]
+            climb = (inc > float(os.environ.get("XT_D2_SLOPE_BC_SIN", "0.17"))) & (a[:, 3 * (hs - 1)] > 2.5)
+            w = torch.where(climb, w * bcw, w)
+            sets = dict(sets)
+            sets["slope_climb"] = climb
+        if "xt_jit" in obs.keys():                 # m22: drifting-delay rows, weaker copy pull (PPO decides there)
+            jm = obs["xt_jit"].reshape(-1) > 0.5
+            w = torch.where(jm, w * float(os.environ.get("XT_B4_JIT_BCW", "0.1")), w)
+            sets = dict(sets)
+            sets["b4_jit"] = jm
+        w = w * float(os.environ.get("XT_W5_BCW", "1.0"))   # m24: global copy-weight multiplier (objective 5 PPO arm)
         return w, tgt, sets
 
     def _bc_loss(self, batch, n):
@@ -428,8 +566,36 @@ class TrackBCPPO(JointBCPPO):
                 tgt[:, list(WHEELS)] = torch.maximum(torch.minimum(tgt[:, list(WHEELS)], hi_t), lo_t)
             mw = mu[:, list(WHEELS)]
             ex = (mw - hi).clamp(min=0.0) + (lo - mw).clamp(min=0.0)
+        ex9 = None
+        w9 = os.environ.get("XT_W9_WB", "")
+        ob9 = batch.observations[:n]
+        if w9 and "xt_w8" in ob9.keys():                # m29: wheel bound relative to the recorded wheel limit W
+            v9 = [float(v) for v in w9.split(",")]
+            al9, fr9, rp9, ww9 = v9[:4]
+            wmin9 = v9[4] if len(v9) > 4 else 0.0        # m34 (4 Dec night): act only on rows with W >= wmin (m33's
+            #   bound at W 28 starved the low-W stride: dash 36.5 s, no legs) - the rule's band is W 33-35
+            s9 = min(max((self._updates_done - self._actor_freeze) / max(rp9, 1.0), 0.0), 1.0)
+            alpha9 = 1.5 + (al9 - 1.5) * s9
+            with torch.no_grad():
+                a9 = ob9["actor"]
+                h9 = a9.shape[-1] // ONE_STEP_WIDTH
+                jv9 = h9 * 25 + 16 * (h9 - 1)
+                wn9 = a9[:, jv9:jv9 + 16][:, list(WHEELS)] / 0.05
+                W9 = ob9["xt_w8"].reshape(-1, 1).to(wn9.dtype)
+                lim9 = 14.0 * (1.0 - wn9 / 45.0).clamp(0.05, 1.0)
+                on9 = (wn9 > fr9 * W9) & (wn9 > 5.0) & (W9 >= wmin9)
+                hi9 = torch.where(on9, (wn9 + alpha9 * lim9 / 0.5) / 5.0, torch.full_like(wn9, 1e6))
+                if "m35_climb" in sets and "pteach" in sets and bool((sets["m35_climb"] & sets["pteach"]).any()):
+                    cl5 = sets["m35_climb"] & sets["pteach"]
+                    clip5 = (tgt[:, list(WHEELS)] - hi9).clamp(min=0.0)[cl5]
+                    self._m35_w9 = (float((clip5 > 1e-4).any(dim=1).float().mean()), float(clip5.mean()))
+                tgt[:, list(WHEELS)] = torch.minimum(tgt[:, list(WHEELS)], hi9)
+            ex9 = (mu[:, list(WHEELS)] - hi9).clamp(min=0.0)
+            self._w9_last = (float(on9.float().mean()), float(ex9.detach().mean()), alpha9)
         per = (mu - tgt).square().mean(dim=-1)
         bc = (w * per).sum() / (w > 0).float().sum().clamp_min(1.0)
+        if ex9 is not None:
+            bc = bc + ww9 * ex9.square().mean()
         if self._e_hipw != self._d2_w["sprint"]:                 # sprint rows: hips held at their own weight
             sp = sets["sprint"].float()
             hip = (mu - tgt)[:, [0, 4, 8, 12]].square().sum(dim=-1) / 16.0
@@ -442,10 +608,61 @@ class TrackBCPPO(JointBCPPO):
             self._grad_diag(batch, n, bc)
         return bc
 
+    def process_env_step(self, obs, rewards, dones, extras) -> None:
+        if float(os.environ.get("XT_B4_JIT_FRAC", "0")) > 0.0:        # m22: record the drifting-delay flag
+            st = self.storage
+            if getattr(self, "_b4_buf", None) is None:
+                self._b4_buf = torch.zeros(st.num_transitions_per_env, st.num_envs, dtype=torch.bool, device=self.device)
+                self._b4_pending = None
+            row = self._b4_buf[st.step]
+            if self._b4_pending is None:
+                row.zero_()
+            else:
+                row.copy_(self._b4_pending)
+            m = extras.get("b4_jit_mask") if extras else None
+            self._b4_pending = (None if m is None else
+                                m.to(row.device).bool().view(-1) & ~dones.to(row.device).bool().view(-1))
+        if os.environ.get("XT_W8", ""):                                # m28: record each transition's wheel limit W
+            st8 = self.storage
+            if getattr(self, "_w8_buf", None) is None:
+                self._w8_buf = torch.full((st8.num_transitions_per_env, st8.num_envs), 40.0, device=self.device)
+                self._w8_pending = None
+            row8 = self._w8_buf[st8.step]
+            if self._w8_pending is None:
+                row8.fill_(40.0)
+            else:
+                row8.copy_(self._w8_pending)
+            m8 = extras.get("w8_W") if extras else None
+            self._w8_pending = None if m8 is None else m8.to(row8.device).float().view(-1).clone()
+        if os.environ.get("XT_M35", "0") == "1":                       # m35: record each transition's terrain class
+            st5 = self.storage
+            if getattr(self, "_m35_buf", None) is None:
+                self._m35_buf = torch.zeros(st5.num_transitions_per_env, st5.num_envs, dtype=torch.int8, device=self.device)
+                self._m35_pending = None
+            row5 = self._m35_buf[st5.step]
+            if self._m35_pending is None:
+                row5.zero_()
+            else:
+                row5.copy_(self._m35_pending)
+            m5 = extras.get("m35_cls") if extras else None
+            self._m35_pending = (None if m5 is None else
+                                 (m5.to(row5.device).long().view(-1) * (~dones.to(row5.device).bool().view(-1)).long())
+                                 .to(torch.int8))
+        super().process_env_step(obs, rewards, dones, extras)
+
     def update(self) -> dict[str, float]:
         flat_on = self._e_flat and getattr(self, "_anchor_mask_buf", None) is not None
         if flat_on:                              # e5: per-transition "flat tile, unloaded" flag for _d2_target
             self.storage.observations["xt_flat"] = self._anchor_mask_buf.clone().float().unsqueeze(-1)
+        jit_on = getattr(self, "_b4_buf", None) is not None
+        if jit_on:
+            self.storage.observations["xt_jit"] = self._b4_buf.clone().float().unsqueeze(-1)
+        w8_on = getattr(self, "_w8_buf", None) is not None
+        if w8_on:
+            self.storage.observations["xt_w8"] = self._w8_buf.clone().unsqueeze(-1)
+        m35_on = getattr(self, "_m35_buf", None) is not None
+        if m35_on:
+            self.storage.observations["xt_m35"] = self._m35_buf.clone().float().unsqueeze(-1)
         assert not (self._p_path and self._e_flat) or flat_on, "stage 3: the flat mask is missing (XT_D2_E_FLAT=1 needs the recorder)"
         out = super().update()
         if flat_on:
@@ -520,7 +737,26 @@ class TrackBCPPO(JointBCPPO):
                             out["s3_copy_rear_knee_off"] = float((ds3 * dt3).sum()) / den3
             if self._e_alpha > 0.0:
                 out["e_wheel_excess_action"], out["e_wheel_over_bound_frac"] = self._e_last
+        if m35_on:
+            b5 = self._m35_buf.long()
+            out["m35_buf_slope"] = float(((b5 & 1) > 0).float().mean())
+            out["m35_buf_mild"] = float(((b5 & 2) > 0).float().mean())
+            if getattr(self, "_m35_w9", None) is not None:
+                out["m35_w9_climb_clip_frac"], out["m35_w9_climb_clip_mag"] = self._m35_w9
+            if "xt_m35" in self.storage.observations.keys():
+                del self.storage.observations["xt_m35"]
         if flat_on and "xt_flat" in self.storage.observations.keys():     # kept until after the diagnostics above
             del self.storage.observations["xt_flat"]
+        if w8_on:
+            out["w8_buf_mean"] = float(self._w8_buf.mean())
+            if getattr(self, "_w9_last", None) is not None:
+                out["w9_on_frac"], out["w9_excess"], out["w9_alpha"] = self._w9_last
+            out["w8_buf_min"] = float(self._w8_buf.min())
+            if "xt_w8" in self.storage.observations.keys():
+                del self.storage.observations["xt_w8"]
+        if jit_on:
+            out["b4_jit_frac"] = float(self._b4_buf.float().mean())
+            if "xt_jit" in self.storage.observations.keys():
+                del self.storage.observations["xt_jit"]
         return out
 # ===== end Objective D2 TrackBC =====

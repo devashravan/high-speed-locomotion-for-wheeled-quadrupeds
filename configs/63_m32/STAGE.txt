@@ -1,0 +1,6 @@
+stage 63_m32
+parent: 62_m26 @6000
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2
+end checkpoints: 6100
+updates: 100 updates (6000 to 6100; stopped at 6134 after the +100 check, 6100 kept)
+teacher: m32_teacher.pt

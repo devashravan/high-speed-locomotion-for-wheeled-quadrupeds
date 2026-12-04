@@ -1,0 +1,6 @@
+stage 58_m18v
+parent: 57_m17a @4415
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2
+end checkpoints: 4724
+updates: 310 updates (4415 to 4724)
+teacher: slopeF25ys2_for_m18t.pt

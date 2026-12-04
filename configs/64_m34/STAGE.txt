@@ -1,0 +1,6 @@
+stage 64_m34
+parent: 63_m32 @6100
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2
+end checkpoints: 6399
+updates: 299 updates (6100 to 6399)
+teacher: m34_teacher.pt
