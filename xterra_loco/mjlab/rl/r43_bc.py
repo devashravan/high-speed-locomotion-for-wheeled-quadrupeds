@@ -17,6 +17,8 @@ import torch
 
 from xterra_loco.mjlab.rl.r14_bc import R14BCPPO
 
+TK = [1, 2, 5, 6, 9, 10, 13, 14]     # thigh and calf outputs of the 16 actions ([hip, thigh, calf, wheel] x 4 legs)
+
 
 class R43BCPPO(R14BCPPO):
     def __init__(self, actor, critic, storage, **kw) -> None:
@@ -28,6 +30,7 @@ class R43BCPPO(R14BCPPO):
         self._r43_pending = None
         self._r43_launch_w = float(os.environ.get("XT_R43_LAUNCH_BCW", "1"))
         self._r43_launch_on = self._r43_launch_w != 1.0
+        self._r43_launch_ramp = int(os.environ.get("XT_R43_LAUNCH_BCW_RAMP", "20"))
         self._r43_lbuf = None
         self._r43_lpending = None
         self._r43_log: dict[str, float] = {}
@@ -63,29 +66,33 @@ class R43BCPPO(R14BCPPO):
         super().process_env_step(obs, rewards, dones, extras)
 
     def _r1_weights(self, obs):
+        """One multiplier per row and output, the MINIMUM of the factors that apply (never stacked; Codex round 2)."""
         W, tgt, sets = super()._r1_weights(obs)
         n = W.shape[0]
         held = sets.get("r14_hold", torch.zeros(n, dtype=torch.bool, device=W.device))
         sprint = sets["sprint"] & ~held
+        f = torch.ones_like(W)
         log = {}
         if self._r43_load_w != 1.0:
             lm = sprint & sets["r1_loaded"] & ~sets["r1_stop"]
-            if bool(lm.any()):
-                W = W.clone()
-                W[lm] = W[lm] * self._r43_load_w
+            f[lm] = torch.clamp(f[lm], max=self._r43_load_w)
             log["r43_load_sprint_rows"] = float(lm.float().mean())
         if self._r43_dr_w != 1.0 and "xt_r43_dr" in obs.keys():
             dm = (obs["xt_r43_dr"].reshape(n) > 0.5) & sprint
-            if bool(dm.any()):
-                W = W.clone()
-                W[dm] = W[dm] * self._r43_dr_w
+            f[dm] = torch.clamp(f[dm], max=self._r43_dr_w)
             log["r43_dr_sprint_rows"] = float(dm.float().mean())
         if self._r43_launch_on and "xt_r43_launch" in obs.keys():
+            # thigh / calf outputs only (hips and wheels keep their copy), ramped 1 -> w over XT_R43_LAUNCH_BCW_RAMP updates
             lm = (obs["xt_r43_launch"].reshape(n) > 0.5) & ~held & ~sets["stand"]
-            if bool(lm.any()):
-                W = W.clone()
-                W[lm] = W[lm] * self._r43_launch_w
+            k = min(1.0, max(0.0, getattr(self, "_updates_done", 0) / max(1, self._r43_launch_ramp)))
+            lw = 1.0 - k * (1.0 - self._r43_launch_w)
+            cols = torch.tensor(TK, device=W.device)
+            sub = f[lm][:, cols]
+            f[lm.nonzero().squeeze(1).unsqueeze(1), cols.unsqueeze(0)] = torch.clamp(sub, max=lw)
             log["r43_launch_rows"] = float(lm.float().mean())
+            log["r43_launch_bcw_now"] = lw
+        if bool((f < 1.0).any()):
+            W = W * f
         self._r43_log = log
         return W, tgt, sets
 

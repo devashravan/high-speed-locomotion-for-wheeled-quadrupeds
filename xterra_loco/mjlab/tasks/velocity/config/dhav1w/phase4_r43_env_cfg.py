@@ -39,6 +39,7 @@ R43_DR = os.environ.get("XT_R43_DR", "0") == "1"
 LAUNCH_W = float(os.environ.get("XT_R43_LAUNCH_W", "0"))
 LAUNCH_THR = math.radians(float(os.environ.get("XT_R43_LAUNCH_THR", "0.75")))
 LAUNCH_RAMP = int(os.environ.get("XT_R43_LAUNCH_RAMP", "30"))
+LAUNCH_CAP = float(os.environ.get("XT_R43_LAUNCH_CAP", "2.0"))    # max excess in units of LAUNCH_SCALE (round 2: 1.0)
 LAUNCH_SCALE = math.radians(float(os.environ.get("XT_R43_LAUNCH_SCALE", "2.0")))
 LAUNCH_FRAC = float(os.environ.get("XT_R43_LAUNCH_FRAC", "0.85"))
 ROLL = _floats("XT_R43_ROLL", "0,0.01,0.01")
@@ -70,7 +71,7 @@ def _r43_launch_nose_down(env):
     thr = ref.clamp(0.0, math.radians(3.5)) + LAUNCH_THR
     launch = ((cmd[:, 0] >= 2.0) & (cmd[:, 1].abs() < 0.05) & (cmd[:, 2].abs() < 0.1)
               & (vx < LAUNCH_FRAC * cmd[:, 0]) & ~fresh)
-    cost = ((p - thr) / LAUNCH_SCALE).clamp(0.0, 2.0).square()
+    cost = ((p - thr) / LAUNCH_SCALE).clamp(0.0, LAUNCH_CAP).square()
     clk = env.__dict__.setdefault("_xt_r43_clock", int(env.common_step_counter))
     a = min(1.0, max(0.0, (int(env.common_step_counter) - clk) / max(1, 48 * LAUNCH_RAMP)))
     cost = a * cost
@@ -89,7 +90,13 @@ def _r43_launch_mask_term(env):
     vx = env.scene["robot"].data.root_link_lin_vel_b[:, 0]
     m = ((cmd[:, 0] >= 2.0) & (cmd[:, 1].abs() < 0.05) & (cmd[:, 2].abs() < 0.1)
          & (vx < LAUNCH_FRAC * cmd[:, 0]) & (env.episode_length_buf > 1))
-    env.extras["launch_mask"] = m
+    # held 0.2 s (10 policy steps) past the end of the hinge window (Codex round 2)
+    hold = env.__dict__.get("_xt_r43_lhold")
+    if hold is None:
+        hold = env._xt_r43_lhold = torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
+    hold[env.episode_length_buf <= 1] = 0
+    hold.copy_(torch.where(m, torch.full_like(hold, 10), (hold - 1).clamp(min=0)))
+    env.extras["launch_mask"] = m | (hold > 0)
     return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
 
 

@@ -37,5 +37,7 @@ fi
 # copy on launch-window rows; R2_LAUNCH_W overrides the hinge weight. The run name gets the suffix R2_TAG.
 [ -n "${R2_LAUNCH_BCW:-}" ] && export XT_R43_LAUNCH_BCW=$R2_LAUNCH_BCW
 [ -n "${R2_LAUNCH_W:-}" ] && export XT_R43_LAUNCH_W=$R2_LAUNCH_W
+# Codex round 2: thigh / calf only, minimum not product, ramp over 20 updates, mask held 0.2 s, hinge capped at 2 deg
+[ -n "${R2_LAUNCH_BCW:-}" ] && export XT_R43_LAUNCH_BCW_RAMP=20 XT_R43_LAUNCH_CAP=1.0
 [ -n "${R2_TAG:-}" ] && { RN=${RN}${R2_TAG}; export XT_R43_RUN=$RN; }
 exec bash scripts/rl_ownfast/r9t_train.sh $B/model_${CK}.pt $RN $NE $IT $DEV -- --learning_rate 1e-5
