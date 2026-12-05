@@ -44,6 +44,7 @@ DASH = ["--cmd-vel", 7, 0, 0, "--distance", 100, "--heading-hold", "line"]
 W0 = 33.0 / 0.8096                                   # free spin [rad/s] at wheel-speed-scale 1 (N33 = 0.8096)
 PLANTS = {"D33": ["--joint-damping-scale", 1, 3.159], "N35": ["--wheel-speed-scale", 0.8632]}
 SEEDS = (0, 1)
+MC2 = False          # --mc2: also the second random-robot set (group "mc2")
 # payload on the trunk top at a corner (trunk box half-size 0.178 x 0.10 x 0.057 m). --com-shift is not used: it places
 # the payload wherever the whole-robot shift needs, i.e. metres out for a light payload.
 PL_X, PL_Y, PL_Z = 0.15, 0.08, 0.10
@@ -181,6 +182,9 @@ def cases():
                         "line", "--push-force", f, "--push-dur", 0.1, "--push-count", 3, "--push-side", "alternate", *T)
     for i, d in enumerate(mc_draws()):
         add("mc", i, f"mc{i:03d}", *DASH, *mc_args(d), "--seed", i % 4)
+    if MC2:   # a second, independent set of random robots (draw seed 2027), for confirmations
+        for i, d in enumerate(mc_draws(seed=2027)):
+            add("mc2", i, f"mc2_{i:03d}", *DASH, *mc_args(d), "--seed", 4 + i % 4)
     return c
 
 
@@ -229,7 +233,7 @@ def summary(labels):
     print("per level: runs | fell / self-contact (wheel-wheel) / body | done | t100 (dash) or held vx | vx err rms | "
           "leg sat | min clearance")
     for g, lvs in groups.items():
-        if g == "mc":
+        if g in ("mc", "mc2"):
             continue
         print(f"\n== {g}")
         for lv, names in lvs.items():
@@ -255,6 +259,8 @@ def summary(labels):
             print(row)
     mc = groups.get("mc", {})
     draws = mc_draws()
+    if MC2 and groups.get("mc2"):
+        mc, draws = groups["mc2"], mc_draws(seed=2027)
     keys = [k for k in draws[0] if k not in ("wmodel", "plx", "ply")]
     for label in labels:
         rows = [(draws[int(lv)], _load(label, ns[0])) for lv, ns in mc.items()]
@@ -307,7 +313,11 @@ def main():
     ap.add_argument("--count", action="store_true", help="print the number of runs per group and exit")
     ap.add_argument("--seeds", default=None, help="comma-separated seeds for the sweeps (default 0,1); extra seeds add "
                     "cells, so pass the same list to --summary")
+    ap.add_argument("--mc2", action="store_true", help="add a second, independent set of 120 random robots (group mc2)")
     a = ap.parse_args()
+    if a.mc2:
+        global MC2
+        MC2 = True
     if a.seeds:
         global SEEDS
         SEEDS = tuple(int(v) for v in a.seeds.split(","))
