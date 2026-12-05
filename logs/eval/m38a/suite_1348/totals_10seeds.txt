@@ -1,0 +1,7 @@
+m36b: seeds 10 n {1348} per seed [1244, 1236, 1245, 1241, 1250, 1258, 1241, 1238, 1255, 1245]  mean 1245.3 sd 7.1  seeds1-9 mean 1245.4
+m40: seeds 10 n {1348} per seed [1251, 1251, 1244, 1250, 1249, 1252, 1251, 1247, 1249, 1247]  mean 1249.1 sd 2.5  seeds1-9 mean 1248.9
+m38: seeds 10 n {1348} per seed [1252, 1250, 1255, 1247, 1254, 1254, 1256, 1252, 1251, 1253]  mean 1252.4 sd 2.6  seeds1-9 mean 1252.4
+m38a: seeds 10 n {1348} per seed [1291, 1292, 1293, 1289, 1287, 1290, 1287, 1280, 1289, 1281]  mean 1287.9 sd 4.4  seeds1-9 mean 1287.6
+m38a-m38 seeds1-9: mean +35.1 t 19.4 better 9/9
+m38a-m40 seeds1-9: mean +38.7 t 24.7 better 9/9
+m38a-m36b seeds1-9: mean +42.1 t 15.8 better 9/9

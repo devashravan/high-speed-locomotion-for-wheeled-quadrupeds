@@ -1,0 +1,6 @@
+108 runs, 0 errors
+
+== command 7.0: failures / n per cell; dash mid-50 mean (min) and slowest split; worst gap; worst pitch; worst duty
+  nominal    | yawhi 0/12 lathi 0/12 relaunch 0/12    | mid50 -                              | gap  286 | pitch   6.1 | duty  37 %
+  drift100   | yawhi 0/12 lathi 0/12 relaunch 0/12    | mid50 -                              | gap  216 | pitch   5.6 | duty  40 %
+  lat6       | yawhi 0/12 lathi 0/12 relaunch 0/12    | mid50 -                              | gap  272 | pitch   5.7 | duty  41 %

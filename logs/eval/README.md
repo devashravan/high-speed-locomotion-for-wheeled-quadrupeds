@@ -1,7 +1,8 @@
-# Evaluation results of final.pt (m36b @6997)
+# Evaluation results of final.pt (m38a @7595)
 
-`m36b/` holds the results of the submitted policy (m36b @6997, under the organiser's wheel limit; see
-`m36b/README.md`). `m17a/` holds those of the submission until 4 Dec (m17a @4415). `m14/` holds those of the
+`m38a/` holds the results of the submitted policy (m38a @7595, under the organiser's wheel limit; see
+`m38a/README.md`). `m38/` holds those of the submission until 5 Dec night (m38 @7296), `m36b/` those of the submission
+before it (m36b @6997). `m17a/` holds those of the submission until 4 Dec (m17a @4415). `m14/` holds those of the
 submission before that (m14 @3289), kept
 for comparison; the table below describes the m14 folders. `reproduction/` holds the fresh-clone re-runs of stages
 52 and 53.

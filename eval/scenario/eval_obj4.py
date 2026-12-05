@@ -389,6 +389,7 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
     _dy95, _dy985 = np.zeros(NUM_JOINTS, dtype=np.int64), np.zeros(NUM_JOINTS, dtype=np.int64)
     _dy_run, _dy_best = np.zeros(NUM_JOINTS, dtype=np.int64), np.zeros(NUM_JOINTS, dtype=np.int64)
     _dy95_hist, _dy985_hist = [], []
+    _da95, _da95_hist = np.zeros(NUM_JOINTS, dtype=np.int64), []
     _dyw40, _dyn = np.zeros(NUM_JOINTS, dtype=np.int64), 0
     tau_peak = np.zeros(NUM_JOINTS)
     dq_peak = np.zeros(NUM_JOINTS)
@@ -682,6 +683,9 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
             _u = np.where(tau_des >= 0.0, _up, _un)
             _o985 = _u >= 0.985
             _dy95 += _u >= 0.95
+            with np.errstate(divide='ignore', invalid='ignore'):
+                _ua = np.where(tau_step >= 0.0, np.where(tau_hi > 1e-9, tau_step / tau_hi, 0.0), np.where(tau_lo < -1e-9, tau_step / tau_lo, 0.0))
+            _da95 += _ua >= 0.95
             _dy985 += _o985
             _dyw40 += np.abs(dq_step) > 40.0
             _dyn += 1
@@ -733,6 +737,7 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
             tau_hist.append(tau_step.copy())
             if _dy:
                 _dy95_hist.append(_dy95.copy())
+                _da95_hist.append(_da95.copy()); _da95[:] = 0
                 _dy985_hist.append(_dy985.copy())
                 _dy95[:] = 0
                 _dy985[:] = 0
@@ -772,6 +777,7 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
     _dy_out = None
     if _dy:
         _dy_out = {"c95": np.asarray(_dy95_hist, dtype=np.int16).reshape(-1, NUM_JOINTS),
+                   "a95": np.asarray(_da95_hist, dtype=np.int16).reshape(-1, NUM_JOINTS),
                    "c985": np.asarray(_dy985_hist, dtype=np.int16).reshape(-1, NUM_JOINTS),
                    "burst985": _dy_best.copy(), "dq_peak": dq_peak.copy(),
                    "over40": _dyw40.copy(), "n_sub": np.asarray(_dyn),

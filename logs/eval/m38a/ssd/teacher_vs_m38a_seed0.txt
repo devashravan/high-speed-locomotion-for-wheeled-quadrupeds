@@ -1,0 +1,12 @@
+cases 1348 1348 1348
+m38           pass 1252  outcomes {'timeout': 5, 'fall': 24, 'self_contact': 52, 'body_contact': 15}
+teacher f220  pass 1296  outcomes {'stall': 2, 'timeout': 3, 'fall': 23, 'self_contact': 14, 'body_contact': 10}
+m38a          pass 1291  outcomes {'timeout': 4, 'self_contact': 25, 'fall': 22, 'stall': 1, 'body_contact': 5}
+m38a vs m38 dash dt +0.123 (n 933); m38a vs teacher -0.119
+m38a vs m38: fixed 47 broken 8
+ fixed themes [('limits:mc', 16), ('7_plus', 6), ('limits:kp', 6), ('limits:kd', 3), ('limits:uneven', 3), ('6_bad_day', 2)]
+ broken [('U-t_blocks10_c7-s0', 'self_contact'), ('M-E-blocks_10cm-s0', 'stall'), ('O-limits-uneven0.1_v5_D33_s0', 'self_contact'), ('O-limits-blocks0.08_D33_s0', 'body_contact'), ('O-limits-rev7_N35_l0_s0', 'fall'), ('O-limits-uneven0.1_v5_N35_s0', 'self_contact'), ('O-sim2real-w_D35_uneven8', 'body_contact'), ('O-slope-g20_r10.5_v5_lat15_s0', 'self_contact')]
+teacher's fixes kept by m38a: 42/52
+FB-NOM-s01 dash time m38 18.61 teacher 19.41 m38a 19.37
+U-v_dash100-s0 dash time m38 18.04 teacher 18.94 m38a 18.58
+M-A-dash_flat-s0 dash time m38 17.92 teacher 18.56 m38a 18.11

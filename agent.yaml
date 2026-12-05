@@ -8,7 +8,7 @@ obs_groups:
   - critic
 save_interval: 50
 experiment_name: mjlab/dhav1w_phase4_arm21b1
-run_name: m38
+run_name: m38a
 logger: tensorboard
 wandb_project: mjlab
 wandb_tags: !!python/tuple []

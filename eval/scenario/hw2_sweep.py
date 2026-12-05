@@ -8,7 +8,7 @@ Per run (hw1_map metrics): ok (no fall / self-contact / missed finish), mid-50 m
 lateral max, pitch |max| (whole run), gap min (50 Hz gate), worst joint duty (dash and cruise).
 Usage: HW_PKG=<folder with final.pt, deploy.yaml> python eval/scenario/hw2_sweep.py <label> <cmds 5.75,6> <seeds 12> [jobs 18] [factors a,b,...] [cells dash,push,...] [W 34]
 Writes obj5/hw2/<label>.jsonl; 'report <file>' prints the table."""
-import glob, json, os, subprocess, sys, tempfile
+import glob, hashlib, json, os, subprocess, sys, tempfile
 import multiprocessing as mp
 import numpy as np
 EV = os.path.dirname(os.path.abspath(__file__))                         # eval/scenario
@@ -99,11 +99,40 @@ def cells(c):
             "over10": ["--cmd-vel", "10", "0", "0", "--distance", "100", "--heading-hold", "line"]}
 
 
+_HZ = {"deploy_hz45.yaml": (0.022, 22), "deploy_hz50.yaml": (0.02, 20), "deploy_hz55.yaml": (0.018, 18)}
+
+
+def _loop_rate_cfg(path):
+    """hz45 / hz50s / hz55 read <package>/deploy_hz<NN>.yaml: the package's deploy.yaml with the policy loop at
+    45.5 / 50 / 55.6 Hz on 1 ms physics (policy_dt 0.022 / 0.020 / 0.018 s, decimation 22 / 20 / 18, sim_dt 0.001).
+    When the package has no such file, write it next to the sweep output from the package's own deploy.yaml."""
+    name = os.path.basename(path)
+    if name not in _HZ or os.path.exists(path):
+        return path
+    dt, dec = _HZ[name]
+    out = os.path.join(OUT, "tmp", hashlib.md5(PK.encode()).hexdigest()[:8] + "_" + name)
+    if not os.path.exists(out):
+        lines = []
+        for ln in open(os.path.join(PK, "deploy.yaml")).read().splitlines():
+            k = ln.split(":", 1)[0]
+            if k == "policy_dt":
+                ln = f"policy_dt: {dt}"
+            elif k == "decimation":
+                ln = f"decimation: {dec}"
+            elif k == "sim_dt":
+                ln = "sim_dt: 0.001"
+            lines.append(ln)
+        tmp = out + f".{os.getpid()}"
+        open(tmp, "w").write("\n".join(lines) + "\n")
+        os.replace(tmp, out)
+    return out
+
+
 def one(job):
     c, fac, cell, W, seed = job
     d = tempfile.mkdtemp(prefix="hw2_", dir=os.path.join(OUT, "tmp"))
     args, fenv = FACTORS[fac]
-    args = [a.replace("{pk}", PK) for a in args]
+    args = [_loop_rate_cfg(a.replace("{pk}", PK)) if "{pk}" in a else a for a in args]
     fenv = dict(fenv); fenv.setdefault("XT_TICKMISS_SEED", str(seed)) if "XT_TICKMISS_P" in fenv else None
     ph = 0.021 * (seed % 12) + 0.0035 * ((seed // 12) % 6)   # seeds 0-11 unchanged; fresh seeds fill phases between
     fenv = {k: v.format(t0=f"{6.0 + ph:.3f}", t9=f"{9.0 + ph:.3f}", t8=f"{8.0 + ph:.3f}") for k, v in fenv.items()}
@@ -111,7 +140,7 @@ def one(job):
                OMP_NUM_THREADS="1", CUDA_VISIBLE_DEVICES="-1", PYTHONPATH=EV, **fenv)
     for k in ("XT_G3",):
         env.pop(k, None)
-    cmd = [PY, "-W", "ignore", "scripts/eval_obj4.py", "--policy", os.path.join(PK, "final.pt"), "--deploy-cfg",
+    cmd = [PY, "-W", "ignore", "eval_obj4.py", "--policy", os.path.join(PK, "final.pt"), "--deploy-cfg",
            os.path.join(PK, "deploy.yaml"), "--name", cell, "--seed", str(seed), "--noise-seed", str(seed), "--obs-noise", "1",
            "--leg-curve", "measured", "--no-plot", "--out", d] + cells(c)[cell] + args
     r = {"cmd": c, "fac": fac, "cell": cell, "W": W, "seed": seed}

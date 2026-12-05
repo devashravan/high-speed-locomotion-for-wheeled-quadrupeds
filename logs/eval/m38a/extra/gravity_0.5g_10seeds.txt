@@ -1,0 +1,26 @@
+| case | m36b | m38 | m38a | main failure |
+|---|---|---|---|---|
+| FB-NOM-s01 | 10/10 | 10/10 | 10/10 |  |
+| FB-BRAKE-s01 | 7/10 | 6/10 | 5/10 | FALL 12 |
+| FB-YAW-L-s01 | 10/10 | 10/10 | 10/10 |  |
+| FB-MUSTRIP-s01 | 10/10 | 10/10 | 10/10 |  |
+| CMD-STAND | 10/10 | 10/10 | 10/10 |  |
+| CMD-V4 | 10/10 | 10/10 | 10/10 |  |
+| CMD-V6 | 10/10 | 10/10 | 10/10 |  |
+| CMD-STOP-4 | 10/10 | 10/10 | 10/10 |  |
+| CMD-FWD-REV | 10/10 | 10/10 | 10/10 |  |
+| CMD-TURN4-L | 10/10 | 10/10 | 10/10 |  |
+| CMD-HS-STEER-6 | 10/10 | 10/10 | 10/10 |  |
+| CMD-STOPGO | 10/10 | 10/10 | 10/10 |  |
+| TER-UNEVEN6-V4-s01 | 10/10 | 10/10 | 10/10 |  |
+| SLP-UP15-V2 | 10/10 | 10/10 | 10/10 |  |
+| SLP-STOP15 | 10/10 | 10/10 | 10/10 |  |
+| PAY-C-V4 | 10/10 | 10/10 | 10/10 |  |
+| PAY-HIGH-STOP4 | 0/10 | 0/10 | 0/10 | FALL 30 |
+| PSH-CRUISE-L-V6 | 10/10 | 10/10 | 10/10 |  |
+| PSH-STOP-L | 0/10 | 0/10 | 0/10 | FALL 30 |
+| S2H-A-D20 | 9/10 | 5/10 | 7/10 | self-contact 5, FALL 4 |
+| **passes (of 200)** | **176** | **171** | **172** | |
+m36b: per seed [18, 17, 18, 18, 18, 16, 18, 17, 18, 18]  mean 17.6 / 20, sd 0.7; failures {'FALL': 23, 'self-contact': 1}; 100 m football dash 20.92 s (n 10)
+m38: per seed [17, 17, 16, 18, 17, 17, 17, 17, 17, 18]  mean 17.1 / 20, sd 0.5; failures {'FALL': 26, 'self-contact': 3}; 100 m football dash 21.20 s (n 10)
+m38a: per seed [17, 17, 17, 17, 18, 18, 16, 17, 18, 17]  mean 17.2 / 20, sd 0.6; failures {'FALL': 27, 'self-contact': 1}; 100 m football dash 21.18 s (n 10)

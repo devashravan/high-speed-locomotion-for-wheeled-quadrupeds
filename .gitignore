@@ -25,3 +25,8 @@ xterra_loco/mjlab/assets/dhav1w/xmls/scene_**
 
 # NOTE: submission/ is intentionally NOT ignored — your final.pt, deploy.yaml,
 # agent.yaml and MODEL_CARD.md must be committed. See README section 1.
+# evaluator run folders (results worth keeping are copied to logs/eval/)
+eval/scenario/z5_runs/
+eval/scenario/motor_rules/
+eval/scenario/hw2/
+eval/scenario/zero5_*.json

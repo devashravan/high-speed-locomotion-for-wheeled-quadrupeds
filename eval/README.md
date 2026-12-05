@@ -66,8 +66,8 @@ the push), for 0.5 s, within 4 s.
 
 ## The battery under the wheel limit: `eval/scenario/zero5.py`
 
-The battery numbers of the current submission (`submission/MODEL_CARD.md`, `logs/eval/m38/`; the previous submission
-in `logs/eval/m36b/`) come from `eval/scenario/zero5.py`,
+The battery numbers of the current submission (`submission/MODEL_CARD.md`, `logs/eval/m38a/`; the previous submissions
+in `logs/eval/m38/` and `logs/eval/m36b/`) come from `eval/scenario/zero5.py`,
 which runs `eval/scenario/eval_obj4.py` once per (W, cell, seed). `eval_obj4.py` is `eval_scenario_dhav1w.py` plus
 the organiser's actual wheel speed limit W (`XT_WHEEL_W`, as wheel joint damping) and the delay options of the
 sim-to-real work (`--latency-ms lo hi` with `XT_LAT_TAU_MS` for a delay that drifts within a run; stale sensors).
@@ -76,14 +76,30 @@ top of the file.
 
 ```bash
 mkdir -p /tmp/pkg && cp final.pt deploy.yaml /tmp/pkg/
-Z5_JOBS=8 python eval/scenario/zero5.py run m38=/tmp/pkg 0-11 35,34,33   # all default cells, seeds 0-11, W 35 / 34 / 33
-Z5_CELLS=blocks10,push python eval/scenario/zero5.py run m38=/tmp/pkg 12-35 35,34,33
-python eval/scenario/zero5.py report m38
+Z5_JOBS=8 python eval/scenario/zero5.py run m38a=/tmp/pkg 0-11 35,34,33   # all default cells, seeds 0-11, W 35 / 34 / 33
+Z5_CELLS=blocks10,push python eval/scenario/zero5.py run m38ax=/tmp/pkg 12-35 35,34,33
+python eval/scenario/zero5.py report m38a m38ax
+```
+
+m38a's battery also ran the payload and terrain-severity cells (`Z5_CELLS=...,un2c7,un4c7,un6c7,un8c7,blk5c7,pl10,pl10f,pl10s,pl10u4`).
+
+## The motor rule: `eval/scenario/motor_rules.py`
+
+The team's motor rule: every joint at >= 95 % of its signed torque limit for < 35 % of the 100 m dash (command step
+to 100 m), wheels above 35 rad/s as rarely as possible. With `XT_EVAL_DUTY=1`, `eval_obj4.py` counts per physics step
+the applied torque at >= 95 % of the limit at that speed (`a95`) and the requested torque at >= 95 % (`c95`, reads
+higher); `motor_rules.py` runs the dashes (W 35 / 34 / 33, seeds 1-3, 0 ms) and prints the worst joint of each type.
+It reproduces the published m36b and m38 tables (`logs/eval/m36b/motor_rules_6997.txt`, `logs/eval/m38/motor_rules_7296.txt`,
+made with a laptop script that was not kept) within 0.4 points.
+
+```bash
+python eval/scenario/motor_rules.py run m38a=/tmp/pkg      # 9 dashes, then the table
 ```
 
 ## The sim-to-real sweep: `eval/scenario/hw2_sweep.py`
 
-Stage 67 (m38) was chosen and checked with this sweep (results: `logs/eval/m38/hw2/`, one JSON line per run). It runs
+Stage 67 (m38) was chosen and checked with this sweep (results: `logs/eval/m38/hw2/`, one JSON line per run); stage 68
+(m38a) was qualified with it (`logs/eval/m38a/hw2/`). It runs
 `eval_obj4.py` at a command (7.0 for the submission) on four tasks: `dash` (100 m from standing), `push` (the dash
 with a 250 N, 0.1 s side push at 9 s), `brake` (command released at 8 s; pass = a real stop: planar speed < 0.25 m/s
 through the last 0.5 s, no reversal) and `un4` (100 m on 4 cm uneven ground); a run fails on a fall, a self-contact
@@ -99,7 +115,7 @@ or an unfinished task. Factors (each a set of evaluator switches, all off by def
 | operator cells | `yawhi`, `lathi`, `relaunch`, `rev` (full reverse at cruise), `over10` (stick past the clip) |
 
 ```bash
-HW_PKG=/tmp/pkg HW_SEED0=10000 python eval/scenario/hw2_sweep.py qual 7.0 60 8 nominal,drift100,jump,miss2,kp1.2 dash,push,brake,un4 34
+HW_PKG=/tmp/pkg HW_SEED0=10000 python eval/scenario/hw2_sweep.py qual 7.0 60 8 nominal,drift100,jump,miss2,kp1.2,tick2,kp1.2kd1.2,realsag dash,push,brake,un4 34
 python eval/scenario/hw2_sweep.py report eval/scenario/hw2/qual.jsonl
 ```
 

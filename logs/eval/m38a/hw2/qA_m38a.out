@@ -1,0 +1,11 @@
+1920 runs, 0 errors
+
+== command 7.0: failures / n per cell; dash mid-50 mean (min) and slowest split; worst gap; worst pitch; worst duty
+  nominal    | dash 0/60 push 0/60 brake 0/60 un4 0/60 | mid50 5.88 (5.85) split 5.81         | gap  215 | pitch   8.8 | duty  45 %
+  drift100   | dash 0/60 push 0/60 brake 0/60 un4 5/60 | mid50 5.70 (5.65) split 5.58         | gap  169 | pitch  10.8 | duty  44 %
+  kp1.2      | dash 0/60 push 0/60 brake 1/60 un4 0/60 | mid50 6.24 (6.22) split 6.15         | gap  226 | pitch  71.0 | duty  51 %
+  tick2      | dash 2/60 push 2/60 brake 1/60 un4 1/60 | mid50 5.82 (5.75) split 5.59         | gap  157 | pitch   8.8 | duty  45 %
+  jump       | dash 0/60 push 0/60 brake 0/60 un4 0/60 | mid50 5.84 (5.82) split 5.71         | gap  187 | pitch   8.9 | duty  45 %
+  miss2      | dash 5/60 push 5/60 brake 5/60 un4 0/60 | mid50 5.83 (5.71) split 5.42         | gap  157 | pitch  10.3 | duty  45 %
+  kp1.2kd1.2 | dash 0/60 push 0/60 brake 4/60 un4 0/60 | mid50 6.29 (6.23) split 6.19         | gap  214 | pitch  71.0 | duty  79 %
+  realsag    | dash 0/60 push 0/60 brake 0/60 un4 0/60 | mid50 5.46 (5.38) split 5.18         | gap  177 | pitch  10.9 | duty  98 %

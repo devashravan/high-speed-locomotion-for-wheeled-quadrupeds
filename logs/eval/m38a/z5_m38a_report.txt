@@ -1,0 +1,36 @@
+== m38asub: frozen policy under wheel limit W (rad/s); failures = fall / self-contact / not finished
+failures      dash0   dash20    brake     push     turn   uneven blocks10  slope15  slope25     cmd2     cmd3     cmd4     cmd5     cmd6  drift20    un2c7    un4c7    un6c7    un8c7   blk5c7     pl10    pl10f    pl10s   pl10u4
+  W 35       0/12     0/12     0/12     0/12     0/12     0/12     1/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12  
+  W 34       0/12     0/12     0/12     0/12     0/12     0/12     1/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12  
+  W 33       0/12     0/12     0/12     0/12     0/12     0/12     2/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     1/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12     0/12  
+dash        peak0   time0   t20m0  | peak20  time20 | wheel mean / peak rad/s, share above W, mean wheel torque N.m, min gap mm
+  W 35     6.073  18.37  4.83  | 5.707  19.13 | 32.0 / 37.5, 2 %, +3.44, 274
+  W 34     5.981  18.64  4.90  | 5.639  19.36 | 31.1 / 36.3, 2 %, +3.73, 276
+  W 33     5.890  18.95  4.99  | 5.580  19.58 | 30.3 / 35.2, 2 %, +4.03, 274
+other       slope15 up  slope25 up | cmd2   cmd3   cmd4   cmd5  (mean speed) | turn wz | stop m
+  W 35     3.15        2.17       | 2.01  2.91  4.01  4.75                | 0.49    | 9.2
+  W 34     3.06        2.12       | 2.01  2.95  4.05  4.77                | 0.49    | 9.1
+  W 33     2.96        2.08       | 2.01  3.00  4.09  4.79                | 0.48    | 8.9
+== m38asubx: frozen policy under wheel limit W (rad/s); failures = fall / self-contact / not finished
+failures       push blocks10
+  W 35       0/24     3/24  
+  W 34       0/24     7/24  
+  W 33       0/24     4/24  
+dash        peak0   time0   t20m0  | peak20  time20 | wheel mean / peak rad/s, share above W, mean wheel torque N.m, min gap mm
+Traceback (most recent call last):
+  File "/home2/home/narmety_vamshi/rith_wheeltest/fsub/eval/scenario/zero5.py", line 153, in <module>
+    run(sys.argv[2:]) if sys.argv[1] == "run" else report(sys.argv[2:])
+                                                   ^^^^^^^^^^^^^^^^^^^^
+  File "/home2/home/narmety_vamshi/rith_wheeltest/fsub/eval/scenario/zero5.py", line 144, in report
+    f"{100 * mean([r['w_over'] for r in a]):.0f} %, {mean([r['w_tau'] for r in a]):+.2f}, {np.nanmin([r['gap'] for r in a + b]):.0f}")
+                                                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home2/home/narmety_vamshi/.conda/envs/dhav/lib/python3.12/site-packages/numpy/lib/_nanfunctions_impl.py", line 363, in nanmin
+    res = np.amin(a, axis=axis, out=out, **kwargs)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home2/home/narmety_vamshi/.conda/envs/dhav/lib/python3.12/site-packages/numpy/_core/fromnumeric.py", line 3278, in amin
+    return _wrapreduction(a, np.minimum, 'min', axis, None, out,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home2/home/narmety_vamshi/.conda/envs/dhav/lib/python3.12/site-packages/numpy/_core/fromnumeric.py", line 83, in _wrapreduction
+    return ufunc.reduce(obj, axis, dtype, out, **passkwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: zero-size array to reduction operation minimum which has no identity

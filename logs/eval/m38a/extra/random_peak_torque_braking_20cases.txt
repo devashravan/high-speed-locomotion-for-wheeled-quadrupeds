@@ -1,0 +1,25 @@
+| case | torque scale | braking | m36b | m38 | m38a |
+|---|---|---|---|---|---|
+| FB-NOM-s01 | 0.752 | mirror | pass 19.32 s | pass 19.56 s | pass 20.20 s |
+| FB-BRAKE-s01 | 0.771 | mirror | pass | pass | pass |
+| FB-YAW-L-s01 | 0.874 | plateau | pass | pass | pass |
+| FB-MUSTRIP-s01 | 0.926 | mirror | pass 18.78 s | self-contact | pass 19.69 s |
+| CMD-STAND | 0.824 | mirror | pass | pass | pass |
+| CMD-V4 | 0.890 | plateau | pass | pass | pass |
+| CMD-V6 | 0.772 | plateau | pass | pass | pass |
+| CMD-STOP-4 | 0.846 | mirror | pass | pass | pass |
+| CMD-FWD-REV | 0.974 | plateau | pass | pass | pass |
+| CMD-TURN4-L | 0.990 | mirror | pass | pass | pass |
+| CMD-HS-STEER-6 | 0.936 | mirror | pass | pass | pass |
+| CMD-STOPGO | 0.796 | plateau | pass | pass | pass |
+| TER-UNEVEN6-V4-s01 | 0.897 | plateau | pass 9.09 s | pass 8.96 s | pass 9.50 s |
+| SLP-UP15-V2 | 0.977 | plateau | pass 7.66 s | pass 7.76 s | pass 7.80 s |
+| SLP-STOP15 | 0.760 | plateau | pass | pass | pass |
+| PAY-C-V4 | 0.992 | mirror | pass | pass | pass |
+| PAY-HIGH-STOP4 | 0.949 | plateau | pass | pass | pass |
+| PSH-CRUISE-L-V6 | 0.784 | mirror | pass | pass | pass |
+| PSH-STOP-L | 0.912 | plateau | pass | pass | pass |
+| S2H-A-D20 | 0.802 | plateau | pass 20.85 s | pass 20.74 s | pass 20.80 s |
+| **passes** | | | **20 / 20** | **19 / 20** | **20 / 20** |
+nominal (torque 1.0, mirror braking, same seed): {'m36b': 20, 'm38': 20, 'm38a': 20}
+draws: plateau 11 mirror 9 torque scale min 0.75 mean 0.87

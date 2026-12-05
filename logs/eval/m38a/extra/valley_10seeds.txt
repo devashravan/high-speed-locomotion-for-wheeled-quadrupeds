@@ -1,0 +1,16 @@
+| seed | m36b | m38 | m38a |
+|---|---|---|---|
+| 0 | pass (slope 65%, roll 11°) | pass (slope 67%, roll 10°) | pass (slope 66%, roll 13°) |
+| 1 | pass (slope 69%, roll 13°) | pass (slope 71%, roll 13°) | pass (slope 71%, roll 12°) |
+| 2 | pass (slope 37%, roll 14°) | pass (slope 37%, roll 14°) | pass (slope 38%, roll 14°) |
+| 3 | pass (slope 44%, roll 12°) | pass (slope 44%, roll 11°) | pass (slope 44%, roll 12°) |
+| 4 | pass (slope 51%, roll 13°) | pass (slope 51%, roll 13°) | pass (slope 51%, roll 13°) |
+| 5 | pass (slope 59%, roll 11°) | pass (slope 60%, roll 12°) | pass (slope 59%, roll 11°) |
+| 6 | pass (slope 64%, roll 15°) | pass (slope 63%, roll 15°) | pass (slope 63%, roll 15°) |
+| 7 | pass (slope 60%, roll 12°) | pass (slope 61%, roll 12°) | pass (slope 61%, roll 12°) |
+| 8 | pass (slope 76%, roll 13°) | pass (slope 76%, roll 13°) | pass (slope 76%, roll 13°) |
+| 9 | pass (slope 73%, roll 13°) | pass (slope 72%, roll 13°) | pass (slope 71%, roll 13°) |
+| **passes** | **10 / 10** | **10 / 10** | **10 / 10** |
+m36b: time on the slopes 60%, highest lateral offset 2.83 m, max roll 15° (mean of per-run max 13°), failures {}
+m38: time on the slopes 60%, highest lateral offset 2.83 m, max roll 15° (mean of per-run max 13°), failures {}
+m38a: time on the slopes 60%, highest lateral offset 2.82 m, max roll 15° (mean of per-run max 13°), failures {}

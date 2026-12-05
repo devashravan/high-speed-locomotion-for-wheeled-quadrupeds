@@ -3,7 +3,7 @@
 The early stages (`train/LINEAGE.md`) are ordinary PPO with rewards, curricula and domain randomisation, described
 stage by stage in `CHANGES.md`. From stage 27 (`w2a`) most stages refine the policy by **copy training**: PPO (or pure
 imitation in 27–30) with a behaviour-cloning term toward a *teacher*, usually the parent policy with small
-hand-written rules around it. From stage 36 (`d2a`) this is one algorithm, `TrackBCPPO`, used unchanged up to the submitted m38.
+hand-written rules around it. From stage 36 (`d2a`) this is one algorithm, `TrackBCPPO`, used unchanged up to the submitted m38a (stage 68).
 This file explains that procedure. The code of every part is in this repository.
 
 ## 1. The policy
@@ -139,6 +139,38 @@ Steer-Search-Distil procedure as the rule teachers:
   (linear to full at 6.5), so slow and mid-speed behaviour stays m36b's, and stage 67 copies it into the network
   with the stage-66 recipe (300 updates, learning rate 1e-5). `bash train/teachers/build_teacher_67.sh` rebuilds the
   teacher from the shipped m36b export and compares it with the file used.
+
+## 7. Stage 68: the knee-fold floor, a second Steer-Search-Distil round
+
+The team's hard-constraint suite (1348 cases after removing near-duplicates and conditions outside the challenge:
+delay > 30 ms, payload > 10 kg, slope > 25 deg, obstacle > 10 cm, wheel W < 30 rad/s, non-grass surfaces) put m38 at
+1252 / 1348 on seed 0. Its largest failure class was self-contact (52 cases, 46 of them knee into hip): in those runs
+the calf target folds to -2.4 ... -2.9 rad, while a clean dash folds to about -2.19 rad (front) and -1.98 rad (rear).
+
+- **Steer.** `train/teachers/steer.py` wraps the parent export with stateless output rules: a floor on the calf
+  target (`cf` front, `cr` rear, rad), rate limits on the calf / thigh targets (`rf`, `rr`, `rt`, rad per 20 ms step),
+  and the braking ramp of `bramp.py` (`bd`, `bv`). With every rule off it returns the parent's actions bit for bit.
+- **Search.** 11 candidates, each run on the 1348 cases, seed 0, and scored against m38 on the same seed
+  (`logs/eval/m38a/ssd/search_scores_1348_seed0.txt`): a screen of 8 operators (braking ramp 1.0 / 2.0 m/s: -1 each;
+  calf rate limits r60 / r45: +3 / +5; thigh rate limit t70: -14; knee floors f245 / f230 / f220: +26 / +34 / +44)
+  and 3 more knee-floor points (g245_210 +27, g245_200 +34, g235_220 +28). Only the knee floor removed the
+  self-contact class, and the floor that is closest to the clean fold did best. The chosen operator, **f220**
+  (front >= -2.2 rad, rear >= -2.0 rad, two numbers), scored 1296 (+44 over m38; 52 cases fixed, 8 broken), at
+  +0.24 s per 100 m dash.
+- **Distil.** Stage 68 copies f220 into m38 with the stage-67 recipe (300 updates, learning rate 1e-5; only the start
+  checkpoint and the teacher changed). `bash train/teachers/build_teacher_68.sh` rebuilds the teacher from the shipped
+  m38 export (max |difference| 0 on the parity inputs). The student m38a scores 1291 on seed 0 (47 fixed, 8 broken
+  against m38; it keeps 42 of the teacher's 52 fixes); self-contact 52 -> 25 (knee into hip 46 -> 17), body contact
+  15 -> 5. The network carries the floor itself: no wrapper is submitted.
+
+**Selection on the test set.** The operator was chosen on seed 0 of the same suite, so the seed-0 score is optimistic.
+Three checks that the search did not see: (1) seeds 1-9 of the 1348 cases: m38a 1287.6 per seed against m38 1252.4,
+m40 1248.9, m36b 1245.4 (better than m38 on 9 / 9 seeds); (2) the 76-case sweep of another team branch
+(`eval_scenario_dhav1w.sh` of vel-est-split-arch), 30 seeds: m38a 71.8 / 76 per seed, m38 71.1, m36b 68.5 (m38a vs
+m38 +0.6, better on 15, equal on 10, worse on 5 seeds); (3) the gate battery, the sim-to-real sweep and the motor rule
+(`logs/eval/m38a/`). The gain is therefore real but largest on the suite it was chosen on. Its cost: about 0.5 s more
+over 100 m than m38 (peak 5.98 against 6.22 m/s at W 34), and in the 76-case sweep more unrecovered large sideways
+pushes (65 against 33 of 2280 runs).
 
 ## 5. Related published work
 

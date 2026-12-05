@@ -1,0 +1,30 @@
+== W 34, 0 ms, dash window (command step -> 100 m), physics rate: worst joint's share of time at >= 95 % of its signed limit, applied torque (rule < 35 %) [requested torque]; wheel speed above 35 / above W
+  m36b_6997 s1: hip  0.0 % thigh 20.0 % knee 34.6 % (RR_calf_joint) wheel 25.7 % -> PASS [knee 49.5 %] | any wheel > 35 rad/s  3.7 % of the time, > W 13.6 % | 100 m 17.78 s, peak 6.35
+  m36b_6997 s2: hip  0.0 % thigh 20.8 % knee 34.4 % (RR_calf_joint) wheel 25.3 % -> PASS [knee 49.4 %] | any wheel > 35 rad/s  4.1 % of the time, > W 12.9 % | 100 m 17.76 s, peak 6.38
+  m36b_6997 s3: hip  0.0 % thigh 20.1 % knee 34.7 % (RL_calf_joint) wheel 26.2 % -> PASS [knee 49.8 %] | any wheel > 35 rad/s  3.8 % of the time, > W 15.0 % | 100 m 17.71 s, peak 6.35
+  m38_7296 s1: hip  0.0 % thigh 24.6 % knee 34.8 % (RR_calf_joint) wheel 25.0 % -> PASS [knee 50.0 %] | any wheel > 35 rad/s  3.4 % of the time, > W 14.7 % | 100 m 18.15 s, peak 6.21
+  m38_7296 s2: hip  0.0 % thigh 24.6 % knee 34.5 % (RL_calf_joint) wheel 24.8 % -> PASS [knee 49.9 %] | any wheel > 35 rad/s  2.8 % of the time, > W 14.5 % | 100 m 18.12 s, peak 6.24
+  m38_7296 s3: hip  0.0 % thigh 24.3 % knee 34.4 % (RR_calf_joint) wheel 25.2 % -> PASS [knee 49.6 %] | any wheel > 35 rad/s  3.1 % of the time, > W 14.8 % | 100 m 18.08 s, peak 6.23
+  m38a_7595 s1: hip  0.0 % thigh 15.0 % knee 29.4 % (RR_calf_joint) wheel 16.5 % -> PASS [knee 44.3 %] | any wheel > 35 rad/s  1.1 % of the time, > W  5.5 % | 100 m 18.70 s, peak 5.98
+  m38a_7595 s2: hip  0.0 % thigh 15.3 % knee 29.7 % (RL_calf_joint) wheel 16.5 % -> PASS [knee 44.5 %] | any wheel > 35 rad/s  1.2 % of the time, > W  6.1 % | 100 m 18.66 s, peak 6.00
+  m38a_7595 s3: hip  0.0 % thigh 14.8 % knee 29.5 % (RR_calf_joint) wheel 17.1 % -> PASS [knee 44.2 %] | any wheel > 35 rad/s  1.4 % of the time, > W  5.5 % | 100 m 18.61 s, peak 5.99
+== W 33, 0 ms, dash window (command step -> 100 m), physics rate: worst joint's share of time at >= 95 % of its signed limit, applied torque (rule < 35 %) [requested torque]; wheel speed above 35 / above W
+  m36b_6997 s1: hip  0.0 % thigh 20.1 % knee 34.1 % (RR_calf_joint) wheel 29.0 % -> PASS [knee 49.0 %] | any wheel > 35 rad/s  0.8 % of the time, > W 16.6 % | 100 m 17.97 s, peak 6.28
+  m36b_6997 s2: hip  0.0 % thigh 20.2 % knee 34.2 % (RR_calf_joint) wheel 28.8 % -> PASS [knee 48.8 %] | any wheel > 35 rad/s  1.3 % of the time, > W 16.4 % | 100 m 17.96 s, peak 6.34
+  m36b_6997 s3: hip  0.0 % thigh 20.0 % knee 34.4 % (RL_calf_joint) wheel 30.0 % -> PASS [knee 49.5 %] | any wheel > 35 rad/s  1.9 % of the time, > W 19.8 % | 100 m 17.87 s, peak 6.28
+  m38_7296 s1: hip  0.0 % thigh 23.9 % knee 34.1 % (RL_calf_joint) wheel 27.3 % -> PASS [knee 48.8 %] | any wheel > 35 rad/s  1.2 % of the time, > W 18.1 % | 100 m 18.36 s, peak 6.16
+  m38_7296 s2: hip  0.0 % thigh 23.7 % knee 33.7 % (RL_calf_joint) wheel 27.7 % -> PASS [knee 48.8 %] | any wheel > 35 rad/s  1.0 % of the time, > W 17.6 % | 100 m 18.35 s, peak 6.15
+  m38_7296 s3: hip  0.0 % thigh 24.1 % knee 34.5 % (RL_calf_joint) wheel 28.6 % -> PASS [knee 49.5 %] | any wheel > 35 rad/s  1.3 % of the time, > W 17.0 % | 100 m 18.27 s, peak 6.18
+  m38a_7595 s1: hip  0.0 % thigh 14.6 % knee 28.9 % (RR_calf_joint) wheel 19.2 % -> PASS [knee 43.5 %] | any wheel > 35 rad/s  0.1 % of the time, > W  6.5 % | 100 m 19.02 s, peak 5.89
+  m38a_7595 s2: hip  0.0 % thigh 15.2 % knee 28.9 % (RL_calf_joint) wheel 19.7 % -> PASS [knee 43.3 %] | any wheel > 35 rad/s  0.1 % of the time, > W  6.2 % | 100 m 18.97 s, peak 5.89
+  m38a_7595 s3: hip  0.0 % thigh 14.3 % knee 28.9 % (RR_calf_joint) wheel 20.2 % -> PASS [knee 43.6 %] | any wheel > 35 rad/s  0.0 % of the time, > W  6.6 % | 100 m 18.89 s, peak 5.91
+== W 35, 0 ms, dash window (command step -> 100 m), physics rate: worst joint's share of time at >= 95 % of its signed limit, applied torque (rule < 35 %) [requested torque]; wheel speed above 35 / above W
+  m36b_6997 s1: hip  0.0 % thigh 20.4 % knee 35.1 % (RR_calf_joint) wheel 22.2 % -> FAIL [knee 49.9 %] | any wheel > 35 rad/s 13.0 % of the time, > W 13.0 % | 100 m 17.62 s, peak 6.45
+  m36b_6997 s2: hip  0.0 % thigh 20.8 % knee 34.9 % (RL_calf_joint) wheel 22.1 % -> PASS [knee 49.8 %] | any wheel > 35 rad/s 12.1 % of the time, > W 12.1 % | 100 m 17.58 s, peak 6.43
+  m36b_6997 s3: hip  0.0 % thigh 20.8 % knee 35.2 % (RL_calf_joint) wheel 22.6 % -> FAIL [knee 50.3 %] | any wheel > 35 rad/s 12.1 % of the time, > W 12.1 % | 100 m 17.48 s, peak 6.47
+  m38_7296 s1: hip  0.0 % thigh 24.4 % knee 34.5 % (RL_calf_joint) wheel 22.2 % -> PASS [knee 49.5 %] | any wheel > 35 rad/s 12.5 % of the time, > W 12.5 % | 100 m 17.96 s, peak 6.29
+  m38_7296 s2: hip  0.0 % thigh 24.4 % knee 34.8 % (RL_calf_joint) wheel 22.0 % -> PASS [knee 49.9 %] | any wheel > 35 rad/s 12.5 % of the time, > W 12.5 % | 100 m 17.95 s, peak 6.26
+  m38_7296 s3: hip  0.0 % thigh 24.5 % knee 34.8 % (RR_calf_joint) wheel 22.2 % -> PASS [knee 49.8 %] | any wheel > 35 rad/s 11.7 % of the time, > W 11.7 % | 100 m 17.82 s, peak 6.31
+  m38a_7595 s1: hip  0.0 % thigh 15.2 % knee 30.4 % (RR_calf_joint) wheel 15.1 % -> PASS [knee 45.1 %] | any wheel > 35 rad/s  5.7 % of the time, > W  5.7 % | 100 m 18.40 s, peak 6.10
+  m38a_7595 s2: hip  0.0 % thigh 15.7 % knee 30.3 % (RL_calf_joint) wheel 14.9 % -> PASS [knee 45.0 %] | any wheel > 35 rad/s  6.4 % of the time, > W  6.4 % | 100 m 18.36 s, peak 6.09
+  m38a_7595 s3: hip  0.0 % thigh 15.2 % knee 30.4 % (RL_calf_joint) wheel 15.2 % -> PASS [knee 45.3 %] | any wheel > 35 rad/s  5.7 % of the time, > W  5.7 % | 100 m 18.33 s, peak 6.06

@@ -1,0 +1,24 @@
+| case | m36b | m38 | m38a |
+|---|---|---|---|
+| FB-NOM-s01 | pass 20.85 s | pass 21.32 s | pass 20.43 s |
+| FB-BRAKE-s01 | pass | FALL | FALL |
+| FB-YAW-L-s01 | pass | pass | pass |
+| FB-MUSTRIP-s01 | pass 20.68 s | pass 21.15 s | pass 20.92 s |
+| CMD-STAND | pass | pass | pass |
+| CMD-V4 | pass | pass | pass |
+| CMD-V6 | pass | pass | pass |
+| CMD-STOP-4 | pass | pass | pass |
+| CMD-FWD-REV | pass | pass | pass |
+| CMD-TURN4-L | pass | pass | pass |
+| CMD-HS-STEER-6 | pass | pass | pass |
+| CMD-STOPGO | pass | pass | pass |
+| TER-UNEVEN6-V4-s01 | pass 10.83 s | pass 9.26 s | pass 9.12 s |
+| SLP-UP15-V2 | pass 7.94 s | pass 7.96 s | pass 7.99 s |
+| SLP-STOP15 | pass | pass | pass |
+| PAY-C-V4 | pass | pass | pass |
+| PAY-HIGH-STOP4 | FALL | FALL | FALL |
+| PSH-CRUISE-L-V6 | pass | pass | pass |
+| PSH-STOP-L | FALL | FALL | FALL |
+| S2H-A-D20 | pass 23.43 s | pass 23.08 s | pass 23.38 s |
+| **passes** | **18 / 20** | **17 / 20** | **17 / 20** |
+same cases at 1 g (seed 0): {'m36b': 20, 'm38': 20, 'm38a': 20}

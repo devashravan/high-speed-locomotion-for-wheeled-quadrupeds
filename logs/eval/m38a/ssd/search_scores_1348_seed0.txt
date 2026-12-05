@@ -1,0 +1,14 @@
+parent m38 seed 0: 1252 / 1348
+| config | knobs | pass | vs m38 | fixed | broken | dash time change (s, mean over 100 m dashes both finish) | fixed themes | broken themes |
+|---|---|---|---|---|---|---|---|---|
+| b10 | bd=1.0 | 1251 | -1 | 0 | 1 | -0.000 (n 935) |  | limits:stop 1 |
+| b20 | bd=2.0 | 1251 | -1 | 0 | 1 | -0.000 (n 935) |  | limits:stop 1 |
+| f220 | cf=-2.2,cr=-2.0 | 1296 | +44 | 52 | 8 | +0.244 (n 932) | limits:mc 17, 7_plus 7, limits:kp 6, umang:hw 3 | slope:slope 2, 3_terrain_payload_push 1, manit/dune 1, limits:blocks 1 |
+| f230 | cf=-2.3,cr=-2.1 | 1286 | +34 | 42 | 8 | +0.090 (n 932) | limits:mc 17, 7_plus 6, limits:kp 3, limits:kd 3 | slope:slope 2, 3_terrain_payload_push 1, limits:blocks 1, limits:slope 1 |
+| f245 | cf=-2.45,cr=-2.2 | 1278 | +26 | 37 | 11 | +0.005 (n 931) | limits:mc 14, 7_plus 6, limits:kp 3, limits:kd 3 | umang:terrain 2, umang:hw 1, manit/dune 1, limits:uneven 1 |
+| g235_220 | cf=-2.35,cr=-2.2 | 1280 | +28 | 38 | 10 | +0.034 (n 930) | limits:mc 15, 7_plus 6, limits:kp 3, limits:kd 3 | 3_terrain_payload_push 1, umang:terrain 1, limits:uneven 1, limits:blocks 1 |
+| g245_200 | cf=-2.45,cr=-2.0 | 1286 | +34 | 43 | 9 | +0.091 (n 931) | limits:mc 17, 7_plus 7, limits:kp 3, limits:kd 3 | umang:terrain 2, limits:uneven 2, limits:blocks 1, limits:slope 1 |
+| g245_210 | cf=-2.45,cr=-2.1 | 1279 | +27 | 36 | 9 | +0.033 (n 930) | limits:mc 14, 7_plus 7, limits:uneven 3, 6_bad_day 2 | umang:terrain 1, umang:hw 1, limits:uneven 1, limits:blocks 1 |
+| r45 | rf=0.45,rr=0.45 | 1257 | +5 | 25 | 20 | +0.140 (n 930) | limits:mc 8, 7_plus 6, slope:slope 3, umang:hw 2 | limits:olat 2, limits:uneven 2, grass:grass 2, 7_plus 1 |
+| r60 | rf=0.6 | 1255 | +3 | 19 | 16 | +0.000 (n 931) | limits:mc 5, 7_plus 4, limits:uneven 2, 3_terrain_payload_push 1 | manit/dune 2, limits:olat 2, limits:mc 2, slope:slope 2 |
+| t70 | rt=0.7 | 1238 | -14 | 16 | 30 | +0.020 (n 932) | limits:mc 5, 7_plus 4, 3_terrain_payload_push 1, 6_bad_day 1 | manit/dune 5, limits:mc 5, limits:olat 3, 1_dash 2 |

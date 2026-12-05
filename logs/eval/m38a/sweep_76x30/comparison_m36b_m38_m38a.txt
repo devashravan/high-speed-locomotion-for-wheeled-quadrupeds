@@ -1,0 +1,42 @@
+m36b: seeds 30 runs 2280 pass 2054 (90.1%)  per seed 68.47 +- 1.59 of {76}  min 63 max 71
+m38: seeds 30 runs 2280 pass 2134 (93.6%)  per seed 71.13 +- 1.23 of {76}  min 68 max 73
+m38a: seeds 30 runs 2280 pass 2153 (94.4%)  per seed 71.77 +- 1.69 of {76}  min 68 max 75
+
+group pass rates
+A m36b 60/60  m38 60/60  m38a 60/60
+B m36b 270/270  m38 270/270  m38a 270/270
+C m36b 780/840  m38 810/840  m38a 840/840
+D m36b 236/330  m38 297/330  m38a 265/330
+E m36b 163/180  m38 175/180  m38a 171/180
+F m36b 234/240  m38 210/240  m38a 240/240
+G m36b 270/270  m38 270/270  m38a 270/270
+H m36b 41/90  m38 42/90  m38a 37/90
+
+cases failing in any model (fails out of 30)
+C/m25_y+7                      m36b 30  m38  0  m38a  0
+C/m25_y-7                      m36b 30  m38 30  m38a  0
+D/half_left                    m36b  7  m38  9  m38a 10
+D/half_right                   m36b  7  m38 12  m38a 12
+D/max_left                     m36b 30  m38  0  m38a 16
+D/max_right                    m36b 28  m38  1  m38a 10
+D/max_three                    m36b 22  m38 11  m38a 17
+E/blocks_10cm                  m36b  4  m38  2  m38a  5
+E/mixed                        m36b 13  m38  3  m38a  4
+F/drop_and_brake               m36b  0  m38 30  m38a  0
+F/patches                      m36b  6  m38  0  m38a  0
+H/stack_bars                   m36b 30  m38 30  m38a 30
+H/stack_flat                   m36b  1  m38  1  m38a  3
+H/stack_uneven                 m36b 18  m38 17  m38a 20
+
+failure reasons
+m36b [('push: not recovered', 94), ('fell (base_contact) at 13.1 m', 30), ('fell (base_contact) at 14.1 m', 30), ('self-collision', 17), ('fell (roll) at 6.2 m; self-collision', 3), ('fell (pitch) at 4.5 m; self-collision', 2), ('fell (roll) at 7.3 m; self-collision', 2), ('fell (pitch) at 5.0 m; self-collision', 2)]
+m38 [('push: not recovered', 33), ('self-collision', 32), ('fell (base_contact) at 16.7 m', 30), ('fell (roll) at 6.3 m; self-collision', 3), ('fell (pitch) at 6.2 m; self-collision', 2), ('fell (roll) at 5.6 m; self-collision', 2), ('fell (roll) at 22.3 m; push: survived 0/', 1), ('fell (roll) at 8.5 m; self-collision', 1)]
+m38a [('push: not recovered', 65), ('self-collision', 7), ('fell (roll) at 6.7 m; self-collision', 3), ('fell (pitch) at 4.6 m; self-collision', 2), ('fell (roll) at 6.4 m; self-collision', 2), ('fell (roll) at 6.6 m; self-collision', 2), ('fell (roll) at 6.1 m; self-collision', 2), ('fell (roll) at 7.4 m; self-collision', 2)]
+
+mean dash time / cot (passing runs with values)
+m36b dash 24.05 s (n 1747) cot 0.689 (n 2220)
+m38 dash 24.72 s (n 1779) cot 0.693 (n 2220)
+m38a dash 24.45 s (n 1805) cot 0.683 (n 2220)
+m38a - m38: mean +0.63 per seed, t 2.57, seeds better/equal/worse 15/10/5
+m38a - m36b: mean +3.30 per seed, t 10.60, seeds better/equal/worse 27/3/0
+m38 - m36b: mean +2.67 per seed, t 10.10, seeds better/equal/worse 27/3/0
