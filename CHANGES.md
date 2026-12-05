@@ -1,16 +1,16 @@
-# CHANGES: from xTerra's baseline to m36b @6997
+# CHANGES: from xTerra's baseline to m38 @7296
 
 This file records, in training order, every change between xTerra's starter task and the submitted policy,
-checkpoint 6997 of run `m36b`. It is written so that the organisers can follow each step and re-run it where the
+checkpoint 7296 of run `m38`. It is written so that the organisers can follow each step and re-run it where the
 inputs exist.
 
 ## 0. How this file maps to the repository
 
-The policy was not trained in one run. It is a chain of 66 stages. Each stage starts from the end checkpoint of
+The policy was not trained in one run. It is a chain of 67 stages. Each stage starts from the end checkpoint of
 the stage before it (or, for the soup, from three earlier checkpoints) and changes the task, the rewards, the
 curriculum, the randomisation or the training algorithm.
 
-For a stage named `NN_name` (`01_p2_run1` ... `66_m36b`) the repository holds:
+For a stage named `NN_name` (`01_p2_run1` ... `67_m38`) the repository holds:
 
 | folder | content |
 |---|---|
@@ -20,13 +20,14 @@ For a stage named `NN_name` (`01_p2_run1` ... `66_m36b`) the repository holds:
 | `checkpoints/teachers/` | the teacher policies (TorchScript) that the copy stages learned from, named `<teacher>_for_<stage>.pt`, and the fixed turn teacher `a1e_919_turn_hold.pt` |
 | `checkpoints/MANIFEST.txt` | md5 and size of every checkpoint file |
 
-Stages 36 to 66 can each be re-run with `bash train/run_stage.sh NN_name`. The stage file `train/stages/NN_name.env`
+Stages 36 to 67 can each be re-run with `bash train/run_stage.sh NN_name`. The stage file `train/stages/NN_name.env`
 holds every environment variable of the original training process. Stage 53's teacher is rebuilt from the shipped
 `m13` policy and the Phase4 tracker by `bash train/teachers/build_m14_teacher.sh`, which also compares the result
 with `checkpoints/teachers/tv6_for_m14.pt`; the teachers of stages 54 to 57 are shipped as the files the training
 used; the nine teachers of stages 58 to 66 are rebuilt from shipped files by `bash train/teachers/build_teachers_58_66.sh`,
-which compares each with the shipped teacher (largest action difference 0 for all nine). The submitted files are in
-`submission/` (`final.pt` = TorchScript of `m36b` @6997, `final_weights.pt` = the raw checkpoint, `deploy.yaml`, `agent.yaml`, `MODEL_CARD.md`).
+which compares each with the shipped teacher (largest action difference 0 for all nine); stage 67's teacher is rebuilt
+from the shipped m36b export by `bash train/teachers/build_teacher_67.sh`. The submitted files are in
+`submission/` (`final.pt` = TorchScript of `m38` @7296, `final_weights.pt` = the raw checkpoint, `deploy.yaml`, `agent.yaml`, `MODEL_CARD.md`).
 
 **Update counter.** The number after `@` is the training runner's update counter, not a count from scratch. It
 restarts at 0 at every warm start (weights only, fresh optimiser and curricula): stages 02, 13, 15, 16, 18, 19, 20
@@ -106,6 +107,7 @@ saved after N+1 updates of its run. The checkpoint picked from a run is often no
 | 64 | m34 | m32 @6100 | 299 | Phase4-ObjD2 | same |
 | 65 | m35 | m34 @6399 | 299 | Phase4-ObjD2 | same (+ teacher rows on climbs and mild rough) |
 | 66 | m36b | m35 @6698 | 299 | Phase4-ObjD2 | same (+ teacher rows on all unloaded rough) |
+| 67 | m38 | m36b @6997 | 299 | Phase4-ObjD2 | same (+ front-thigh offset teacher, chosen by SSD) |
 
 Three parents differ from the older development record and are corrected here from the run logs and settings:
 stage 07 resumed from 7800 (its first saved checkpoint is 7900); stage 38 (d2f) started from d2b @1240; stage 43
@@ -153,8 +155,8 @@ a steady-state mean. Results are given as recorded at the time of each stage, wi
   values, action scales and the observation list were never changed in any `deploy.yaml`. The only hand edits to a
   shipped `deploy.yaml` were command limits: the forward limit, and from `m13` the lateral limit (+-0.5 -> +-1.0).
   The submitted `deploy.yaml` of m17a was the one submitted with m13 and m14 (forward limit 7.0, lateral +-1.0). The
-  submitted `deploy.yaml` of m36b has forward limit 7.0 and lateral +-0.5; it is the file used in every m36b test
-  (md5 b3ab10a6..., the same as for m26, m34 and m35).
+  submitted `deploy.yaml` of m36b and of m38 has forward limit 7.0 and lateral +-0.5; it is the file used in every
+  m36b and m38 test (md5 b3ab10a6..., the same as for m26, m34 and m35).
 
 ### 1.3 Runner and training algorithm
 
@@ -1152,7 +1154,7 @@ evaluator.
 - **Result:** 100 m 17.62 / 17.84 / 18.06 s; 10 cm blocks 4 failures in 36; slopes 3.48 m/s at 15 degrees; motor rules
   9 of 9 (knee <= 34.8 %).
 
-#### 66_m36b: rough ground at speed (the submission)
+#### 66_m36b: rough ground at speed
 
 - **Parent:** m35 @6698. **Updates:** 299. Re-run with `bash train/run_stage.sh 66_m36b`.
 - **Teacher:** `m36b_teacher.pt` (rt3r25) = rt3q10 with a rough-ground speed-estimate bias of 2.5 m/s (`rbias.py`,
@@ -1163,6 +1165,46 @@ evaluator.
   6.37-6.41 / 6.28-6.32 m/s at W 35 / 34 / 33; uneven 4 cm at command 7 4.03 m/s (m35 2.99); blocks 5 cm 3.32 m/s
   (2.57); 10 cm blocks 14 failures in 108 runs (m35 22); 0 failures in 36 pushes per W; motor rules: knee 34.9 % at
   W 33 / 34, 35.1-35.3 % at W 35.
+
+### Stage 67: sim-to-real (5 Dec)
+
+**Sim-to-real tests.** The scenario evaluator gained switches for the gaps between simulation and the real robot
+(`eval/scenario/eval_obj4.py`, all off by default) and a sweep that runs them as distributions
+(`eval/scenario/hw2_sweep.py`, results in `logs/eval/m38/hw2/`):
+- timing: fixed, drifting (0-20 and 6-30 ms) and jumping (6 -> 20 ms) action delay, random and scripted single /
+  double missed commands (`XT_TICKMISS_*`), a stale sensor frame, the policy loop at 45.5 / 55.6 Hz;
+- motors: kp / kd x0.8-1.2, braking above the no-load speed (`XT_OVERSPEED`), battery sag (`XT_VSAG`), weaker legs,
+  joint friction / armature (`XT_JOINT`);
+- sensors: IMU mounting tilt and filter lag (`XT_IMU`), attitude error under acceleration (`XT_IMU_ACC`);
+- operator and ground: joystick-style ramps, full yaw / sideways at speed, release and relaunch, full reverse at
+  cruise, the stick past the 7.0 clip, 10 kg payload, grass friction 0.5 / 0.35 / 0.2 and a grip step;
+- scoring: fall, self-contact, unfinished run, and for braking a real stop (planar speed < 0.25 m/s through the last
+  0.5 s, no reversal); qualification on fresh seeds 10000-10059 that no choice was made on.
+
+The tests found one mechanism behind most of m36b's failures under timing faults and stiffer motors: at full speed
+the front and rear wheels on one side touch (centre gap below ~172 mm).
+
+#### 67_m38: sim-to-real (the submission)
+
+- **Parent:** m36b @6997. **Updates:** 299. Re-run with `bash train/run_stage.sh 67_m38`.
+- **Teacher:** `g04_for_m38.pt` = m36b with the two front thigh targets offset by -0.04 rad, gated by the forward
+  command (0 below 5.0 m/s, linear to full at 6.5 m/s; `train/teachers/gjoff.py`, rebuilt by
+  `build_teacher_67.sh`). The offset was chosen with Steer-Search-Distil (`docs/METHOD.md`, section 6): a
+  one-parameter grid over rear (+0.06 to +0.15 rad) and front (-0.03 to -0.07 rad) thigh offsets on common random
+  numbers; the rear offsets made the calf touch the hip under kp x1.2; front -0.04 rad passed and, as a wrapper,
+  failed 29 of 960 fresh-seed runs against m36b's 223.
+- **Task and recipe:** the stage-66 stage file with this teacher and learning rate 1e-5. The training tree carries
+  later options (`XT_M37_*`: missed ticks, gain spread, braking above no-load, motor scaling); stage 67 used none.
+- **Result** (`submission/MODEL_CARD.md`, `logs/eval/m38/`), fresh seeds 10000-10059, command 7, W 34, 60 seeds x
+  4 tasks (dash, push, brake, uneven 4 cm), failures m36b -> m38: drifting delay 0-20 ms 81 -> 6, delay jump 56 -> 0,
+  double missed command 34 -> 9, kp x1.2 52 -> 30; also 2 % missed commands with 6 ms delay 9, kp x1.2 with kd x1.2 13,
+  battery sag 0, nominal 0. Drifting delay 6-30 ms / 5 % missed commands / friction 0.2 / grip step 0.5 -> 0.2
+  (36 seeds, dash + uneven): 50 -> 12, 12 -> 10, 9 -> 5, 10 -> 9 of 72. IMU tilt, filter lag and acceleration tilt,
+  45 / 55 Hz loop, joint friction 0.2-0.5 N m, joystick cells under drifting delay (11 -> 0 of 36), 10 kg payload,
+  full reverse at cruise (5 -> 1 of 24), command past the clip: no new failures. Battery (12 seeds per W): 100 m
+  17.91 / 18.11 / 18.32 s, peak 6.29 / 6.22 / 6.16 m/s at W 35 / 34 / 33 (m36b 17.53 / 17.72 / 17.92 s); 0 failures
+  on dash, 20 ms dash, braking, turning, uneven, slopes, steady commands; 0 of 36 pushes per W; 10 cm blocks 19 of 108
+  (m36b 14). Held speed at command 7 (W 35): 6.17 m/s (m36b 6.23); motor rules 9 of 9, knee <= 34.9 %.
 
 ---
 
@@ -1189,9 +1231,9 @@ evaluator.
   printed to terminals that were not kept. Every stage's curves, configs and checkpoints are shipped.
 - **Stages 46 to 48 (s3b, s3d, m3) ran on a second training machine** with the same code and launcher. Results there
   are not bit-identical to the main training machine.
-- **Training tree.** The code in `xterra_loco/` is the training machine's tree as it trained stage 66 (m36b). The
-  task options used by stages 33 to 66 are all present in it and default to off (a later option, `XT_M36_OBS_GAP`,
-  is also off unless set), but earlier stages ran on earlier states of the same files.
+- **Training tree.** The code in `xterra_loco/` is the training machine's tree as it trained stage 67 (m38). The
+  task options used by stages 33 to 67 are all present in it and default to off (later options, `XT_M36_OBS_GAP` and
+  `XT_M37_*`, are also off unless set), but earlier stages ran on earlier states of the same files.
 - **model_5500.** The teachers of stages 63 to 66 wrap `model_5500`, a checkpoint the team lead trained on 4 Dec
   outside this chain (from m22, with the wheel limit randomised 30-40 rad/s). It is not a stage of the chain; it is
   shipped as a teacher input (`checkpoints/teachers/inputs/model_5500_jit.pt`) and is inside every one of those
@@ -1202,7 +1244,7 @@ evaluator.
   export (same actions as the teacher input), configs, launched stage file, curves and code state are shipped. Its
   stage file was rebuilt from the stage-57 file (slope share 0.12, not m22's 0.15; the run's `env.yaml` confirms
   0.12). No console log was kept.
-- **Stages 58 to 66 have not yet been re-run from a fresh clone.** Their stage files are the files the runs were
+- **Stages 58 to 67 have not yet been re-run from a fresh clone.** Their stage files are the files the runs were
   launched with (paths rewritten), and their teachers rebuild exactly.
 - **Teacher provenance.** `tuv_for_m11.pt` is the locally built copy of the m11 teacher, not the file fetched from
   the training machine. `tv6_for_m14.pt` is the file the training used; `build_m14_teacher.sh` compares a rebuild
@@ -1214,7 +1256,13 @@ evaluator.
 
 ## 4. Explored and not used
 
-Each line is a run or task that was tried and is not on the path to m36b.
+Each line is a run or task that was tried and is not on the path to m38.
+
+- 5 Dec, sim-to-real: m37a (from m36b with missed commands, gain spread and braking above no-load in training; not
+  better than m36b); rear-thigh offsets (calf-hip contact under kp x1.2); the constant front-thigh offset folded into
+  the output bias (most robust, but a hand-edited network, used only as a teacher); m39 (m38's recipe + weaker-motor
+  randomisation; no better); m40 / m40k (copy of the constant-offset teacher, without / with stiffer-gain rows; no more
+  robust than m38 and slower at mid commands).
 
 - Phase3 Stage 2, first variant: per-terrain wheel friction and a wheel command delay; lost the 10 cm curb climb.
 - Phase3 Stage 4, first attempt: +-4 N m yaw moment and a stance-symmetry penalty; drift swung between checkpoints.

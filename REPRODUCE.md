@@ -2,7 +2,7 @@
 
 ## What final.pt is
 
-`final.pt` (m36b, checkpoint 6997) is the end of a **66-stage training chain that starts from random weights**. Each
+`final.pt` (m38, checkpoint 7296) is the end of a **67-stage training chain that starts from random weights**. Each
 stage continues from the previous stage's checkpoint, with changed rewards, terrains, randomisation or a copy term:
 
 | stages | what they do | method |
@@ -12,6 +12,7 @@ stage continues from the previous stage's checkpoint, with changed rewards, terr
 | 19–35 | Phase4 arms and objectives: payload, launch posture, stance, stepping turns, knee limits, delay robustness | PPO with holds on the parent; 27–29 and 31–32 imitation of a teacher (behaviour cloning + DAgger), 30 PPO + imitation |
 | 36–57 | copy stages: PPO + a copy term toward a teacher (the parent policy with small observation-based rules) for tracking, motor limits, posture, sprint, calm start, sideways and vector tracking, wheel limits, stride, obstacle entry at speed | `TrackBCPPO` |
 | 58–66 | copy stages after m17a: slope climbing, smoother calves, drifting action delay, the organiser's wheel limit (33-35 rad/s), motor rules and knee-fold protection, the proportional shake rule, rough ground at speed | `TrackBCPPO` |
+| 67 | sim-to-real: a front-thigh offset at high command (chosen by Steer-Search-Distil) that keeps the same-side wheels apart under timing faults | `TrackBCPPO` |
 
 The whole chain is in this repository:
 - **Every stage's end checkpoint:** `checkpoints/NN_<stage>/`.
@@ -24,7 +25,7 @@ So the chain can be checked **link by link**: re-train any stage from its shippe
 the shipped end checkpoint. Part B does this for the last link. Part C does it for any other link.
 
 - **We checked:** the links m13 → m14 and m12 → m13, by re-training each from a fresh clone of this repository.
-- **Replaying all 66 in a row:** possible (Part D). It is several days of GPU time, and the earliest stages ran on
+- **Replaying all 67 in a row:** possible (Part D). It is several days of GPU time, and the earliest stages ran on
   code that changed later (exact commits given).
 
 Commands run from the repository root, in bash on Linux. **You need:**
@@ -53,61 +54,65 @@ python -c "import mjlab, torch, mujoco, xterra_loco; print('ok')"
 
 ```bash
 python scripts/export_final.py --check final.pt         # TorchScript loads. obs 360 -> action (1, 16)
-md5sum final.pt checkpoints/66_m36b/model_6997_jit.pt   # same md5 twice (93a950e3...): final.pt is the training run's own export
+md5sum final.pt checkpoints/67_m38/model_7296_jit.pt    # same md5 twice (1d07cdbf...): final.pt is the training run's own export
 ```
 
-## Part B. Re-train the last stage (m35 → m36b)
+## Part B. Re-train the last stage (m36b → m38)
 
 **4. Smoke test** (2–3 min, 13 updates on 256 envs):
 
 ```bash
-bash train/run_stage.sh 66_m36b smoke
+bash train/run_stage.sh 67_m38 smoke
 ```
 
-- `train/stages/66_m36b.env` is the stage file the training was launched with (paths point into `checkpoints/`).
-- Its teacher is the shipped file `checkpoints/teachers/m36b_teacher.pt` (the rules are listed in `CHANGES.md`,
-  stage 66). Rebuild and check it, and the other eight teachers of stages 58–66, from shipped files (CPU, about
-  2 minutes):
+- `train/stages/67_m38.env` is the stage file the training was launched with (paths point into `checkpoints/`).
+- Its teacher is the shipped file `checkpoints/teachers/g04_for_m38.pt`: m36b with a front-thigh offset of -0.04 rad
+  that grows from forward command 5.0 to 6.5 m/s (`CHANGES.md`, stage 67; `docs/METHOD.md`, section 6). Rebuild it
+  from the shipped m36b export and compare (CPU, seconds):
 
 ```bash
-bash train/teachers/build_teachers_58_66.sh /tmp/teachers_58_66
+bash train/teachers/build_teacher_67.sh
 ```
 
-- **Expected:** nine lines `<teacher>: real dash inputs (918): max |a - b| 0.000e+00`.
+- **Expected:** the rebuilt and the shipped teacher give the same actions (largest difference 0).
+- The teachers of stages 58–66 are rebuilt the same way by `bash train/teachers/build_teachers_58_66.sh /tmp/teachers_58_66`
+  (nine lines `<teacher>: real dash inputs (918): max |a - b| 0.000e+00`).
 
-**5. Train** (300 iterations on 4096 envs from `checkpoints/65_m35/model_6698.pt`):
+**5. Train** (300 iterations on 4096 envs from `checkpoints/66_m36b/model_6997.pt`, learning rate 1e-5):
 
 ```bash
-bash train/run_stage.sh 66_m36b
+bash train/run_stage.sh 67_m38
 ```
 
-- **The log shows** the teacher `m36b_teacher.pt`, the turn teacher `f112_turn_for_m25.pt` and the hold policy
+- **The log shows** the teacher `g04_for_m38.pt`, the turn teacher `f112_turn_for_m25.pt` and the hold policy
   `checkpoints/62_m26/model_6000.pt`; the wheel limit is drawn per robot (33-35 rad/s).
-- **Output:** `model_6997.pt` and `model_6997_jit.pt` in `logs/him_rsl_rl/mjlab/dhav1w/highspeed/<date>_m36b/`.
+- **Output:** `model_7296.pt` and `model_7296_jit.pt` in `logs/him_rsl_rl/mjlab/dhav1w/highspeed/<date>_m38/`.
 
-**6. Compare with final.pt** on the m36b battery (CPU; `Z5_JOBS` sets the number of parallel jobs):
+**6. Compare with final.pt** (CPU; `Z5_JOBS` / `HW_JOBS` set the number of parallel jobs). The battery under the
+wheel limit, then the sim-to-real sweep that stage 67 was chosen on:
 
 ```bash
-R=$(ls -d logs/him_rsl_rl/mjlab/dhav1w/highspeed/*_m36b | tail -1)
+R=$(ls -d logs/him_rsl_rl/mjlab/dhav1w/highspeed/*_m38 | tail -1)
 mkdir -p /tmp/pkg_final /tmp/pkg_new
 cp final.pt deploy.yaml /tmp/pkg_final/
-cp $R/model_6997_jit.pt /tmp/pkg_new/final.pt && cp deploy.yaml /tmp/pkg_new/
+cp $R/model_7296_jit.pt /tmp/pkg_new/final.pt && cp deploy.yaml /tmp/pkg_new/
 Z5_CELLS=dash0,dash20,push,un4c7,blk5c7,blocks10,slope15 python eval/scenario/zero5.py run final=/tmp/pkg_final new=/tmp/pkg_new 0-11 35,34,33
 python eval/scenario/zero5.py report final new
+for p in final new; do HW_PKG=/tmp/pkg_$p python eval/scenario/hw2_sweep.py s2r_$p 7.0 12 8 nominal,drift100,jump,miss2,kp1.2 dash,push,brake,un4 34; done
 ```
 
 - **Re-trained policy:** close, not equal. GPU training is not bit-exact, so a re-run is another sample of the same
-  recipe. The shipped results are in `logs/eval/m36b/` (`zero5_m36b_6997.json`).
-- The links of stages 58–66 have not yet been re-run from a fresh clone; the two links in Part C have.
+  recipe. The shipped results are in `logs/eval/m38/` (battery `zero5_m38sub.json`, sweeps `hw2/`).
+- The links of stages 58–67 have not yet been re-run from a fresh clone; the two links in Part C have.
 
 ## Part C. Check any other link of the chain
 
-**Stages 36–66** (the copy stages) have one-command stage files like step 5. Those of stages 36–54 were rebuilt from
+**Stages 36–67** (the copy stages) have one-command stage files like step 5. Those of stages 36–54 were rebuilt from
 that run's own settings line through the original launch scripts, and the settings line they produce is identical to
-the original's; stages 55–66 were launched with their stage files.
+the original's; stages 55–67 were launched with their stage files.
 
 ```bash
-ls train/stages                                   # 36_d2a ... 66_m36b
+ls train/stages                                   # 36_d2a ... 67_m38
 bash train/run_stage.sh 52_m13                    # e.g. m12 @2740 -> m13 (the stage uses checkpoint 2980 of the run)
 ```
 
@@ -141,13 +146,14 @@ run that the next stage used. Compare the new checkpoint with the shipped `check
 ## Part D. The whole chain in one go
 
 Run the stages in order, each from your own previous result: `PARENT=<your previous checkpoint> bash train/run_stage.sh
-<stage>` for 36–66, and the `train/LINEAGE.md` commands for 01–35.
+<stage>` for 36–67, and the `train/LINEAGE.md` commands for 01–35.
 
 Expect a result close to `final.pt`, not equal:
-- small run-to-run differences add up over 66 stages;
+- small run-to-run differences add up over 67 stages;
 - the copy stages' teachers are the shipped files, built from the shipped parents (the m14 teacher can be rebuilt from
   any m13 with `train/teachers/build_m14_teacher.sh`; the stage 58–66 teachers are built from their parents by
-  `train/teachers/build_teachers_58_66.sh`: point its input paths at your own re-trained parents);
+  `train/teachers/build_teachers_58_66.sh`: point its input paths at your own re-trained parents; the stage 67 teacher
+  by `train/teachers/gjoff.py` on your m36b, as in `build_teacher_67.sh`);
 - stages 01–11 need their historical code.
 
 ## Further checks
@@ -155,6 +161,7 @@ Expect a result close to `final.pt`, not equal:
 ```bash
 scripts/eval_hs_dhav1w.sh final.pt                                        # xTerra's command sweep
 XT_LEG_BRAKE=mirror bash eval/scenario/eval_scenario_dhav1w.sh final.pt   # the scenario battery (eval/README.md)
-python eval/scenario/zero5.py run m36b=<folder with final.pt, deploy.yaml> 0-11 35,34,33   # battery under the wheel limit
+python eval/scenario/zero5.py run m38=<folder with final.pt, deploy.yaml> 0-11 35,34,33    # battery under the wheel limit
+HW_PKG=<folder with final.pt, deploy.yaml> python eval/scenario/hw2_sweep.py s2r 7.0 12 8   # sim-to-real sweep (factor list: eval/README.md)
 pytest tests                                                              # 388 tests (the runtime ones need the GPU)
 ```

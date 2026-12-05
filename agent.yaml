@@ -6,9 +6,9 @@ obs_groups:
   - actor
   critic: !!python/tuple
   - critic
-save_interval: 100
+save_interval: 50
 experiment_name: mjlab/dhav1w_phase4_arm21b1
-run_name: m36b
+run_name: m38
 logger: tensorboard
 wandb_project: mjlab
 wandb_tags: !!python/tuple []
@@ -60,7 +60,7 @@ critic:
 algorithm:
   num_learning_epochs: 5
   num_mini_batches: 8
-  learning_rate: 2.0e-05
+  learning_rate: 1.0e-05
   schedule: fixed
   gamma: 0.99
   lam: 0.95

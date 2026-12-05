@@ -20,10 +20,10 @@ action = policy(obs)               # (1, 16): legs = position targets, wheels = 
 | runner (training loop, checkpoint save, TorchScript export of every checkpoint as `model_<N>_jit.pt`) | `xterra_loco/mjlab/rl/runner.py` |
 | PPO with the copy (behaviour-cloning) term used in the last stages, `TrackBCPPO` | `xterra_loco/mjlab/rl/joint_bc.py` |
 | runner and algorithm settings of each task | `xterra_loco/mjlab/tasks/velocity/config/dhav1w/rl_cfg.py` and the task config files next to it |
-| raw training checkpoint of the same iteration (actor, critic, optimizer) | `submission/final_weights.pt` = `checkpoints/66_m36b/model_6997.pt` |
+| raw training checkpoint of the same iteration (actor, critic, optimizer) | `submission/final_weights.pt` = `checkpoints/67_m38/model_7296.pt` |
 
-`final.pt` is byte-identical to `model_6997_jit.pt`, the export the m36b training run wrote itself
-(`checkpoints/66_m36b/model_6997_jit.pt`).
+`final.pt` is byte-identical to `model_7296_jit.pt`, the export the m38 training run wrote itself
+(`checkpoints/67_m38/model_7296_jit.pt`).
 
 ## Inference loop (50 Hz)
 
