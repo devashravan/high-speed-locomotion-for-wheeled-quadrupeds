@@ -12,6 +12,8 @@ default, so XT_R43 unset == Phase4-R33):
                      standing pitch (clamped 0-3.5 deg) + XT_R43_LAUNCH_THR deg (0.75), scale XT_R43_LAUNCH_SCALE deg
                      (2), weight ramped in over XT_R43_LAUNCH_RAMP updates (30).
   XT_R43_ROLL=frac,lo,hi   wheel rolling friction U(lo, hi) on a share frac of the robots (football field).
+  With the launch hinge on, extras["launch_mask"] flags the launch window for the trainer (XT_R43_LAUNCH_BCW in
+  rl/r43_bc.py): the copy to the anchor otherwise holds d1b's launch dip (round 1, update 100: dip unchanged).
 Network, actor observations, actions and the deploy contract are unchanged.
 """
 
@@ -81,6 +83,16 @@ def _r43_launch_nose_down(env):
     return torch.where(launch, cost, torch.zeros_like(cost))
 
 
+def _r43_launch_mask_term(env):
+    """Training-only flag for the copy loss: robots in the launch window (the same window as the launch hinge)."""
+    cmd = env.command_manager.get_term("twist").command
+    vx = env.scene["robot"].data.root_link_lin_vel_b[:, 0]
+    m = ((cmd[:, 0] >= 2.0) & (cmd[:, 1].abs() < 0.05) & (cmd[:, 2].abs() < 0.1)
+         & (vx < LAUNCH_FRAC * cmd[:, 0]) & (env.episode_length_buf > 1))
+    env.extras["launch_mask"] = m
+    return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+
+
 def r43_env_cfg(play: bool = False):
     cfg = r33_env_cfg(play)
     if play:
@@ -113,6 +125,7 @@ def r43_env_cfg(play: bool = False):
         )
     if LAUNCH_W > 0.0:
         cfg.rewards["r43_launch_nose_down"] = RewardTermCfg(func=_r43_launch_nose_down, weight=-LAUNCH_W)
+        cfg.terminations["r43_launch_mask"] = TerminationTermCfg(func=_r43_launch_mask_term)
     return cfg
 
 

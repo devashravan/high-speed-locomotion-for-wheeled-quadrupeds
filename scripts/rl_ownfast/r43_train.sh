@@ -33,4 +33,9 @@ if [ "$ARM" = C ] || [ "$ARM" = D ]; then
   export XT_B_LAGS=0,2,3,4,5 XT_B_LAGP=0.2,0.15,0.25,0.3,0.1 XT_R14_LAGS=0,2,3,4,5
 fi
 [ "$ARM" = D ] && export XT_R43_ROLL=0.2,0.012,0.020
+# round 2 (06:58): the anchor copy held d1b's launch dip in round 1. R2_LAUNCH_BCW (default 1 = round 1) scales the
+# copy on launch-window rows; R2_LAUNCH_W overrides the hinge weight. The run name gets the suffix R2_TAG.
+[ -n "${R2_LAUNCH_BCW:-}" ] && export XT_R43_LAUNCH_BCW=$R2_LAUNCH_BCW
+[ -n "${R2_LAUNCH_W:-}" ] && export XT_R43_LAUNCH_W=$R2_LAUNCH_W
+[ -n "${R2_TAG:-}" ] && { RN=${RN}${R2_TAG}; export XT_R43_RUN=$RN; }
 exec bash scripts/rl_ownfast/r9t_train.sh $B/model_${CK}.pt $RN $NE $IT $DEV -- --learning_rate 1e-5
