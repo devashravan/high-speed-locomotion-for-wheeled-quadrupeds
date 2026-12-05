@@ -1183,3 +1183,15 @@ register_mjlab_task(
     rl_cfg=r33_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+# plan 43 (5 Dec 2026): next stage on the best d1b checkpoint (phase4_r43_env_cfg.py, rl/r43_bc.py); launcher
+# scripts/rl_ownfast/r43_train.sh
+from .phase4_r43_env_cfg import r43_env_cfg, r43_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-R43",
+    env_cfg=r43_env_cfg(),
+    play_env_cfg=r43_env_cfg(play=True),
+    rl_cfg=r43_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)

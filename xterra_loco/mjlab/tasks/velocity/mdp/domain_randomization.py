@@ -487,6 +487,8 @@ def leg_motor_dr(
     tq_frac: float = 0.25,
     tq_range: tuple[float, float] = (0.8, 1.0),
     sag_tq_couple: float = 0.0,
+    deep_sag_frac: float = 0.0,
+    deep_sag_range: tuple[float, float] = (0.7, 0.8),
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
 ) -> None:
     """sag_tq_couple c > 0 (plan 42): one supply draw lowers both axes, the leg torque factor is at most 1 - c (1 - sag)
@@ -516,7 +518,11 @@ def leg_motor_dr(
     kd = torch.where(dr, u(kd_range, n), one)
     p_sag = min(1.0, sag_frac / max(frac, 1e-6))
     p_tq = min(1.0, tq_frac / max(frac, 1e-6))
-    sag = torch.where(dr & (torch.rand(n, device=dev) < p_sag), u(sag_range, n), one)
+    r_sag = torch.rand(n, device=dev)
+    sag = torch.where(dr & (r_sag < p_sag), u(sag_range, n), one)
+    if deep_sag_frac > 0.0:   # plan 43: a deep-sag cohort, disjoint from the moderate one (share of ALL robots)
+        p_deep = min(1.0 - p_sag, deep_sag_frac / max(frac, 1e-6))
+        sag = torch.where(dr & (r_sag >= p_sag) & (r_sag < p_sag + p_deep), u(deep_sag_range, n), sag)
     tq = torch.where(dr & (torch.rand(n, device=dev) < p_tq), u(tq_range, n), one)
     if sag_tq_couple > 0.0:
         tq = torch.minimum(tq, 1.0 - sag_tq_couple * (1.0 - sag))
@@ -553,3 +559,32 @@ def leg_motor_dr(
     log["DR/kp_mean_dr"] = float(env._xt_dr_kp[f].mean()) if bool(f.any()) else 1.0
     log["DR/sag_share"] = float((env._xt_dr_sag < 0.999).float().mean())
     log["DR/tq_share"] = float((env._xt_dr_tq < 0.999).float().mean())
+
+
+# Plan 43 (5 Dec 2026): football-field rolling resistance. A share `frac` of the reset robots get the wheels' rolling
+# friction (geom friction axis 2, condim 6; the wheel geoms have contact priority, so their value is the contact's)
+# drawn from `rolling_range`, the same for the four wheels; the rest get `nominal` (the MJCF 0.01).
+def wheel_rolling_dr(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    frac: float = 0.5,
+    rolling_range: tuple[float, float] = (0.01, 0.025),
+    nominal: float = 0.01,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot", geom_names=(".*_wheel_collision",)),
+) -> None:
+    from mjlab.envs.mdp.dr import geom_friction
+
+    if env_ids is None:
+        env_ids = torch.arange(env.num_envs, device=env.device)
+    ids = env_ids.to(env.device, dtype=torch.long)
+    if ids.numel() == 0:
+        return
+    pick = torch.rand(ids.numel(), device=env.device) < frac
+    on, off = ids[pick], ids[~pick]
+    if on.numel():
+        geom_friction(env, on, ranges=rolling_range, asset_cfg=asset_cfg, axes=[2], shared_random=True, operation="abs")
+    if off.numel():
+        geom_friction(env, off, ranges=(nominal, nominal), asset_cfg=asset_cfg, axes=[2], shared_random=True,
+                      operation="abs")
+    log = env.extras.setdefault("log", {})
+    log["R43/rolling_share"] = float(pick.float().mean())
