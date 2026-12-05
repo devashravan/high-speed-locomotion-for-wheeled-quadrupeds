@@ -64,9 +64,10 @@ folder.
 **Push recovery rule:** recovered = the planar speed error is back inside max(0.2, 1.5 × its mean in the second before
 the push), for 0.5 s, within 4 s.
 
-## The m36b battery under the wheel limit: `eval/scenario/zero5.py`
+## The battery under the wheel limit: `eval/scenario/zero5.py`
 
-The numbers of the current submission (`submission/MODEL_CARD.md`, `logs/eval/m36b/`) come from `eval/scenario/zero5.py`,
+The battery numbers of the current submission (`submission/MODEL_CARD.md`, `logs/eval/m38/`; the previous submission
+in `logs/eval/m36b/`) come from `eval/scenario/zero5.py`,
 which runs `eval/scenario/eval_obj4.py` once per (W, cell, seed). `eval_obj4.py` is `eval_scenario_dhav1w.py` plus
 the organiser's actual wheel speed limit W (`XT_WHEEL_W`, as wheel joint damping) and the delay options of the
 sim-to-real work (`--latency-ms lo hi` with `XT_LAT_TAU_MS` for a delay that drifts within a run; stale sensors).
@@ -75,10 +76,34 @@ top of the file.
 
 ```bash
 mkdir -p /tmp/pkg && cp final.pt deploy.yaml /tmp/pkg/
-Z5_JOBS=8 python eval/scenario/zero5.py run m36b=/tmp/pkg 0-11 35,34,33   # all default cells, seeds 0-11, W 35 / 34 / 33
-Z5_CELLS=blocks10,push python eval/scenario/zero5.py run m36b=/tmp/pkg 12-35 35,34,33
-python eval/scenario/zero5.py report m36b
+Z5_JOBS=8 python eval/scenario/zero5.py run m38=/tmp/pkg 0-11 35,34,33   # all default cells, seeds 0-11, W 35 / 34 / 33
+Z5_CELLS=blocks10,push python eval/scenario/zero5.py run m38=/tmp/pkg 12-35 35,34,33
+python eval/scenario/zero5.py report m38
 ```
+
+## The sim-to-real sweep: `eval/scenario/hw2_sweep.py`
+
+Stage 67 (m38) was chosen and checked with this sweep (results: `logs/eval/m38/hw2/`, one JSON line per run). It runs
+`eval_obj4.py` at a command (7.0 for the submission) on four tasks: `dash` (100 m from standing), `push` (the dash
+with a 250 N, 0.1 s side push at 9 s), `brake` (command released at 8 s; pass = a real stop: planar speed < 0.25 m/s
+through the last 0.5 s, no reversal) and `un4` (100 m on 4 cm uneven ground); a run fails on a fall, a self-contact
+or an unfinished task. Factors (each a set of evaluator switches, all off by default):
+
+| group | factors |
+|---|---|
+| delay | `lat6`, `fix20/30`, `drift100` (0-20 ms, drifting, 100 ms hold), `drift630`, `jump` (6 -> 20 ms for 0.2 s at a seed-dependent stride phase) |
+| missed commands | `tick2` / `tick5` (2 / 5 % at 6 ms), `miss1` / `miss2` (one / two scripted misses at cruise), `miss2push`, `miss2brk` |
+| motors | `kp1.05` ... `kp1.2`, `kp1.2kd1.2`, `osf05` / `osf1` (braking above no-load speed), `realsag` / `weakbatt` (battery), `jfric02` / `jfric05` (joint friction) |
+| sensors | `imu_p2` / `imu_pm2` / `imu_r2` (mount tilt), `imu_lp10` / `imu_lp20` (filter lag), `imu_mix`, `imuacc_p` / `imuacc_m` (tilt under acceleration), `obslag20` (stale frame), `hz45` / `hz55` (loop rate) |
+| ground / load | `mu05`, `mu035`, `mu02`, `mustep`, `pay10` |
+| operator cells | `yawhi`, `lathi`, `relaunch`, `rev` (full reverse at cruise), `over10` (stick past the clip) |
+
+```bash
+HW_PKG=/tmp/pkg HW_SEED0=10000 python eval/scenario/hw2_sweep.py qual 7.0 60 8 nominal,drift100,jump,miss2,kp1.2 dash,push,brake,un4 34
+python eval/scenario/hw2_sweep.py report eval/scenario/hw2/qual.jsonl
+```
+
+`HW_SEED0=10000` gives the fresh seeds of the final qualification (seeds below 10000 were used while choosing).
 
 ## How the results in `logs/eval/` were produced
 

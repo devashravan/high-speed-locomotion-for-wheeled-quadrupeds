@@ -26,15 +26,16 @@ import argparse
 import numpy as np
 
 import os as _os
-# 30 Nov: organiser's braking rule ("flip the motoring curve"): XT_LEG_BRAKE=mirror makes the braking limit of the
-# measured leg curve equal to the motoring curve (zero above the no-load speed). Default (unset) = plateau, as before.
-_XT_BRAKE_MIRROR = _os.environ.get("XT_LEG_BRAKE", "") == "mirror"
+_XT_BRAKE_ENV = _os.environ.get("XT_LEG_BRAKE", "")
+if not _XT_BRAKE_ENV:
+    try:
+        with open(_os.path.expanduser("~/train_root/LEG_BRAKE_DEFAULT")) as _f:
+            _XT_BRAKE_ENV = _f.read().strip()
+    except OSError:
+        pass
+_XT_BRAKE_MIRROR = _XT_BRAKE_ENV == "mirror"
 if _XT_BRAKE_MIRROR:
     print("[INFO] XT_LEG_BRAKE=mirror: leg braking limited by the motoring curve", flush=True)
-_XT_KNEE_TQ = float(_os.environ.get("XT_KNEE_TQ", "1"))
-_XT_KNEE_SPD = float(_os.environ.get("XT_KNEE_SPD", "1"))
-if _XT_KNEE_TQ != 1.0 or _XT_KNEE_SPD != 1.0:
-    print(f"[INFO] MARGIN TEST: knee curve torque x{_XT_KNEE_TQ:g}, speed x{_XT_KNEE_SPD:g}", flush=True)
 
 # Fallback table, mirroring xterra_loco/mjlab/assets/*/‌*_constants.py, used only
 # when the checkpoint's deploy.yaml predates the "actuator" block. Keyed by a
@@ -65,15 +66,11 @@ _MEASURED_LEG_GEAR = {"_hip_joint": 1.0, "_thigh_joint": 1.0, "_calf_joint": 2.0
 def measured_leg_drive_limit(w, gear=1.0):
     """Measured motoring torque limit [N.m, joint side] at joint speed |w|
     (array), for a joint with ``gear`` reduction after the motor (knee 2)."""
-    # 30 Nov, local margin test only (default 1 = unchanged): XT_KNEE_TQ / XT_KNEE_SPD scale the KNEE's curve
-    # (gear 2) along the torque axis / the speed axis, e.g. XT_KNEE_SPD=0.95 = a knee unit 5 % slower than the fit.
-    g = np.asarray(gear, dtype=np.float64)
-    knee = g > 1.5
-    wm = np.abs(np.asarray(w, dtype=np.float64)) * g / np.where(knee, _XT_KNEE_SPD, 1.0)      # motor-unit speed
+    wm = np.abs(np.asarray(w, dtype=np.float64)) * gear      # motor-unit speed
     c0, c1, c2 = MEASURED_LEG_POLY
     t = np.minimum(MEASURED_LEG_PLATEAU, c0 + c1 * wm + c2 * wm * wm)
     t = np.where(wm >= MEASURED_LEG_NO_LOAD, 0.0, np.maximum(t, 0.0))
-    return g * t * np.where(knee, _XT_KNEE_TQ, 1.0)
+    return gear * t
 
 
 def add_actuator_args(parser: argparse.ArgumentParser) -> None:
@@ -162,16 +159,18 @@ class ActuatorModel:
         lo = -self.effort.copy()
         if self.any_dc:
             a = self.active
-            v_c = np.clip(dq[a], -self.v_corner[a], self.v_corner[a])
-            top = self.sat[a] * (1.0 - v_c / self.v_nl[a])
-            bot = self.sat[a] * (-1.0 - v_c / self.v_nl[a])
+            _vs = float(_os.environ.get("XT_VSAG", "") or 1.0)   # 4 Dec: battery sag, no-load speed x s
+            v_c = np.clip(dq[a], -self.v_corner[a] * _vs, self.v_corner[a] * _vs)
+            top = self.sat[a] * (1.0 - v_c / (self.v_nl[a] * _vs))
+            bot = self.sat[a] * (-1.0 - v_c / (self.v_nl[a] * _vs))
             hi[a] = np.minimum(top, self.effort[a])
             lo[a] = np.maximum(bot, -self.effort[a])
         if self.measured.any():
             m = self.measured
             with np.errstate(invalid="ignore", divide="ignore"):
                 scale = np.where(self._effort0[m] > 0, self.effort[m] / self._effort0[m], 1.0)
-            drive = measured_leg_drive_limit(dq[m], self.gear[m]) * scale
+            _vs2 = float(_os.environ.get("XT_VSAG", "") or 1.0)
+            drive = measured_leg_drive_limit(dq[m] / _vs2, self.gear[m]) * scale
             brake = MEASURED_LEG_PLATEAU * self.gear[m] * scale
             if _XT_BRAKE_MIRROR:
                 brake = drive
@@ -179,6 +178,24 @@ class ActuatorModel:
             # Motoring (torque along the motion) follows the curve; braking keeps the plateau.
             hi[m] = np.where(pos, drive, brake)
             lo[m] = np.where(pos, -brake, -drive)
+            _os_spec = _os.environ.get("XT_OVERSPEED", "")
+            if _os_spec:
+                _al = float(_os_spec.split(";")[0])
+                _nm = [v for v in (_os_spec.split(";")[1].split(",") if ";" in _os_spec else []) if v]
+                idx = np.flatnonzero(m)
+                for k, i in enumerate(idx):
+                    if _nm and not any(n in self.names[i] for n in _nm):
+                        continue
+                    g = self.gear[i]; w = float(dq[i]); w0 = MEASURED_LEG_NO_LOAD * _vs2 / g   # sag-matched (design review 264)
+                    if abs(w) <= w0:
+                        continue
+                    cap = MEASURED_LEG_PLATEAU * g * float(scale[k])
+                    sl = g * g * MEASURED_LEG_PLATEAU * float(scale[k]) / ((MEASURED_LEG_NO_LOAD - 9.94) * _vs2)
+                    B = _al * min(cap, sl * (abs(w) - w0))
+                    if w > 0:
+                        lo[i], hi[i] = -cap, -B
+                    else:
+                        lo[i], hi[i] = B, cap
         return lo, hi
 
     def clip(self, tau_desired, dq):
@@ -218,8 +235,7 @@ class ActuatorModel:
         if "measured" in srcs:
             lines.append("         measured legs: judge's dyno P50 curve (21 Nov), motoring side "
                          "38.7 N.m to 9.9 rad/s, zero at 24.3 (knee x2 torque, /2 speed); "
-                         + ("braking = the motoring curve flipped (XT_LEG_BRAKE=mirror). " if _XT_BRAKE_MIRROR else "braking at the plateau. ")
-                         + "sat / v_nl above = plateau / no-load.")
+                         "braking at the plateau (no data). sat / v_nl above = plateau / no-load.")
         if "fallback" in srcs:
             lines.append("         NOTE: this checkpoint's deploy.yaml predates the "
                          "'actuator' block; parameters came from the built-in table. "

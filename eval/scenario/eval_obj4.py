@@ -62,6 +62,7 @@ import numpy as np
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(_SCRIPT_DIR))
+import _actuator  # noqa: E402,F401  5 Dec: cache THIS folder's actuator model before symlinked modules import theirs
 
 # The shared loaders print non-ASCII (arrows, ±); a Windows console defaults to
 # cp1252 and would raise mid-run.
@@ -311,8 +312,18 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
     _ww = float(os.environ.get("XT_WHEEL_W", "") or 0.0)   # obj5: actual max wheel speed -> wheel joint damping
     if _ww > 0:
         model.dof_damping[np.asarray(idx.dof_idx, dtype=int)[np.asarray(WHEEL_COLS)]] = (14.0 * (1.0 - _ww / 45.0) - 0.2) / _ww
+    _xj = [float(v) for v in os.environ.get("XT_JOINT", "").split(",") if v]   # 5 Dec: leg friction / armature / damping
+    if _xj:
+        _legd = np.asarray(idx.dof_idx, dtype=int)[[c for c in range(16) if c not in WHEEL_COLS]]
+        model.dof_frictionloss[_legd] += _xj[0]
+        if len(_xj) > 1:
+            model.dof_armature[_legd] += _xj[1]
+        if len(_xj) > 2:
+            model.dof_damping[_legd] += _xj[2]
     sim_dt = model.opt.timestep
     decimation = max(1, int(round(rt.policy_dt / sim_dt)))
+    _ia = [float(v) for v in os.environ.get("XT_IMU_ACC", "").split(",") if v]   # 5 Dec: filter error under accel
+    _ia_v = None; _ia_a = 0.0
     max_steps = int(round((case.settle_s + case.duration) / sim_dt))
     push_steps = max(1, int(round(case.push_dur / sim_dt)))
     pos_mask = np.array([k == "position" for k in rt.per_joint_kind], dtype=bool)
@@ -369,7 +380,7 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
 
     tick_keys = ("t", "px", "py", "pz", "height", "yaw", "roll", "pitch", "vx", "vy", "wz",
                  "ref_vx", "ref_vy", "ref_wz", "cmd_vx", "cmd_vy", "cmd_wz", "heading_ref",
-                 "progress", "pushing", "mu", "target_clipped", "latency_ms")
+                 "progress", "pushing", "mu", "target_clipped", "latency_ms", "tgt_age_ms", "tick_miss")
     win_keys = ("power", "power_pos", "leg_sat", "wheel_sat", "grf_total", "grf_foot_max",
                 "self_contacts", "body_contacts", "derated")
     log = {k: [] for k in tick_keys + win_keys}
@@ -404,6 +415,21 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
     self_first = body_first = None
     end_reason, fall_cause = "duration", None
 
+    _tm_p = float(os.environ.get("XT_TICKMISS_P", "") or 0.0)
+    _tm_rng = np.random.default_rng(int(os.environ.get("XT_TICKMISS_SEED", "0") or 0) + 99991)
+    _tm_n = 0
+    _imu = [float(v) for v in os.environ.get("XT_IMU", "").split(",") if v]   # 5 Dec: IMU mount + lag
+    if _imu:
+        _cr, _sr = math.cos(math.radians(_imu[0])), math.sin(math.radians(_imu[0]))
+        _cp, _sp = math.cos(math.radians(_imu[1])), math.sin(math.radians(_imu[1]))
+        _imu_R = (np.array([[_cp, 0, _sp], [0, 1, 0], [-_sp, 0, _cp]]) @
+                  np.array([[1, 0, 0], [0, _cr, -_sr], [0, _sr, _cr]])).T.astype(np.float32)
+        _imu_a = 1.0 if _imu[2] <= 0 else float(rt.policy_dt / (_imu[2] * 1e-3 + rt.policy_dt))
+        _imu_g = None; _imu_w = None
+    _tm_at = [(float(v.split(':')[0]), int(v.split(':')[1]) if ':' in v else 1)
+              for v in os.environ.get("XT_TICKMISS_AT", "").split(",") if v]
+    _tm_left = 0
+    _ctrl_born = 0
     wall_start = time.perf_counter()
     sim_anchor = data.time
     step = 0
@@ -424,6 +450,12 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
                 jpos_s, jvel_s, proj_grav_s, ang_vel_s = _sens_hist[-1 - _k]
             else:
                 jpos_s, jvel_s, proj_grav_s, ang_vel_s = jpos, jvel, proj_grav, ang_vel
+            if _imu:
+                _g = _imu_R @ proj_grav_s; _w = _imu_R @ ang_vel_s
+                _imu_g = _g if _imu_g is None else _imu_g + _imu_a * (_g - _imu_g)
+                _imu_w = _w if _imu_w is None else _imu_w + _imu_a * (_w - _imu_w)
+                _gn = float(np.linalg.norm(_imu_g)) or 1.0
+                proj_grav_s = (_imu_g / _gn).astype(np.float32); ang_vel_s = _imu_w.astype(np.float32)
             if _wid[0] >= 0:
                 _xp = data.xpos
                 _wgap_min = min(_wgap_min, float(np.linalg.norm(_xp[_wid[0]] - _xp[_wid[2]])),
@@ -469,6 +501,16 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
                     model.geom_friction[g, 0] = mu
                 mu_now = float(np.mean(mus))
 
+            if _ia:
+                _vx = float(lin_vel[0])
+                if _ia_v is not None:
+                    _acc = (_vx - _ia_v) / rt.policy_dt
+                    _ia_a += (rt.policy_dt / (_ia[1] + rt.policy_dt)) * (_acc - _ia_a)
+                _ia_v = _vx
+                _th = _ia[0] * math.atan(_ia_a / 9.81)
+                _c, _s = math.cos(_th), math.sin(_th)
+                _g = np.asarray(proj_grav_s, dtype=np.float64)
+                proj_grav_s = np.array([_c * _g[0] + _s * _g[2], _g[1], -_s * _g[0] + _c * _g[2]], dtype=np.float32)
             # ---- observation (raw -> noise -> clip -> scale, the training order) ----
             joint_pos_rel = jpos_s + case.encoder_bias - rt.default_joint_pos
             joint_pos_rel[wheel_cols] = 0.0
@@ -569,7 +611,16 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
                 lag_ms = float(rng.uniform(*case.latency_ms)) if case.latency_ms[1] > case.latency_ms[0] \
                     else float(case.latency_ms[0])
             last_apply = max(last_apply, step + int(round(lag_ms * 1e-3 / sim_dt)))
-            pending.append((last_apply, targets))
+            while _tm_at and tp >= _tm_at[0][0]:
+                _tm_left += _tm_at.pop(0)[1]
+            log["tgt_age_ms"].append((step - _ctrl_born) * sim_dt * 1e3)
+            if _tm_left > 0 or (_tm_p > 0.0 and _tm_rng.uniform() < _tm_p):   # missed tick -> previous target held
+                _tm_left = max(0, _tm_left - 1)
+                _tm_n += 1
+                log["tick_miss"].append(1)
+            else:
+                pending.append((last_apply, targets, step))
+                log["tick_miss"].append(0)
 
             log["t"].append(t)
             log["px"].append(pos[0]); log["py"].append(pos[1]); log["pz"].append(pos[2])
@@ -612,7 +663,7 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
 
         # ---- physics step: PD + torque-speed limit on the (delayed) targets ----
         while pending and pending[0][0] <= step:
-            ctrl_targets = pending.popleft()[1]
+            _a, ctrl_targets, _ctrl_born = pending.popleft()
         q_step = data.qpos[qpos_idx]
         dq_step = data.qvel[dof_idx]
         kp_step = rt.kp

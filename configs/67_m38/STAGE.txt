@@ -1,0 +1,6 @@
+stage 67_m38
+parent: 66_m36b @6997
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2
+end checkpoints: 7296
+updates: 299 updates (6997 to 7296)
+teacher: g04_for_m38.pt

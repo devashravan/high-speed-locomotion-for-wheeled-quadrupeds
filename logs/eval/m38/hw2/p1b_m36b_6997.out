@@ -1,0 +1,6 @@
+108 runs, 0 errors
+
+== command 7.0: failures / n per cell; dash mid-50 mean (min) and slowest split; worst gap; worst pitch; worst duty
+  nominal    |                                        | mid50 -                              | gap  279 | pitch   5.8 | duty  46 %
+  drift100   |                                        | mid50 -                              | gap  166 | pitch   8.7 | duty  45 %
+  lat6       |                                        | mid50 -                              | gap  260 | pitch   6.0 | duty  47 %

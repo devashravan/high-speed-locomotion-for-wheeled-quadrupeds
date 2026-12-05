@@ -131,10 +131,13 @@ d296fa7c834f62d8d41b1cb040452b99  checkpoints/63_m32/model_6100.pt  10245621
 040c944975c213049accc1663901f191  checkpoints/65_m35/model_6698_jit.pt  1904370
 791829b6676ddb36c93d7eee0d02bda6  checkpoints/66_m36b/model_6997.pt  10245621
 93a950e3259a5c5dea34b78c78d58a54  checkpoints/66_m36b/model_6997_jit.pt  1904370
+53d2528346edfb58fa1d7b64fab1fa24  checkpoints/67_m38/model_7296.pt  10245621
+1d07cdbfce47f8d8c1a3b5c8c966e2ed  checkpoints/67_m38/model_7296_jit.pt  1904370
 f75f34feff4f021aa2d54c51f2ee7ec4  checkpoints/teachers/a1e_919_turn_hold.pt  1904320
 037f4f9b2cea15b0994066cc983284cf  checkpoints/teachers/em3w_for_p1.pt  1915530
 9a3876b78e75ba4771694e3a5b749b82  checkpoints/teachers/f112_turn_for_m25.pt  1902384
 701307c444f7f02964e3bba5ca44ac78  checkpoints/teachers/f2_for_m17.pt  2443660
+8d10c0ffa4cd20565155e4c5c43fd8a2  checkpoints/teachers/g04_for_m38.pt  1904314
 024b5465a39e1ef652bb6a3d6603f451  checkpoints/teachers/g1_for_m25.pt  1908666
 47fd4ffc27d77dbe6b4107983c1c4979  checkpoints/teachers/inputs/m22_wrapper.pt  1905983
 984c5c6f79364a262f2a32cc380bc3e8  checkpoints/teachers/inputs/model_5500_jit.pt  1902384

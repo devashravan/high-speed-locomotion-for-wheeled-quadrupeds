@@ -3,7 +3,7 @@
 The early stages (`train/LINEAGE.md`) are ordinary PPO with rewards, curricula and domain randomisation, described
 stage by stage in `CHANGES.md`. From stage 27 (`w2a`) most stages refine the policy by **copy training**: PPO (or pure
 imitation in 27–30) with a behaviour-cloning term toward a *teacher*, usually the parent policy with small
-hand-written rules around it. From stage 36 (`d2a`) this is one algorithm, `TrackBCPPO`, used unchanged up to the submitted m36b.
+hand-written rules around it. From stage 36 (`d2a`) this is one algorithm, `TrackBCPPO`, used unchanged up to the submitted m38.
 This file explains that procedure. The code of every part is in this repository.
 
 ## 1. The policy
@@ -97,7 +97,7 @@ their rules are listed in `CHANGES.md`:
   obstacle and rough tiles get the top commands (5.6-7 m/s) that the curriculum had kept to flat tiles. Obstacle group
   88 -> 102 of 108, no fall, same flat top speed.
 
-**Stages 58-66** (m18v to m36b, the submission) use the same procedure. Their nine teachers are rebuilt from shipped
+**Stages 58-67** (m18v to m38, the submission) use the same procedure. Their nine teachers are rebuilt from shipped
 files by `train/teachers/build_teachers_58_66.sh`, which checks each against the file used (largest action difference
 0 for all nine). Rules (details in `CHANGES.md`):
 - **58 (m18v):** a slope rule (`vbias.py`: the speed estimate the network reads is raised uphill, fading out towards
@@ -113,8 +113,32 @@ files by `train/teachers/build_teachers_58_66.sh`, which checks each against the
   hinges, a calf-hip contact termination and wheel-gap floors.
 - **65 (m35):** the team lead's proportional shake rule (`x6qteach.py`: the command drop grows with the shake above
   the flat-ground level) and the slope rule; labels also on climbs and mild rough ground.
-- **66 (m36b), the submission:** a rough-ground speed-estimate bias (`rbias.py`); labels on all unloaded rough and
-  obstacle rows at full weight.
+- **66 (m36b):** a rough-ground speed-estimate bias (`rbias.py`); labels on all unloaded rough and obstacle rows at
+  full weight.
+- **67 (m38), the submission:** the sim-to-real stage, chosen with Steer-Search-Distil (section 6).
+
+## 6. Stage 67: choosing the front-thigh offset with Steer-Search-Distil (SSD)
+
+The sim-to-real tests of 5 Dec (`eval/scenario/hw2_sweep.py`; timing faults, gain errors, IMU errors, battery sag,
+see `CHANGES.md`, stage 67) showed one failure mechanism behind most of m36b's falls under timing faults: at full
+speed the front and rear wheels on one side touch (centre gap below ~172 mm) after a double missed command, a
+drifting or jumping delay, or 20 % stiffer motors. The offset that fixes it was chosen with the same
+Steer-Search-Distil procedure as the rule teachers:
+
+- **Steer.** The operator is a constant offset added to a pair of mirror-symmetric joint targets (the two front
+  thighs, action columns 1 and 5, or the two rear thighs, 9 and 13). It needs no new observation and keeps the policy
+  mirror-symmetric.
+- **Search.** A one-parameter grid on common random numbers (the same seeds and event phases for every candidate):
+  rear thighs +0.06 / +0.08 / +0.10 / +0.15 rad, front thighs -0.03 / -0.04 / -0.07 rad, and front + rear. Gates:
+  no self-contact under the timing faults and kp x1.2, held speed within ~0.15 m/s of m36b, same-side wheel gap not
+  smaller. The rear offsets were rejected (the calf touches the hip under kp x1.2); front -0.04 rad passed. With one
+  parameter a grid is enough; no screening design was needed. Fresh seeds (10000-10059, never used in the search)
+  confirmed it: 29 failures in 960 runs against m36b's 223 on drift / jump / double miss / kp x1.2.
+- **Distil.** A constant offset folds exactly into the output bias of the network, but a hand-edited network is not
+  submitted. The teacher `g04` (`train/teachers/gjoff.py`) applies the offset only from forward command 5.0 m/s
+  (linear to full at 6.5), so slow and mid-speed behaviour stays m36b's, and stage 67 copies it into the network
+  with the stage-66 recipe (300 updates, learning rate 1e-5). `bash train/teachers/build_teacher_67.sh` rebuilds the
+  teacher from the shipped m36b export and compares it with the file used.
 
 ## 5. Related published work
 
@@ -128,3 +152,4 @@ distillation back into one network) is our own procedure.
 | A copy term inside the RL loss | Schmitt et al., *Kickstarting Deep RL*, 2018; Rajeswaran et al., *DAPG*, RSS 2018 |
 | Teacher → student for legged robots | Lee et al., Science Robotics 2020; Kumar et al., *RMA*, RSS 2021 |
 | Corrections on top of an existing controller | Silver et al., *Residual Policy Learning*, 2018; Johannink et al., ICRA 2019 |
+| Comparing candidates on common random numbers | Glasserman & Yao, *Some guidelines and guarantees for common random numbers*, Management Science 1992 |

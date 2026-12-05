@@ -1,4 +1,4 @@
-# Lineage of the submitted policy (m36b @6997)
+# Lineage of the submitted policy (m38 @7296)
 
 Every stage from training from scratch to the submitted policy, in order. For stage `NN_name`:
 - `checkpoints/NN_name/` holds its end checkpoint (`model_<N>.pt`, the full training state; `_jit.pt` = TorchScript export);
@@ -7,7 +7,8 @@ Every stage from training from scratch to the submitted policy, in order. For st
 - `logs/training/NN_name/` holds the TensorBoard event files and the run log.
 
 Teachers used by the copy stages: `checkpoints/teachers/` (`<teacher>_for_<stage>.pt`), listed in `CHANGES.md` per stage.
-The teachers of stages 58–66 keep the names the stage files use (`m32_teacher.pt` ... `m36b_teacher.pt` for stages 63–66).
+The teachers of stages 58–67 keep the names the stage files use (`m32_teacher.pt` ... `m36b_teacher.pt` for stages 63–66,
+`g04_for_m38.pt` for stage 67).
 `checkpoints/MANIFEST.txt` lists the md5 of every checkpoint file.
 
 Iteration numbers follow the training runner's update counter. It restarts at warm starts (stages 02, 13, 15, 16, 18,
@@ -81,9 +82,10 @@ Iteration numbers follow the training runner's update counter. It restarts at wa
 | 64_m34 | m32 @6100 | model_6399.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 64_m34` |
 | 65_m35 | m34 @6399 | model_6698.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 65_m35` |
 | 66_m36b | m35 @6698 | model_6997.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 66_m36b` |
+| 67_m38 | m36b @6997 | model_7296.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 67_m38` |
 
 **Re-running** (step-by-step guide: `REPRODUCE.md`).
-- **Stages 36–66 are one command each:** `bash train/run_stage.sh NN_name`.
+- **Stages 36–67 are one command each:** `bash train/run_stage.sh NN_name`.
   - `train/stages/NN_name.env` is the full environment of the original training process. For stages 36–54 it was
     rebuilt from that run's own settings line through the original launch scripts; the settings line it produces is
     identical to the original's. Stages 55–66 were launched with these stage files themselves (stages 58–66: comment
@@ -96,8 +98,10 @@ Iteration numbers follow the training runner's update counter. It restarts at wa
   - The nine teachers of stages 58–66 are rebuilt from shipped files by `bash train/teachers/build_teachers_58_66.sh`,
     which compares each with the shipped file: largest action difference 0 for all nine. Stages 63–66 wrap
     `model_5500` (`checkpoints/teachers/inputs/`, see its README), a checkpoint outside this chain.
-  - Stages 63–66 hold their payload and steering rows to m26 @6000 (`checkpoints/62_m26/model_6000.pt`), the anchor
+  - Stages 63–67 hold their payload and steering rows to m26 @6000 (`checkpoints/62_m26/model_6000.pt`), the anchor
     named in their stage files.
+  - Stage 67's teacher `g04_for_m38.pt` (m36b @6997 + a command-gated front-thigh offset) is rebuilt from the shipped
+    m36b export by `bash train/teachers/build_teacher_67.sh`, which compares it with the shipped file.
 - **Stages 01–35:** the commands are in the section below: task, parent checkpoint in `checkpoints/`, updates, variables,
   and the code commit for stages 01–11.
 
@@ -125,8 +129,9 @@ reverted). The code of each is an exact copy of one development commit, in `trai
 - Stage 15 ran on a separate code line; its code state and recorded demonstrations are in `configs/15_entry59/code_state/`.
 - The teacher file of stage 45 (p2) was lost and is rebuilt from its recorded settings
   (`train/teachers/build_p2_teacher.sh`, `checkpoints/teachers/m3_for_p2_rebuilt.pt`).
-- Stages 58–66 have not yet been re-run from a fresh clone. The training code in `xterra_loco/` is the tree that trained
-  stage 66; the options of earlier stages default to off in it.
+- Stages 58–67 have not yet been re-run from a fresh clone. The training code in `xterra_loco/` is the tree that trained
+  stage 67 (with later sim-to-real options `XT_M37_*`, all off unless set); the options of earlier stages default to off
+  in it.
 
 ## Commands for stages 01-35
 

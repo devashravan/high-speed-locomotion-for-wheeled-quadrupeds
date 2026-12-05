@@ -65,7 +65,7 @@ def measured_leg_curve(wm: torch.Tensor) -> torch.Tensor:
     return torch.where(wm >= MEASURED_LEG_NO_LOAD, torch.zeros_like(t), t)
 
 
-def measured_leg_limits(vel, gear, torque_scale, speed_scale, offset, brake_frac):
+def measured_leg_limits(vel, gear, torque_scale, speed_scale, offset, brake_frac, os_alpha=None):
     """(lo, hi) joint-side torque limits of the measured law. All tensors broadcast."""
     wm = vel.abs() * gear / speed_scale
     curve = measured_leg_curve(wm)
@@ -77,6 +77,14 @@ def measured_leg_limits(vel, gear, torque_scale, speed_scale, offset, brake_frac
     pos = vel >= 0.0
     hi = torch.where(pos, drive, brake)
     lo = torch.where(pos, -brake, -drive)
+    if os_alpha is not None:                    # m37: braking floor above no-load speed (0 = unchanged)
+        cap = gear * torque_scale * MEASURED_LEG_PLATEAU
+        w0 = MEASURED_LEG_NO_LOAD * speed_scale / gear
+        sl = gear * gear * torque_scale * MEASURED_LEG_PLATEAU / (MEASURED_LEG_NO_LOAD - 9.94) / speed_scale
+        flo = os_alpha * torch.minimum(cap, sl * torch.clamp(vel.abs() - w0, min=0.0))
+        over = (os_alpha > 0.0) & (vel.abs() > w0)
+        hi = torch.where(over & pos, -flo, torch.where(over, cap, hi))
+        lo = torch.where(over & pos, -cap, torch.where(over, flo, lo))
     return lo, hi
 
 
@@ -109,6 +117,7 @@ class MeasuredLegActuator(DcMotorActuator[MeasuredLegActuatorCfg]):
         "derate_margin",      # rad
         "pos_lo",
         "pos_hi",
+        "os_alpha",           # m37: overspeed braking floor (0 = off)
     )
 
     @staticmethod
@@ -127,7 +136,7 @@ class MeasuredLegActuator(DcMotorActuator[MeasuredLegActuatorCfg]):
             cmd.vel, params["gear"],
             params["saturation_effort"] / params["sat_nominal"],
             params["velocity_limit_motor"] / params["vel_nominal"],
-            params["drive_offset"], params["brake_frac"])
+            params["drive_offset"], params["brake_frac"], params["os_alpha"])
         measured = torch.clamp(torque, min=lo, max=hi)
         return torch.where(params["law_measured"] > 0.5, measured, linear)
 
@@ -160,6 +169,7 @@ class MeasuredLegActuator(DcMotorActuator[MeasuredLegActuatorCfg]):
         self.brake_frac = full(1.0)
         self.derate_kp = full(1.0)
         self.derate_margin = full(0.0)
+        self.os_alpha = full(0.0)
         lo, hi = [], []
         names = [mj_model.joint(i).name for i in range(mj_model.njnt)]
         for t in self._target_names:
