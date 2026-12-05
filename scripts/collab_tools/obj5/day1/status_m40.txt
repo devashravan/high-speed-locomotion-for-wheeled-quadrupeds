@@ -1,0 +1,10 @@
+﻿Sat Dec  5 04:22:55 PM IST 2026
+zero5_sk_m40.json
+zero5_sk_m40k.json
+zero5_sk_m40.json blocks10 2/12 v2.02  brake 0/12 v3.13  cmd2 0/12 v2.00  cmd3 0/12 v2.76  cmd4 0/12 v3.81  cmd5 0/12 v4.51  cmd6 0/12 v5.18  dash0 0/12 v6.05  dash20 0/12 v5.56  drift20 0/12 v5.62  push 0/12 v5.51  slope15 0/12 v3.28  slope25 0/12 v2.16  turn 0/12 v2.55  uneven 0/12 v3.08
+zero5_sk_m40k.json blocks10 3/12 v1.97  brake 0/12 v3.12  cmd2 0/12 v1.99  cmd3 0/12 v2.77  cmd4 0/12 v3.84  cmd5 0/12 v4.53  cmd6 0/12 v5.19  dash0 0/12 v6.06  dash20 0/12 v5.56  drift20 0/12 v5.61  push 0/12 v5.51  slope15 0/12 v3.25  slope25 0/12 v2.16  turn 0/12 v2.54  uneven 0/12 v3.02
+zero5_sk_m38.json blocks10 2/12 v2.00  brake 0/12 v3.11  cmd2 0/12 v2.01  cmd3 0/12 v2.92  cmd4 0/12 v4.04  cmd5 0/12 v4.74  cmd6 0/12 v5.33  dash0 0/12 v6.02  dash20 0/12 v5.56  drift20 0/12 v5.60  push 0/12 v5.46  slope15 0/12 v3.23  slope25 0/12 v2.14  turn 0/12 v2.55  uneven 0/12 v3.17
+zero5_sk_m39.json blocks10 3/12 v2.00  brake 0/12 v3.12  cmd2 0/12 v2.02  cmd3 0/12 v2.93  cmd4 0/12 v4.03  cmd5 0/12 v4.75  cmd6 0/12 v5.35  dash0 0/12 v6.04  dash20 0/12 v5.56  drift20 1/12 v5.61  push 0/12 v5.47  slope15 0/12 v3.26  slope25 0/12 v2.17  turn 0/12 v2.55  uneven 0/12 v3.20
+## sw_m40_7296
+## sw_m40k_7296
+STATUS_DONE

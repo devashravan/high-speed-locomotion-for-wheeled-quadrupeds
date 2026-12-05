@@ -1,0 +1,4 @@
+60 runs, 0 errors
+
+== command 7.0: failures / n per cell; dash mid-50 mean (min) and slowest split; worst gap; worst pitch; worst duty
+  miss2brk   | brake 0/60                             | mid50 -                              | gap  229 | pitch  12.4 | duty  24 %

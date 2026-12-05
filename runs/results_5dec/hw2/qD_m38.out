@@ -1,0 +1,4 @@
+60 runs, 0 errors
+
+== command 7.0: failures / n per cell; dash mid-50 mean (min) and slowest split; worst gap; worst pitch; worst duty
+  miss2push  | push 9/60                              | mid50 -                              | gap  161 | pitch  17.5 | duty  49 %

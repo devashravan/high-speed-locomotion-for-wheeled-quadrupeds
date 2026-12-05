@@ -1,0 +1,1 @@
+ssh -o ConnectTimeout=20 -T -i C:\Users\acer\.ssh\mars_claude mars@10.61.0.192 "date; uptime; nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader; tmux ls 2>&1; ps -eo user,pcpu,etime,args --sort=-pcpu | head -8" 2>&1 | Out-File -Encoding utf8 "D:\inter iit\collab\obj5\day1\mars_free.txt"

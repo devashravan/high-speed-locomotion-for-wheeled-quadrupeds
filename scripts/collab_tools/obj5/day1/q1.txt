@@ -1,0 +1,6 @@
+﻿ 16:39:29 up  7:29,  0 users,  load average: 0.00, 0.00, 0.05
+               total        used        free      shared  buff/cache   available
+Mem:              31           0          27           0           2          29
+no server running on /tmp/tmux-1000/default
+0
+MARS_RUN_DONE

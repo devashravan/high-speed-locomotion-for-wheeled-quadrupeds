@@ -1,0 +1,30 @@
+patched
+patched tasks/velocity/config/dhav1w/phase4_arm21s_env_cfg.py.m30tmp
+patched tasks/velocity/config/dhav1w/phase4_arm21s_env_cfg.py.m31tmp
+patched tasks/velocity/config/dhav1w/phase4_arm21s_env_cfg.py.m34tmp
+patched tasks/velocity/config/dhav1w/phase4_arm21s_env_cfg.py.m35tmp
+patched tasks/velocity/config/dhav1w/phase4_arm21s_env_cfg.py
+patched
+patched rl/joint_bc.py.m32tmp
+patched rl/joint_bc.py.m35tmp
+patched rl/joint_bc.py
+patched tasks/velocity/config/dhav1w/phase4_arm21s_env_cfg.py actuator/measured_leg.py
+020e066e285e3682b53ecef5f1d3c43a  tasks/velocity/config/dhav1w/phase4_arm21s_env_cfg.py
+08bd73039fe778ba67d00dd21cee90a5  rl/joint_bc.py
+ab5e042cf4d5402090f80830ffb2b4b0  actuator/measured_leg.py
+4:STAGE_ITERS=300
+6:STAGE_RESUME="${REPO}/checkpoints/m36b/model_6997.pt"
+7:STAGE_RUN_NAME="m39"
+54:export XT_D2_LR="1e-5"
+60:export XT_D2_P_JIT="${REPO}/checkpoints/teachers/g04_for_m38.pt"
+179:export XT_M37_MOTOR="0.35,0.8,1.0,0.85,1.0"
+180:export XT_M37_OS="0.2,0.3,1.0"
+                      d2_stats/m37_pert_share: 0.4890
+                    d2_stats/m37_motor_tscale: 0.9297
+                      d2_stats/m37_pert_share: 0.4874
+                    d2_stats/m37_motor_tscale: 0.9503
+                      d2_stats/m37_pert_share: 0.4779
+                    d2_stats/m37_motor_tscale: 0.8867
+                      d2_stats/m37_pert_share: 0.4727
+SMOKE_EXIT 0
+m39 launched

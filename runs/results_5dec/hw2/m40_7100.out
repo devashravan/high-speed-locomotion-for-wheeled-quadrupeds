@@ -1,0 +1,8 @@
+192 runs, 0 errors
+
+== command 7.0: failures / n per cell; dash mid-50 mean (min) and slowest split; worst gap; worst pitch; worst duty
+  nominal    | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.13 (6.10) split 6.03         | gap  232 | pitch   8.4 | duty  50 %
+  drift100   | dash 1/12 push 1/12 brake 0/12 un4 0/12 | mid50 5.85 (5.80) split 5.59         | gap  182 | pitch   8.7 | duty  50 %
+  kp1.2      | dash 5/12 push 3/12 brake 2/12 un4 0/12 | mid50 6.33 (6.20) split 6.04         | gap  230 | pitch  16.1 | duty  58 %
+  miss2      | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.05 (5.93) split 5.69         | gap  193 | pitch  10.6 | duty  51 %
+CHECK_EXIT

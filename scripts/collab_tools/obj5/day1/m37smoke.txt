@@ -1,0 +1,34 @@
+patched
+patched tasks/velocity/config/dhav1w/phase4_arm21s_env_cfg.py.m30tmp
+patched tasks/velocity/config/dhav1w/phase4_arm21s_env_cfg.py.m31tmp
+patched tasks/velocity/config/dhav1w/phase4_arm21s_env_cfg.py.m34tmp
+patched tasks/velocity/config/dhav1w/phase4_arm21s_env_cfg.py.m35tmp
+patched tasks/velocity/config/dhav1w/phase4_arm21s_env_cfg.py
+patched
+patched rl/joint_bc.py.m32tmp
+patched rl/joint_bc.py.m35tmp
+patched rl/joint_bc.py
+patched tasks/velocity/config/dhav1w/phase4_arm21s_env_cfg.py actuator/measured_leg.py
+c87d9520f7f9d14254546ba2188948e9  tasks/velocity/config/dhav1w/phase4_arm21s_env_cfg.py
+08bd73039fe778ba67d00dd21cee90a5  rl/joint_bc.py
+ab5e042cf4d5402090f80830ffb2b4b0  actuator/measured_leg.py
+4:STAGE_ITERS=300
+6:STAGE_RESUME="${REPO}/checkpoints/m36b/model_6997.pt"
+54:export XT_D2_LR="1e-5"
+60:export XT_D2_P_JIT="${REPO}/checkpoints/teachers/m36b_teacher.pt"
+180:export XT_M37_MISS="0.5,0.06,0.3"
+181:export XT_M37_KP="0.5,0.9,1.25,0.8,1.2,0.05"
+182:export XT_M37_OS="0.5,0.3,1.0"
+/dev/nvme0n1p6         233501 220288      1281     100% /
+[INFO] m37: missed ticks (0.5, 0.06, 0.3), gain spread (0.5, 0.9, 1.25, 0.8, 1.2, 0.05), overspeed floor (0.5, 0.3, 1.0), perturbed-row window 10
+[INFO] m36: mild-row pin ()
+[INFO] full resume requested: /home/mars/claude_stab/m16p/checkpoints/m36b/model_6997.pt
+[INFO] full resume from /home/mars/claude_stab/m16p/checkpoints/m36b/model_6997.pt
+m37_miss_share  0.0475 0.0390 0.0344
+m37_pert_share  0.8337 0.8359 0.8162
+d2_frac_b4_jit  0.9102 0.9146 0.8902
+b4_jit_frac  0.9102 0.9146 0.8902
+Learning iteration  [0m [0m [0m
+
+SMOKE_EXIT 0
+DONE

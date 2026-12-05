@@ -1,0 +1,31 @@
+﻿## /home/mars/claude_stab/m16p/logs/him_rsl_rl/mjlab/dhav1w/highspeed/2026-12-05_05-13-49_m37a
+events.out.tfevents.1796427844.mars-OptiPlex-Tower-Plus-7020.1059316.0 git model_7000_jit.pt model_7000.pt model_7050_jit.pt model_7050.pt model_7100_jit.pt model_7100.pt model_7150_jit.pt model_7150.pt model_7200_jit.pt model_7200.pt model_7250_jit.pt model_7250.pt model_7296_jit.pt model_7296.pt params 
+94M	/home/mars/claude_stab/m16p/logs/him_rsl_rl/mjlab/dhav1w/highspeed/2026-12-05_05-13-49_m37a
+agent.yaml deploy.yaml env.yaml 
+## /home/mars/claude_stab/m16p/logs/him_rsl_rl/mjlab/dhav1w/highspeed/2026-12-05_09-10-45_m38
+events.out.tfevents.1796442066.mars-OptiPlex-Tower-Plus-7020.2288.0 git model_7000_jit.pt model_7000.pt model_7050_jit.pt model_7050.pt model_7100_jit.pt model_7100.pt model_7150_jit.pt model_7150.pt model_7200_jit.pt model_7200.pt model_7250_jit.pt model_7250.pt model_7296_jit.pt model_7296.pt params 
+94M	/home/mars/claude_stab/m16p/logs/him_rsl_rl/mjlab/dhav1w/highspeed/2026-12-05_09-10-45_m38
+agent.yaml deploy.yaml env.yaml 
+## /home/mars/claude_stab/m16p/logs/him_rsl_rl/mjlab/dhav1w/highspeed/2026-12-05_10-10-41_m39
+events.out.tfevents.1796445670.mars-OptiPlex-Tower-Plus-7020.59834.0 git model_7000_jit.pt model_7000.pt model_7050_jit.pt model_7050.pt model_7100_jit.pt model_7100.pt model_7150_jit.pt model_7150.pt model_7200_jit.pt model_7200.pt model_7250_jit.pt model_7250.pt model_7296_jit.pt model_7296.pt params 
+94M	/home/mars/claude_stab/m16p/logs/him_rsl_rl/mjlab/dhav1w/highspeed/2026-12-05_10-10-41_m39
+agent.yaml deploy.yaml env.yaml 
+## /home/mars/claude_stab/m16p/logs/him_rsl_rl/mjlab/dhav1w/highspeed/2026-12-05_13-58-22_m40
+events.out.tfevents.1796459312.mars-OptiPlex-Tower-Plus-7020.173664.0 git model_7000_jit.pt model_7000.pt model_7050_jit.pt model_7050.pt model_7100_jit.pt model_7100.pt model_7150_jit.pt model_7150.pt model_7200_jit.pt model_7200.pt model_7250_jit.pt model_7250.pt model_7296_jit.pt model_7296.pt params 
+94M	/home/mars/claude_stab/m16p/logs/him_rsl_rl/mjlab/dhav1w/highspeed/2026-12-05_13-58-22_m40
+agent.yaml deploy.yaml env.yaml 
+## /home/mars/claude_stab/m16p/logs/him_rsl_rl/mjlab/dhav1w/highspeed/2026-12-05_14-32-34_m40k
+events.out.tfevents.1796461364.mars-OptiPlex-Tower-Plus-7020.177327.0 git model_7000_jit.pt model_7000.pt model_7050_jit.pt model_7050.pt model_7100_jit.pt model_7100.pt model_7150_jit.pt model_7150.pt model_7200_jit.pt model_7200.pt model_7250_jit.pt model_7250.pt model_7296_jit.pt model_7296.pt params 
+94M	/home/mars/claude_stab/m16p/logs/him_rsl_rl/mjlab/dhav1w/highspeed/2026-12-05_14-32-34_m40k
+agent.yaml deploy.yaml env.yaml 
+m37a.env m37s.env m37ssmk.env m38.env m39.env m40.env m40k.env 
+a1e_919_turn_hold.pt a_for_m16.pt calfrate05_for_m19.pt calfrate.py f112_turn_for_m25.pt f2_for_m17.pt ff04_for_m40.pt g04_for_m38.pt g1_for_m25.pt i5_for_m16.pt m31_teacher.pt m32_teacher.pt m33_teacher.pt m34_teacher.pt m35_teacher.pt m36a_teacher.pt m36b_teacher.pt m36c_teacher.pt m36_teacher.pt marc2f2_for_m16.pt q2_for_m17.pt rc3f2_for_m16g.pt slopeA_for_m18s.pt slopeF25ys2_for_m18t.pt smoothc06_for_m20.pt smoothc06_m20b_for_m22.pt st40w3_smooth06_for_m21.pt t6k2_for_m29.pt v2_for_m16.pt vbias.py x6k3_for_m30.pt 
+52 jsonl today, 11.2335 MB
+d1A.jsonl d1B.jsonl ff_m36b_f04.jsonl ff_m36b_g04.jsonl fr_m36b_6997.jsonl fr_m36b_f03.jsonl fr_m36b_f04.jsonl fr_m36b_f04r04.jsonl fr_m36b_f07.jsonl fr_m38_7296.jsonl fr_m40_7296.jsonl g3_m36b_6997.jsonl g3_m38_7296.jsonl g4_m36b_6997.jsonl g4_m38_7296.jsonl jf_m36b_jo08.jsonl jf_m36b_jo10.jsonl jfp_m36b_jo06.jsonl jfp_m36b_jo08.jsonl jt_m36b_jf.jsonl jt_m36b_jo06.jsonl jt_m36b_jo10.jsonl jt_m36b_jo15.jsonl m37a_7100.jsonl m37a_7200.jsonl m37a_7296.jsonl m38_7296.jsonl m39_7296.jsonl m40_7100.jsonl m40_7296.jsonl m40k_7296.jsonl p1a_m36b_6997.jsonl p1a_m36b_ff04.jsonl p1a_m38_7296.jsonl p1b_m36b_6997.jsonl p1b_m36b_ff04.jsonl p1b_m38_7296.jsonl qA_d1b.jsonl qA_ff04.jsonl qA_m38.jsonl qB_ff04.jsonl qC_ff04.jsonl qD_ff04.jsonl qD_m38.jsonl qE_ff04.jsonl qP2_m36b.jsonl qP_m36b.jsonl rk_m36b_6997.jsonl rk_m36b_ff04.jsonl rk_m38_7296.jsonl sw2.jsonl sw3.jsonl 
+pkg_d1b_199 pkg_m36b_f03 pkg_m36b_f04 pkg_m36b_f04r04 pkg_m36b_f07 pkg_m36b_ff04 pkg_m36b_g04 pkg_m36b_jf pkg_m36b_jo06 pkg_m36b_jo08 pkg_m36b_jo10 pkg_m36b_jo15 pkg_m37a_7100 pkg_m37a_7200 pkg_m37a_7296 pkg_m37a_7297 pkg_m38_7296 pkg_m39_7296 pkg_m40_7100 pkg_m40_7296 pkg_m40k_7296 
+/home/mars/claude_stab/obj5/zero5_sk_f04.json /home/mars/claude_stab/obj5/zero5_sk_g04.json /home/mars/claude_stab/obj5/zero5_sk_m38.json /home/mars/claude_stab/obj5/zero5_sk_m39.json /home/mars/claude_stab/obj5/zero5_sk_m40.json /home/mars/claude_stab/obj5/zero5_sk_m40k.json 
+020e066e285e3682b53ecef5f1d3c43a  /home/mars/claude_stab/m16p/xterra_loco/mjlab/tasks/velocity/config/dhav1w/phase4_arm21s_env_cfg.py
+08bd73039fe778ba67d00dd21cee90a5  /home/mars/claude_stab/m16p/xterra_loco/mjlab/rl/joint_bc.py
+ab5e042cf4d5402090f80830ffb2b4b0  /home/mars/claude_stab/m16p/xterra_loco/mjlab/actuator/measured_leg.py
+buzz.py chain1.out chain1.sh chk7296.out chk7296.sh cut_skills.sh d1b_check.log d1b_check.sh f04full.done f04full.sh fix fixture.out fixture_report.py fixture.sh friend_check.done friend_check.log friend_check.sh front.done front.sh g04.done g04.sh gaps_m38.done gaps_m38.log gaps_m38.sh jfp.sh jfstop.sh joff_full.sh joff_test.done joff_test.sh kpdbg m37_check.sh m37_setup.sh m37smoke.txt m38chk.out m38chk.sh m38_setup.sh m39chk.out m39chk.sh m39_setup.sh m39_setup.txt m40chk.out m40chk.sh m40kchk.out m40_setup.out m40_setup.sh osfdbg osf_debug.sh p1.done p1.sh patch_ages.py patch_m37.py qpar.done qpar.sh qual2.done qual2.sh qual_m38.done qual_m38.sh qual.sh qual_skills.log risk_m36b_6997.done risk.sh skills2.log skills2.sh skills_g04.log skills_m38.log skills_m39.log skills_m40k.log skills_m40.log skills.sh vx_hp.out vx_hp.py vxsweep.sh 
+MARS_RUN_DONE

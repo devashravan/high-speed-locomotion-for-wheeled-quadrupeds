@@ -1,0 +1,91 @@
+﻿### worktrees
+D:/inter iit/high-speed-locomotion-for-wheeled-quadrupeds 1dd98dd [tg-teacher-wip]
+D:/inter iit/final-submission                             b273551 [final-submission]
+D:/inter iit/hsl-clean                                    091b9df [main]
+D:/inter iit/hsl-soumil-old                               9590496 [soumil_old]
+D:/inter iit/own-fast                                     f8cbd8b [own-fast]
+D:/inter iit/own-fast-kept                                bdef888 [own-fast-kept]
+### branch
++ final-submission b273551 (D:/inter iit/final-submission) [origin/final-submission] Submission: m36b @6997 (stages 58-66: m18v, m20b, m22, m25, m26, m32, m34, m35, m36b)
++ main             091b9df (D:/inter iit/hsl-clean) [origin/main: behind 9] Sync updates done by xTerra
+* own-fast         f8cbd8b [origin/own-fast] 4-5 Dec: submission = m36b 6997 (wheel limit 33-35 rad/s); packages m26-m36b; objective 5, gear-3 rig, real-robot plan
+  own-fast-backup  7eee6a7 w3a
++ own-fast-kept    bdef888 (D:/inter iit/own-fast-kept) [origin/own-fast: behind 19] feat(phase4): Arm20g lineage and W2A velocity-tracking distillation
+  soumil           091b9df Sync updates done by xTerra
++ soumil_old       9590496 (D:/inter iit/hsl-soumil-old) [origin/soumil_old] feat(phase4): Phase4-Track2 task - leaving the world is a timeout, same-side wheels kept apart, obstacles 5-12 cm
++ tg-teacher-wip   1dd98dd (D:/inter iit/high-speed-locomotion-for-wheeled-quadrupeds) [origin/tg-teacher-wip: ahead 5] final package all_obj: p2 2160 as trained; command correction dropped
+### status
+?? ANONYMISE_REPORT.md
+### log
+f8cbd8b 4-5 Dec: submission = m36b 6997 (wheel limit 33-35 rad/s); packages m26-m36b; objective 5, gear-3 rig, real-robot plan
+47e6beb 3-4 Dec: m18v 4724 (slopes), m20b 5033 (smoother calves), m22 5342 (drifting delay); objectives 1-4 tools, plans, training code
+0c1f7a9 code: task and copy-loss code the m14-m17a runs trained with; pwrap cm_gate
+722961f submission: m17a @4415; run packages m15, m16f, m16g, m17a
+07dc9f5 submission: model card in the original template, simpler
+3834076 submission: m14 3289 (6.48 m/s peak, 17.3 s, moving vector commands); model card rewritten
+348c929 m14 3289 and the 1 Dec work: rule teachers, training code, reproduction guide, method and pitch docs
+c0ee90d submission: m13 2980 (6.42 m/s peak, 17.4 s, sideways +-1 m/s); m3-m13 lineage, tools, results
+### fetch
+git : From https://github.com/devashravan/high-speed-locomotion-for-wheeled-quadrupeds
+At D:\inter iit\collab\obj5\day1\gitstate.ps1:12 char:1
++ git fetch origin own-fast 2>&1 | Out-File -Append -Encoding utf8 $o
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (From https://gi...eled-quadrupeds:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+ * branch            own-fast   -> FETCH_HEAD
+0	0
+### top dirs
+.pytest_cache
+analysis
+docs
+licenses
+logs
+plans
+reports
+research_notes
+runs
+scripts
+submission
+tests
+videos_24nov
+xterra_loco
+m16f_3907
+m16g_4106
+m17a_4415
+m18v_4724
+m20b_5033
+m22_5342
+m26_6000
+m26_6050
+m30_6399
+m35_6500
+m35_6698
+m36b_6997
+### tools
+own_fast_29nov.sh
+own_fast_29nov.txt
+own_fast_29nov_changes.md
+own_fast_29nov_files.txt
+own_fast_29nov_names.txt
+own_fast_29nov_readme.md
+own_fast_29nov_secrets.txt
+own_fast_4dec.sh
+own_fast_4dec.txt
+own_fast_4dec_files.txt
+own_fast_4dec_names.txt
+own_fast_4dec_secrets.txt
+own_fast_5dec.sh
+own_fast_5dec.txt
+own_fast_5dec_files.txt
+own_fast_5dec_names.txt
+own_fast_5dec_secrets.txt
+own_fast_all.sh
+own_fast_all.txt
+own_fast_old.sh
+own_fast_old.txt
+own_fast_scan.txt
+own_fast_status.sh
+own_fast_sub.sh
+own_fast_update.sh
+own_fast_update.txt

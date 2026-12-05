@@ -3587,3 +3587,26 @@ fast gaits: `reports/Fast gait options for DHAV Hy.md`.
 **Real robot at 5 m/s+ (plan).** `plans/hw5_real_robot_plan.md`. Step 1 command map of m36b (576 dashes, commands 5-7,
 W 33-35, 0 / 20 ms): 0 failures; the lowest command holding >= 5.2 m/s mean and >= 5.0 m/s 10 m splits everywhere is
 5.75 (6.0 gives 0.2 m/s more margin); below ~5.2 m/s the robot mostly rolls, above it the rear knees carry the load.
+
+## 5 Dec (sim-to-real day)
+
+- **Plan:** `plans/sim2real_gap_plan.md` (phases 0-4, Codex rounds 261-267 in `docs/codex_rounds_5dec/`), literature
+  notes in `research_notes/Sim2real gaps 5 Dec/` and `First deployment pitfalls 5 Dec/`, report
+  `reports/DHAV Hy hardware and sim2real.md`.
+- **Evaluator** (`scripts/collab_tools/evaluator_5dec/`): applied-target age / scripted missed ticks, braking floor
+  above no-load (overspeed), IMU mount tilt + filter lag, joint friction / armature, IMU tilt under acceleration,
+  policy loop 45 / 55 Hz, drifting / jumping delay; `hw2_sweep_new.py` with fresh-seed holdout (`HW_SEED0`),
+  stop check, phase offsets, joystick / reverse / over-clip cells, payload and grass-friction factors.
+- **Failure mechanism of m36b** under timing faults: same-side front/rear wheel contact. Fix = front thighs -0.04 rad
+  (Steer-Search-Distil; rear offsets rejected for calf-hip contact under kp x1.2).
+- **Runs** (`runs/mars_lineage_5dec/`, all checkpoints + params + stage files): m37a (timing / gain / overspeed
+  randomisation, rejected), **m38** (distilled from the command-gated g04 teacher, best), m39 (m38 + motor-limit
+  randomisation, rejected), m40 (distilled from the constant ff04 teacher, no better, under-tracks), m40k (m40 +
+  stiffer-gain rows, no better). Teachers in `runs/teachers_5dec/`.
+- **m38 @7296** packaged in `runs/m38_7296/` with a model card: fresh-seed failures 45 vs m36b 223 on drift / jump /
+  missed ticks / kp x1.2; teammate-suite cells 36 vs 81 (/ 288); held 6.17 m/s at cmd 7 (W35). Not yet the submission.
+- **Results** in `runs/results_5dec/` (hw2 sweeps, skills, speed sweeps).
+- Scope decisions (team lead): delays above 30 ms are out of scope, 30 ms is the worst case.
+
+- **5 Dec night: submission = m38 @7296** (`submission/`: final.pt jit md5 1d07cdbf, deploy.yaml unchanged; model card = the final-submission card). Same files as branch final-submission, stage 67.
+

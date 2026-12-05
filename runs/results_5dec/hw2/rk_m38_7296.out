@@ -1,0 +1,10 @@
+336 runs, 0 errors
+
+== command 7.0: failures / n per cell; dash mid-50 mean (min) and slowest split; worst gap; worst pitch; worst duty
+  jfric02    | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.08 (6.04) split 6.02         | gap  249 | pitch   8.1 | duty  50 %
+  jfric05    | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 5.75 (5.73) split 5.70         | gap  275 | pitch  11.2 | duty  44 %
+  imuacc_p   | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.09 (6.07) split 6.01         | gap  212 | pitch   9.3 | duty  50 %
+  imuacc_m   | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.10 (6.07) split 6.04         | gap  250 | pitch  11.1 | duty  49 %
+  hz50s      | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.09 (6.07) split 6.03         | gap  252 | pitch   8.0 | duty  50 %
+  hz45       | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.00 (5.96) split 5.94         | gap  202 | pitch  10.4 | duty  50 %
+  hz55       | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.07 (6.04) split 6.01         | gap  291 | pitch   7.5 | duty  50 %

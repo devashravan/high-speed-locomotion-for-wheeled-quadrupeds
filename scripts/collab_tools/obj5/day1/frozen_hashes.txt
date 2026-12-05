@@ -1,0 +1,8 @@
+93a950e3259a5c5dea34b78c78d58a54 *final.pt
+b3ab10a6977730ff1d321ff582859896 *deploy.yaml
+7cb0ba6e15167e72011acf9dd09ef352 *agent.yaml
+93a950e3259a5c5dea34b78c78d58a54 *submission/final.pt
+b3ab10a6977730ff1d321ff582859896 *submission/deploy.yaml
+791829b6676ddb36c93d7eee0d02bda6 *checkpoints/66_m36b/model_6997.pt
+93a950e3259a5c5dea34b78c78d58a54 *checkpoints/66_m36b/model_6997_jit.pt
+ab5ce3ac599653ea4d186d8717b0c4ff *configs/66_m36b/deploy.yaml

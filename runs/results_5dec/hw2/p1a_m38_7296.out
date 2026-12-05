@@ -1,0 +1,11 @@
+384 runs, 0 errors
+
+== command 7.0: failures / n per cell; dash mid-50 mean (min) and slowest split; worst gap; worst pitch; worst duty
+  obslag20   | dash 0/12 push 0/12 brake 0/12 un4 3/12 | mid50 5.58 (5.57) split 5.53         | gap  171 | pitch  17.0 | duty  50 %
+  imu_p2     | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.10 (6.08) split 6.04         | gap  242 | pitch   9.1 | duty  50 %
+  imu_pm2    | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.06 (6.05) split 6.01         | gap  241 | pitch   8.4 | duty  50 %
+  imu_r2     | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.10 (6.08) split 6.02         | gap  215 | pitch   7.9 | duty  50 %
+  imu_lp10   | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.10 (6.09) split 6.05         | gap  244 | pitch   9.5 | duty  50 %
+  imu_lp20   | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.05 (6.02) split 5.99         | gap  226 | pitch   9.2 | duty  49 %
+  imu_mix    | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.06 (6.04) split 6.01         | gap  236 | pitch  10.4 | duty  50 %
+  ramp1      | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.10 (6.09) split 6.03         | gap  239 | pitch   9.1 | duty  49 %

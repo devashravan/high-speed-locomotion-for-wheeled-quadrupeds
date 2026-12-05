@@ -1,0 +1,27 @@
+1056 runs, 0 errors
+
+== command 6.5: failures / n per cell; dash mid-50 mean (min) and slowest split; worst gap; worst pitch; worst duty
+  nominal    | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.07 (6.05) split 6.02         | gap  221 | pitch  11.0 | duty  51 %
+  drift100   | dash 0/12 push 0/12 brake 0/12 un4 1/12 | mid50 5.63 (5.52) split 5.35         | gap  190 | pitch  14.8 | duty  50 %
+  weakbatt   | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 4.98 (4.97) split 4.96         | gap  255 | pitch  11.6 | duty  99 %
+  kp1.2      | dash 10/12 push 8/12 brake 6/12 un4 0/12 | mid50 6.11 (5.96) split 5.61         | gap  227 | pitch  13.5 | duty  60 %
+  tick2      | dash 0/12 push 1/12 brake 0/12 un4 0/12 | mid50 5.96 (5.88) split 5.73         | gap  172 | pitch  13.0 | duty  51 %
+  jump       | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 5.95 (5.89) split 5.68         | gap  201 | pitch  13.6 | duty  51 %
+  miss2      | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 5.99 (5.92) split 5.71         | gap  176 | pitch  14.1 | duty  51 %
+  osf1lat6   | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 5.76 (5.75) split 5.73         | gap  222 | pitch  12.1 | duty  44 %
+  kp1.2kd1.2 | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.26 (6.21) split 6.18         | gap  243 | pitch  13.0 | duty  63 %
+  real       | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 5.92 (5.86) split 5.78         | gap  189 | pitch  14.0 | duty  46 %
+  realsag    | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 5.35 (5.29) split 5.10         | gap  207 | pitch  13.5 | duty  98 %
+
+== command 7.0: failures / n per cell; dash mid-50 mean (min) and slowest split; worst gap; worst pitch; worst duty
+  nominal    | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.07 (6.06) split 6.02         | gap  229 | pitch  12.1 | duty  52 %
+  drift100   | dash 1/12 push 1/12 brake 0/12 un4 0/12 | mid50 5.62 (5.48) split 5.24         | gap  183 | pitch  14.0 | duty  50 %
+  weakbatt   | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 4.98 (4.97) split 4.94         | gap  258 | pitch  11.2 | duty  99 %
+  kp1.2      | dash 12/12 push 12/12 brake 9/12 un4 0/12 | mid50 6.03 (5.82) split 5.56         | gap  231 | pitch  13.1 | duty  60 %
+  tick2      | dash 1/12 push 1/12 brake 0/12 un4 0/12 | mid50 5.96 (5.86) split 5.72         | gap  170 | pitch  13.3 | duty  52 %
+  jump       | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 5.96 (5.92) split 5.66         | gap  190 | pitch  12.2 | duty  52 %
+  miss2      | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 6.00 (5.96) split 5.76         | gap  176 | pitch  12.7 | duty  52 %
+  osf1lat6   | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 5.79 (5.78) split 5.76         | gap  242 | pitch  12.0 | duty  45 %
+  kp1.2kd1.2 | dash 2/12 push 3/12 brake 1/12 un4 0/12 | mid50 6.24 (6.13) split 5.68         | gap  228 | pitch  70.0 | duty  57 %
+  real       | dash 1/12 push 0/12 brake 0/12 un4 0/12 | mid50 5.94 (5.88) split 5.78         | gap  174 | pitch  13.9 | duty  47 %
+  realsag    | dash 0/12 push 0/12 brake 0/12 un4 0/12 | mid50 5.36 (5.30) split 5.11         | gap  194 | pitch  12.7 | duty  98 %

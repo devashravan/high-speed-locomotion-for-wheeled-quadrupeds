@@ -1,0 +1,23 @@
+791829b6676ddb36c93d7eee0d02bda6  checkpoints/m36b/model_6997.pt
+e694da1eb2c7181d981288c9cd017658  checkpoints/teachers/ff04_for_m40.pt
+020e066e285e3682b53ecef5f1d3c43a  xterra_loco/mjlab/tasks/velocity/config/dhav1w/phase4_arm21s_env_cfg.py
+train/stages/m40.env:4:STAGE_ITERS=300
+train/stages/m40.env:6:STAGE_RESUME="${REPO}/checkpoints/m36b/model_6997.pt"
+train/stages/m40.env:7:STAGE_RUN_NAME="m40"
+train/stages/m40.env:54:export XT_D2_LR="1e-5"
+train/stages/m40.env:60:export XT_D2_P_JIT="${REPO}/checkpoints/teachers/ff04_for_m40.pt"
+train/stages/m40k.env:4:STAGE_ITERS=300
+train/stages/m40k.env:6:STAGE_RESUME="${REPO}/checkpoints/m36b/model_6997.pt"
+train/stages/m40k.env:7:STAGE_RUN_NAME="m40k"
+train/stages/m40k.env:54:export XT_D2_LR="1e-5"
+train/stages/m40k.env:60:export XT_D2_P_JIT="${REPO}/checkpoints/teachers/ff04_for_m40.pt"
+train/stages/m40k.env:179:export XT_M37_KP="0.2,1.0,1.25,0.9,1.2,0.05"
+                      d2_stats/m37_pert_share: 0.1738
+                      d2_stats/m37_pert_share: 0.1676
+                      d2_stats/m37_pert_share: 0.1587
+                      d2_stats/m37_pert_share: 0.1591
+                      d2_stats/m37_pert_share: 0.1520
+                      d2_stats/m37_pert_share: 0.1602
+                      d2_stats/m37_pert_share: 0.1818
+SMOKE_EXIT 0
+m40 launched, m40k queued

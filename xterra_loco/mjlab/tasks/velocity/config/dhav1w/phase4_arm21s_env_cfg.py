@@ -1108,6 +1108,8 @@ def _b4_mask_term(env):
         m = m & _b5_sprinting(env)
         if hasattr(env, "_xt_b5_t"):
             m = m | ((env._xt_b5_t < B5_WIN) & env._xt_b5_gate)
+    if M37_ON:
+        m = m | _m37_pert(env)
     env.extras["b4_jit_mask"] = m
     return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
 
@@ -3545,8 +3547,120 @@ def arm21d2_env_cfg(play=False):
             cfg.curriculum["d2_slope_pin"] = CurriculumTermCfg(func=_d2_slope_pin)
     if M36_PIN:
         cfg.curriculum["m36_pin"] = CurriculumTermCfg(func=_m36_pin)
+    if M37_ON:
+        assert B4_FRAC > 0.0, "m37 needs the drifting-delay copy mask (XT_B4_JIT_FRAC > 0)"
+        cfg.events["m37_reset"] = _C1EventTermCfg(func=_m37_reset, mode="reset")
+        print(f"[INFO] m37: missed ticks {M37_MISS}, gain spread {M37_KP}, overspeed floor {M37_OS}, motor {M37_MOTOR}, "
+              f"perturbed-row window {M37_WIN}", flush=True)
         print(f"[INFO] m36: mild-row pin {M36_PIN}", flush=True)
     return cfg
+
+
+# ===== m37 (5 Dec, sim2real plan 263): missed ticks, gain spread, overspeed braking floor =====
+def _m37_f(name):
+    return tuple(float(v) for v in os.environ.get(name, "").split(",") if v)
+
+
+M37_MISS = _m37_f("XT_M37_MISS")
+M37_KP = _m37_f("XT_M37_KP")
+M37_OS = _m37_f("XT_M37_OS")
+M37_MOTOR = _m37_f("XT_M37_MOTOR")     # m39: "frac,tlo,thi,slo,shi" leg torque x U(tlo,thi), no-load speed x U(slo,shi)
+M37_MOTOR_BC = float(os.environ.get("XT_M37_MOTOR_BC", "0"))   # 1 = weaker-motor envs keep the full copy weight
+M37_WIN = int(os.environ.get("XT_M37_WIN", "10"))
+M37_ON = bool(M37_MISS or M37_KP or M37_OS or M37_MOTOR)
+
+
+def _m37_install(env):
+    """Wrap the action manager once: missed ticks keep the previous processed targets of the affected envs."""
+    am = env.action_manager
+    orig = am.process_action
+    terms = list(am._terms.values())
+
+    def process_action(action):
+        prev = [t._processed_actions.clone() for t in terms]
+        orig(action)
+        p = env._xt_m37_p
+        rep = env._xt_m37_rep
+        miss = (torch.rand(env.num_envs, device=env.device) < p) | rep
+        miss = miss & (env.episode_length_buf > 2)
+        if M37_MISS and len(M37_MISS) > 2:
+            env._xt_m37_rep = miss & (torch.rand(env.num_envs, device=env.device) < M37_MISS[2]) & ~rep
+        else:
+            env._xt_m37_rep = torch.zeros_like(miss)
+        if miss.any():
+            for t, pv in zip(terms, prev):
+                t._processed_actions[miss] = pv[miss]
+        env._xt_m37_left = torch.where(miss, torch.full_like(env._xt_m37_left, M37_WIN),
+                                       torch.clamp(env._xt_m37_left - 1, min=0))
+        _d2_stat(env, "m37_miss_share", p > 0.0, miss.float())
+
+    am.process_action = process_action
+    env._xt_m37_hooked = True
+
+
+def _m37_reset(env, env_ids):
+    n, dev = env.num_envs, env.device
+    if not hasattr(env, "_xt_m37_p"):
+        env._xt_m37_p = torch.zeros(n, device=dev)
+        env._xt_m37_rep = torch.zeros(n, dtype=torch.bool, device=dev)
+        env._xt_m37_left = torch.zeros(n, dtype=torch.long, device=dev)
+        env._xt_m37_pers = torch.zeros(n, dtype=torch.bool, device=dev)
+    if M37_MISS and not getattr(env, "_xt_m37_hooked", False):
+        _m37_install(env)
+    ids = env_ids if torch.is_tensor(env_ids) else torch.as_tensor(env_ids, device=dev)
+    ids = ids.to(dev, dtype=torch.long)
+    k = ids.numel()
+    if k == 0:
+        return
+    env._xt_m37_left[ids] = 0
+    env._xt_m37_rep[ids] = False
+    pers = torch.zeros(k, dtype=torch.bool, device=dev)
+    if M37_MISS:
+        on = torch.rand(k, device=dev) < M37_MISS[0]
+        env._xt_m37_p[ids] = torch.where(on, torch.rand(k, device=dev) * M37_MISS[1], torch.zeros(k, device=dev))
+    from xterra_loco.mjlab.actuator.measured_leg import MeasuredLegActuator
+    legs = [a for a in env.scene["robot"].actuators if isinstance(a, MeasuredLegActuator)]
+    if M37_KP:
+        fr, lo, hi, dlo, dhi, res = M37_KP
+        on = torch.rand(k, device=dev) < fr
+        pers |= on
+        kps = lo + torch.rand(k, device=dev) * (hi - lo)
+        kds = dlo + torch.rand(k, device=dev) * (dhi - dlo)
+        for a in legs:
+            nj = a.stiffness.shape[1]
+            r = 1.0 + (torch.rand(k, 1, device=dev) * 2.0 - 1.0) * res
+            ks = torch.where(on[:, None], kps[:, None] * r, torch.ones(k, 1, device=dev)).expand(k, nj)
+            ds = torch.where(on[:, None], kds[:, None] * r, torch.ones(k, 1, device=dev)).expand(k, nj)
+            a.stiffness[ids] = a.default_stiffness[ids] * ks
+            a.damping[ids] = a.default_damping[ids] * ds
+    if M37_OS:
+        fr, alo, ahi = M37_OS
+        on = torch.rand(k, device=dev) < fr
+        pers |= on
+        al = torch.where(on, alo + torch.rand(k, device=dev) * (ahi - alo), torch.zeros(k, device=dev))
+        for a in legs:
+            a.os_alpha[ids] = al[:, None].expand(k, a.os_alpha.shape[1])
+    if M37_MOTOR:                                   # m39: weaker motors (battery sag / hot windings), per env, all legs
+        fr, tlo, thi, slo, shi = M37_MOTOR
+        on = torch.rand(k, device=dev) < fr
+        if M37_MOTOR_BC < 0.5:
+            pers |= on
+        ts = torch.where(on, tlo + torch.rand(k, device=dev) * (thi - tlo), torch.ones(k, device=dev))
+        ss = torch.where(on, slo + torch.rand(k, device=dev) * (shi - slo), torch.ones(k, device=dev))
+        for a in legs:
+            nj = a.saturation_effort.shape[1]
+            a.saturation_effort[ids] = a.sat_nominal[ids] * ts[:, None].expand(k, nj)
+            a.velocity_limit_motor[ids] = a.vel_nominal[ids] * ss[:, None].expand(k, nj)
+        _d2_stat(env, "m37_motor_tscale", on, ts)
+    env._xt_m37_pers[ids] = pers
+
+
+def _m37_pert(env):
+    if not hasattr(env, "_xt_m37_pers"):
+        return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    m = env._xt_m37_pers | (env._xt_m37_left > 0)
+    _d2_stat(env, "m37_pert_share", torch.ones_like(m), m.float())
+    return m
 
 
 def _d2_slope_pin(env, env_ids):
