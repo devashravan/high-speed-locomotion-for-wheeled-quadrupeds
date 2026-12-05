@@ -16,6 +16,8 @@ default, so XT_R43 unset == Phase4-R33):
   rl/r43_bc.py): the copy to the anchor otherwise holds d1b's launch dip (round 1, update 100: dip unchanged).
   XT_R43_LAUNCH_COHORT=1 (plan 44)   dash launches: 40 % step from the reset, 60 % stand 1.5 s then step; dash goal
                      U(5.5, 7.2); dash share on flat tiles 0.35.
+  Plan 46: XT_R43_LAUNCH_CMIN (window starts at this command), XT_R43_ACC_W (speed-fraction reward in the window),
+                     XT_R43_CROUCH_W / _M (crouch no-regress hinge), XT_R43_SLIP_W (wheel-spin guard).
 Network, actor observations, actions and the deploy contract are unchanged.
 """
 
@@ -44,6 +46,11 @@ LAUNCH_RAMP = int(os.environ.get("XT_R43_LAUNCH_RAMP", "30"))
 LAUNCH_CAP = float(os.environ.get("XT_R43_LAUNCH_CAP", "2.0"))    # max excess in units of LAUNCH_SCALE (round 2: 1.0)
 LAUNCH_SCALE = math.radians(float(os.environ.get("XT_R43_LAUNCH_SCALE", "2.0")))
 LAUNCH_FRAC = float(os.environ.get("XT_R43_LAUNCH_FRAC", "0.85"))
+LAUNCH_CMIN = float(os.environ.get("XT_R43_LAUNCH_CMIN", "2.0"))     # plan 46: 5.0
+ACC_W = float(os.environ.get("XT_R43_ACC_W", "0"))                   # plan 46 acceleration (speed-fraction) reward
+CROUCH_W = float(os.environ.get("XT_R43_CROUCH_W", "0"))             # plan 46 crouch no-regress hinge
+CROUCH_M = float(os.environ.get("XT_R43_CROUCH_M", "0.04"))
+SLIP_W = float(os.environ.get("XT_R43_SLIP_W", "0"))                 # plan 46 wheel-spin guard
 ROLL = _floats("XT_R43_ROLL", "0,0.01,0.01")
 
 
@@ -71,7 +78,7 @@ def _r43_launch_nose_down(env):
     ref[fresh] = p[fresh]
     ref[standing] = ref[standing] + 0.1 * (p[standing] - ref[standing])
     thr = ref.clamp(0.0, math.radians(3.5)) + LAUNCH_THR
-    launch = ((cmd[:, 0] >= 2.0) & (cmd[:, 1].abs() < 0.05) & (cmd[:, 2].abs() < 0.1)
+    launch = ((cmd[:, 0] >= LAUNCH_CMIN) & (cmd[:, 1].abs() < 0.05) & (cmd[:, 2].abs() < 0.1)
               & (vx < LAUNCH_FRAC * cmd[:, 0]) & ~fresh)
     cost = ((p - thr) / LAUNCH_SCALE).clamp(0.0, LAUNCH_CAP).square()
     clk = env.__dict__.setdefault("_xt_r43_clock", int(env.common_step_counter))
@@ -90,7 +97,7 @@ def _r43_launch_mask_term(env):
     """Training-only flag for the copy loss: robots in the launch window (the same window as the launch hinge)."""
     cmd = env.command_manager.get_term("twist").command
     vx = env.scene["robot"].data.root_link_lin_vel_b[:, 0]
-    m = ((cmd[:, 0] >= 2.0) & (cmd[:, 1].abs() < 0.05) & (cmd[:, 2].abs() < 0.1)
+    m = ((cmd[:, 0] >= LAUNCH_CMIN) & (cmd[:, 1].abs() < 0.05) & (cmd[:, 2].abs() < 0.1)
          & (vx < LAUNCH_FRAC * cmd[:, 0]) & (env.episode_length_buf > 1))
     # held 0.2 s (10 policy steps) past the end of the hinge window (Codex round 2)
     hold = env.__dict__.get("_xt_r43_lhold")
@@ -100,6 +107,62 @@ def _r43_launch_mask_term(env):
     hold.copy_(torch.where(m, torch.full_like(hold, 10), (hold - 1).clamp(min=0)))
     env.extras["launch_mask"] = m | (hold > 0)
     return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+
+
+def _r46_window(env):
+    """Acceleration window: straight forward command >= LAUNCH_CMIN, robot below LAUNCH_FRAC x the command."""
+    cmd = env.command_manager.get_term("twist").command
+    vx = env.scene["robot"].data.root_link_lin_vel_b[:, 0]
+    w = ((cmd[:, 0] >= LAUNCH_CMIN) & (cmd[:, 1].abs() < 0.05) & (cmd[:, 2].abs() < 0.1)
+         & (vx < LAUNCH_FRAC * cmd[:, 0]) & (env.episode_length_buf > 1))
+    return w, cmd, vx
+
+
+def _r46_accel(env):
+    """Plan 46 (Codex-reviewed): in the acceleration window, reward clip(vx / command, 0, 1). Linear, so it keeps a
+    gradient at large speed error (the exp tracking kernels saturate there); capped at 1, no bonus above."""
+    w, cmd, vx = _r46_window(env)
+    r = (vx / cmd[:, 0].clamp(min=1e-3)).clamp(0.0, 1.0)
+    log = env.extras.setdefault("log", {})
+    log["R46/window_share"] = float(w.float().mean())
+    log["R46/window_vfrac"] = float((r * w).sum() / w.float().sum().clamp_min(1))
+    return torch.where(w, r, torch.zeros_like(r))
+
+
+def _r46_crouch(env):
+    """No-regress hinge on the base sinking more than CROUCH_M below the robot's own standing height in the window
+    (standing reference: EMA while the command is zero, reset at the episode start); flat tiles only."""
+    from .phase4_arm20g_env_cfg import _flat_tile
+    w, cmd, vx = _r46_window(env)
+    h = env.scene["robot"].data.root_link_pos_w[:, 2]
+    ref = env.__dict__.get("_xt_r46_stand_h")
+    if ref is None:
+        ref = env._xt_r46_stand_h = h.clone()
+    fresh = env.episode_length_buf <= 1
+    standing = (cmd.abs().amax(dim=1) < 0.05) & ~fresh
+    ref[fresh] = h[fresh]
+    ref[standing] = ref[standing] + 0.1 * (h[standing] - ref[standing])
+    drop = ref - h
+    cost = ((drop - CROUCH_M) / 0.02).clamp(0.0, 1.0).square()
+    on = w & _flat_tile(env)
+    log = env.extras.setdefault("log", {})
+    log["R46/crouch_over_share"] = float(((drop > CROUCH_M) & on).float().sum() / on.float().sum().clamp_min(1))
+    return torch.where(on, cost, torch.zeros_like(cost))
+
+
+def _r46_slip(env):
+    """Wheel-spin guard (Codex): in the window, penalise the mean wheel rim speed exceeding the body speed by more than
+    25 % (spinning without traction)."""
+    w, cmd, vx = _r46_window(env)
+    data = env.scene["robot"].data
+    wid = env.__dict__.get("_xt_r46_wid")
+    if wid is None:
+        wid = env._xt_r46_wid = env.scene["robot"].find_joints([f"{l}_wheel_joint" for l in ("FL", "FR", "RL", "RR")],
+                                                                 preserve_order=True)[0]
+    rim = data.joint_vel[:, wid].mean(dim=1) * 0.086
+    sl = (rim - vx) / vx.abs().clamp(min=1.0)
+    cost = ((sl - 0.25) / 0.25).clamp(0.0, 2.0).square()
+    return torch.where(w, cost, torch.zeros_like(cost))
 
 
 def r43_env_cfg(play: bool = False):
@@ -146,6 +209,12 @@ def r43_env_cfg(play: bool = False):
             func=wheel_rolling_dr, mode="reset",
             params={"frac": ROLL[0], "rolling_range": (ROLL[1], ROLL[2])},
         )
+    if ACC_W > 0.0:
+        cfg.rewards["r46_accel"] = RewardTermCfg(func=_r46_accel, weight=ACC_W)
+    if CROUCH_W > 0.0:
+        cfg.rewards["r46_crouch"] = RewardTermCfg(func=_r46_crouch, weight=-CROUCH_W)
+    if SLIP_W > 0.0:
+        cfg.rewards["r46_slip"] = RewardTermCfg(func=_r46_slip, weight=-SLIP_W)
     if LAUNCH_W > 0.0:
         cfg.rewards["r43_launch_nose_down"] = RewardTermCfg(func=_r43_launch_nose_down, weight=-LAUNCH_W)
         cfg.terminations["r43_launch_mask"] = TerminationTermCfg(func=_r43_launch_mask_term)
