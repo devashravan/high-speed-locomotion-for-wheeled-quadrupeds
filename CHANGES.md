@@ -101,6 +101,7 @@ saved after N+1 updates of its run. The checkpoint picked from a run is often no
 | 60 | m22 | m20b @5033 | 309 | Phase4-ObjD2 | same (+ drifting action delay) |
 | 61 | m25 | m22 @5342 | 309 | Phase4-ObjD2 | same (+ wheel limit W 33-35) |
 | 62 | m26 | m25 @5651 | 349 | Phase4-ObjD2 | same |
+| - | ww1 (side run, not a parent: base gait of the stage 63-66 teachers) | m22 @5342 | 158 (5500 used; run ended at 5651) | Phase4-WheelW | `WheelTrackBCPPO` (copy of m22, teacher shown wheel speeds x 40 / W) |
 | 63 | m32 | m26 @6000 | 100 | Phase4-ObjD2 | same (+ knee hinges, calf-hip termination, gap floors) |
 | 64 | m34 | m32 @6100 | 299 | Phase4-ObjD2 | same |
 | 65 | m35 | m34 @6399 | 299 | Phase4-ObjD2 | same (+ teacher rows on climbs and mild rough) |
@@ -1102,6 +1103,25 @@ evaluator.
 - **Result:** 100 m 17.27 / 17.51 / 17.80 s, peak 6.545 / 6.470 / 6.374 m/s at W 35 / 34 / 33; 5 failures of 468
   battery runs; 20 ms dash 18.0-18.4 s. m26 @6000 is the hold and anchor policy of stages 63-66.
 
+#### ww1: m22 on a wheel limit randomised 30-40 rad/s (side run; model_5500)
+
+- **Not a stage of the chain:** no stage starts from it. Its checkpoint 5500 (`model_5500`) is the base gait that the
+  teachers of stages 63-66 wrap. Shipped: `checkpoints/ww1/` (raw checkpoint and its own TorchScript export),
+  `configs/ww1/` (configs, `STAGE.txt`, code state), `logs/training/ww1/` (curves, launched stage file),
+  `train/stages/ww1.env`. Re-run with `bash train/run_stage.sh ww1` (details in `train/LINEAGE.md`, "Side run ww1").
+- **Parent:** m22 @5342. **Updates:** 309 (5342 to 5651); checkpoint 5500 is the one used.
+- **Why:** after the organiser's 4 Dec wheel change, a copy of m22 that keeps its gait while the wheels top out
+  lower, without a fixed W it could key its gait to.
+- **Task:** `Phase4-WheelW` = m22's copy stage with a top wheel speed W per env, set through the wheel joint damping
+  (event `wheel_max_speed`): half the draws from 34-36 rad/s, half from 30-40, ramped from 40 over 150 updates; 30 %
+  of the envs whose 2-6 s interval fires get a new W mid-episode (`XT_WW_*`). Actor observations, actions, gains, clips
+  and `deploy.yaml` are unchanged.
+- **Teacher:** m22 @5342 itself, shown the wheel speeds scaled by 40 / W (`WheelTrackBCPPO`,
+  `xterra_loco/mjlab/rl/wheel_bc.py`; privileged observation `wheel_obs_scale`). m22 is also the start and hold
+  target, so at W = 40 every label is m22.
+- **Result:** used because its rear knee did not fold into the hip in 12 test dashes under the organiser's braking law
+  (`checkpoints/teachers/inputs/README.md`).
+
 #### 63_m32: motor rules and no knee fold
 
 - **Parent:** m26 @6000. **Updates:** 100 (stopped at 6134 after the +100 check; 6100 kept, the next stage resumes
@@ -1176,6 +1196,12 @@ evaluator.
   outside this chain (from m22, with the wheel limit randomised 30-40 rad/s). It is not a stage of the chain; it is
   shipped as a teacher input (`checkpoints/teachers/inputs/model_5500_jit.pt`) and is inside every one of those
   teacher files.
+- **ww1 (the run behind model_5500).** model_5500 is checkpoint 5500 of the side run ww1 (section 2, "ww1"), trained
+  in the own-fast tree on the team's Tinkering machine from 3 Dec 21:58 UTC (4 Dec 03:28 IST). Its raw checkpoint
+  (`checkpoints/ww1/model_5500.pt`, md5 `aa0131c9b0294987f3cbb60d6ba776e2`, the file on the training machine), its own
+  export (same actions as the teacher input), configs, launched stage file, curves and code state are shipped. Its
+  stage file was rebuilt from the stage-57 file (slope share 0.12, not m22's 0.15; the run's `env.yaml` confirms
+  0.12). No console log was kept.
 - **Stages 58 to 66 have not yet been re-run from a fresh clone.** Their stage files are the files the runs were
   launched with (paths rewritten), and their teachers rebuild exactly.
 - **Teacher provenance.** `tuv_for_m11.pt` is the locally built copy of the m11 teacher, not the file fetched from

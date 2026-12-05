@@ -77,6 +77,7 @@ Iteration numbers follow the training runner's update counter. It restarts at wa
 | 60_m22 | m20b @5033 | model_5342.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 60_m22` |
 | 61_m25 | m22 @5342 | model_5651.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 61_m25` |
 | 62_m26 | m25 @5651 | model_6000.pt (run ended at 6050; 6000 used) | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 62_m26` |
+| ww1 (side run: base gait of the stage 63-66 teachers, not a parent) | m22 @5342 | model_5500.pt (run ended at 5651; 5500 used) | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-WheelW` | yes | - | yes | one command: `train/run_stage.sh ww1` (see "Side run ww1" below) |
 | 63_m32 | m26 @6000 | model_6100.pt (stopped at 6134; 6100 used) | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 63_m32` |
 | 64_m34 | m32 @6100 | model_6399.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 64_m34` |
 | 65_m35 | m34 @6399 | model_6698.pt | `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-ObjD2` | yes | yes | yes | one command: `train/run_stage.sh 65_m35` |
@@ -746,3 +747,35 @@ python -u scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-P
 - **BC hold:** still b1a @958 (`checkpoints/33_b1a/model_958.pt`), now lambda 100. The run log names it; it is not
   a1e @919.
 - **Certainty:** exact (`b1d_go.sh` and `b1_run.sh`; the run log's start line confirms them).
+
+## Side run ww1 (model_5500, the base gait of the stage 63-66 teachers)
+
+ww1 is not a stage of the chain: no stage starts from it. The teachers of stages 63-66 wrap its checkpoint 5500
+(`checkpoints/teachers/inputs/model_5500_jit.pt`, a re-export of `checkpoints/ww1/model_5500_jit.pt` that gives the
+same actions).
+
+```bash
+bash train/run_stage.sh ww1 smoke     # 13 updates on 256 envs
+bash train/run_stage.sh ww1           # 310 updates on 4096 envs from m22 @5342
+```
+
+- **Parent:** m22 @5342 (`checkpoints/60_m22/model_5342.pt`). **Updates:** 5342 to 5651 (309); checkpoints 5400,
+  5500, 5600 and 5651 were saved, **5500 is the one used**.
+- **Task:** `xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-WheelW` = m22's copy stage (ObjD2) with a per-env wheel top
+  speed W (wheel joint damping; event `wheel_max_speed`): at reset half the draws from 34-36 rad/s and half from
+  30-40, ramped from the parent's 40 rad/s over 150 updates; 30 % of the envs whose 2-6 s interval fires get a new W
+  in the middle of the episode. Actor observations, actions, gains, clips and `deploy.yaml` are unchanged.
+- **Algorithm and teacher:** `WheelTrackBCPPO` (`xterra_loco/mjlab/rl/wheel_bc.py`): the copy term of `TrackBCPPO`
+  with m22 @5342 as start, hold target and sprint teacher; the teacher is shown the wheel speeds scaled by 40 / W
+  (privileged observation `wheel_obs_scale`), so at W = 40 every label is m22 itself.
+- **Stage file:** `train/stages/ww1.env` is the file the run was launched with (`logs/training/ww1/ww1_launched.env`),
+  with `runs/m22_5342/` paths rewritten to `checkpoints/60_m22/`. It was made from the stage-57 file by
+  `configs/ww1/code_state/tools/rebuild_m22_env.sh` and `make_stage.sh`; its slope settings (share 0.12) differ from
+  `60_m22.env` (0.15), and the run's `configs/ww1/env.yaml` confirms the 0.12 share.
+- **Code:** the WheelW task, `wheel_bc.py`, `wheel_max_speed` / `wheel_joint_damping` and `wheel_obs_scale` are in
+  `xterra_loco/`; the exact files copied onto the training machine before the launch are in
+  `configs/ww1/code_state/files/`.
+- **Run:** trained in the own-fast tree on the team's "Tinkering" machine (event file host `DESKTOP-QEGSC25`), started 3 Dec 21:58 UTC
+  (4 Dec 03:28 IST), ended at 5651 about 1.6 h later. Curves: `logs/training/ww1/`. No console log was kept.
+- **Files:** `checkpoints/ww1/model_5500.pt` (md5 `aa0131c9b0294987f3cbb60d6ba776e2`, the same file as on the
+  training machine) and `model_5500_jit.pt`; configs in `configs/ww1/`.
