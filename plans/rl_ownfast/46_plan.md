@@ -34,7 +34,7 @@ Task Phase4-R43 options; launcher `scripts/rl_ownfast/r46_train.sh`.
 - **Copy release:** thigh / calf ×0 in the window, ramped over 20 updates, held 0.2 s. Wheels and hips keep their copy.
 - **No-regress hinges** (weight 4):
   - pitch above standing + 3.3° (d1b's own dip);
-  - base more than 4 cm below standing (flat tiles).
+  - base below 0.40 m above the tile surface (d1b's launch minimum; flat tiles). A standing reference cached at the reset failed in the smoke test (spawn drop).
 - **Tracking:** mid-band hold weight 3 (plan 44 weight 1 recovered half of the drift).
 - **Launch cohort:** 60 % stand 2 s then step to U(5.5, 7.2), 40 % step from the reset.
 - **Run:** warm start + anchor d1b @199, LR 2e-5, 300 updates.

@@ -5,7 +5,7 @@
 # calibration, teacher = d1b @199); LR 2e-5; 300 updates.
 # Acceleration window: straight command >= 5 m/s, vx < 0.95 x command. In it: thigh / calf copy x0 (ramp 20 updates,
 # held 0.2 s past the window), pitch no-regress hinge (standing pitch + 3.3 deg = d1b's dip, weight 4, cap 2 deg), crouch
-# no-regress hinge (> 4 cm below standing, flat tiles, weight 4). Launch cohort: 60 % of dashes stand 2 s then step to
+# no-regress hinge (base below 0.40 m above the tile = d1b's launch minimum, flat tiles, weight 4). Launch cohort: 60 % of dashes stand 2 s then step to
 # U(5.5, 7.2), 40 % step from the reset; dash share on flat 0.30.
 #   F1 = acceleration reward (clip(vx / cmd, 0, 1) in the window) weight 1
 #   F2 = the same, weight 2
@@ -31,7 +31,7 @@ if [ "$ARM" != F4 ]; then
   export XT_R43_LAUNCH_COHORT=1 XT_R43_LAUNCH_PROBS=0.4,0.0,0.6 XT_R43_LAUNCH_HOLD=1.5 XT_R43_DASH_RANGE=5.5,7.2 XT_R43_DASH_FLAT=0.30
   export XT_R43_LAUNCH_CMIN=5.0 XT_R43_LAUNCH_FRAC=0.95 \
     XT_R43_LAUNCH_W=4.0 XT_R43_LAUNCH_THR=3.3 XT_R43_LAUNCH_RAMP=30 XT_R43_LAUNCH_CAP=1.0 \
-    XT_R43_LAUNCH_BCW=0.0 XT_R43_LAUNCH_BCW_RAMP=20 XT_R43_CROUCH_W=4.0 XT_R43_CROUCH_M=0.04
+    XT_R43_LAUNCH_BCW=0.0 XT_R43_LAUNCH_BCW_RAMP=20 XT_R43_CROUCH_W=4.0 XT_R43_CROUCH_H=0.40
   case $ARM in F1|F3) export XT_R43_ACC_W=1.0;; F2) export XT_R43_ACC_W=2.0;; esac
   [ "$ARM" = F3 ] && export XT_R43_SLIP_W=1.0
 fi

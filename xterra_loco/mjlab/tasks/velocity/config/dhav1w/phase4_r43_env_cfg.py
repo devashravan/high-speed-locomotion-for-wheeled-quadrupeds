@@ -49,7 +49,7 @@ LAUNCH_FRAC = float(os.environ.get("XT_R43_LAUNCH_FRAC", "0.85"))
 LAUNCH_CMIN = float(os.environ.get("XT_R43_LAUNCH_CMIN", "2.0"))     # plan 46: 5.0
 ACC_W = float(os.environ.get("XT_R43_ACC_W", "0"))                   # plan 46 acceleration (speed-fraction) reward
 CROUCH_W = float(os.environ.get("XT_R43_CROUCH_W", "0"))             # plan 46 crouch no-regress hinge
-CROUCH_M = float(os.environ.get("XT_R43_CROUCH_M", "0.04"))
+CROUCH_H = float(os.environ.get("XT_R43_CROUCH_H", "0.40"))
 SLIP_W = float(os.environ.get("XT_R43_SLIP_W", "0"))                 # plan 46 wheel-spin guard
 ROLL = _floats("XT_R43_ROLL", "0,0.01,0.01")
 
@@ -130,23 +130,17 @@ def _r46_accel(env):
 
 
 def _r46_crouch(env):
-    """No-regress hinge on the base sinking more than CROUCH_M below the robot's own standing height in the window
-    (standing reference: EMA while the command is zero, reset at the episode start); flat tiles only."""
+    """No-regress hinge on the base sinking below CROUCH_H (default 0.40 m = d1b's launch minimum; nominal stance
+    0.44 m) above the tile surface (env origin height) in the window, flat tiles only. A height reference cached at
+    the reset would include the spawn drop (smoke test: 63 % false hits), so the reference is the tile surface."""
     from .phase4_arm20g_env_cfg import _flat_tile
     w, cmd, vx = _r46_window(env)
-    h = env.scene["robot"].data.root_link_pos_w[:, 2]
-    ref = env.__dict__.get("_xt_r46_stand_h")
-    if ref is None:
-        ref = env._xt_r46_stand_h = h.clone()
-    fresh = env.episode_length_buf <= 1
-    standing = (cmd.abs().amax(dim=1) < 0.05) & ~fresh
-    ref[fresh] = h[fresh]
-    ref[standing] = ref[standing] + 0.1 * (h[standing] - ref[standing])
-    drop = ref - h
-    cost = ((drop - CROUCH_M) / 0.02).clamp(0.0, 1.0).square()
-    on = w & _flat_tile(env)
+    h = env.scene["robot"].data.root_link_pos_w[:, 2] - env.scene.env_origins[:, 2]
+    cost = ((CROUCH_H - h) / 0.02).clamp(0.0, 1.0).square()
+    on = w & _flat_tile(env) & (env.episode_length_buf > 25)
     log = env.extras.setdefault("log", {})
-    log["R46/crouch_over_share"] = float(((drop > CROUCH_M) & on).float().sum() / on.float().sum().clamp_min(1))
+    log["R46/crouch_over_share"] = float(((h < CROUCH_H) & on).float().sum() / on.float().sum().clamp_min(1))
+    log["R46/window_height"] = float((h * on).sum() / on.float().sum().clamp_min(1))
     return torch.where(on, cost, torch.zeros_like(cost))
 
 
