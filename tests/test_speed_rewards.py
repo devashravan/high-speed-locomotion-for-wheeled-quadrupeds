@@ -55,6 +55,7 @@ def _motor_env(request, velocity, *, gear=1.0):
         "derate_margin": 0.0,
         "pos_lo": -1.0,
         "pos_hi": 1.0,
+        "os_alpha": 0.0,     # stage-67 overspeed braking floor, off
     }
     assert set(params) == set(actuator.param_names)
     for name, value in params.items():

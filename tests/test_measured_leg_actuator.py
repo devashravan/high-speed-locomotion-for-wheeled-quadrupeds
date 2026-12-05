@@ -58,6 +58,7 @@ def law(vel: np.ndarray, request: np.ndarray, measured: float, offset=0.0, brake
         "law_measured": t(measured), "sat_nominal": t(SAT), "vel_nominal": t(VNL), "gear": t(GEAR),
         "drive_offset": t(offset), "brake_frac": t(brake), "derate_kp": t(derate_kp),
         "derate_margin": t(margin), "pos_lo": t(-1.0), "pos_hi": t(1.0),
+        "os_alpha": t(0.0),  # stage-67 overspeed braking floor, off
     }
     z = t(0.0)
     cmd = ActuatorCmd(position_target=z, velocity_target=z, effort_target=t(request),
@@ -160,6 +161,7 @@ def test_derating_scales_kp_only_near_the_limit():
         "velocity_limit_motor": t(100.0), "law_measured": t(0.0), "sat_nominal": t(80.0),
         "vel_nominal": t(100.0), "gear": t(1.0), "drive_offset": t(0.0), "brake_frac": t(1.0),
         "derate_kp": t(0.3), "derate_margin": t(0.05), "pos_lo": t(-1.0), "pos_hi": t(1.0),
+        "os_alpha": t(0.0),  # stage-67 overspeed braking floor, off
     }
     pos = torch.tensor([[0.0] * 3, [0.97] * 3, [-0.97] * 3], dtype=torch.float64)
     target = pos - 0.5
