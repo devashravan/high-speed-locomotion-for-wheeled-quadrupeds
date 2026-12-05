@@ -1,0 +1,6 @@
+stage ww1 (side run, not a stage of the chain; base gait of the stage 63-66 teachers)
+parent: 60_m22 @5342
+task: xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-WheelW
+end checkpoints: 5500 (checkpoints/ww1/model_5500.pt; the teachers use its re-export checkpoints/teachers/inputs/model_5500_jit.pt, same network)
+updates: 310 planned from 5342 (5500 kept)
+teacher: m22 @5342 itself, shown its wheel speeds x 40 / W (WheelTrackBCPPO, xterra_loco/mjlab/rl/wheel_bc.py)

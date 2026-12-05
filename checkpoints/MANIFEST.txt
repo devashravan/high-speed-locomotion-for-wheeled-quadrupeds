@@ -157,3 +157,5 @@ e38582d2d4d96485768ec754438cf9e3  checkpoints/teachers/trc2_for_s3b.pt  1933068
 7e36d5a3d7508e1c0fea942b94133f74  checkpoints/teachers/tuv_for_m11.pt  2394700
 20fe67eb655de9e27cf83e3623aaea4c  checkpoints/teachers/tv6_for_m14.pt  5729889
 78ba4589abf4f50fc895e40a59c5a8f9  checkpoints/teachers/v2_for_m16.pt  1959880
+aa0131c9b0294987f3cbb60d6ba776e2  checkpoints/ww1/model_5500.pt  10245621
+3f7f08574e6701e6b12cdfaaabc464bb  checkpoints/ww1/model_5500_jit.pt  1904370

@@ -372,3 +372,70 @@ class constant_yaw_moment:
         torques[:, :, 2] = tz_all.unsqueeze(1)
         # forces=None: leave the push force alone, rewrite the torque only.
         self._asset.write_external_wrench_to_sim(None, torques, body_ids=self._body_ids)  # type: ignore[arg-type]
+
+
+def wheel_joint_damping(
+    w_max: torch.Tensor | float,
+    saturation_effort: float = 14.0,
+    no_load_speed: float = 45.0,
+    frictionloss: float = 0.2,
+) -> torch.Tensor | float:
+    """Wheel joint viscous damping that puts the free-spin balance at ``w_max`` rad/s:
+    sat * (1 - W / v_nl) = frictionloss + damping * W (same law as WHEEL_JOINT_DAMPING
+    in dhav1w_constants.py: 0.0339 at 40, 0.0832 at 35, 0.0948 at 34, 0.1071 at 33)."""
+    return (saturation_effort * (1.0 - w_max / no_load_speed) - frictionloss) / w_max
+
+
+@requires_model_fields("dof_damping")
+def wheel_max_speed(
+    env: "ManagerBasedRlEnv",
+    env_ids: torch.Tensor | None,
+    w_range: tuple[float, float] = (31.0, 36.0),
+    w_start: float = 40.0,
+    ramp_steps: int = 0,
+    core_range: tuple[float, float] | None = None,
+    core_frac: float = 0.0,
+    frac: float = 1.0,
+    saturation_effort: float = 14.0,
+    no_load_speed: float = 45.0,
+    frictionloss: float = 0.2,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot", joint_names=(".*_wheel_joint",)),
+) -> None:
+    """Reset event: a top wheel speed W per env (rad/s), set through the wheel joint damping.
+
+    The wheel motor (14 N.m, 45 rad/s no-load line), the action clip and deploy.yaml stay as they are; only
+    the passive loss changes, so a free wheel settles at W and a loaded one below it, as on the organiser's
+    4 Dec wheel. W (all four wheels the same) holds until the next draw and is stored in ``env._xt_wheel_max``.
+
+    Schedule: each env draws a final W_f ~ U(w_range) and gets W = w_start + s * (W_f - w_start), with
+    s = env steps / ramp_steps clamped to [0, 1] (``env.common_step_counter``; ramp_steps 0 = full range at
+    once). Starting at w_start (the parent's 40) lets the fleet lose the top speed gradually.
+
+    ``core_range`` / ``core_frac``: that share of the draws comes from the narrower core band (the nominal wheel)
+    instead of ``w_range`` (the tails a real wheel may drift into). ``frac`` < 1: only that random share of
+    ``env_ids`` is redrawn (for a ``mode="interval"`` term that changes W in the middle of some episodes).
+    """
+    if env_ids is None:
+        env_ids = torch.arange(env.num_envs, device=env.device, dtype=torch.int)
+    if not hasattr(env, "_xt_wheel_max"):
+        env._xt_wheel_max = torch.full((env.num_envs,), float(w_start), device=env.device)
+    if frac < 1.0:
+        env_ids = env_ids[torch.rand(env_ids.numel(), device=env.device) < frac]
+    k = int(env_ids.numel())
+    if k == 0:
+        return
+    s = 1.0 if ramp_steps <= 0 else min(max(float(env.common_step_counter) / float(ramp_steps), 0.0), 1.0)
+    lo, hi = w_range
+    w_f = lo + (hi - lo) * torch.rand(k, device=env.device)
+    if core_range is not None and core_frac > 0.0:
+        clo, chi = core_range
+        w_c = clo + (chi - clo) * torch.rand(k, device=env.device)
+        w_f = torch.where(torch.rand(k, device=env.device) < core_frac, w_c, w_f)
+    w = w_start + s * (w_f - w_start)
+    env._xt_wheel_max[env_ids.long()] = w
+    asset = env.scene[asset_cfg.name]
+    dof = asset.indexing.joint_v_adr[asset_cfg.joint_ids]
+    d = wheel_joint_damping(w, saturation_effort, no_load_speed, frictionloss)
+    env_grid, dof_grid = torch.meshgrid(env_ids.int(), dof, indexing="ij")
+    env.sim.model.dof_damping[env_grid, dof_grid] = d.unsqueeze(1).expand(-1, dof.numel()).to(
+        env.sim.model.dof_damping.dtype)

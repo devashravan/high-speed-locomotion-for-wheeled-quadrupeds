@@ -266,3 +266,13 @@ def payload_system_privileged(
     inertia = model.body_inertia[:, row, :] / inertia_norm
 
     return torch.cat((payload, system_mass, com, inertia), dim=1)
+
+
+def wheel_obs_scale(env: ManagerBasedRlEnv, w_ref: float = 40.0) -> torch.Tensor:
+    """[N, 1] = w_ref / W, with W the env's top wheel speed (``env._xt_wheel_max``, set by the
+    ``wheel_max_speed`` event; w_ref where it is unset). PRIVILEGED: for the copy-stage teacher only
+    (it rescales the wheel speeds the teacher sees), never in the actor group."""
+    w = getattr(env, "_xt_wheel_max", None)
+    if w is None:
+        return torch.ones(env.num_envs, 1, device=env.device)
+    return (w_ref / w).unsqueeze(1)

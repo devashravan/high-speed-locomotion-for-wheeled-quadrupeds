@@ -990,3 +990,15 @@ register_mjlab_task(
     rl_cfg=arm21d2_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+
+from .phase4_wheelw_env_cfg import wheelw_env_cfg  # noqa: E402
+from .phase4_wheelw_rl_cfg import wheelw_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-WheelW",
+    env_cfg=wheelw_env_cfg(),
+    play_env_cfg=wheelw_env_cfg(play=True),
+    rl_cfg=wheelw_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)
