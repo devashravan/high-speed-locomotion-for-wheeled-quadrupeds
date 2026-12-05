@@ -14,6 +14,8 @@ default, so XT_R43 unset == Phase4-R33):
   XT_R43_ROLL=frac,lo,hi   wheel rolling friction U(lo, hi) on a share frac of the robots (football field).
   With the launch hinge on, extras["launch_mask"] flags the launch window for the trainer (XT_R43_LAUNCH_BCW in
   rl/r43_bc.py): the copy to the anchor otherwise holds d1b's launch dip (round 1, update 100: dip unchanged).
+  XT_R43_LAUNCH_COHORT=1 (plan 44)   dash launches: 40 % step from the reset, 60 % stand 1.5 s then step; dash goal
+                     U(5.5, 7.2); dash share on flat tiles 0.35.
 Network, actor observations, actions and the deploy contract are unchanged.
 """
 
@@ -104,6 +106,20 @@ def r43_env_cfg(play: bool = False):
     cfg = r33_env_cfg(play)
     if play:
         return cfg
+    if os.environ.get("XT_R43_LAUNCH_COHORT", "0") == "1":
+        # plan 44: the hardware / evaluation launch (settled stand, then a step to the goal) as a dash profile. Profile 2
+        # (rolling launch) with roll speed 0 holds a zero command for roll_ramp + roll_hold seconds, then ramps to the
+        # goal over dash_ramp_s (one control step = a step); profile 0 is the old step from the reset.
+        t = cfg.commands["twist"]
+        t.dash_profile_probs = _floats("XT_R43_LAUNCH_PROBS", "0.4,0.0,0.6")
+        t.dash_roll_v = 0.0
+        t.dash_roll_ramp_s = 0.5
+        t.dash_roll_hold_s = float(os.environ.get("XT_R43_LAUNCH_HOLD", "1.0"))
+        t.dash_ramp_s = 0.02
+        t.dash_range = _floats("XT_R43_DASH_RANGE", "5.5,7.2")
+        fr = dict(t.dash_frac_by_terrain)
+        fr["flat"] = float(os.environ.get("XT_R43_DASH_FLAT", "0.35"))
+        t.dash_frac_by_terrain = fr
     if R43_DR:
         cfg.events["leg_motor_dr"] = EventTermCfg(
             func=leg_motor_dr,

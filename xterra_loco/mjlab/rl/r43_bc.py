@@ -37,6 +37,24 @@ class R43BCPPO(R14BCPPO):
         print(f"[INFO] R43BCPPO: copy weight x{self._r43_dr_w} on randomised robots' sprint rows (flag "
               f"{'on' if self._r43_dr_on else 'off'}), x{self._r43_load_w} on loaded sprint rows")
 
+    def act(self, obs):
+        # plan 44: XT_R43_STD_TK = f scales the thigh / calf action std once (before the first rollout); with
+        # XT_STD_KEEP=1 the parent then freezes every std as it is
+        f = float(os.environ.get("XT_R43_STD_TK", "1"))
+        if f != 1.0 and not getattr(self, "_r43_std_done", False):
+            self._r43_std_done = True
+            with torch.no_grad():
+                for name, p in self._raw_actor.named_parameters():
+                    if "std" in name and p.numel() == 16:
+                        idx = torch.tensor(TK, device=p.device)
+                        flat = p.view(-1)
+                        if "log" in name:
+                            flat[idx] += float(torch.log(torch.tensor(f)))
+                        else:
+                            flat[idx] *= f
+                        print(f"[INFO] R43BCPPO: thigh / calf std x{f}: {[round(float(v), 4) for v in flat]}")
+        return super().act(obs)
+
     def process_env_step(self, obs, rewards, dones, extras) -> None:
         if self._r43_dr_on:
             st = self.storage
