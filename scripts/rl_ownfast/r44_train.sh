@@ -37,4 +37,11 @@ if [ "$ARM" = E2 ] || [ "$ARM" = E3 ]; then
   export XT_B_LAGS=0,2,3,4,5 XT_B_LAGP=0.2,0.15,0.25,0.3,0.1 XT_R14_LAGS=0,2,3,4,5
 fi
 [ "$ARM" = E3 ] && export XT_R43_STD_TK=1.3
-exec bash scripts/rl_ownfast/r9t_train.sh $B/model_${CK}.pt $RN $NE $IT $DEV -- --learning_rate 2e-5
+# continue after an interruption (server reboot 5 Dec 15:55): R44_FROM=<model_N.pt of this arm> R44_DONE=<N>. Warm start
+# from that checkpoint (fresh optimizer; the launch ramps re-run), anchor and teachers stay d1b @199, the remaining
+# updates only, run name suffix _c. E3's checkpoint already carries the x1.3 std, so it is not applied again.
+BASEPT=$B/model_${CK}.pt
+if [ -n "${R44_FROM:-}" ]; then
+  BASEPT=$R44_FROM; IT=$((IT - ${R44_DONE:?R44_DONE})); RN=${RN}_c; export XT_R43_RUN=$RN; unset XT_R43_STD_TK
+fi
+exec bash scripts/rl_ownfast/r9t_train.sh $BASEPT $RN $NE $IT $DEV -- --learning_rate 2e-5
