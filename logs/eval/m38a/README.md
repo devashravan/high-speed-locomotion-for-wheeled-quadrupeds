@@ -32,7 +32,7 @@ checks it did not see.
 **Re-run** (from the repository root; CPU):
 
 ```bash
-mkdir -p /tmp/pkg_m38a && cp final.pt deploy.yaml /tmp/pkg_m38a/
+mkdir -p /tmp/pkg_m38a && cp submission/final.pt submission/deploy.yaml /tmp/pkg_m38a/
 python eval/scenario/zero5.py run m38a=/tmp/pkg_m38a 0-11 35,34,33
 Z5_CELLS=blocks10,push python eval/scenario/zero5.py run m38ax=/tmp/pkg_m38a 12-35 35,34,33
 python eval/scenario/zero5.py report m38a m38ax

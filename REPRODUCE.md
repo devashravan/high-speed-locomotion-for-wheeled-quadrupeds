@@ -1,8 +1,8 @@
-# Reproducing final.pt
+# Reproducing submission/final.pt
 
-## What final.pt is
+## What submission/final.pt is
 
-`final.pt` (m38a, checkpoint 7595) is the end of a **68-stage training chain that starts from random weights**. Each
+`submission/final.pt` (m38a, checkpoint 7595) is the end of a **68-stage training chain that starts from random weights**. Each
 stage continues from the previous stage's checkpoint, with changed rewards, terrains, randomisation or a copy term:
 
 | stages | what they do | method |
@@ -54,8 +54,8 @@ python -c "import mjlab, torch, mujoco, xterra_loco; print('ok')"
 **3. The shipped policy**
 
 ```bash
-python scripts/export_final.py --check final.pt         # TorchScript loads. obs 360 -> action (1, 16)
-md5sum final.pt checkpoints/68_m38a/model_7595_jit.pt  # same md5 twice (9dc5d631...): final.pt is the training run's own export
+python scripts/export_final.py --check submission/final.pt         # TorchScript loads. obs 360 -> action (1, 16)
+md5sum submission/final.pt checkpoints/68_m38a/model_7595_jit.pt  # same md5 twice (9dc5d631...): the submitted policy is the training run's own export
 ```
 
 ## Part B. Re-train the last stage (m38 → m38a)
@@ -93,14 +93,14 @@ bash train/run_stage.sh 68_m38a
   `logs/training/68_m38a/m38a.log.gz`.
 - **Output:** `model_7595.pt` and `model_7595_jit.pt` in `logs/him_rsl_rl/mjlab/dhav1w/highspeed/<date>_m38a/`.
 
-**6. Compare with final.pt** (CPU; `Z5_JOBS` / `HW_JOBS` set the number of parallel jobs). The battery under the
+**6. Compare with submission/final.pt** (CPU; `Z5_JOBS` / `HW_JOBS` set the number of parallel jobs). The battery under the
 wheel limit, the motor rule and the sim-to-real sweep:
 
 ```bash
 R=$(ls -d logs/him_rsl_rl/mjlab/dhav1w/highspeed/*_m38a | tail -1)
 mkdir -p /tmp/pkg_final /tmp/pkg_new
-cp final.pt deploy.yaml /tmp/pkg_final/
-cp $R/model_7595_jit.pt /tmp/pkg_new/final.pt && cp deploy.yaml /tmp/pkg_new/
+cp submission/final.pt submission/deploy.yaml /tmp/pkg_final/
+cp $R/model_7595_jit.pt /tmp/pkg_new/final.pt && cp submission/deploy.yaml /tmp/pkg_new/
 Z5_CELLS=dash0,dash20,push,un4c7,blk5c7,blocks10,slope15 python eval/scenario/zero5.py run final=/tmp/pkg_final new=/tmp/pkg_new 0-11 35,34,33
 python eval/scenario/zero5.py report final new
 python eval/scenario/motor_rules.py run final=/tmp/pkg_final new=/tmp/pkg_new
@@ -155,7 +155,7 @@ run that the next stage used. Compare the new checkpoint with the shipped `check
 Run the stages in order, each from your own previous result: `PARENT=<your previous checkpoint> bash train/run_stage.sh
 <stage>` for 36–68, and the `train/LINEAGE.md` commands for 01–35.
 
-Expect a result close to `final.pt`, not equal:
+Expect a result close to `submission/final.pt`, not equal:
 - small run-to-run differences add up over 68 stages;
 - the copy stages' teachers are the shipped files, built from the shipped parents (the m14 teacher can be rebuilt from
   any m13 with `train/teachers/build_m14_teacher.sh`; the stage 58–66 teachers are built from their parents by
@@ -167,10 +167,9 @@ Expect a result close to `final.pt`, not equal:
 ## Further checks
 
 ```bash
-scripts/eval_hs_dhav1w.sh final.pt                                        # xTerra's command sweep
-XT_LEG_BRAKE=mirror bash eval/scenario/eval_scenario_dhav1w.sh final.pt   # the scenario battery (eval/README.md)
-python eval/scenario/zero5.py run m38a=<folder with final.pt, deploy.yaml> 0-11 35,34,33   # battery under the wheel limit
-python eval/scenario/motor_rules.py run m38a=<folder with final.pt, deploy.yaml>          # motor rule (physics rate)
-HW_PKG=<folder with final.pt, deploy.yaml> python eval/scenario/hw2_sweep.py s2r 7.0 12 8   # sim-to-real sweep (factor list: eval/README.md)
-pytest tests                                                              # 388 tests (the runtime ones need the GPU)
+scripts/eval_hs_dhav1w.sh submission/final.pt                             # xTerra's command sweep
+XT_LEG_BRAKE=mirror bash eval/scenario/eval_scenario_dhav1w.sh submission/final.pt   # the scenario battery (eval/README.md)
+python eval/scenario/zero5.py run m38a=$PWD/submission 0-11 35,34,33   # battery under the wheel limit
+python eval/scenario/motor_rules.py run m38a=$PWD/submission          # motor rule (physics rate)
+HW_PKG=$PWD/submission python eval/scenario/hw2_sweep.py s2r 7.0 12 8   # sim-to-real sweep (factor list: eval/README.md)
 ```

@@ -9,13 +9,13 @@ xTerra's `scripts/eval_policy_dhav1w.py`.
   and its helpers, kept as their own copies in `eval/scenario/` so they never mix with `scripts/`).
 - **Each run:** one policy, one scenario. It writes `metrics.json` (peak / held speed, 100 m time, fall, self-contact,
   push recovery, posture) and a time series.
-- **This copy:** gives the same numbers as the copy that produced the results. Same `final.pt` dash, every metric equal.
+- **This copy:** gives the same numbers as the copy that produced the results. Same `submission/final.pt` dash, every metric equal.
 
 ## Motor law and settings used for every number
 
 ```bash
 export XT_LEG_BRAKE=mirror          # leg braking limited by the motoring curve (the organiser's rule)
-ARGS="--policy final.pt --deploy-cfg deploy.yaml --leg-curve measured --obs-noise 1"
+ARGS="--policy submission/final.pt --deploy-cfg submission/deploy.yaml --leg-curve measured --obs-noise 1"
 ```
 
 - `--leg-curve measured`: the measured leg torque-speed curve.
@@ -43,10 +43,10 @@ Add `--viewer` to watch a run.
 ## The battery: `eval/scenario/eval_scenario_dhav1w.sh`
 
 ```bash
-XT_LEG_BRAKE=mirror PY=python bash eval/scenario/eval_scenario_dhav1w.sh final.pt --groups A,B,C,D,E,F,G,H
+XT_LEG_BRAKE=mirror PY=python bash eval/scenario/eval_scenario_dhav1w.sh submission/final.pt --groups A,B,C,D,E,F,G,H
 ```
 
-It reads the command limits from `deploy.yaml`: "max" is the top forward command, 7 m/s. Cases are pass / fail; a run
+It reads the command limits from the `deploy.yaml` next to the policy (`submission/deploy.yaml`): "max" is the top forward command, 7 m/s. Cases are pass / fail; a run
 fails on a fall, a self-contact, leaving the track or missing the case's target. A summary table goes to the output
 folder.
 
@@ -75,9 +75,8 @@ sim-to-real work (`--latency-ms lo hi` with `XT_LAT_TAU_MS` for a delay that dri
 top of the file.
 
 ```bash
-mkdir -p /tmp/pkg && cp final.pt deploy.yaml /tmp/pkg/
-Z5_JOBS=8 python eval/scenario/zero5.py run m38a=/tmp/pkg 0-11 35,34,33   # all default cells, seeds 0-11, W 35 / 34 / 33
-Z5_CELLS=blocks10,push python eval/scenario/zero5.py run m38ax=/tmp/pkg 12-35 35,34,33
+Z5_JOBS=8 python eval/scenario/zero5.py run m38a=$PWD/submission 0-11 35,34,33   # all default cells, seeds 0-11, W 35 / 34 / 33
+Z5_CELLS=blocks10,push python eval/scenario/zero5.py run m38ax=$PWD/submission 12-35 35,34,33
 python eval/scenario/zero5.py report m38a m38ax
 ```
 
@@ -93,7 +92,7 @@ It reproduces the published m36b and m38 tables (`logs/eval/m36b/motor_rules_699
 made with a laptop script that was not kept) within 0.4 points.
 
 ```bash
-python eval/scenario/motor_rules.py run m38a=/tmp/pkg      # 9 dashes, then the table
+python eval/scenario/motor_rules.py run m38a=$PWD/submission   # 9 dashes, then the table
 ```
 
 ## The sim-to-real sweep: `eval/scenario/hw2_sweep.py`
@@ -115,7 +114,7 @@ or an unfinished task. Factors (each a set of evaluator switches, all off by def
 | operator cells | `yawhi`, `lathi`, `relaunch`, `rev` (full reverse at cruise), `over10` (stick past the clip) |
 
 ```bash
-HW_PKG=/tmp/pkg HW_SEED0=10000 python eval/scenario/hw2_sweep.py qual 7.0 60 8 nominal,drift100,jump,miss2,kp1.2,tick2,kp1.2kd1.2,realsag dash,push,brake,un4 34
+HW_PKG=$PWD/submission HW_SEED0=10000 python eval/scenario/hw2_sweep.py qual 7.0 60 8 nominal,drift100,jump,miss2,kp1.2,tick2,kp1.2kd1.2,realsag dash,push,brake,un4 34
 python eval/scenario/hw2_sweep.py report eval/scenario/hw2/qual.jsonl
 ```
 

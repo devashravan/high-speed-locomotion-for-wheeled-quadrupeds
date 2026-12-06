@@ -1,7 +1,7 @@
 # DHAV-Hy high-speed locomotion: final submission
 
 A blind (proprioception-only) velocity-tracking policy for xTerra's DHAV-Hy wheeled quadruped.
-**`final.pt`** (repository root, identical to `submission/final.pt`) is checkpoint 7595 of run `m38a`: one TorchScript
+**`submission/final.pt`** is checkpoint 7595 of run `m38a`: one TorchScript
 network, 360 inputs (6-frame history of command, IMU and joint states) → 16 joint targets at 50 Hz. It is trained
 and tested under the organiser's actual wheel speed limit W (33-35 rad/s), the measured leg torque-speed curve and
 braking limited by the same curve. m38a is the previous submission m38 with a knee-fold floor copied into the network
@@ -41,16 +41,16 @@ PyTorch 2.13.0, Python 3.12 (`requirements.txt`).
 ## 2. Load and check the policy
 
 ```bash
-python scripts/export_final.py --check final.pt          # TorchScript loads. obs 360 -> action (1, 16)
+python scripts/export_final.py --check submission/final.pt   # TorchScript loads. obs 360 -> action (1, 16)
 ```
 
 How it loads and runs: `runners/README.md`.
 
-## 3. Reproduce final.pt
+## 3. Reproduce submission/final.pt
 
 Step-by-step guide with the expected output of every step: **`REPRODUCE.md`**.
 
-`final.pt` is the end of a 68-stage training chain that starts from random weights (`train/LINEAGE.md`, `CHANGES.md`).
+`submission/final.pt` is the end of a 68-stage training chain that starts from random weights (`train/LINEAGE.md`, `CHANGES.md`).
 Every stage's end checkpoint is shipped, so each link can be re-trained from its shipped parent and compared with the
 shipped result (stages 36-68: one command each). The last link:
 
@@ -64,7 +64,7 @@ bash train/run_stage.sh 68_m38a               # the stage: 300 PPO updates on 40
 - **Environment:** `train/stages/68_m38a.env` holds every variable of the original training process (the stage file
   the run was launched with).
 - **Output:** `logs/him_rsl_rl/mjlab/dhav1w/highspeed/<date>_m38a/`. The checkpoint `model_7595.pt` and its
-  TorchScript export `model_7595_jit.pt` are the `final.pt` candidates. The original export is byte-identical to `final.pt`.
+  TorchScript export `model_7595_jit.pt` are the `submission/final.pt` candidates. The original export is byte-identical to `submission/final.pt`.
 - **Checked:** re-runs of the links m13 → m14 and m12 → m13 from a fresh clone matched the shipped checkpoints
   within run-to-run noise (`logs/eval/reproduction/`). The links of stages 58-68 have not yet been re-run from a fresh
   clone.
@@ -80,14 +80,14 @@ lists the known gaps.
 ## 4. Evaluate
 
 ```bash
-python scripts/eval_policy_dhav1w.py --policy final.pt --terrain flat \
+python scripts/eval_policy_dhav1w.py --policy submission/final.pt --terrain flat \
   --axes forward lateral yaw --vx -1 -0.5 0 0.5 1 2 3 4 5 6 7 --vy -1 -0.5 0.5 1 --wz -1 -0.5 0.5 1 \
   --duration 8 --transient 2.5                       # the tracking table of the model card
-scripts/eval_hs_dhav1w.sh final.pt                   # xTerra's command sweep
+scripts/eval_hs_dhav1w.sh submission/final.pt        # xTerra's command sweep (reads submission/deploy.yaml)
 python scripts/sim2sim_mujoco_dhav1w.py --help       # xTerra's MuJoCo driver
-mkdir -p /tmp/pkg && cp final.pt deploy.yaml /tmp/pkg/ &&   python eval/scenario/zero5.py run m38a=/tmp/pkg 0-11 35,34,33   # the battery under the wheel limit (logs/eval/m38a/)
-python eval/scenario/motor_rules.py run m38a=/tmp/pkg                 # the motor rule at the physics rate (logs/eval/m38a/motor_rules_7595.txt)
-HW_PKG=/tmp/pkg HW_SEED0=10000 python eval/scenario/hw2_sweep.py qA 7.0 60 8 nominal,drift100,jump,miss2,kp1.2,tick2,kp1.2kd1.2,realsag dash,push,brake,un4 34   # sim-to-real qualification (logs/eval/m38a/hw2/)
+python eval/scenario/zero5.py run m38a=$PWD/submission 0-11 35,34,33   # the battery under the wheel limit (logs/eval/m38a/)
+python eval/scenario/motor_rules.py run m38a=$PWD/submission         # the motor rule at the physics rate (logs/eval/m38a/motor_rules_7595.txt)
+HW_PKG=$PWD/submission HW_SEED0=10000 python eval/scenario/hw2_sweep.py qA 7.0 60 8 nominal,drift100,jump,miss2,kp1.2,tick2,kp1.2kd1.2,realsag dash,push,brake,un4 34   # sim-to-real qualification (logs/eval/m38a/hw2/)
 ```
 
 Evaluation results of m38a (100 m dash at 0 / 20 ms delay, braking, pushes, turning, uneven ground, blocks, slopes,
@@ -103,9 +103,9 @@ and how to run them.
 ## 5. Layout
 
 ```
-final.pt, deploy.yaml    the submitted policy (TorchScript) and its contract (gains, scales, joint order, command range);
-agent.yaml               xTerra's tools read deploy.yaml from the policy's folder. Same files as submission/
-submission/              final.pt, final_weights.pt (training state), deploy.yaml, agent.yaml, MODEL_CARD.md
+submission/              the submitted policy: final.pt (TorchScript), final_weights.pt (training state), deploy.yaml
+                         (its contract: gains, scales, joint order, command range; xTerra's tools read it from the
+                         policy's folder), agent.yaml, MODEL_CARD.md
 runners/                 how the policy is defined, loaded and run
 xterra_loco/             environment, rewards, curricula, domain randomisation, PPO + copy term (training code)
 scripts/                 training entry point (scripts/mjlab/train.py), xTerra's evaluation scripts, export / soup tools
@@ -118,7 +118,6 @@ logs/eval/               evaluation results behind the model card (m38a/; m38/, 
 eval/                    the scenario evaluator behind those results (eval/scenario/, zero5.py battery, motor_rules.py,
                          hw2_sweep.py sim-to-real sweep) and its case list
 docs/METHOD.md           rule teachers, copy training and Steer-Search-Distil (the method of the last stages)
-tests/                   unit and runtime tests (pytest)
 CHANGES.md               every change from xTerra's baseline to m38a, stage by stage
 report/, presentation/   technical report and novelty slides
 ```

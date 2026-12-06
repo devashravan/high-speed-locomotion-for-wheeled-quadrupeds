@@ -13,7 +13,7 @@ joint damping, `XT_WHEEL_W`). These are the results behind `submission/MODEL_CAR
 **Re-run the battery** (from the repository root; CPU, 2 jobs by default, `Z5_JOBS` to change):
 
 ```bash
-mkdir -p /tmp/pkg_m36b && cp final.pt deploy.yaml /tmp/pkg_m36b/
+mkdir -p /tmp/pkg_m36b && cp checkpoints/66_m36b/model_6997_jit.pt /tmp/pkg_m36b/final.pt && cp submission/deploy.yaml /tmp/pkg_m36b/
 python eval/scenario/zero5.py run m36b=/tmp/pkg_m36b 0-11 35,34,33    # writes eval/scenario/zero5_m36b.json
 python eval/scenario/zero5.py report m36b
 ```

@@ -18,7 +18,7 @@ joint damping, `XT_WHEEL_W`). These are the results behind `submission/MODEL_CAR
 **Re-run** (from the repository root; CPU):
 
 ```bash
-mkdir -p /tmp/pkg_m38 && cp final.pt deploy.yaml /tmp/pkg_m38/
+mkdir -p /tmp/pkg_m38 && cp checkpoints/67_m38/model_7296_jit.pt /tmp/pkg_m38/final.pt && cp submission/deploy.yaml /tmp/pkg_m38/
 python eval/scenario/zero5.py run m38=/tmp/pkg_m38 0-11 35,34,33
 python eval/scenario/zero5.py report m38
 HW_PKG=/tmp/pkg_m38 HW_SEED0=10000 python eval/scenario/hw2_sweep.py qual 7.0 60 8 nominal,drift100,jump,miss2,kp1.2,tick2,kp1.2kd1.2,realsag dash,push,brake,un4 34
