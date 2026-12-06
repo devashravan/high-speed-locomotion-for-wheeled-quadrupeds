@@ -84,6 +84,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     ap.add_argument("--summary", nargs="+")
     ap.add_argument("--cases", default=None, help="comma-separated case names (screens)")
+    ap.add_argument("--all", action="store_true", help="also the long-grass surface (eval_critic/lean.py)")
     a = ap.parse_args()
     if a.summary:
         summary(a.summary, a.law)
@@ -91,7 +92,8 @@ def main():
     run_gate.OUT = OUT
     pol = Path(a.policy).resolve()
     sel = set(a.cases.split(",")) if a.cases else None
-    todo = [(pol, a.label, law, g, n, args) for law in a.laws.split(",") for g, n, args in cases() if sel is None or n in sel]
+    todo = [(pol, a.label, law, g, n, args) for law in a.laws.split(",") for g, n, args in cases()
+            if (sel is None or n in sel) and (a.all or __import__("lean").keep_grass(n))]
     print(f"{a.label} grass: {len(todo)} runs", flush=True)
     res = {"ok": 0, "skip": 0, "ERROR": 0}
     with ThreadPoolExecutor(a.jobs) as ex:

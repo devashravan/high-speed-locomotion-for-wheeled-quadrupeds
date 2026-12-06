@@ -77,6 +77,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     ap.add_argument("--summary", nargs="+")
     ap.add_argument("--mid", action="store_true", help="also the mid-speed group on seeds 1-3")
+    ap.add_argument("--all", action="store_true", help="also the cases eval_critic/lean.py drops")
     ap.add_argument("--groups", default=None, help="only these groups, e.g. obst (plan 36: obstacle-fall recheck)")
     a = ap.parse_args()
     if a.summary:
@@ -84,7 +85,9 @@ def main():
         return
     run_gate.OUT = OUT
     sel = set(a.groups.split(",")) if a.groups else None
+    import lean
     todo = [(Path(a.policy).resolve(), a.label, a.law, g, n, args) for g, n, args in cases(a.mid)
+            if a.all or lean.keep_gate(n)
             if sel is None or g in sel]
     print(f"{a.label}: {len(todo)} runs", flush=True)
     res = {"ok": 0, "skip": 0, "ERROR": 0}

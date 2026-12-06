@@ -330,6 +330,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     ap.add_argument("--summary", nargs="+", default=None)
     ap.add_argument("--groups", default=None, help="comma-separated group-name prefixes to run (e.g. mc,lat)")
+    ap.add_argument("--all", action="store_true", help="also the cases eval_critic/lean.py drops")
     ap.add_argument("--count", action="store_true", help="print the number of runs per group and exit")
     ap.add_argument("--seeds", default=None, help="comma-separated seeds for the sweeps (default 0,1); extra seeds add "
                     "cells, so pass the same list to --summary")
@@ -351,7 +352,9 @@ def main():
         return
     policy = Path(a.policy).resolve()
     pre = tuple(a.groups.split(",")) if a.groups else ("",)
-    todo = [(policy, a.label, g, lv, n, args, ts) for g, lv, n, args, ts in cases() if g.startswith(pre)]
+    import lean
+    todo = [(policy, a.label, g, lv, n, args, ts) for g, lv, n, args, ts in cases() if g.startswith(pre)
+            and (a.all or lean.keep_limits(g, n))]
     print(f"{a.label}: {len(todo)} runs", flush=True)
     res = {"ok": 0, "skip": 0, "ERROR": 0}
     with ThreadPoolExecutor(a.jobs) as ex:

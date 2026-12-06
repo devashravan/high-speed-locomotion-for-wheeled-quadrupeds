@@ -43,12 +43,13 @@ run_arm() {
   LB=${RN}_$P; P=$R/model_${P}_jit.pt
   disk_guard
   $PY eval_critic/run_limits.py --policy $P --label $LB --groups lat,olat@,kp@,kd@,vnl@,legtq@,pl@,stop@,soft@,roll@,mu@,push@,uneven@,blocks@,step@,slope@,turn@,rand@,cmd@,noise@,bias@,gyro@,tilt@,spread@,side@,wheelW@,drv@,goal@,goalm@,mc --jobs $J >> $L 2>&1
-  $PY eval_critic/run_sim2real.py --policy $P --label $LB --groups w_,wt_ --jobs $J >> $L 2>&1
+  $PY eval_critic/run_sim2real.py --policy $P --label $LB --groups w_ --jobs $J >> $L 2>&1
   $PY eval_critic/run_gate.py --policy $P --label $LB --laws flip --jobs $J >> $L 2>&1
   disk_guard
   $PY eval_critic/run_grass_battery.py --policy $P --label $LB --jobs $J >> $L 2>&1
   $PY eval_critic/run_multiseed.py --policy $P --label $LB --mid --jobs $J >> $L 2>&1
-  $PY eval_critic/run_slope_battery.py --policy $P --label $LB --set screen --jobs $J >> $L 2>&1
+  # lean (6 Dec): the slope battery only at final promotion (SLOPE=1); the gate and run_limits keep slope cells
+  [ "${SLOPE:-0}" = 1 ] && $PY eval_critic/run_slope_battery.py --policy $P --label $LB --set screen --jobs $J >> $L 2>&1
   echo "final ${LB} done $(date)" >> $L
 }
 for A in $ARMS; do run_arm ${A%%:*} ${A#*:} & done

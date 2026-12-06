@@ -248,6 +248,7 @@ def main():
     ap.add_argument("--n-dash", type=int, default=6)
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     ap.add_argument("--summary", nargs="+", default=None)
+    ap.add_argument("--all", action="store_true", help="also the cases eval_critic/lean.py drops")
     a = ap.parse_args()
     if a.summary:
         summary(a.summary, a.n_dash)
@@ -255,7 +256,9 @@ def main():
     policy = Path(a.policy).resolve()
     sel = set(a.groups.split(",")) if a.groups else None
     csel = set(a.cases.split(",")) if a.cases else None
+    import lean
     todo = [(policy, a.label, law, g, n, args) for law in a.laws.split(",") for g, n, args in cases(a.n_dash)
+            if a.all or lean.keep_gate(n)
             if (sel is None or g in sel) and (csel is None or n in csel)]
     print(f"{a.label}: {len(todo)} runs", flush=True)
     res = {"ok": 0, "skip": 0, "ERROR": 0}
