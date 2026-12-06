@@ -142,7 +142,7 @@ cell (results: `logs/eval/m38a/`; m38 re-run on the same machine for comparison)
   0-20 ms delay: 1 of 36 (one self-contact). 10 cm blocks: 18 failures in 108 runs (4 / 8 / 6 of 36 at
   W 35 / 34 / 33; 6 falls, 6 self-contacts, 6 stalls; m38 23 of 108).
 - Slopes 15 / 25 deg uphill: 3.06 / 2.12 m/s (W 34). Uneven 2 / 4 / 6 / 8 cm at command 7: 4.77 / 3.44 / 2.55 /
-  2.25 m/s. 10 kg payload, dash: 4.72 m/s mean (shifted 4.59 / 4.49, on 4 cm uneven 2.80).
+  2.25 m/s. 10 kg payload, dash: 4.72 m/s mean at W 34, 4.83 m/s at W 35 (shifted 4.59 / 4.49, on 4 cm uneven 2.80; W 34).
 - Command tracking (held = last 8 s of a 20 s run, W 34, 0 ms; `vx_tracking_m38a.jsonl`; 7 is above the deployed limit): command 2 / 3 / 4 / 5 / 6 / 7
   → 2.01 / 2.94 / 4.05 / 4.77 / 5.63 / 5.89 m/s (error <= 0.06 m/s up to 4, -0.23 / -0.37 at 5 / 6; at 7 the robot's
   top speed is the limit). At 20 ms: 3.17 / 4.11 / 4.84 / 5.44 / 5.53 at 3-7. W 35: 5.98 m/s held at 7 (5.60 at 20 ms).
@@ -197,8 +197,9 @@ with random mirror / plateau braking, 20 cases: 20 / 19 / 20 passed; half gravit
   stress command; the stress-battery, sim-to-real and suite numbers above were measured with commands up to 7 m/s.
 - **Slower than m38:** about 0.5 s more over 100 m (peak 5.98 against 6.22 m/s at W 34, 7 m/s command). The knee
   floor limits the deepest stride fold.
-- **Large sideways pushes:** in the 76-case sweep m38a failed to recover from the largest side pushes more often
-  than m38 (65 against 33 of 2280 runs). The 250 N, 0.1 s push at top speed: 0 of 108.
+- **Push recovery time:** in the 76-case sweep, whose stricter rule requires the robot to return to its commanded
+  speed and heading within a time limit, 65 of the 330 push runs (all at half or top speed) did not recover in time
+  (m38: 33); none fell. The 250 N, 0.1 s push at top speed in the 7 m/s battery: 108 of 108 survived.
 - **Two missed commands in a row** at full speed: 15 of 240 runs fail (m38 9): 5 each in the dash, the push and braking.
 - **10 cm obstacles:** 10 cm blocks fail 18 of 108 runs; 8-10 cm blocks and bumps at speed remain the main failure
   class of the hard-constraint suite, with stops while carrying a payload.
