@@ -147,7 +147,7 @@ run that the next stage used. Compare the new checkpoint with the shipped `check
 
 **Stages 01–35:** `train/LINEAGE.md`, section "Commands for stages 01-35", gives each stage's command:
 - the task, its parent checkpoint in `checkpoints/`, the update count, its environment variables;
-- for stages 01–11, the code it ran on, copied from its development commit into `train/code_states/<commit>/` (the configs were changed later);
+- for stages 01–11, the code it ran on, copied from its development commit into `train/code_states/<NN_name>/` (named after the last checkpoint it produced) (the configs were changed later);
 - stage 15 ran on a separate code line, saved in `configs/15_entry59/code_state/`.
 
 ## Part D. The whole chain in one go

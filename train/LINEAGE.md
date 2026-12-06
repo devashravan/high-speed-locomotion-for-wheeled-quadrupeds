@@ -111,22 +111,22 @@ Iteration numbers follow the training runner's update counter. It restarts at wa
   and the code commit for stages 01–11.
 
 **Exact code of the early stages.** Stages 01–14 ran on earlier states of the code (configs later renumbered, one change
-reverted). The code of each is an exact copy of one development commit, in `train/code_states/<commit>/` (see its README;
+reverted). The code of each is an exact copy of one development commit, in `train/code_states/<NN_name>/`, named after the last checkpoint it produced (see its README;
 `bash train/code_states/verify.sh` checks every copy). The commands below run from that folder.
 
-| commit | code of | note |
-|---|---|---|
-| `acb50e1` | stages 01–02, Phase2 | stage 01 needs two run-1 values the commit already changed (see its command) |
-| `74b304e` | stage 03, Phase3 stage 1 | committed after the runs; holds the final recipe of the four stage-1 runs |
-| `9e5ce5d` | stages 04–05, Phase3 stages 2–3 | committed after the runs |
-| `8de7874` | stage 06, Phase3 stage 4 (mirror actor) | committed 8 min before the run |
-| `a282371` | stage 07, Phase3 stage 5b (sprint lane) | |
-| `274c757` | stage 08, Phase3-Sprint (on top of `9e4cafc`, the evaluator's wheel contact) | |
-| `1edbb43` | stage 09, Phase3-Sprint2 | committed 3 min before the run |
-| `6bf7f6b` | stage 10, Phase3-Course run 2 | committed 4 min before the run |
-| `e667b04` | stage 11, Phase3-Turn | |
-| `906aab4` | stage 13, Phase4-Track | committed a few minutes before the run |
-| `9590496` | stage 14, Phase4-Track2; base of stage 15 | committed a few minutes before the run |
+| folder | commit | code of | note |
+|---|---|---|---|
+| `02_p2_run5` | `acb50e1` | stages 01–02, Phase2 | stage 01 needs two run-1 values the commit already changed (see its command) |
+| `03_p3_s1d` | `74b304e` | stage 03, Phase3 stage 1 | committed after the runs; holds the final recipe of the four stage-1 runs |
+| `05_p3_s3` | `9e5ce5d` | stages 04–05, Phase3 stages 2–3 | committed after the runs |
+| `06_p3_s4m` | `8de7874` | stage 06, Phase3 stage 4 (mirror actor) | committed 8 min before the run |
+| `07_p3_s5bb` | `a282371` | stage 07, Phase3 stage 5b (sprint lane) | |
+| `08_p3_sprint` | `274c757` | stage 08, Phase3-Sprint (on top of `9e4cafc`, the evaluator's wheel contact) | |
+| `09_p3_sprint2` | `1edbb43` | stage 09, Phase3-Sprint2 | committed 3 min before the run |
+| `10_p3_course` | `6bf7f6b` | stage 10, Phase3-Course run 2 | committed 4 min before the run |
+| `11_p3_turn` | `e667b04` | stage 11, Phase3-Turn | |
+| `13_p4_track` | `906aab4` | stage 13, Phase4-Track | committed a few minutes before the run |
+| `14_p4_track2` | `9590496` | stage 14, Phase4-Track2; base of stage 15 | committed a few minutes before the run |
 
 **Known gaps** (details in `CHANGES.md`):
 - Stages 01–07 and 13 have no console run log (terminals not kept); stages 08–11 and 14 have the last ~2000 lines
@@ -144,7 +144,7 @@ How to read the blocks below.
 
 - `REPO` is this repository (the one holding `checkpoints/`, `configs/`, `logs/`). Every block starts from it.
 - **Code.** Stages 01-11 ran on older code; each block runs from the copy of the commit that matches the run, in
-  `train/code_states/<commit>/`. Stages 13 and 14 also have their own copies; their tasks are
+  `train/code_states/<NN_name>/`. Stages 13 and 14 also have their own copies; their tasks are
   registered in this tree too. Stage 15 needs its saved code state. Stages 16-35 run on this repository's own tree:
   every task id used there is registered in `xterra_loco/mjlab/tasks/velocity/config/dhav1w/__init__.py`. That tree
   is the tree that trained stage 53. Earlier stages ran on earlier states of the same files.
@@ -176,7 +176,7 @@ export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True PYTHONUTF8=1 PYTHONDONTW
 ### 01_p2_run1
 
 ```bash
-cd "$REPO/train/code_states/acb50e1"
+cd "$REPO/train/code_states/02_p2_run5"
 export PYTHONPATH="$PWD"
 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase2 --device cuda:0 \
   --num_envs 1536 --num_steps_per_env 24 --max_iterations 20000 --seed 42 \
@@ -195,7 +195,7 @@ python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phas
 ### 02_p2_run5
 
 ```bash
-cd "$REPO/train/code_states/acb50e1"
+cd "$REPO/train/code_states/02_p2_run5"
 export PYTHONPATH="$PWD"
 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase2 --device cuda:0 \
   --num_envs 3072 --num_steps_per_env 24 --max_iterations 3501 --seed 42 \
@@ -215,7 +215,7 @@ python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phas
 ### 03_p3_s1d
 
 ```bash
-cd "$REPO/train/code_states/74b304e"
+cd "$REPO/train/code_states/03_p3_s1d"
 export PYTHONPATH="$PWD" XT_STAGE=1
 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3 --device cuda:0 \
   --num_envs 3072 --num_steps_per_env 24 --max_iterations 800 --seed 42 \
@@ -236,7 +236,7 @@ python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phas
 ### 04_p3_s2
 
 ```bash
-cd "$REPO/train/code_states/9e5ce5d"
+cd "$REPO/train/code_states/05_p3_s3"
 export PYTHONPATH="$PWD" XT_STAGE=2
 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3 --device cuda:0 \
   --num_envs 2048 --num_steps_per_env 24 --max_iterations 1502 --seed 42 \
@@ -256,7 +256,7 @@ python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phas
 ### 05_p3_s3
 
 ```bash
-cd "$REPO/train/code_states/9e5ce5d"
+cd "$REPO/train/code_states/05_p3_s3"
 export PYTHONPATH="$PWD" XT_STAGE=3
 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3 --device cuda:0 \
   --num_envs 2048 --num_steps_per_env 24 --max_iterations 1500 --seed 42 \
@@ -273,7 +273,7 @@ python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phas
 ### 06_p3_s4m
 
 ```bash
-cd "$REPO/train/code_states/8de7874"
+cd "$REPO/train/code_states/06_p3_s4m"
 export PYTHONPATH="$PWD" XT_STAGE=4
 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3 --device cuda:0 \
   --num_envs 2048 --num_steps_per_env 24 --max_iterations 600 --seed 42 \
@@ -290,7 +290,7 @@ python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phas
 ### 07_p3_s5bb
 
 ```bash
-cd "$REPO/train/code_states/a282371"
+cd "$REPO/train/code_states/07_p3_s5bb"
 export PYTHONPATH="$PWD" XT_STAGE=5
 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3 --device cuda:0 \
   --num_envs 4096 --num_steps_per_env 24 --num_mini_batches 4 --max_iterations 2000 --seed 42 \
@@ -308,7 +308,7 @@ python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phas
 ### 08_p3_sprint
 
 ```bash
-cd "$REPO/train/code_states/274c757"
+cd "$REPO/train/code_states/08_p3_sprint"
 export PYTHONPATH="$PWD" XT_STAGE=5
 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Sprint --device cuda:0 \
   --num_envs 4096 --num_steps_per_env 24 --max_iterations 2000 --seed 42 \
@@ -325,7 +325,7 @@ python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phas
 ### 09_p3_sprint2
 
 ```bash
-cd "$REPO/train/code_states/1edbb43"
+cd "$REPO/train/code_states/09_p3_sprint2"
 export PYTHONPATH="$PWD" XT_STAGE=5
 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Sprint2 --device cuda:0 \
   --num_envs 4096 --num_steps_per_env 24 --max_iterations 1500 --seed 42 \
@@ -342,7 +342,7 @@ python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phas
 ### 10_p3_course
 
 ```bash
-cd "$REPO/train/code_states/6bf7f6b"
+cd "$REPO/train/code_states/10_p3_course"
 export PYTHONPATH="$PWD" XT_STAGE=5
 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Course --device cuda:0 \
   --num_envs 4096 --num_steps_per_env 24 --max_iterations 3000 --seed 42 \
@@ -358,7 +358,7 @@ python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phas
 ### 11_p3_turn
 
 ```bash
-cd "$REPO/train/code_states/e667b04"
+cd "$REPO/train/code_states/11_p3_turn"
 export PYTHONPATH="$PWD" XT_STAGE=5
 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase3-Turn --device cuda:0 \
   --num_envs 4096 --num_steps_per_env 24 --max_iterations 3000 --seed 42 \
@@ -385,7 +385,7 @@ python scripts/export_policy_jit.py out/12_p3_soup/soup_13500_14799_17000.pt   #
 ### 13_p4_track
 
 ```bash
-cd "$REPO/train/code_states/906aab4"   # or this repository's tree (task registered)
+cd "$REPO/train/code_states/13_p4_track"   # or this repository's tree (task registered)
 export PYTHONPATH="$PWD" XT_STAGE=5
 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Track --device cuda:0 \
   --num_envs 4096 --num_steps_per_env 24 --max_iterations 4000 --seed 42 \
@@ -401,7 +401,7 @@ python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phas
 ### 14_p4_track2
 
 ```bash
-cd "$REPO/train/code_states/9590496"   # or this repository's tree (task registered)
+cd "$REPO/train/code_states/14_p4_track2"   # or this repository's tree (task registered)
 export PYTHONPATH="$PWD" XT_STAGE=5
 python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Track2 --device cuda:0 \
   --num_envs 4096 --num_steps_per_env 24 --max_iterations 3000 --seed 42 \
@@ -416,7 +416,7 @@ python scripts/mjlab/train.py --task xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phas
 ### 15_entry59
 
 ```bash
-cd "$REPO/train/code_states/9590496"
+cd "$REPO/train/code_states/14_p4_track2"
 CS="$REPO/configs/15_entry59/code_state"
 sed -n '/^diff --git/,$p' "$CS/tracked_changes_at_run_start.diff" | git apply
 (cd "$CS/files" && find . -type f ! -name __init__.py -exec cp --parents {} "$OLDPWD" \;)   # keep the run-start __init__.py from the diff
