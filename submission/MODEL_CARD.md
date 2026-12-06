@@ -2,8 +2,10 @@
 
 A blind velocity-tracking policy for DHAV-Hy (forward, sideways and yaw): checkpoint 7595 of run `m38a`. It is
 trained and tested under the organiser's actual wheel speed limit (33-35 rad/s, modelled as wheel-joint damping), the
-measured leg torque-speed curve and braking = the flipped motoring curve. On flat ground at the top forward command
-(7 m/s) it peaks at 5.89-6.07 m/s and covers 100 m from standing in 18.4-19.0 s (W 35 / 34 / 33). It is the previous
+measured leg torque-speed curve and braking = the flipped motoring curve. It is deployed with a forward command limit
+of **6.5 m/s** (`deploy.yaml`). At that command, on flat ground at the 35 rad/s wheel limit, it covers 100 m from
+standing in **18.86 s**, peaks at **5.97 m/s** and holds **5.76 m/s** (technical report, Section 7). In a 7 m/s stress
+battery (above the deployed limit) it peaks at 5.89-6.07 m/s and covers 100 m in 18.4-19.0 s (W 35 / 34 / 33). It is the previous
 submission m38 @7296 with a knee-fold floor copied into the network (stage 68): the knee no longer folds into the
 hip, which removes most self-contact failures, makes it far more tolerant of motors stiffer than modelled, and lowers
 torque saturation (worst knee <= 30.4 % of the dash at >= 95 % of its limit, against the 35 % rule). It is about
@@ -45,7 +47,8 @@ is a wheel velocity target.
 **Critic observation — 414 dims**, privileged: proprioception plus true base
 linear velocity, contacts, terrain features and payload. Not available at deploy time.
 
-The authoritative machine-readable version of all of this is `deploy.yaml` (the same file as for m36b).
+The authoritative machine-readable version of all of this is `deploy.yaml`. Its forward command range is -1.0 to
+**6.5 m/s** (lowered from 7.0 on 6 Dec; nothing else in the file changed).
 
 ## Training
 
@@ -69,7 +72,7 @@ The authoritative machine-readable version of all of this is `deploy.yaml` (the 
 |---|---|---|
 | `final.pt` | TorchScript policy, iteration 7595 | `97cd84179d62c09fd9ddedad28ba7694ee421bcb6a74978f568438abcdeed9c9` |
 | `final_weights.pt` | full checkpoint (actor, critic, estimator) = `checkpoints/68_m38a/model_7595.pt` | `3e0791e2005f2a90993ef8cd1c8894538e484e20a0c4dca8dd4b6202341f8d56` |
-| `deploy.yaml` | action/observation/gain contract | `d039fa4b58240d32e46a317b8a875bebd036fe202fed7f76bf22f1904753c1e9` |
+| `deploy.yaml` | action/observation/gain contract (forward command limit 6.5 m/s) | `e379d0abdc202520de166f22c6b68e6fb5cb948b4d38862160bd7c4aae8cf4d3` |
 | `agent.yaml` | runner config | `8248c421224e3feaf16738d62c3d14bd33c036ae5d4de1c6762b56faf88018a1` |
 
 469,139 parameters (the same network size as m36b and m38). One call takes 0.15 ms on one desktop CPU core (CPU
@@ -93,7 +96,8 @@ command, 2.5 s transient discarded (means include the acceleration for the fast 
 | vx +4.00 | vx +3.825 | 0.458 |
 | vx +5.00 | vx +4.619 | 0.442 |
 | vx +6.00 | vx +5.327 | 0.425 |
-| vx +7.00 | vx +5.967 | 0.406 |
+| vx +6.50 (deployed limit) | vx +5.753 | 0.415 |
+| vx +7.00 (above the deployed limit) | vx +5.967 | 0.406 |
 | vy −1.00 | vy −0.915 | 0.471 |
 | vy −0.50 | vy −0.508 | 0.459 |
 | vy +0.50 | vy +0.509 | 0.459 |
@@ -103,9 +107,26 @@ command, 2.5 s transient discarded (means include the acceleration for the fast 
 | ωz +0.50 | ωz +0.445 | 0.435 |
 | ωz +1.00 | ωz +0.893 | 0.447 |
 
-**2. 100 m dash and battery** — scenario evaluator (`eval/scenario/eval_obj4.py`, battery `eval/scenario/zero5.py`),
-measured leg curve, braking = flipped curve, wheel limit W, observation noise, 12 seeds per cell (results:
-`logs/eval/m38a/`; m38 re-run on the same machine for comparison).
+**2. At the deployed 6.5 m/s command** (technical report, Section 7 and Figure 10): measured leg curve, mirrored
+braking, 35 rad/s wheel limit.
+
+| | m38a @7595 |
+|---|---|
+| 100 m from standing | **18.86 s** |
+| peak forward speed | **5.97 m/s** |
+| held speed (steady window) | **5.76 m/s** |
+| peak on uneven ground / 10 cm blocks / 10 kg payload | 3.82 / 3.45 / 5.19 m/s |
+| peak at friction 0.2 / 1.1 | 5.74 / 5.97 m/s |
+
+- In the steady window at 6.5 m/s the thighs and the front knee stay inside their torque-speed envelopes; the rear
+  knee runs along its drive limit for 29 % of the window and spins past its no-load speed in swing (report, Figure 9).
+- 76-case scenario sweep (another team branch's evaluator, 30 seeds): 2,153 of 2,280 runs passed (94.4 %; m38 93.6 %,
+  m36b 90.1 %). Cost of transport over the sweep 0.683 (absolute mechanical work of all 16 motors over total mass x g
+  x path length).
+
+**3. 7 m/s stress battery** (above the deployed limit) — scenario evaluator (`eval/scenario/eval_obj4.py`, battery
+`eval/scenario/zero5.py`), measured leg curve, braking = flipped curve, wheel limit W, observation noise, 12 seeds per
+cell (results: `logs/eval/m38a/`; m38 re-run on the same machine for comparison).
 
 | | W 35 | W 34 | W 33 |
 |---|---|---|---|
@@ -122,7 +143,7 @@ measured leg curve, braking = flipped curve, wheel limit W, observation noise, 1
   W 35 / 34 / 33; 6 falls, 6 self-contacts, 6 stalls; m38 23 of 108).
 - Slopes 15 / 25 deg uphill: 3.06 / 2.12 m/s (W 34). Uneven 2 / 4 / 6 / 8 cm at command 7: 4.77 / 3.44 / 2.55 /
   2.25 m/s. 10 kg payload, dash: 4.72 m/s mean (shifted 4.59 / 4.49, on 4 cm uneven 2.80).
-- Command tracking (held = last 8 s of a 20 s run, W 34, 0 ms; `vx_tracking_m38a.jsonl`): command 2 / 3 / 4 / 5 / 6 / 7
+- Command tracking (held = last 8 s of a 20 s run, W 34, 0 ms; `vx_tracking_m38a.jsonl`; 7 is above the deployed limit): command 2 / 3 / 4 / 5 / 6 / 7
   → 2.01 / 2.94 / 4.05 / 4.77 / 5.63 / 5.89 m/s (error <= 0.06 m/s up to 4, -0.23 / -0.37 at 5 / 6; at 7 the robot's
   top speed is the limit). At 20 ms: 3.17 / 4.11 / 4.84 / 5.44 / 5.53 at 3-7. W 35: 5.98 m/s held at 7 (5.60 at 20 ms).
 - Motor rule (physics rate, `eval/scenario/motor_rules.py`, share of the dash at >= 95 % of the signed torque limit,
@@ -131,7 +152,8 @@ measured leg curve, braking = flipped curve, wheel limit W, observation noise, 1
 - No high-frequency chatter: the lag-1 autocorrelation of the leg action steps in the dash is +0.44 to +0.82 (m38
   +0.29 to +0.84 by the same computation; a policy that buzzes on hardware shows about -0.7).
 
-**3. Sim-to-real** — `eval/scenario/hw2_sweep.py`, command 7, W 34, four tasks (dash, push, brake, uneven 4 cm).
+**4. Sim-to-real** — `eval/scenario/hw2_sweep.py`, command 7 (the stress command, above the deployed 6.5 limit), W 34,
+four tasks (dash, push, brake, uneven 4 cm).
 Final qualification on fresh seeds 10000-10059 (never used while choosing), 240 runs per condition:
 
 | condition | m36b | m38 (previous submission) | **m38a** |
@@ -154,31 +176,33 @@ Final qualification on fresh seeds 10000-10059 (never used while choosing), 240 
   tilt error under acceleration (both signs), policy loop at 45.5 / 50 / 55.6 Hz on 1 ms physics, joint friction
   0.2 / 0.5 N m, joystick-style ramp, full yaw / sideways at speed and release + relaunch (also under 6 ms and drifting
   delay), grass friction 0.5 / 0.35, 10 kg payload (mid-50 m speed 5.04 m/s; m38 5.12), full reverse at cruise and
-  the stick past the 7.0 clip (m38: 1 of 24). Friction 0.2: uneven 2 of 12 (m38 3, plus 1 dash). Stale 20 ms sensor
+  the stick past the command clip (command 10; m38: 1 of 24). Friction 0.2: uneven 2 of 12 (m38 3, plus 1 dash). Stale 20 ms sensor
   frame: uneven 4 of 12 (m38 3).
 
-**4. Hard-constraint suite** — the team's suite (`logs/eval/m38a/suite_1348/`): 1348 cases from the team's
+**5. Hard-constraint suite** — the team's suite (`logs/eval/m38a/suite_1348/`): 1348 cases from the team's
 evaluators (scenario suite, m40 simulator cells, Blade Runner and DUNE checks, the rl_ownfast critic battery), after
 removing near-duplicates and conditions outside the challenge. Passed per seed, 10 seeds: **m38a 1287.9** (1280-1293),
 m38 1252.4, m40 1249.1, m36b 1245.3. The knee floor was chosen on seed 0; on seeds 1-9 m38a passes 1287.6 per seed and
 beats m38 on all nine. Another team branch's 76-case sweep (its own evaluator, wheel 40 rad/s), 30 seeds: m38a 71.8,
 m38 71.1, m36b 68.5 per seed (`logs/eval/m38a/sweep_76x30/`).
 
-**5. Other checks** (`logs/eval/m38a/extra/`, m36b / m38 / m38a on identical draws): leg peak torque x U[0.75, 1]
+**6. Other checks** (`logs/eval/m38a/extra/`, m36b / m38 / m38a on identical draws): leg peak torque x U[0.75, 1]
 with random mirror / plateau braking, 20 cases: 20 / 19 / 20 passed; half gravity, 20 cases x 10 seeds: 176 / 171 /
 172; a 0.5 m road between two 15 degree slopes with swerves, drifting 0-20 ms delay, IMU vibration and 2 % packet loss,
 10 seeds: 10 / 10 / 10.
 
 ## Known limitations
 
-- **Slower than m38:** about 0.5 s more over 100 m (peak 5.98 against 6.22 m/s at W 34). The knee floor limits the
-  deepest stride fold.
+- **Deployed command limit 6.5 m/s:** at 6.5 the 100 m takes 18.86 s (35 rad/s wheel), against 18.37 s at the 7 m/s
+  stress command; the stress-battery, sim-to-real and suite numbers above were measured with commands up to 7 m/s.
+- **Slower than m38:** about 0.5 s more over 100 m (peak 5.98 against 6.22 m/s at W 34, 7 m/s command). The knee
+  floor limits the deepest stride fold.
 - **Large sideways pushes:** in the 76-case sweep m38a failed to recover from the largest side pushes more often
   than m38 (65 against 33 of 2280 runs). The 250 N, 0.1 s push at top speed: 0 of 108.
 - **Two missed commands in a row** at full speed: 15 of 240 runs fail (m38 9): 5 each in the dash, the push and braking.
 - **10 cm obstacles:** 10 cm blocks fail 18 of 108 runs; 8-10 cm blocks and bumps at speed remain the main failure
   class of the hard-constraint suite, with stops while carrying a payload.
-- **Delay costs speed:** with 20 ms delay the held speed at command 7 drops from 5.98 to 5.60 m/s (W 35). Delays above
+- **Delay costs speed:** with 20 ms delay the held speed at the 7 m/s stress command drops from 5.98 to 5.60 m/s (W 35). Delays above
   30 ms are outside the tested envelope.
 - **Under-commanded tracking at high speed:** command 5 gives ~4.8 m/s, command 6 ~5.6 m/s.
 - **Chosen on the team's test suite:** the knee floor was selected on seed 0 of the 1348-case suite, so its seed-0
