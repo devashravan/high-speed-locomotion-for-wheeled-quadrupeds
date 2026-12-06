@@ -3388,3 +3388,26 @@ raised on ordinary rows, launch correction if its bench test passes; m2b = push 
 The trainer code that ran on the GPU box is the tree in `xterra_loco/` plus the blocks in
 `scripts/collab_tools/patch_objd2.py` / `patch_objd2_alg.txt`, which the launcher applies before every run; the
 blocks in `xterra_loco/` itself are the 28 Nov state.
+
+## 6 Dec: Tiger, m36b @6997 + the corner-payload fix — the current submission
+
+`submission/final.pt` is now **Tiger @7496** (`runs/tiger_7496/`), deployed with the wheel limit at 35 rad/s. It is m36b
+@6997 trained for 500 more updates on the plan 41 / 42 route (task `Phase4-Tiger`,
+`phase4_tiger_env_cfg.py`, launcher `scripts/rl_ownfast/tiger_train.sh`, plan `plans/rl_ownfast/50_tiger.md`):
+- more side and corner payloads;
+- pushes aimed at the loaded side;
+- level-under-load and yaw-steady costs;
+- the copy loss toward m36b loosened only on side-loaded and just-pushed loaded rows (`XT_TG_BCW` in
+  `rl/joint_bc_m22.py`; default 1.0, so no other arm changes).
+
+Against m36b at 35 rad/s:
+
+| | m36b | Tiger @7496 |
+|---|---|---|
+| Robustness battery | 143 / 150 | 147 / 150 |
+| Pushes | 20 / 23 | 23 / 23 |
+| Speed ladder | 40 / 44 | 42 / 44 |
+| Flat 100 m | 18.31 s | 18.25 s |
+| 25 field grounds | 542.1 s | 538.2 s |
+
+Full comparison and what is not fixed: `submission/CHANGES.md`.

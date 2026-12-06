@@ -441,6 +441,14 @@ class TrackBCPPO(JointBCPPO):
             w = torch.where(dm, w * float(os.environ.get("XT_W41_BCW", "0.1")), w)
             sets = dict(sets)
             sets["w41_dr_sprint"] = dm
+        if "xt_tg" in obs.keys():                  # Tiger: side-loaded / just-pushed loaded robots, weaker copy pull
+            tm = obs["xt_tg"].reshape(-1) > 0.5   # (PPO and the level-under-load terms decide there); not stacked
+            for k in ("b4_jit", "w41_dr_sprint"):  # on rows another option has already cut
+                if k in sets:
+                    tm = tm & ~sets[k]
+            w = torch.where(tm, w * float(os.environ.get("XT_TG_BCW", "1.0")), w)
+            sets = dict(sets)
+            sets["tg_load"] = tm
         return w, tgt, sets
 
     def _bc_loss(self, batch, n):
@@ -507,6 +515,19 @@ class TrackBCPPO(JointBCPPO):
             # here, so they count as unflagged for one step (full copy weight; as the m22 flag does)
             self._dr_pending = (None if m is None else
                                 m.to(row.device).bool().view(-1) & ~dones.to(row.device).bool().view(-1))
+        if float(os.environ.get("XT_TG_BCW", "1.0")) != 1.0:            # Tiger: record the load-release flag
+            st = self.storage                                            # (same timing as the flags above)
+            if getattr(self, "_tg_buf", None) is None:
+                self._tg_buf = torch.zeros(st.num_transitions_per_env, st.num_envs, dtype=torch.bool, device=self.device)
+                self._tg_pending = None
+            row = self._tg_buf[st.step]
+            if self._tg_pending is None:
+                row.zero_()
+            else:
+                row.copy_(self._tg_pending)
+            m = extras.get("tg_mask") if extras else None
+            self._tg_pending = (None if m is None else
+                                m.to(row.device).bool().view(-1) & ~dones.to(row.device).bool().view(-1))
         super().process_env_step(obs, rewards, dones, extras)
 
     def update(self) -> dict[str, float]:
@@ -519,6 +540,8 @@ class TrackBCPPO(JointBCPPO):
         dr_on = getattr(self, "_dr_buf", None) is not None
         if dr_on:
             self.storage.observations["xt_dr"] = self._dr_buf.clone().float().unsqueeze(-1)
+        if getattr(self, "_tg_buf", None) is not None:
+            self.storage.observations["xt_tg"] = self._tg_buf.clone().float().unsqueeze(-1)
         assert not (self._p_path and self._e_flat) or flat_on, "stage 3: the flat mask is missing (XT_D2_E_FLAT=1 needs the recorder)"
         out = super().update()
         if flat_on:

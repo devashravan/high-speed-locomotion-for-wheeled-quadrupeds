@@ -1195,3 +1195,15 @@ register_mjlab_task(
     rl_cfg=r43_runner_cfg(),
     runner_cls=Dhav1wVelocityRunner,
 )
+
+# Tiger (6 Dec 2026): m36b @6997 + the corner-payload fix on the plan 41 / 42 route (Phase4-W33 + side / corner loads,
+# pushes at the loaded side, level under load, copy released on side-loaded rows). Launcher scripts/rl_ownfast/tiger_train.sh
+from .phase4_tiger_env_cfg import tiger_env_cfg, tiger_runner_cfg  # noqa: E402
+
+register_mjlab_task(
+    task_id="xTerra-Mjlab-Velocity-HighSpeed-Dhav1w-Phase4-Tiger",
+    env_cfg=tiger_env_cfg(),
+    play_env_cfg=tiger_env_cfg(play=True),
+    rl_cfg=tiger_runner_cfg(),
+    runner_cls=Dhav1wVelocityRunner,
+)

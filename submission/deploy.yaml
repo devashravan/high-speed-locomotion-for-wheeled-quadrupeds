@@ -54,8 +54,8 @@ actions:
     use_default_offset: true
     clip:
       FL_wheel_joint:
-      - -45.0
-      - 45.0
+      - -35.0
+      - 35.0
   Pos_FR:
     kind: position
     joint_names:
@@ -76,8 +76,8 @@ actions:
     use_default_offset: true
     clip:
       FR_wheel_joint:
-      - -45.0
-      - 45.0
+      - -35.0
+      - 35.0
   Pos_RL:
     kind: position
     joint_names:
@@ -98,8 +98,8 @@ actions:
     use_default_offset: true
     clip:
       RL_wheel_joint:
-      - -45.0
-      - 45.0
+      - -35.0
+      - 35.0
   Pos_RR:
     kind: position
     joint_names:
@@ -120,8 +120,8 @@ actions:
     use_default_offset: true
     clip:
       RR_wheel_joint:
-      - -45.0
-      - 45.0
+      - -35.0
+      - 35.0
 default_joint_pos:
 - 0.0
 - 0.6499999761581421
@@ -175,21 +175,21 @@ damping:
 - 1.0
 - 0.5
 effort_limit:
-- 40.0
-- 40.0
-- 80.0
+- 38.71
+- 38.71
+- 77.42
 - 14.0
-- 40.0
-- 40.0
-- 80.0
+- 38.71
+- 38.71
+- 77.42
 - 14.0
-- 40.0
-- 40.0
-- 80.0
+- 38.71
+- 38.71
+- 77.42
 - 14.0
-- 40.0
-- 40.0
-- 80.0
+- 38.71
+- 38.71
+- 77.42
 - 14.0
 actuator:
   kind:
@@ -210,39 +210,39 @@ actuator:
   - dc_motor
   - dc_motor
   saturation_effort:
-  - 40.0
-  - 40.0
-  - 80.0
+  - 65.323125
+  - 65.323125
+  - 130.64625
   - 14.0
-  - 40.0
-  - 40.0
-  - 80.0
+  - 65.323125
+  - 65.323125
+  - 130.64625
   - 14.0
-  - 40.0
-  - 40.0
-  - 80.0
+  - 65.323125
+  - 65.323125
+  - 130.64625
   - 14.0
-  - 40.0
-  - 40.0
-  - 80.0
+  - 65.323125
+  - 65.323125
+  - 130.64625
   - 14.0
   velocity_limit:
-  - 19.0315
-  - 19.0315
-  - 9.51575
-  - 45.0
-  - 19.0315
-  - 19.0315
-  - 9.51575
-  - 45.0
-  - 19.0315
-  - 19.0315
-  - 9.51575
-  - 45.0
-  - 19.0315
-  - 19.0315
-  - 9.51575
-  - 45.0
+  - 24.3
+  - 24.3
+  - 12.15
+  - 35.0
+  - 24.3
+  - 24.3
+  - 12.15
+  - 35.0
+  - 24.3
+  - 24.3
+  - 12.15
+  - 35.0
+  - 24.3
+  - 24.3
+  - 12.15
+  - 35.0
 observations:
 - name: velocity_commands
   func: generated_commands
@@ -328,7 +328,7 @@ pose_command:
 twist_command:
   lin_vel_x:
   - -1.0
-  - 5.0
+  - 7.0
   lin_vel_y:
   - -0.5
   - 0.5
