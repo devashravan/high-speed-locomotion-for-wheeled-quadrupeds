@@ -157,6 +157,17 @@ def cases():
                 add(f"drv@{ms}", "clip", f"drvclip_{tag}", *DASH, "--leg-target-clip-range", *L)
                 add(f"drv@{ms}", "d05x3", f"drvd05x3_{tag}", *DASH, "--stop-derate", 0.05, 0.3, *L)
                 add(f"drv@{ms}", "d10x5", f"drvd10x5_{tag}", *DASH, "--stop-derate", 0.1, 0.5, *L)
+            # plan 49 goal cell (6 Dec, owner): 10 kg dash on a football-ground-like surface at the hardware latency.
+            # Payload at the rear corner (as pl@), the centre and the front corner of the trunk top; firm dry ground
+            # (mu 0.8) and wet short turf (solref 0.04 1.5, rolling 0.015, mu 0.45); 15 / 20 ms.
+            for ms in (15, 20):
+                for pos, (px, py) in (("rear", (-PL_X, PL_Y if s == 0 else -PL_Y)), ("mid", (0.0, 0.0)),
+                                      ("front", (PL_X, -PL_Y if s == 0 else PL_Y))):
+                    P = ["--payload-kg", 10, "--payload-pos", px, py, PL_Z, "--latency-ms", ms, *pa, "--seed", s]
+                    add(f"goal@{ms}", f"firm_{pos}", f"goalfirm_{pos}_{pk}_l{ms}_s{s}", *DASH, *P, "--friction", 0.8,
+                        "--floor-friction", 0.8)
+                    add(f"goal@{ms}", f"turf_{pos}", f"goalturf_{pos}_{pk}_l{ms}_s{s}", *DASH, *P, "--friction",
+                        0.45, "--floor-friction", 0.45, "--ground-solref", 0.04, 1.5, "--wheel-rolling", 0.015)
             # wheel free-spin speed itself (N model, so damping stays nominal)
             for W in (28, 30, 31, 32, 33, 34, 35, 36, 38):
                 if pk != "N35":
