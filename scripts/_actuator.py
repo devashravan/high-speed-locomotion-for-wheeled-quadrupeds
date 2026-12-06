@@ -12,7 +12,11 @@ motoring side), as ``xterra_loco/mjlab/actuator/quadratic_dc_actuator.py``::
 Braking follows the motoring curve flipped about the speed axis (xTerra's
 instruction). Checkpoints trained before 2026-11-30 had braking at the full
 effort_limit at any speed; deploy.yaml does not record which, so ``trained``
-replays them with the flipped curve too.
+replays them with the flipped curve too. ``--brake-law flat`` restores the old
+braking side (motoring keeps the curve)::
+
+    dq >= 0: tau in [-effort_limit, drive]
+    dq <  0: tau in [-drive, effort_limit]
 
 ``linear`` -- mjlab's ``DcMotorActuator`` (``dc_motor_clip``), bit-for-bit::
 
@@ -101,9 +105,90 @@ def add_actuator_args(parser: argparse.ArgumentParser) -> None:
              "(linear DC motor for runs before the measured curve). 'ideal': "
              "flat effort cap.")
     parser.add_argument(
+        "--brake-law", choices=("curve", "flat"), default="curve",
+        help="Braking side of the quadratic (measured) leg law. 'curve' (default): "
+             "the motoring curve flipped about the speed axis. 'flat': full "
+             "effort cap at any speed (training before 2026-11-30); motoring "
+             "keeps the curve. No effect on linear or flat-cap joints.")
+    parser.add_argument(
         "--actuator-report", action="store_true",
         help="Print the resolved per-joint torque-speed parameters and exit "
              "codes for how each was sourced.")
+
+
+def add_wheel_speed_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--wheel-max-speed", type=float, default=None,
+        help="Wheel free-spin ceiling [rad/s]. Sets the wheel joint damping so the wheel "
+             "motor's driving torque at this speed just covers the joint's losses, "
+             "drive(W) = frictionloss + damping x W (the derivation in dhav1w.xml). "
+             "Default: the XML's damping (40 rad/s). Only the simulated plant changes; "
+             "the policy, its deploy.yaml and the wheel action clip do not.")
+
+
+def _wheel_drive(actuator, i, w):
+    """Driving torque the wheel motor i can give at speed w >= 0."""
+    eff = actuator.effort[i]
+    if actuator.law[i] == "linear":
+        return min(actuator.sat[i] * (1.0 - w / actuator.v_nl[i]), eff)
+    if actuator.law[i] == "quadratic":
+        c0, c1, c2 = actuator.coef[i]
+        return float(np.clip(c0 - c1 * w - c2 * w * w, 0.0, eff))
+    return eff
+
+
+def _wheel_free_spin(actuator, i, friction, damping):
+    """Speed where the wheel motor's drive equals frictionloss + damping x w."""
+    lo, hi = 0.0, 1000.0
+    if _wheel_drive(actuator, i, lo) <= friction:
+        return 0.0
+    for _ in range(100):
+        mid = 0.5 * (lo + hi)
+        if _wheel_drive(actuator, i, mid) > friction + damping * mid:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def apply_wheel_max_speed(model, actuator, w_max=None) -> None:
+    """Set the wheel free-spin ceiling of a loaded MuJoCo model (``--wheel-max-speed``).
+
+    With ``w_max`` the wheel joint damping becomes (drive(w_max) - frictionloss) / w_max,
+    drive from the wheel law ``actuator`` clips with. Either way the resulting ceiling is
+    stored as ``actuator.wheel_max_speed`` (rad/s), for the eval metrics and plots. Call
+    it once per model, before any change to the wheel frictionloss (stage-1 wheel lock)
+    or ``actuator.scale_torque``."""
+    import mujoco
+
+    speeds = []
+    for i, jn in enumerate(actuator.names):
+        if "_wheel_joint" not in jn:
+            continue
+        jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, jn)
+        if jid < 0:
+            raise ValueError(f"wheel joint {jn!r} not in the MuJoCo model")
+        dof = model.jnt_dofadr[jid]
+        friction = float(model.dof_frictionloss[dof])
+        if w_max is not None:
+            damping = (_wheel_drive(actuator, i, w_max) - friction) / w_max
+            if damping < 0.0:
+                raise ValueError(
+                    f"--wheel-max-speed {w_max:g}: the {jn} motor gives only "
+                    f"{_wheel_drive(actuator, i, w_max):.3f} N m there, less than its "
+                    f"frictionloss {friction:g} N m, so no damping reaches that speed")
+            old = float(model.dof_damping[dof])
+            model.dof_damping[dof] = damping
+        speeds.append(_wheel_free_spin(actuator, i, friction, float(model.dof_damping[dof])))
+    if not speeds:
+        return
+    actuator.wheel_max_speed = float(np.mean(speeds))
+    if w_max is not None:
+        print(f"[INFO] --wheel-max-speed {w_max:g} rad/s ({w_max * 0.086:.3f} m/s at r 0.086 m): "
+              f"wheel joint damping {old:.8f} -> {damping:.8f}")
+    else:
+        print(f"[INFO] wheel free-spin ceiling {actuator.wheel_max_speed:.2f} rad/s "
+              f"(XML damping)")
 
 
 class ActuatorModel:
@@ -120,6 +205,10 @@ class ActuatorModel:
         self.coef = np.full((n, 3), np.nan)
         self.law = ["none"] * n
         self.source = ["none"] * n
+        # wheel free-spin ceiling [rad/s], set by apply_wheel_max_speed()
+        self.wheel_max_speed = None
+        # braking side of the quadratic law: "curve" (flipped) or "flat" (effort cap)
+        self.brake_law = getattr(args, "brake_law", "curve")
 
         block = (deploy_cfg or {}).get("actuator") or {}
         d_kind = block.get("kind") or []
@@ -216,6 +305,9 @@ class ActuatorModel:
             c0, c1, c2 = self.coef[i]
             s = np.abs(dq)
             drive = np.clip(c0 - c1 * s - c2 * s * s, 0.0, eff)
+            if self.brake_law == "flat":
+                fwd = dq >= 0.0
+                return np.where(fwd, -eff, -drive), np.where(fwd, drive, eff)
             return -drive, drive
         return np.full_like(dq, -eff), np.full_like(dq, eff)
 
@@ -241,8 +333,11 @@ class ActuatorModel:
             return ("[INFO] Actuator model: ideal PD (flat effort cap), "
                     "no torque-speed droop.")
         srcs = sorted({s for s in self.source if s != "none"})
+        brake = ("flat effort cap" if self.brake_law == "flat"
+                 else "motoring curve flipped")
         lines = [f"[INFO] Actuator model: torque-speed curves "
-                 f"({'+'.join(srcs)}); per-joint JOINT-side parameters:"]
+                 f"({'+'.join(srcs)}); quadratic braking: {brake}; "
+                 f"per-joint JOINT-side parameters:"]
         groups: dict[tuple, list[str]] = {}
         v_corner = self.v_corner
         for i, jn in enumerate(self.names):

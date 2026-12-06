@@ -1,0 +1,213 @@
+--- _track_builder.py.pre_football	2026-12-01 15:37:01.362336300 +0530
++++ _track_builder.py	2026-12-01 16:11:03.541673600 +0530
+@@ -38,11 +38,11 @@
+ 
+ import _scene_builder as scenebuild
+ 
+-TERRAINS = ("flat", "uneven", "bars", "blocks", "step", "slope")
++TERRAINS = ("flat", "uneven", "bars", "blocks", "step", "slope", "football")
+ 
+ # Obstacle height used when TrackCfg.height is None [m]. The problem statement
+ # asks for uneven ground and obstacles up to ~10 cm.
+-DEFAULT_HEIGHT = {"uneven": 0.06, "bars": 0.10, "blocks": 0.10, "step": 0.10}
++DEFAULT_HEIGHT = {"uneven": 0.06, "bars": 0.10, "blocks": 0.10, "step": 0.10, "football": 0.020}
+ 
+ 
+ @dataclass
+@@ -155,6 +155,138 @@
+     return holes
+ 
+ 
++FOOTBALL_CELL = 0.05          # heightfield cell [m]
++FOOTBALL_CROSSFALL = 0.01     # 1 % lateral fall (FIFA: profile 0.5-1 %, crowned along the long axis)
++
++
++def straightedge_gap(z, dx, edge=3.0):
++    """Largest gap under a straightedge of length ``edge`` laid on the profile ``z`` (spacing ``dx``), for windows
++    stepped every 0.5 m: the edge rests on the high points (upper convex hull), the gap is hull minus ground."""
++    n = int(round(edge / dx)) + 1
++    xs = np.arange(n) * dx
++    out = []
++    for i in range(0, len(z) - n, max(1, int(round(0.5 / dx)))):
++        w = z[i:i + n]
++        hull = [0]
++        for k in range(1, n):                      # upper hull, left to right
++            while len(hull) >= 2:
++                a, b = hull[-2], hull[-1]
++                if (w[b] - w[a]) * (xs[k] - xs[a]) <= (w[k] - w[a]) * (xs[b] - xs[a]):
++                    hull.pop()
++                else:
++                    break
++            hull.append(k)
++        out.append(float(np.max(np.interp(xs, xs[hull], w[hull]) - w)))
++    return np.asarray(out)
++
++
++def football_field(length, width, evenness, rng):
++    """Height map [ny, nx] (m, zero at x = 0, the centre line averages 0) of a natural-grass football pitch strip, ``FOOTBALL_CELL`` cells.
++
++    ``evenness`` = the largest gap under a 3 m straightedge, 95th percentile over the strip (m): FIFA football turf
++    < 0.010, natural turf (Sport England / GMA) 0.020, a worn community / college ground 0.030-0.040.
++      * undulation: band-limited noise, wavelengths 2-12 m, scaled to that straightedge figure
++      * fine roughness: wavelengths 0.15-0.6 m, rms = 15 % of ``evenness`` (tufts, stud marks)
++      * divots / worn spots: Gaussian pits 8-25 mm deep, 6-12 cm radius, 1 per 20 m2 at 20 mm evenness (scaled with it)
++      * cross-fall FOOTBALL_CROSSFALL (one half of a crowned pitch), tapered in over the first 1.5 m with the rest
++    """
++    d = FOOTBALL_CELL
++    nx, ny = int(round(length / d)) + 1, int(round(width / d)) + 1
++    fx, fy = np.fft.rfftfreq(nx, d), np.fft.fftfreq(ny, d)
++    f = np.sqrt(fx[None, :] ** 2 + fy[:, None] ** 2)
++
++    def band(lo_wl, hi_wl):
++        spec = np.fft.rfft2(rng.standard_normal((ny, nx)))
++        keep = (f >= 1.0 / hi_wl) & (f <= 1.0 / lo_wl)
++        spec = spec * keep / np.maximum(f, 1e-6) ** 1.5       # more power in the long waves, as real ground
++        z = np.fft.irfft2(spec, s=(ny, nx))
++        return z / max(float(z.std()), 1e-12)
++
++    und = band(2.0, 12.0)
++    lines = [straightedge_gap(und[j], d) for j in np.linspace(0, ny - 1, 5).astype(int)]
++    und *= evenness / max(float(np.percentile(np.concatenate(lines), 95)), 1e-9)
++    import os as _os
++    k_fine, k_und = float(_os.environ.get("XT_FB_FINE", 0.15)), float(_os.environ.get("XT_FB_UND", 1.0))
++    k_div, cross = float(_os.environ.get("XT_FB_DIV", 1.0)), float(_os.environ.get("XT_FB_CROSS", FOOTBALL_CROSSFALL))
++    wl0 = float(_os.environ.get("XT_FB_WL", 0.15))
++    core = k_und * und + band(wl0, max(0.6, 2 * wl0)) * (k_fine * evenness)
++    z = np.zeros_like(core)                                # the divots, added to the scaled core below
++    x = np.arange(nx) * d
++    y = np.arange(ny) * d - width / 2.0
++    n_div = int(round(k_div * length * width / 20.0 * (evenness / 0.020)))
++    for _ in range(n_div):
++        cx, cy = rng.uniform(2.0, length - 0.5), rng.uniform(-width / 2, width / 2)
++        depth, rad = rng.uniform(0.008, 0.025), rng.uniform(0.06, 0.12)
++        i0, i1 = max(int((cx - 4 * rad) / d), 0), min(int((cx + 4 * rad) / d) + 1, nx)
++        j0, j1 = max(int((cy + width / 2 - 4 * rad) / d), 0), min(int((cy + width / 2 + 4 * rad) / d) + 1, ny)
++        gx, gy = np.meshgrid(x[i0:i1] - cx, y[j0:j1] - cy)
++        z[j0:j1, i0:i1] -= depth * np.exp(-(gx ** 2 + gy ** 2) / (2 * rad ** 2))
++    scale = 1.0
++    for _ in range(3 if k_und > 0 else 0):                 # the finished surface meets the straightedge figure
++        g = np.concatenate([straightedge_gap((scale * core + z)[j], d) for j in np.linspace(0, ny - 1, 5).astype(int)])
++        scale *= evenness / max(float(np.percentile(g, 95)), 1e-9)
++    z = scale * core + z
++    z = z + cross * y[:, None]                             # cross-fall about the centre line
++    z = z - float(z[ny // 2].mean())                       # the centre line averages the run-up level
++    taper = np.clip(x / 1.5, 0.0, 1.0)
++    z = z * (taper * taper * (3 - 2 * taper))[None, :]
++    i2 = int(2.0 / d)
++    mid = z[ny // 2, i2:]
++    gaps = straightedge_gap(mid, d)
++    stats = {"evenness_3m_p95_mm": 1000 * float(np.percentile(gaps, 95)), "evenness_3m_max_mm": 1000 * float(gaps.max()),
++             "height_range_mm": 1000 * float(z[:, i2:].max() - z[:, i2:].min()),
++             "slope_along_p95_pct": 100 * float(np.percentile(np.abs(np.diff(mid)) / d, 95)),
++             "crossfall_pct": 100 * cross, "divots": n_div, "fine_rms_mm": 1000 * k_fine * evenness * (scale if k_und > 0 else 1.0)}
++    return z, stats
++
++
++def football_domes(length, width, evenness, rng):
++    """Spherical domes on the plane for a natural-grass pitch strip: list of (cx, cy, footprint radius a, height h) and
++    statistics. Heights scaled so that the 3 m straightedge gap (95th percentile, 5 lines) equals ``evenness``."""
++    d = FOOTBALL_CELL
++    nx, ny = int(round(length / d)) + 1, int(round(width / d)) + 1
++    x, y = np.arange(nx) * d, np.arange(ny) * d - width / 2.0
++    domes = []
++    area, target = 0.0, 0.7 * length * width
++    while area < target:                                   # broad undulation
++        a = 0.5 * rng.uniform(1.5, 4.0)
++        domes.append([rng.uniform(1.0, length), rng.uniform(-width / 2, width / 2), a, rng.uniform(0.3, 1.0), 0])
++        area += np.pi * a * a
++    n_big = len(domes)
++    for _ in range(int(round(1.2 * length * width))):      # tufts
++        a = 0.5 * rng.uniform(0.12, 0.30)
++        domes.append([rng.uniform(1.0, length), rng.uniform(-width / 2, width / 2), a, rng.uniform(0.1, 0.3), 1])
++
++    def surface(scale):
++        z = np.zeros((ny, nx))
++        for cx, cy, a, hrel, _ in domes:
++            h = hrel * scale
++            r = (a * a + h * h) / (2.0 * h)
++            i0, i1 = max(int((cx - a) / d), 0), min(int((cx + a) / d) + 2, nx)
++            j0, j1 = max(int((cy - a + width / 2) / d), 0), min(int((cy + a + width / 2) / d) + 2, ny)
++            if i1 <= i0 or j1 <= j0:
++                continue
++            gx, gy = np.meshgrid(x[i0:i1] - cx, y[j0:j1] - cy)
++            cap = np.sqrt(np.maximum(r * r - gx * gx - gy * gy, 0.0)) - (r - h)
++            z[j0:j1, i0:i1] = np.maximum(z[j0:j1, i0:i1], cap)
++        return z
++
++    scale = evenness
++    for _ in range(3):
++        z = surface(scale)
++        g = np.concatenate([straightedge_gap(z[j, int(2.0 / d):], d) for j in np.linspace(0, ny - 1, 5).astype(int)])
++        scale *= evenness / max(float(np.percentile(g, 95)), 1e-9)
++    z = surface(scale)
++    i2 = int(2.0 / d)
++    gaps = np.concatenate([straightedge_gap(z[j, i2:], d) for j in np.linspace(0, ny - 1, 5).astype(int)])
++    mid = z[ny // 2, i2:]
++    stats = {"evenness_3m_p95_mm": 1000 * float(np.percentile(gaps, 95)), "evenness_3m_max_mm": 1000 * float(gaps.max()),
++             "height_max_mm": 1000 * float(z.max()), "height_std_mm": 1000 * float(z[:, i2:].std()),
++             "slope_along_p95_pct": 100 * float(np.percentile(np.abs(np.diff(mid)) / d, 95)),
++             "broad_domes": n_big, "tufts": len(domes) - n_big, "tuft_height_mm": f"{100 * scale:.1f}-{300 * scale:.1f}"}
++    return [(cx, cy, a, hrel * scale, kind) for cx, cy, a, hrel, kind in domes], stats
++
++
+ def _mu_rgba(mu: float) -> str:
+     """Blue (slippery) to orange (grippy), for the friction strip overlays."""
+     k = float(np.clip(mu / 1.2, 0.0, 1.0))
+@@ -170,6 +302,7 @@
+     hw = cfg.width / 2.0
+     x_end = cfg.runup + cfg.length
+     geoms: list[str] = []
++    hfields: list[str] = []
+     segments: list[tuple[str, float, float]] = [("runup", 0.0, cfg.runup)]
+     heights: dict[str, float] = {}
+ 
+@@ -230,6 +363,36 @@
+                                   (xp + cfg.spacing / 2, 0.0, h / 2)))
+                 xp += 2 * cfg.spacing
+                 n += 1
++        elif kind == "football" and __import__("os").environ.get("XT_FB_MODEL", "domes") != "hfield":
++            heights[kind] = h
++            domes, fstats = football_domes(x1 - x0, cfg.width, h, np.random.default_rng((cfg.seed, 7, k)))
++            heights.update({f"football_{kk}": vv for kk, vv in fstats.items()})
++            for n, (cx, cy, a, hh, big) in enumerate(domes):
++                r = (a * a + hh * hh) / (2.0 * hh)
++                geoms.append(f'    <geom name="{tag}_dome_{n}" type="sphere" size="{r:.4f}"'
++                             f' pos="{x0 + cx:.3f} {cy:.3f} {hh - r:.5f}"'
++                             f' rgba="{"0.24 0.50 0.22 1" if big == 0 else "0.20 0.44 0.18 1"}" contype="1" conaffinity="1"/>')
++        elif kind == "football":
++            heights[kind] = h
++            if len(cfg.terrains) != 1:
++                raise ValueError("the football terrain cannot be chained with other terrains (it replaces the floor)")
++            margin, wfield = 4.0, cfg.width + 2.0
++            zf, fstats = football_field(x1 - x0, wfield, h, np.random.default_rng((cfg.seed, 7, k)))
++            heights.update({f"football_{kk}": vv for kk, vv in fstats.items()})
++            n0 = int(round((x0 + margin) / FOOTBALL_CELL))                 # flat cells before the pitch (run-up)
++            n1 = int(round(margin / FOOTBALL_CELL))                        # the last column held past the end
++            z = np.concatenate((np.zeros((zf.shape[0], n0)), zf, np.repeat(zf[:, -1:], n1, axis=1)), axis=1)
++            base = -float(z.min())             # data minimum 0 (MuJoCo normalises the elevation to [0, 1]); the
++            #                                    geom is lowered by `base`, so the run-up surface is exactly z = 0
++            z = z + base
++            zmax = float(z.max())
++            lx = (z.shape[1] - 1) * FOOTBALL_CELL
++            rows = "  ".join(" ".join(f"{v:.5f}" for v in row) for row in (z / zmax)[::-1])   # text row 0 = +y
++            hfields.append(f'    <hfield name="{tag}" nrow="{z.shape[0]}" ncol="{z.shape[1]}"'
++                           f' size="{lx / 2:.4f} {wfield / 2:.4f} {zmax:.5f} 0.05" elevation="{rows}"/>')
++            geoms.append(f'    <geom name="{tag}_field" type="hfield" hfield="{tag}"'
++                         f' pos="{-margin + lx / 2:.4f} 0 {-base:.5f}"'
++                         f' rgba="0.22 0.47 0.20 1" contype="1" conaffinity="1"/>')
+         elif kind == "slope":
+             rise = cfg.slope_ramp * math.tan(math.radians(cfg.slope_deg))
+             heights[kind] = rise
+@@ -265,7 +428,11 @@
+         f'<mujoco model="{robot}_track">\n'
+         f'  <include file="{scenebuild.ROBOTS[robot][1]}"/>\n'
+         f"{scenebuild._SCENE_VISUAL}{scenebuild._SCENE_ASSETS}"
+-        "  <worldbody>\n" + scenebuild._SCENE_LIGHT + scenebuild._FLOOR_GEOM
++        + ("  <asset>\n" + "\n".join(hfields) + "\n  </asset>\n" if hfields else "")
++        + ('  <option><flag nativeccd="disable"/></option>\n'
++           if hfields and __import__("os").environ.get("XT_FB_CCD", "libccd") != "native" else "") +
++        "  <worldbody>\n" + scenebuild._SCENE_LIGHT
++        + (scenebuild._FLOOR_GEOM if not hfields else scenebuild._FLOOR_GEOM.replace('type="plane"', 'type="plane" pos="0 0 -3"'))
+         + "\n".join(geoms) + ("\n" if geoms else "") + "  </worldbody>\n</mujoco>\n"
+     )
+     return Track(xml=xml, path=None, segments=segments, half_width=hw, x_end=x_end, heights=heights)

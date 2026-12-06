@@ -15,6 +15,11 @@ Terrain kinds (``TERRAINS``), each filling its segment across ``width``::
     blocks  random boxes up to ``height`` tall
     step    platforms ``height`` tall: a kerb up, then a kerb down
     slope   hills: ramp up at ``slope_deg``, a plateau, ramp down
+    football  natural-grass pitch: the ground plane plus shallow sphere caps
+            (broad undulation + tufts), scaled so the 95th-percentile gap under
+            a 3 m straightedge equals ``height`` (0.010 FIFA, 0.020 ordinary
+            pitch, 0.035 worn ground). Plane and sphere have exact wheel-contact
+            formulas; an hfield does not (see football_pitch/README.md)
 
 MuJoCo's ground plane cannot have holes cut in it, so the uneven heightfield's
 mean level sits ``trough_depth`` above the plane and the troughs dip down to it.
@@ -43,11 +48,11 @@ import numpy as np
 
 import _scene_builder as scenebuild
 
-TERRAINS = ("flat", "uneven", "bars", "blocks", "step", "slope")
+TERRAINS = ("flat", "uneven", "bars", "blocks", "step", "slope", "football")
 
 # Obstacle height used when TrackCfg.height is None [m]. The problem statement
 # asks for uneven ground and obstacles up to ~10 cm.
-DEFAULT_HEIGHT = {"uneven": 0.06, "bars": 0.10, "blocks": 0.10, "step": 0.10}
+DEFAULT_HEIGHT = {"uneven": 0.06, "bars": 0.10, "blocks": 0.10, "step": 0.10, "football": 0.020}
 
 
 @dataclass
@@ -234,6 +239,80 @@ def _uneven_hfield(tag, x0, x1, hw, crest, trough, cfg: TrackCfg, rng):
     return asset, geom, max_slope
 
 
+FOOTBALL_CELL = 0.05  # grid used only to measure the straightedge gap while scaling [m]
+
+
+def straightedge_gap(z, dx, edge=3.0):
+    """Largest gap under a straightedge of length ``edge`` laid on the profile ``z`` (spacing ``dx``), for windows
+    stepped every 0.5 m: the edge rests on the high points (upper convex hull), the gap is hull minus ground."""
+    n = int(round(edge / dx)) + 1
+    xs = np.arange(n) * dx
+    out = []
+    for i in range(0, len(z) - n, max(1, int(round(0.5 / dx)))):
+        w = z[i:i + n]
+        hull = [0]
+        for k in range(1, n):  # upper hull, left to right
+            while len(hull) >= 2:
+                a, b = hull[-2], hull[-1]
+                if (w[b] - w[a]) * (xs[k] - xs[a]) <= (w[k] - w[a]) * (xs[b] - xs[a]):
+                    hull.pop()
+                else:
+                    break
+            hull.append(k)
+        out.append(float(np.max(np.interp(xs, xs[hull], w[hull]) - w)))
+    return np.asarray(out)
+
+
+def football_domes(length, width, evenness, rng):
+    """Spherical domes on the plane for a natural-grass pitch strip: list of (cx, cy, footprint radius a, height h,
+    kind 0 = broad undulation / 1 = tuft) and statistics. Heights are scaled so that the 3 m straightedge gap (95th
+    percentile, 5 lines) equals ``evenness``."""
+    d = FOOTBALL_CELL
+    nx, ny = int(round(length / d)) + 1, int(round(width / d)) + 1
+    x, y = np.arange(nx) * d, np.arange(ny) * d - width / 2.0
+    domes = []
+    area, target = 0.0, 0.7 * length * width
+    while area < target:  # broad undulation: 1.5-4 m across, ~70 % cover
+        a = 0.5 * rng.uniform(1.5, 4.0)
+        domes.append([rng.uniform(1.0, length), rng.uniform(-width / 2, width / 2), a, rng.uniform(0.3, 1.0), 0])
+        area += np.pi * a * a
+    n_big = len(domes)
+    for _ in range(int(round(1.2 * length * width))):  # tufts: 12-30 cm across, 1.2 per m^2
+        a = 0.5 * rng.uniform(0.12, 0.30)
+        domes.append([rng.uniform(1.0, length), rng.uniform(-width / 2, width / 2), a, rng.uniform(0.1, 0.3), 1])
+
+    def surface(scale):
+        z = np.zeros((ny, nx))
+        for cx, cy, a, hrel, _ in domes:
+            h = hrel * scale
+            r = (a * a + h * h) / (2.0 * h)
+            i0, i1 = max(int((cx - a) / d), 0), min(int((cx + a) / d) + 2, nx)
+            j0, j1 = max(int((cy - a + width / 2) / d), 0), min(int((cy + a + width / 2) / d) + 2, ny)
+            if i1 <= i0 or j1 <= j0:
+                continue
+            gx, gy = np.meshgrid(x[i0:i1] - cx, y[j0:j1] - cy)
+            cap = np.sqrt(np.maximum(r * r - gx * gx - gy * gy, 0.0)) - (r - h)
+            z[j0:j1, i0:i1] = np.maximum(z[j0:j1, i0:i1], cap)
+        return z
+
+    lines = np.linspace(0, ny - 1, 5).astype(int)
+    i2 = int(2.0 / d)
+    scale = evenness
+    for _ in range(3):
+        z = surface(scale)
+        g = np.concatenate([straightedge_gap(z[j, i2:], d) for j in lines])
+        scale *= evenness / max(float(np.percentile(g, 95)), 1e-9)
+    z = surface(scale)
+    gaps = np.concatenate([straightedge_gap(z[j, i2:], d) for j in lines])
+    mid = z[ny // 2, i2:]
+    stats = {"evenness_3m_p95_mm": 1000 * float(np.percentile(gaps, 95)),
+             "evenness_3m_max_mm": 1000 * float(gaps.max()),
+             "height_max_mm": 1000 * float(z.max()), "height_std_mm": 1000 * float(z[:, i2:].std()),
+             "slope_along_p95_pct": 100 * float(np.percentile(np.abs(np.diff(mid)) / d, 95)),
+             "broad_domes": n_big, "tufts": len(domes) - n_big}
+    return [(cx, cy, a, hrel * scale, kind) for cx, cy, a, hrel, kind in domes], stats
+
+
 def _mu_rgba(mu: float) -> str:
     """Blue (slippery) to orange (grippy), for the friction strip overlays."""
     k = float(np.clip(mu / 1.2, 0.0, 1.0))
@@ -294,6 +373,15 @@ def build_track(cfg: TrackCfg | None = None, robot: str = "dhav1w") -> Track:
                                   (xp + cfg.spacing / 2, 0.0, h / 2)))
                 xp += 2 * cfg.spacing
                 n += 1
+        elif kind == "football":
+            heights[kind] = h
+            domes, fstats = football_domes(x1 - x0, cfg.width, h, np.random.default_rng((cfg.seed, 7, k)))
+            heights.update({f"football_{kk}": vv for kk, vv in fstats.items()})
+            for n, (cx, cy, a, hh, kd) in enumerate(domes):
+                r = (a * a + hh * hh) / (2.0 * hh)
+                rgba = "0.24 0.50 0.22 1" if kd == 0 else "0.20 0.44 0.18 1"
+                geoms.append(f'    <geom name="{tag}_dome_{n}" type="sphere" size="{r:.4f}"'
+                             f' pos="{x0 + cx:.3f} {cy:.3f} {hh - r:.5f}" rgba="{rgba}" contype="1" conaffinity="1"/>')
         elif kind == "slope":
             rise = cfg.slope_ramp * math.tan(math.radians(cfg.slope_deg))
             heights[kind] = rise

@@ -1,0 +1,28 @@
+**m36b @6997 passed 172/181 cases.** It kept all **121 core passes** from m36 and ran all four uneven-pitch dashes **0.09–0.51 s faster**. The nominal 100 m median was effectively unchanged at **18.48 s vs 18.49 s**. The trade-off was worse delay robustness: m36b recovered one 30 ms case but added two self-contact failures. [Scorecard](C:/Users/RITH/high-speed-locomotion-for-wheeled-quadrupeds/analysis/eval_suite/m36b_6997_w34_181/summary.md) · [Per-case results](C:/Users/RITH/high-speed-locomotion-for-wheeled-quadrupeds/analysis/eval_suite/m36b_6997_w34_181/results.csv)
+
+## All nine failed cases
+
+Times are measured from the start of the command. Four of the five self-contact cases still crossed 100 m, so their finish times alone hide the failure.
+
+| Case | What happened | Compared with m36 |
+|---|---|---|
+| `BAD-D30-s02` | **30 ms.** Front-left calf hit its own hip at **17.65 s**, about **80 m** in. Reached 100 m in **22.20 s**. | Still failed. The other 30 ms seed recovered. |
+| `BAD-D40-s01` | **40 ms.** Rear calves and front wheel/leg parts collided. First self-contact at **3.75 s**, then a sideways fall at **3.94 s**, **12.64 m** in. | Still failed. |
+| `BAD-D40-s02` | **40 ms.** First self-contact at **7.20 s**, about **26 m** in. The run recorded front-right thigh-to-trunk, calf-to-hip, and wheel-to-wheel contacts. Reached 100 m in **24.42 s**. | **New failure.** m36 passed in the same time to two decimals. |
+| `BAD-CMB-ROBOT-s01` | **30 ms + 2× noise + gyro vibration + 15% weaker legs.** Front-right calf hit its own hip at **7.82 s**, about **30 m** in. Finished in **23.53 s**. | **New failure.** |
+| `BAD-CMB-ROBOT-s02` | Same combined stress. Rear-right calf hit its own hip at **23.47 s**, about **99.65 m** in. Finished in **23.57 s**. | Still failed. |
+| `PAY-FRONT-STOP4` | **10 kg front load.** Stop commanded at **8.00 s**, with actual speed about **4.17 m/s**. Pitch rose to **18° at 8.74 s**, then **70.1° at 9.34 s**. It fell while still moving. | Still failed on the 34 rad/s wheel. |
+| `TER-KERB10-V2` | **10 cm kerb at 2 m/s.** The wheels met the kerb at **4.24 s**. Forward speed collapsed and progress stopped at **8.35 m** of the required **15 m**. | Still stalled. |
+| `SLP-UP25-V2` | **25° with a run-up.** Reached **6.12 of 13 m** before the **20 s** timeout. Near the end the body moved at **0.04 m/s** while the wheels still turned at about **18 rad/s**. | Still timed out. |
+| `SLP-START25` | **25° from near the slope.** Reached **3.40 of 10 m** in **20 s**. Again, the wheels were turning while the body barely advanced. | Still timed out. |
+
+[Saved rollout traces](C:/Users/RITH/high-speed-locomotion-for-wheeled-quadrupeds/analysis/eval_suite/m36b_6997_w34_181/cases) · [m36 comparison](C:/Users/RITH/high-speed-locomotion-for-wheeled-quadrupeds/hard_contraint.md:30)
+
+## Major sim-to-real risks
+
+1. **Delay is the biggest risk to finishing cleanly.** Both 20 ms cases passed, with about **1.29 s** lost. At 30 ms, only **1/2** passed. At 40 ms and in the combined robot-stress case, **0/2** passed in each. The contacts occurred during launch, mid-run, and just before the finish. Check clearance through the whole dash when testing sustained delay. [Bad-day results](C:/Users/RITH/high-speed-locomotion-for-wheeled-quadrupeds/analysis/eval_suite/m36b_6997_w34_181/summary.md:83)
+2. **Rear-knee limits need a separate check.** In the nine nominal turf runs, the worst rear calf went **0.17–0.20 rad past the configured stop**. By the suite’s signed torque-limit metric, the worst knee was at its limit or above no-load speed for **48.8–49.9%** of the dash. That metric counts zero-torque overspeed. The package’s separate flat-dash logs report **34.5–34.7% at W34**, and flag **two of three W35 runs** above the stated 35% limit. Compare those protocols before using the flat result to sign off on turf. Joint-stop derating was off in the scored suite. [Suite diagnostics](C:/Users/RITH/high-speed-locomotion-for-wheeled-quadrupeds/analysis/eval_suite/m36b_6997_w34_181/summary.md:380) · [Flat motor logs](C:/Users/RITH/high-speed-locomotion-for-wheeled-quadrupeds/logs/teammates/soumil_best5/m36b_6997/m36b_6997/params/motor_rules_6997.txt)
+3. **Grass drag is the biggest isolated speed loss.** Simulated rolling resistance at **1.5×, 2×, and 3×** added **1.41, 2.92, and 6.42 s** respectively, with all six runs clean. Wet grip added **2.40 s** and stronger gyro vibration added **2.10 s**. The worst combined setup still finished both seeds, averaging **29.43 s**. These are stress tests on a rigid pitch model. The actual turf penalty is still unmeasured. [Pitch model](C:/Users/RITH/high-speed-locomotion-for-wheeled-quadrupeds/logs/football_pitch_handoff/football_pitch/README.md) · [Stress-test times](C:/Users/RITH/high-speed-locomotion-for-wheeled-quadrupeds/analysis/eval_suite/m36b_6997_w34_181/summary.md:83)
+4. **The 45/45 dash result includes steering help.** The scorecard heading says no assistance, but the saved commands used simulated line hold on straight cases. That controller uses true position and heading. The result shows the policy can finish when kept on line. It leaves driver steering and unassisted drift unverified for this checkpoint. [Saved evaluator commands](C:/Users/RITH/high-speed-locomotion-for-wheeled-quadrupeds/analysis/eval_suite/m36b_6997_w34_181/results.csv)
+
+**My call:** keep m36 as the comparison baseline. m36b’s uneven-turf gains are worth preserving, but I’d fix sustained **30–40 ms delay** and reconcile the **rear-knee limits on turf** before promoting it. The front-loaded stop is the next separate fix.

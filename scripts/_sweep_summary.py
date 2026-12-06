@@ -13,7 +13,7 @@ A run PASSES when it ends by finishing its distance or its duration, and has
 no fall (70 deg tilt or trunk contact), no self-collision, every push survived
 and recovered within the push window, and (for runs holding the track centre
 line) never left the track. Leg / calf contact with the ground, wheel speed
-above 40 rad/s and joint-target clipping are reported as warnings only.
+above the wheel free-spin ceiling (40 rad/s, or --wheel-max-speed) and joint-target clipping are reported as warnings only.
 """
 
 from __future__ import annotations
@@ -70,7 +70,7 @@ def judge(m: dict, args: dict) -> tuple[bool, list[str], list[str]]:
     if m.get("body_contact"):
         warns.append(f"leg contact {m.get('body_contact_s', 0):.2f} s")
     if (m.get("wheel_over_max_frac") or 0) > 0:
-        warns.append(f"wheel > 40 rad/s {100 * m['wheel_over_max_frac']:.1f} %")
+        warns.append(f"wheel > {m.get('wheel_max_speed', 40.0):g} rad/s {100 * m['wheel_over_max_frac']:.1f} %")
     if (m.get("target_clip_frac") or 0) > 0:
         warns.append(f"target clip {100 * m['target_clip_frac']:.1f} %")
     return not fails, fails, warns

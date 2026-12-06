@@ -65,7 +65,7 @@ import mujoco
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _actuator import ActuatorModel, add_actuator_args  # noqa: E402
+from _actuator import ActuatorModel, add_actuator_args, add_wheel_speed_args, apply_wheel_max_speed  # noqa: E402
 from _obs_noise import ObsNoise, add_obs_noise_args  # noqa: E402
 from _analytics import Analytics, add_analytics_args  # noqa: E402
 from _analytics import default_dir as default_analysis_dir  # noqa: E402
@@ -927,6 +927,7 @@ def _build_parser():
                              "against tall stairs.")
     add_auto_cam_args(parser)
     add_actuator_args(parser)
+    add_wheel_speed_args(parser)
     add_obs_noise_args(parser)
     add_scene_args(parser)
     add_analytics_args(parser)
@@ -1133,6 +1134,7 @@ def build_context(args):
     print(actuator.describe())
     if args.actuator_report:
         return
+    apply_wheel_max_speed(model, actuator, args.wheel_max_speed)
     # Sensor model (off by default): encoder bias + per-step actor obs noise.
     noise = ObsNoise.from_args(
         args, [i for i in range(NUM_JOINTS) if i not in WHEEL_COLUMN_IDX], NUM_JOINTS, deploy_cfg)

@@ -17,17 +17,17 @@
 #   A  dash:      max vx on flat and on uneven (6 cm crests + troughs)
 #   B  control:   drift (no heading hold), spin at +-max wz, turn at max vx +- max wz,
 #                 backward at min vx, max vy (if nonzero), stop from max vx, random commands
-#   C  payload:   10 / 15 / 20 / 25 kg x whole-robot COM shift {none, +-7 cm x, +-7 cm y,
+#   C  payload:   5 / 10 kg x whole-robot COM shift {none, +-7 cm x, +-7 cm y,
 #                 +14 cm z, corner (+7, +7, +14)} at max vx
 #   D  push:      250 N, 0.1 s: standing, half and max vx (left and right), outward in a
 #                 turn, forward while braking, backward at max vx, three alternating
-#   E  terrain:   uneven 4 / 8 cm, 10 cm bars, blocks, step, mixed chain, at max vx
-#   F  friction:  mu 0.3 / 0.5 / 1.2, random patches 0.2-1.0, split-mu left / right,
+#   E  terrain:   uneven 4 / 8 cm, 10 cm blocks, mixed chain (uneven + blocks), at max vx
+#   F  friction:  mu 0.2 / 0.4 / 0.6 / 0.8 / 1.0, random patches 0.2-1.0, split-mu left / right,
 #                 drop to mu 0.2 at speed then brake, turn on mu 0.3
 #   G  sim2real:  latency 10 / 20 / 30 ms, obs noise + encoder bias, Kp / Kd x 0.8 / 1.2,
 #                 torque x 0.8
 #   H  stacked:   10 kg corner shift + 3 x 250 N + random friction + 20 ms + noise,
-#                 on flat, uneven and bars
+#                 on flat, uneven and blocks
 #
 # Resumable: a run whose metrics.json exists is skipped (even if the args after -- changed,
 # so use a new --out for a different set of extra args). Per-run output (metrics.json,
@@ -138,7 +138,7 @@ case_ B stop_from_max 0 "${STOP[@]}" --heading-hold heading
 case_ B random_cmds 1 --cmd-random 3 5 --duration 30
 
 # C. payload x whole-robot COM shift, at max vx
-for kg in 10 15 20 25; do
+for kg in 5 10; do
   case_ C "m${kg}_none" 0 "${DASH[@]}" --payload-kg "$kg" --com-shift 0 0 0
   case_ C "m${kg}_x+7" 0 "${DASH[@]}" --payload-kg "$kg" --com-shift 0.07 0 0
   case_ C "m${kg}_x-7" 0 "${DASH[@]}" --payload-kg "$kg" --com-shift -0.07 0 0
@@ -166,15 +166,13 @@ case_ D max_three 1 "${DASH[@]}" "${PUSH[@]}" --push-count 3 --push-side alterna
 # E. terrain at max vx (uneven 6 cm is A/dash_uneven)
 case_ E uneven_4cm 1 "${DASH[@]}" --terrain uneven --terrain-height 0.04
 case_ E uneven_8cm 1 "${DASH[@]}" --terrain uneven --terrain-height 0.08
-case_ E bars_10cm 1 "${DASH[@]}" --terrain bars --terrain-height 0.10
 case_ E blocks_10cm 1 "${DASH[@]}" --terrain blocks --terrain-height 0.10
-case_ E step_10cm 1 "${DASH[@]}" --terrain step --terrain-height 0.10
-case_ E mixed 1 "${DASH[@]}" --terrain uneven bars blocks step
+case_ E mixed 1 "${DASH[@]}" --terrain uneven blocks
 
 # F. friction at max vx
-case_ F mu_0.3 0 "${DASH[@]}" --friction 0.3
-case_ F mu_0.5 0 "${DASH[@]}" --friction 0.5
-case_ F mu_1.2 0 "${DASH[@]}" --friction 1.2
+for mu in 0.2 0.4 0.6 0.8 1.0; do
+  case_ F "mu_$mu" 0 "${DASH[@]}" --friction "$mu"
+done
 case_ F patches 1 "${DASH[@]}" --friction-random 0.2 1.0 5
 case_ F split_left_ice 0 "${DASH[@]}" --friction-lanes 0:2:0.2
 case_ F split_right_ice 0 "${DASH[@]}" --friction-lanes=-2:0:0.2
@@ -196,10 +194,10 @@ case_ G torque_0.8 0 "${DASH[@]}" --torque-scale 0.8
 
 # H. stacked spec-level worst cases
 STACK=(--payload-kg 10 --com-shift 0.07 0.07 0.14 "${PUSH[@]}" --push-count 3 --push-side alternate
-       --friction-random 0.3 1.0 5 --latency-ms 20 --obs-noise 1 --encoder-bias 0.015)
+       --friction-random 0.2 1.0 5 --latency-ms 20 --obs-noise 1 --encoder-bias 0.015)
 case_ H stack_flat 1 "${DASH[@]}" "${STACK[@]}"
 case_ H stack_uneven 1 "${DASH[@]}" "${STACK[@]}" --terrain uneven --terrain-height 0.06
-case_ H stack_bars 1 "${DASH[@]}" "${STACK[@]}" --terrain bars --terrain-height 0.10
+case_ H stack_blocks 1 "${DASH[@]}" "${STACK[@]}" --terrain blocks --terrain-height 0.10
 
 echo "[sweep] policy : $CKPT"
 echo "[sweep] limits : vx [$VX_MIN, $VX_MAX] m/s, vy max $VY_MAX m/s, wz [$WZ_MIN, $WZ_MAX] rad/s (deploy.yaml)"

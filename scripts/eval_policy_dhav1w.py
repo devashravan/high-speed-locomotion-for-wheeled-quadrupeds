@@ -33,7 +33,7 @@ import mujoco  # noqa: E402
 # Reuse the driver's loaders + constants so policy loading / obs / control match.
 import sim2sim_mujoco_dhav1w as drv  # noqa: E402
 import _scene_builder as scenebuild  # noqa: E402
-from _actuator import ActuatorModel, add_actuator_args  # noqa: E402
+from _actuator import ActuatorModel, add_actuator_args, add_wheel_speed_args, apply_wheel_max_speed  # noqa: E402
 from _obs_noise import ObsNoise, add_obs_noise_args  # noqa: E402
 from _scene_load import load_model  # noqa: E402
 from _contacts import ContactProbe  # noqa: E402
@@ -1374,7 +1374,6 @@ def wheel_stats_figure(log, cmd_vx, title, outpath, wheel_radius, window_s, stat
 # --------------------------------------------------------------------------- #
 JOINT_GROUPS = ("hip", "thigh", "calf", "wheel")
 JOINT_ON_LIMIT_TOL = 0.02  # "on the limit" = within this share of the effort limit
-WHEEL_HW_MAX = 40.0  # rad/s, hardware wheel speed (the model's 45 is the no-load intercept)
 JOINT_STATS_KEYS = [
     "terrain", "cmd_vx_mps", "leg", "joint", "fell", "window_s", "body_vx_mean_mps",
     "dq_abs_max_radps", "dq_abs_mean_radps", "tau_abs_max_Nm", "tau_rms_Nm",
@@ -1438,7 +1437,8 @@ def joint_stats_figure(log, cmd_vx, leg, title, outpath, window_s, stats, actuat
     grounded intervals (wheel normal force > 10 N) shaded green; right, the
     torque-speed plane over the window (stance / swing ticks) with the
     actuator's envelope (``actuator.envelope``, the same law that clips the
-    rollout). Wheels also show the 40 rad/s hardware speed. The numbers above
+    rollout). Wheels also show the free-spin ceiling
+    (``actuator.wheel_max_speed``: 40 rad/s, or ``--wheel-max-speed``). The numbers above
     each row are ``stats`` (from :func:`joint_stats_rows` over the same window).
     """
     import matplotlib.pyplot as plt
@@ -1466,9 +1466,9 @@ def joint_stats_figure(log, cmd_vx, leg, title, outpath, window_s, stats, actuat
         ax.plot(t, dq, lw=1, color="#1f77b4", label="ω")
         ax.set_ylabel(f"{g} ω [rad/s]", color="#1f77b4", fontsize=10)
         ax.tick_params(axis="y", colors="#1f77b4", labelsize=9)
-        if g == "wheel":
+        if g == "wheel" and actuator.wheel_max_speed is not None:
             for sgn in (1, -1):
-                ax.axhline(sgn * WHEEL_HW_MAX, color="#1f77b4", ls=":", lw=0.8)
+                ax.axhline(sgn * actuator.wheel_max_speed, color="#1f77b4", ls=":", lw=0.8)
         tx = ax.twinx()
         tx.plot(t, tau, lw=1, color="#d62728", label="τ")
         tx.plot(t, hi, lw=0.8, ls="--", color="0.3", label="τ limit at ω")
@@ -1499,10 +1499,10 @@ def joint_stats_figure(log, cmd_vx, leg, title, outpath, window_s, stats, actuat
         ax.plot(vv, elo, color="k", lw=1)
         ax.axhline(0, color="0.5", lw=0.6)
         ax.axvline(0, color="0.5", lw=0.6)
-        if g == "wheel":
+        if g == "wheel" and actuator.wheel_max_speed is not None:
             for sgn in (1, -1):
-                ax.axvline(sgn * WHEEL_HW_MAX, color="#1f77b4", ls=":", lw=0.8,
-                           label=f"hw max {WHEEL_HW_MAX:g}" if sgn > 0 else None)
+                ax.axvline(sgn * actuator.wheel_max_speed, color="#1f77b4", ls=":", lw=0.8,
+                           label=f"free spin {actuator.wheel_max_speed:.3g}" if sgn > 0 else None)
         ax.set_xlabel("ω [rad/s]", fontsize=9)
         ax.set_ylabel("τ [N·m]", fontsize=9)
         ax.tick_params(labelsize=9)
@@ -1705,6 +1705,7 @@ def main():
     ap.add_argument("--wheel-lock-nm", type=float, default=1.75,
                     help="Wheel frictionloss [N m] with --stage1-wheels (Phase 1 play value).")
     add_actuator_args(ap)
+    add_wheel_speed_args(ap)
     add_obs_noise_args(ap)
     args = ap.parse_args()
 
@@ -1814,6 +1815,7 @@ def main():
         spawn_dz = terrain_spawn_dz(name, args.drop_height)
         data = mujoco.MjData(model)
         idx = index_model(model)
+        apply_wheel_max_speed(model, rt.actuator, args.wheel_max_speed)
         if args.stage1_wheels:
             model.dof_frictionloss[[idx.dof_idx[c] for c in WHEEL_COLS]] = args.wheel_lock_nm
         probe = ContactProbe(model, drv.FOOT_GEOM_NAMES, None)

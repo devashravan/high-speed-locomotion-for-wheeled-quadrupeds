@@ -59,7 +59,7 @@ import mujoco  # noqa: E402
 
 import sim2sim_mujoco_dhav1w as drv  # noqa: E402
 import _course_builder as course_builder  # noqa: E402
-from _actuator import add_actuator_args  # noqa: E402
+from _actuator import add_actuator_args, add_wheel_speed_args, apply_wheel_max_speed  # noqa: E402
 from _obs_noise import ObsNoise, add_obs_noise_args  # noqa: E402
 from _scene_load import load_model  # noqa: E402
 from _contacts import ContactProbe  # noqa: E402
@@ -519,6 +519,7 @@ def main():
     ap.add_argument("--out", type=str, default=None,
                     help="Output dir (default analysis/dhav1w_course/<run-dir-name>/<checkpoint>).")
     add_actuator_args(ap)
+    add_wheel_speed_args(ap)
     add_obs_noise_args(ap)
     args = ap.parse_args()
 
@@ -556,6 +557,7 @@ def main():
         args, LEG_COLS, NUM_JOINTS, drv._resolve_deploy_cfg(args.policy, args.deploy_cfg))
     print(f"[course] sensor noise: {rt.obs_noise.describe()}")
     model = load_model(str(scene), args.payload_kg, args.payload_com_z)
+    apply_wheel_max_speed(model, rt.actuator, args.wheel_max_speed)
     data = mujoco.MjData(model)
     idx = index_model(model)
     probe = ContactProbe(model, drv.FOOT_GEOM_NAMES, None)

@@ -73,7 +73,7 @@ import mujoco  # noqa: E402
 
 import sim2sim_mujoco_dhav1w as drv  # noqa: E402
 import _track_builder as track_builder  # noqa: E402
-from _actuator import add_actuator_args  # noqa: E402
+from _actuator import add_actuator_args, add_wheel_speed_args, apply_wheel_max_speed  # noqa: E402
 from _contacts import ContactProbe, SelfContactProbe  # noqa: E402
 from _scene_load import PAYLOAD_BODY, PAYLOAD_HALF_SIZE  # noqa: E402
 from eval_policy_dhav1w import (  # noqa: E402
@@ -82,7 +82,6 @@ from eval_policy_dhav1w import (  # noqa: E402
 )
 
 G = 9.81
-WHEEL_MAX_SPEED = 40.0     # wheel free-spin speed [rad/s] (README section 5); 45 is the no-load intercept
 HELD_WINDOW_S = 0.5        # a speed counts as "held" if kept for this long
 PUSH_WINDOW_S = 4.0        # push recovery is judged over this long after a push
 PUSH_SETTLED_S = 0.5       # velocity error must stay inside tolerance this long to count as recovered
@@ -740,7 +739,9 @@ def summarize(log: dict, case: Case, rt: PolicyRuntime, mass_total: float, mass_
     # ---- actuator limits ----
     wheel_speed = np.abs(log["jvel"][:, WHEEL_COLS])
     m["wheel_speed_peak"] = float(ev["dq_peak"][WHEEL_COLS].max())
-    m["wheel_over_max_frac"] = float((wheel_speed[prof] > WHEEL_MAX_SPEED).any(axis=1).mean())
+    # free-spin ceiling of the simulated plant (XML damping, or --wheel-max-speed)
+    m["wheel_max_speed"] = float(rt.actuator.wheel_max_speed)
+    m["wheel_over_max_frac"] = float((wheel_speed[prof] > m["wheel_max_speed"]).any(axis=1).mean())
     m["leg_tau_peak"] = float(ev["tau_peak"][LEG_COLS].max())
     m["wheel_tau_peak"] = float(ev["tau_peak"][WHEEL_COLS].max())
     m["leg_sat_frac"] = float(log["leg_sat"][prof].mean())
@@ -937,7 +938,7 @@ def print_summary(m: dict, segments, pushes) -> None:
     print(f"  drift          : heading {f('heading_err_final_deg', '{:.1f}')} deg (peak "
           f"{f('heading_err_peak_deg', '{:.1f}')}), lateral {f('lateral_final_m', '{:.2f}')} m (peak "
           f"{f('lateral_peak_m', '{:.2f}')})")
-    print(f"  limits         : wheel peak {f('wheel_speed_peak', '{:.1f}')} rad/s, over {WHEEL_MAX_SPEED:g} for "
+    print(f"  limits         : wheel peak {f('wheel_speed_peak', '{:.1f}')} rad/s, over {m.get('wheel_max_speed', 40.0):g} for "
           f"{f('wheel_over_max_frac', '{:.1%}')}; torque saturated legs {f('leg_sat_frac', '{:.1%}')}, "
           f"wheels {f('wheel_sat_frac', '{:.1%}')}")
     print(f"  contacts       : self collision={m['self_collision']} ({f('self_collision_s', '{:.2f}')} s), "
@@ -1027,7 +1028,8 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--terrain", nargs="+", default=["flat"], choices=track_builder.TERRAINS,
                    help="Terrain kind; several are chained, --segment-len each.")
     g.add_argument("--terrain-height", type=float, default=None,
-                   help="Crest / obstacle height [m] (default: 0.06 uneven, 0.10 otherwise).")
+                   help="Crest / obstacle height [m] (default: 0.06 uneven, 0.10 otherwise); football: the "
+                        "3 m straightedge grade (default 0.020; 0.010 FIFA, 0.035 worn ground).")
     g.add_argument("--trough-depth", type=float, default=None,
                    help="Trough depth on uneven terrain [m] (default: the crest height; 0 = crests only).")
     g.add_argument("--uneven-max-slope", type=float, default=20.0,
@@ -1084,6 +1086,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--wheel-lock-nm", type=float, default=1.75,
                    help="Wheel frictionloss [N m] with --stage1-wheels (Phase 1 play value).")
     add_actuator_args(ap)
+    add_wheel_speed_args(ap)
     return ap
 
 
@@ -1220,6 +1223,7 @@ def main():
         model.opt.timestep = args.sim_timestep
     data = mujoco.MjData(model)
     idx = index_model(model)
+    apply_wheel_max_speed(model, rt.actuator, args.wheel_max_speed)
     if args.stage1_wheels:
         model.dof_frictionloss[[idx.dof_idx[c] for c in WHEEL_COLS]] = args.wheel_lock_nm
 
