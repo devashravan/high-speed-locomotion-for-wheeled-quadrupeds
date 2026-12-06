@@ -168,6 +168,10 @@ def cases():
                         "--floor-friction", 0.8)
                     add(f"goal@{ms}", f"turf_{pos}", f"goalturf_{pos}_{pk}_l{ms}_s{s}", *DASH, *P, "--friction",
                         0.45, "--floor-friction", 0.45, "--ground-solref", 0.04, 1.5, "--wheel-rolling", 0.015)
+                    # a less pessimistic wet turf: MuJoCo rolling friction is a length, 0.015 m on the 0.086 m wheel is
+                    # a rolling coefficient of about 0.17; 0.0125 is about 0.15 (plan 49 round 2)
+                    add(f"goalm@{ms}", f"turfm_{pos}", f"goalturfm_{pos}_{pk}_l{ms}_s{s}", *DASH, *P, "--friction",
+                        0.45, "--floor-friction", 0.45, "--ground-solref", 0.04, 1.5, "--wheel-rolling", 0.0125)
             # wheel free-spin speed itself (N model, so damping stays nominal)
             for W in (28, 30, 31, 32, 33, 34, 35, 36, 38):
                 if pk != "N35":

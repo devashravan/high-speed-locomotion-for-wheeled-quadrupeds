@@ -16,7 +16,7 @@ import dataclasses
 import torch
 from mjlab.managers import EventTermCfg, RewardTermCfg, TerminationTermCfg
 
-from xterra_loco.mjlab.tasks.velocity.mdp.domain_randomization import leg_motor_dr, wheel_plant
+from xterra_loco.mjlab.tasks.velocity.mdp.domain_randomization import leg_motor_dr, wheel_plant, wheel_rolling_dr
 
 from .phase4_m22_env_cfg import _e_flat_mask_term, arm21d2_env_cfg, arm21d2_runner_cfg
 
@@ -28,6 +28,9 @@ LAG_SET = tuple(int(v) for v in os.environ.get("XT_W33_LAG_SET", "").split(",") 
 # Plan 47 (6 Dec): teacher rows also on loaded robots on the flat tile (the wheel-offset teacher's main gain is the
 # loaded launch); rough and obstacle tiles stay held to the parent.
 FLAT_LOADED = os.environ.get("XT_W33_FLAT_LOADED", "0") == "1"
+# Plan 49 (6 Dec): wheel rolling resistance for turf, XT_W33_ROLL=frac,lo,hi (U(lo, hi) on a share frac of the robots at
+# every reset, the MJCF's 0.01 on the rest). The W33 model has condim-6 wheels, so rolling friction acts.
+ROLL = tuple(float(v) for v in os.environ.get("XT_W33_ROLL", "0,0.01,0.01").split(","))
 # Plan 41 (5 Dec, Claude + Codex): leg PD gain / supply sag / leg torque randomisation (leg_motor_dr) and a rear-knee
 # overspeed hinge. XT_W41_DR=1 switches the event on; XT_W41_KNEE_W > 0 adds the hinge.
 W41_DR = os.environ.get("XT_W41_DR", "0") == "1"
@@ -117,6 +120,10 @@ def w33_env_cfg(play: bool = False):
             "friction_range": _floats("XT_W33_FRICTION", "0.2,0.2"),
         },
     )
+    if ROLL[0] > 0.0:
+        cfg.events["wheel_rolling_dr"] = EventTermCfg(
+            func=wheel_rolling_dr, mode="reset", params={"frac": ROLL[0], "rolling_range": (ROLL[1], ROLL[2])},
+        )
     if W41_DR:
         cfg.events["leg_motor_dr"] = EventTermCfg(
             func=leg_motor_dr,
