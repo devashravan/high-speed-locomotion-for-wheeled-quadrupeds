@@ -91,3 +91,40 @@ stride per rear leg, for the whole dash. Simulation does not model the impact lo
    more at −0.95. Don't do it untrained.
 4. **No change to the candidate choice on this basis alone.** m38a is the safer one under every assumed law; F6 is
    faster but falls under the harsher ones at 20 ms.
+
+## Can the policy stay out of the stop zone? (6 Dec, owner: the hardware side will not adapt; the policy must handle it)
+
+**Teacher screen** (`eval_critic/knee_wrap.py`, D33, 2 seeds; 100 m, then the same with kp ×0.3 within 0.05 rad):
+
+| Wrapper on the rear calf | m38a 0 / 20 ms | under derating | near-stop share |
+|---|---|---|---|
+| none | 18.97 / 19.63 | 20.33 / 20.78 | 0.14 / 0.17 |
+| target cap −1.0 | 21.29 / 20.34 | 21.29 / 21.22 | 0.00 / 0.13 |
+| early brake (three settings) | 18.87-18.97 / 19.55-19.63 | 19.90-20.49 / 20.79-21.62 | unchanged |
+
+p47c behaves the same way: 18.49 / 19.24 with no wrapper, 20.64 / 19.88 with the cap.
+
+**Forward command** (seed 0):
+
+| Command | m38a 0 ms, near-stop share | under derating | p47c 0 ms | under derating |
+|---|---|---|---|---|
+| 5 | 21.95, **0.00** | 21.95 | 22.57 | 22.57 |
+| 5.5 | 20.43, 0.09 | 20.80 | 21.01 | 20.97 |
+| 6 | 19.35, 0.13 | 20.31 | 19.35 | 20.06 |
+| 7 | 18.97, 0.14 | 20.33 | 18.49 | 19.93 |
+
+**Conclusions:**
+- **The stop contact belongs to the bounding gait.** It appears at command 5.5-6 and above, in every model.
+- **Early braking cannot prevent it.** At 17-19 rad/s the motor is past its zero-torque speed, so a folding target gives
+  almost no braking torque.
+- **Only a weaker extension drive keeps the knee off the stop,** through a target cap or a lower command. That costs
+  2-3 s, more than the derating itself would (about 1.4 s). Even with derating on every stride, full command is
+  1.2-2 s faster than staying out of the zone.
+- **What matters today is graceful degradation under derating.** m38a and p47c: no falls or contacts in any law.
+  F6: falls at 20 ms under the harsher laws.
+
+**Decision:**
+- no knee-avoidance training today;
+- the `drv@` cells stay a hard gate for the final pick;
+- a stop-aware gait (trained against a stiff stop and a stop-protection law from the start) is a next-stage item, not a
+  fine-tune.
