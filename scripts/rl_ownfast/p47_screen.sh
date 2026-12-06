@@ -42,7 +42,7 @@ run_arm() {
   cp $DEP $R/deploy.yaml
   LB=${RN}_$P; P=$R/model_${P}_jit.pt
   disk_guard
-  $PY eval_critic/run_limits.py --policy $P --label $LB --groups lat,olat@,kp@,kd@,vnl@,legtq@,pl@,stop@,soft@,roll@,mu@,push@,uneven@,blocks@,step@,slope@,turn@,rand@,cmd@,noise@,bias@,gyro@,tilt@,spread@,side@,wheelW@,drv@,mc --jobs $J >> $L 2>&1
+  $PY eval_critic/run_limits.py --policy $P --label $LB --groups lat,olat@,kp@,kd@,vnl@,legtq@,pl@,stop@,soft@,roll@,mu@,push@,uneven@,blocks@,step@,slope@,turn@,rand@,cmd@,noise@,bias@,gyro@,tilt@,spread@,side@,wheelW@,drv@,goal@,goalm@,mc --jobs $J >> $L 2>&1
   $PY eval_critic/run_sim2real.py --policy $P --label $LB --groups w_,wt_ --jobs $J >> $L 2>&1
   $PY eval_critic/run_gate.py --policy $P --label $LB --laws flip --jobs $J >> $L 2>&1
   disk_guard
