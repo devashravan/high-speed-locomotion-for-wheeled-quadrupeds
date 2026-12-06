@@ -360,6 +360,10 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
     act_joint = np.asarray(rt.action_to_joint, dtype=int)
     leg_cols, wheel_cols = np.asarray(LEG_COLS), np.asarray(WHEEL_COLS)
     pose_cmd = rt.cmd_pose
+    stop_derate = getattr(rt, "stop_derate", None)
+    _jid = np.asarray(model.dof_jntid)[dof_idx]
+    j_lo = np.where(pos_mask, model.jnt_range[_jid, 0], -np.inf)
+    j_hi = np.where(pos_mask, model.jnt_range[_jid, 1], np.inf)
 
     probe = ContactProbe(model, drv.FOOT_GEOM_NAMES, None)
     self_probe = SelfContactProbe(model)
@@ -600,8 +604,12 @@ def rollout(model, data, rt: PolicyRuntime, idx: ModelIndex, case: Case,
             ctrl_targets = pending.popleft()[1]
         q_step = data.qpos[qpos_idx]
         dq_step = data.qvel[dof_idx]
+        kp_now = rt.kp
+        if stop_derate is not None:              # assumed driver law: kp cut near either end of the joint range
+            near = pos_mask & ((q_step > j_hi - stop_derate[0]) | (q_step < j_lo + stop_derate[0]))
+            kp_now = np.where(near, rt.kp * stop_derate[1], rt.kp)
         tau_des = np.where(pos_mask,
-                           rt.kp * (ctrl_targets - q_step) + rt.kd * (-dq_step),
+                           kp_now * (ctrl_targets - q_step) + rt.kd * (-dq_step),
                            rt.kd * (ctrl_targets - dq_step))
         tau_step, tau_lo, tau_hi = rt.actuator.clip(tau_des, dq_step)
         data.ctrl[act_idx] = np.nan_to_num(tau_step)
@@ -1186,6 +1194,17 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--wheel-torque-scale", type=float, default=1.0)
     g.add_argument("--leg-torque-scale", type=float, default=1.0)
     g.add_argument("--floor-friction", type=float, default=None, help="Ground (world geoms) sliding friction.")
+    g.add_argument("--joint-limit-solref", type=float, nargs=2, default=None, metavar=("TIMECONST", "DAMPRATIO"),
+                   help="Leg joint-limit stiffness (MJCF sets none: MuJoCo default 0.02 1, a soft stop). A smaller time "
+                        "constant (e.g. 0.004) approximates a hard mechanical stop (6 Dec, knee-stop check).")
+    g.add_argument("--joint-limit-solimp", type=float, nargs=3, default=None, metavar=("DMIN", "DMAX", "WIDTH"),
+                   help="Leg joint-limit solimp (MuJoCo default 0.9 0.95 0.001).")
+    g.add_argument("--leg-target-clip-range", action="store_true",
+                   help="Clamp leg position targets to the joint range (a driver that refuses targets past a stop); "
+                        "training and deploy schema v2 send them unclamped.")
+    g.add_argument("--stop-derate", type=float, nargs=2, default=None, metavar=("MARGIN", "KP_FACTOR"),
+                   help="Driver stop protection (assumed law): leg kp x KP_FACTOR while the joint is within MARGIN rad "
+                        "of (or past) either end of its range.")
     g.add_argument("--ground-solref", type=float, nargs=2, default=None, metavar=("TIMECONST", "DAMPRATIO"),
                    help="Soft ground (grass): contact solref of the ground and the wheels (MJCF default 0.02 1).")
     g.add_argument("--ground-solimp", type=float, nargs=3, default=None, metavar=("DMIN", "DMAX", "WIDTH"),
@@ -1377,6 +1396,12 @@ def main():
 
     # ---- perturbations on the runtime ----
     rt.kp = rt.kp * args.kp_scale
+    rt.stop_derate = tuple(args.stop_derate) if args.stop_derate is not None else None
+    if args.leg_target_clip_range:
+        _ix = index_model(model)
+        for _c in LEG_COLS:
+            _r = model.jnt_range[int(model.dof_jntid[_ix.dof_idx[_c]])]
+            rt.target_lo[_c], rt.target_hi[_c] = max(rt.target_lo[_c], _r[0]), min(rt.target_hi[_c], _r[1])
     rt.kd = rt.kd * args.kd_scale
     rt.actuator.effort = rt.actuator.effort * args.torque_scale
     rt.actuator.sat = rt.actuator.sat * args.torque_scale
@@ -1422,6 +1447,11 @@ def main():
         for _g in range(model.ngeom):
             if model.geom_bodyid[_g] == 0 or _g in _wheels:
                 model.geom_solref[_g] = args.ground_solref
+    _legj = [int(model.dof_jntid[d]) for d in np.asarray(index_model(model).dof_idx)[LEG_COLS]]
+    if args.joint_limit_solref is not None:
+        model.jnt_solref[_legj] = args.joint_limit_solref
+    if args.joint_limit_solimp is not None:
+        model.jnt_solimp[_legj, :3] = args.joint_limit_solimp
     if args.ground_solimp is not None:          # turf: soft over the first `width` of sinkage, firm soil below
         for _g in range(model.ngeom):
             if model.geom_bodyid[_g] == 0 or _g in _wheels:
