@@ -28,7 +28,7 @@ run_arm() {
   local RN=$1 CKS=$2 R=""
   until R=$(ls -d $D/*_$RN 2>/dev/null | grep -v smoke | tail -1) && [ -n "$R" ]; do sleep 30; done
   for N in ${CKS//,/ }; do
-    until [ -f $R/model_${N}_jit.pt ] || ! tmux has-session -t arpit_$RN 2>/dev/null; do sleep 30; done
+    until [ -f $R/model_${N}_jit.pt ] || ! tmux has-session -t "=arpit_$RN" 2>/dev/null; do sleep 30; done
     sleep 10
     [ -f $R/model_${N}_jit.pt ] || { echo "MISSING $RN $N" >> $L; continue; }
     cp $DEP $R/deploy.yaml
@@ -36,7 +36,7 @@ run_arm() {
     $PY eval_critic/run_limits.py --policy $R/model_${N}_jit.pt --label ${RN}_$N --groups $SCREEN --jobs $J >> $L 2>&1
     echo "screen ${RN}_$N done $(date)" >> $L
   done
-  while tmux has-session -t arpit_$RN 2>/dev/null; do sleep 30; done
+  while tmux has-session -t "=arpit_$RN" 2>/dev/null; do sleep 30; done
   P=$(ls $R/model_*_jit.pt | sed 's/.*model_\([0-9]*\)_jit.pt/\1/' | sort -n | tail -1)
   [ "$P" -ge ${MIN_FINAL:-7790} ] || { echo "TRAIN INCOMPLETE $RN (last $P)" >> $L; return; }
   cp $DEP $R/deploy.yaml
