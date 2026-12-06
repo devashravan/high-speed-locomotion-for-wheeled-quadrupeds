@@ -1,11 +1,11 @@
 """Score SSD configs against the parent (m38, seed 0) on the 1348 cases. From suite3303/:
-    python ~/rith_wheeltest/ssd/ssd_score.py [names...]   (default: every ssd_* folder with results.json)"""
+    python ~/wheeltest/ssd/ssd_score.py [names...]   (default: every ssd_* folder with results.json)"""
 import glob, json, os, statistics as st, sys
 from collections import Counter
 
 man = json.load(open("docs/eval_suite/manifest_v1.json"))
 oos, rs = man["removed_out_of_scope"], man["removed_similar"]
-C = {c["id"]: c for k in ("cases", "bad_day", "s2r_plus", "umang", "manit", "dune", "ownfast") for c in man[k]}
+C = {c["id"]: c for k in ("cases", "bad_day", "s2r_plus", "prehw", "bladerunner", "dune", "ownfast") for c in man[k]}
 
 
 def load(label):
@@ -21,9 +21,9 @@ def theme(i):
     if be == "ownfast":
         x = c["params"]["ownfast"]; return f"{x['battery']}:{x['group'].split('@')[0]}"
     if be == "m40_sim":
-        return f"umang:{c['family']}"
-    if be in ("manit_br", "manit_ladder", "manit_field"):
-        return "manit/dune"
+        return f"prehw:{c['family']}"
+    if be in ("bladerunner_br", "bladerunner_ladder", "bladerunner_field"):
+        return "bladerunner/dune"
     return c["group"]
 
 
@@ -31,7 +31,7 @@ base = load("c10_m38_k0")
 names = sys.argv[1:] or sorted(os.path.basename(d)[4:] for d in glob.glob("analysis/eval_suite/ssd_*") if
                                os.path.exists(f"{d}/results.json"))
 times = {}
-tp = os.path.expanduser("~/rith_wheeltest/ssd/times.tsv")
+tp = os.path.expanduser("~/wheeltest/ssd/times.tsv")
 if os.path.exists(tp):
     for ln in open(tp):
         f = ln.rstrip("\n").split("\t"); times[f[0]] = f[1]

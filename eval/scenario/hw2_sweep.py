@@ -1,5 +1,5 @@
 """Real-robot plan step 2 (4 Dec night): one-factor robustness sweep of m36b @6997 at the operating commands.
-Evaluator copy ~/train_root/rith_hw (= rith_slope + XT_VSAG battery sag). Cells at command C (5.75 / 6.0), W 34:
+Evaluator copy ~/train_root/eval_hw (= eval_slope + XT_VSAG battery sag). Cells at command C (5.75 / 6.0), W 34:
   dash   100 m from standing, line hold
   push   dash + 250 N 0.1 s left push at 9 s
   brake  C for 8 s, then 0 (6 s more): must stop without falling

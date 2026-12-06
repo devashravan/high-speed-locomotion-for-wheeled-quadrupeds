@@ -18,19 +18,19 @@ failures       push blocks10
   W 33       0/24     5/24  
 dash        peak0   time0   t20m0  | peak20  time20 | wheel mean / peak rad/s, share above W, mean wheel torque N.m, min gap mm
 Traceback (most recent call last):
-  File "/home2/home/narmety_vamshi/rith_wheeltest/fsub/eval/scenario/zero5.py", line 153, in <module>
+  File "~/wheeltest/fsub/eval/scenario/zero5.py", line 153, in <module>
     run(sys.argv[2:]) if sys.argv[1] == "run" else report(sys.argv[2:])
                                                    ^^^^^^^^^^^^^^^^^^^^
-  File "/home2/home/narmety_vamshi/rith_wheeltest/fsub/eval/scenario/zero5.py", line 144, in report
+  File "~/wheeltest/fsub/eval/scenario/zero5.py", line 144, in report
     f"{100 * mean([r['w_over'] for r in a]):.0f} %, {mean([r['w_tau'] for r in a]):+.2f}, {np.nanmin([r['gap'] for r in a + b]):.0f}")
                                                                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home2/home/narmety_vamshi/.conda/envs/dhav/lib/python3.12/site-packages/numpy/lib/_nanfunctions_impl.py", line 363, in nanmin
+  File "~/.conda/envs/dhav/lib/python3.12/site-packages/numpy/lib/_nanfunctions_impl.py", line 363, in nanmin
     res = np.amin(a, axis=axis, out=out, **kwargs)
           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home2/home/narmety_vamshi/.conda/envs/dhav/lib/python3.12/site-packages/numpy/_core/fromnumeric.py", line 3278, in amin
+  File "~/.conda/envs/dhav/lib/python3.12/site-packages/numpy/_core/fromnumeric.py", line 3278, in amin
     return _wrapreduction(a, np.minimum, 'min', axis, None, out,
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home2/home/narmety_vamshi/.conda/envs/dhav/lib/python3.12/site-packages/numpy/_core/fromnumeric.py", line 83, in _wrapreduction
+  File "~/.conda/envs/dhav/lib/python3.12/site-packages/numpy/_core/fromnumeric.py", line 83, in _wrapreduction
     return ufunc.reduce(obj, axis, dtype, out, **passkwargs)
            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ValueError: zero-size array to reduction operation minimum which has no identity

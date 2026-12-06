@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What the Slurm job on ub runs (tools/slurm_job.sbatch calls this file).
+# What the Slurm job on the cluster runs (tools/slurm_job.sbatch calls this file).
 # Payload 29 Nov: SPEED PLAN STAGE 3, run s3a (plans/speed_final_plan.md; lead: "yes train stage 3 ... train on
 # [the member GPU]"). Copy the rear-fold teacher b4 (p2 @2160 + kff=0,gate=5:6,wg=30:36,kfr=0.12,fc=-0.025) into
 # p2 @2160; teacher labels ONLY on straight, flat, unloaded rows commanded above 5 m/s (XT_D2_E_FLAT=1 + the stage 3
@@ -60,7 +60,7 @@ P2=$(ls $PWD/$L/*_p2/model_2160.pt 2>/dev/null | head -1)
 #    (pitch feedback gain 2, fades out at wheel speed 5 -> 10 rad/s: dip 4.4 -> 3.7, delayed 4.7 -> 4.2,
 #    10 kg 5.2 -> 4.4, 10 kg forward 9.6 -> 8.8) at weight 1
 #  hard-turn rows (5.5-7 m/s): yaw 0.2-1.0 rad/s instead of 0.5-1.0;  10 warm-up + 300 updates
-# 30 Nov: per-run overrides written by the local launcher (tools/ub_m3.sh) instead of editing the defaults below:
+# 30 Nov: per-run overrides written by the local launcher instead of editing the defaults below:
 #   $HOME/train_root/RUN_ENV = lines "export XT_S3_...=..." ; the file is printed into the job log.
 if [ -f $HOME/train_root/RUN_ENV ]; then echo "--- RUN_ENV:"; cat $HOME/train_root/RUN_ENV; . $HOME/train_root/RUN_ENV; echo "---"; fi
 R=${XT_S3_RUN:-m2a}

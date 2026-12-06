@@ -3,7 +3,8 @@
 #   layer 1, commands 0.5-1 fading in, out at 3.5-4.5:  front calf +0.10, front thigh -0.05, front hips out 0.03 rad
 #   layer 2, commands 3.5-4 fading in, out at 5-5.5:    hips out front 0.04 / rear 0.02 rad
 # These are the recorded settings of the original build (28 Nov). The original teacher file was lost; this rebuild uses
-# the same base file (md5 15f983e75b597bd889dcd007cc018cb1, identical to the one the original was built from) and
+# the same base file (md5 ccf2710738aed25166a9ba08248b8164; 15f983e75b597bd889dcd007cc018cb1 before its embedded build paths were removed, same weights and code;
+# identical to the one the original was built from) and
 # gives identical actions with the pwrap.py of that day and today's (difference 0), but cannot be compared with the
 # lost original itself. The result is shipped as checkpoints/teachers/m3_for_p2_rebuilt.pt.
 # Usage: bash train/teachers/build_p2_teacher.sh [out dir, default build/teacher_p2]

@@ -1297,7 +1297,7 @@ from the package's `deploy.yaml` when they are missing (identical to the copies 
   shipped as a teacher input (`checkpoints/teachers/inputs/model_5500_jit.pt`) and is inside every one of those
   teacher files.
 - **ww1 (the run behind model_5500).** model_5500 is checkpoint 5500 of the side run ww1 (section 2, "ww1"), trained
-  in the own-fast tree on the team's Tinkering machine from 3 Dec 21:58 UTC (4 Dec 03:28 IST). Its raw checkpoint
+  in the own-fast tree on a team desktop machine from 3 Dec 21:58 UTC (4 Dec 03:28 IST). Its raw checkpoint
   (`checkpoints/ww1/model_5500.pt`, md5 `aa0131c9b0294987f3cbb60d6ba776e2`, the file on the training machine), its own
   export (same actions as the teacher input), configs, launched stage file, curves and code state are shipped. Its
   stage file was rebuilt from the stage-57 file (slope share 0.12, not m22's 0.15; the run's `env.yaml` confirms

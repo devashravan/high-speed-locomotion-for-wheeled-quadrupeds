@@ -67,7 +67,7 @@ The authoritative machine-readable version of all of this is `deploy.yaml` (the 
 
 | File | Purpose | SHA256 |
 |---|---|---|
-| `final.pt` | TorchScript policy, iteration 7595 | `3f85b49fdfae3d3ff20e4098894a2ad2bb68f29ecf41e856ee37b7e2f67a39b1` |
+| `final.pt` | TorchScript policy, iteration 7595 | `97cd84179d62c09fd9ddedad28ba7694ee421bcb6a74978f568438abcdeed9c9` |
 | `final_weights.pt` | full checkpoint (actor, critic, estimator) = `checkpoints/68_m38a/model_7595.pt` | `3e0791e2005f2a90993ef8cd1c8894538e484e20a0c4dca8dd4b6202341f8d56` |
 | `deploy.yaml` | action/observation/gain contract | `d039fa4b58240d32e46a317b8a875bebd036fe202fed7f76bf22f1904753c1e9` |
 | `agent.yaml` | runner config | `8248c421224e3feaf16738d62c3d14bd33c036ae5d4de1c6762b56faf88018a1` |

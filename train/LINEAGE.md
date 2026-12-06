@@ -784,7 +784,7 @@ bash train/run_stage.sh ww1           # 310 updates on 4096 envs from m22 @5342
 - **Code:** the WheelW task, `wheel_bc.py`, `wheel_max_speed` / `wheel_joint_damping` and `wheel_obs_scale` are in
   `xterra_loco/`; the exact files copied onto the training machine before the launch are in
   `configs/ww1/code_state/files/`.
-- **Run:** trained in the own-fast tree on the team's "Tinkering" machine (event file host `DESKTOP-QEGSC25`), started 3 Dec 21:58 UTC
+- **Run:** trained in the own-fast tree on a team desktop machine, started 3 Dec 21:58 UTC
   (4 Dec 03:28 IST), ended at 5651 about 1.6 h later. Curves: `logs/training/ww1/`. No console log was kept.
 - **Files:** `checkpoints/ww1/model_5500.pt` (md5 `aa0131c9b0294987f3cbb60d6ba776e2`, the same file as on the
   training machine) and `model_5500_jit.pt`; configs in `configs/ww1/`.

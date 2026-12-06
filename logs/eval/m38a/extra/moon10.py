@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 CASES = ["FB-NOM-s01", "FB-BRAKE-s01", "FB-YAW-L-s01", "FB-MUSTRIP-s01", "CMD-STAND", "CMD-V4", "CMD-V6", "CMD-STOP-4",
          "CMD-FWD-REV", "CMD-TURN4-L", "CMD-HS-STEER-6", "CMD-STOPGO", "TER-UNEVEN6-V4-s01", "SLP-UP15-V2", "SLP-STOP15",
          "PAY-C-V4", "PAY-HIGH-STOP4", "PSH-CRUISE-L-V6", "PSH-STOP-L", "S2H-A-D20"]
-H = "/home2/home/narmety_vamshi/rith_wheeltest"
+H = os.path.expanduser("~/wheeltest")
 MODELS = {"m36b": (f"{H}/m36b/model_6997_jit.pt", f"{H}/m36b/deploy.yaml"), "m38": (f"{H}/m38/final.pt", f"{H}/m38/deploy.yaml"),
           "m38a": (f"{H}/m38a/pkg/final.pt", f"{H}/m38a/pkg/deploy.yaml")}
 OUT = f"{H}/moon05_10s"
@@ -20,7 +20,7 @@ def argv(c, m, k=0):
         i = a.index(fl); a[i + 1] = str(int(a[i + 1]) + 1000 * k)
     a[a.index("--policy") + 1] = pol; a[a.index("--deploy-cfg") + 1] = dep
     a[a.index("--out") + 1] = f"{OUT}/k{k}/{m}/{c}"
-    a[1] = "/home2/home/narmety_vamshi/rith_wheeltest/video/eval_scenario_video.py"
+    a[1] = f"{H}/video/eval_scenario_video.py"
     return a
 
 

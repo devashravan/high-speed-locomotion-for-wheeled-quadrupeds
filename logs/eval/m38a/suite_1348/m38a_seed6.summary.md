@@ -2,10 +2,10 @@
 
 Team evaluation in MuJoCo. It does not predict the hidden judge evaluation, and passing it does not certify hardware readiness.
 
-- checkpoint: `/home2/home/narmety_vamshi/rith_wheeltest/m38a/pkg/final.pt` (sha256 `3f85b49fdfae3d3f`), deploy `/home2/home/narmety_vamshi/rith_wheeltest/m38a/pkg/deploy.yaml` (sha256 `d039fa4b58240d32`)
+- checkpoint: `~/wheeltest/m38a/pkg/final.pt` (sha256 `97cd84179d62c09f`), deploy `~/wheeltest/m38a/pkg/deploy.yaml` (sha256 `d039fa4b58240d32`)
 - manifest v1.9.0 (sha256 `6b2e043c80a10b64`), evaluator fingerprint `df9281d4723904d6` (git ``), mujoco 3.10.0, created 2026-12-05T21:24:19
 - contract: OK (all checks pass); command range used: vx -1..+7, vy -0.5..+0.5, wz -1..+1
-- scored cases: 101 in the manifest, 101 ran, pass 100, timeout 1; plus 26 / 26 unscored line-hold twins (section 1b) and 22 / 22 bad-day cases (section 1c, scored on their own), 73 / 73 7_plus cases and 188 / 188 8_umang cases (section 1d) and 83 / 83 9_manit cases (section 1e) and 42 / 42 10_dune cases (section 1f) and 839 / 839 11_ownfast cases (section 1g)
+- scored cases: 101 in the manifest, 101 ran, pass 100, timeout 1; plus 26 / 26 unscored line-hold twins (section 1b) and 22 / 22 bad-day cases (section 1c, scored on their own), 73 / 73 7_plus cases and 188 / 188 8_prehw cases (section 1d) and 83 / 83 9_bladerunner cases (section 1e) and 42 / 42 10_dune cases (section 1f) and 839 / 839 11_ownfast cases (section 1g)
 - wheel top speed in the core cases: 34 rad/s (--wheel-w); line hold on every straight core case (--line-all), so course departures there measure the line hold, not the policy
 - surface: football-pitch handoff v6 (plane + sphere caps, rigid contact), friction dry 0.5 / damp 0.35 / wet 0.2, rolling resistance 0.010 m from the robot MJCF
 
@@ -147,9 +147,9 @@ Most dangerous first (hard failures, then failed runs, then time lost):
 | hot motors | 2 | 0 | 0 | +0.84 |
 | combined | 7 | 0 | 0 | +10.37 |
 
-## 1d. Umang's pre-hardware evaluation (8_umang, m40_sim.py, 188 cases)
+## 1d. Pre-hardware evaluation (8_prehw, m40_sim.py, 188 cases)
 
-- **8_umang score: 179 / 188 pass** (188 in the manifest); hard failures (fall / self-contact) 5; outcomes: fall 1, pass 179, self_contact 4, timeout 4.
+- **8_prehw score: 179 / 188 pass** (188 in the manifest); hard failures (fall / self-contact) 5; outcomes: fall 1, pass 179, self_contact 4, timeout 4.
 - Pass = m40_sim.py ok: no fall (70 deg, trunk contact, z < 0.12 m), no self-contact, distance runs reach their distance within 60 s. Wheel W 34 unless the cell sets it; measured leg curve, mirrored braking.
 
 | family | cases | ran | pass | fall | self-contact | timeout | errors |
@@ -176,10 +176,10 @@ Failed cases (9):
 | U-hw_burst0.5-s0 | self_contact | self_contact @ 8.3 s FL_wheel_collision|RL_wheel_collision | - | 5.86 |
 | U-hw_fall0.4_stand-s0 | self_contact | self_contact @ 0.4 s FL_calf_collision3|FL_hip_collision | - | 0.11 |
 
-## 1e. Manit's Blade Runner (9_manit, his evaluators and judge, 83 cases)
+## 1e. Blade Runner suite (9_bladerunner, its own evaluators and judge, 83 cases)
 
-- **9_manit score: 82 / 83 pass** (83 in the manifest): scenario sweep A-G 50 / 51, new runs I-O 32 / 32; hard failures (fall / self-contact) 0; outcomes: pass 82, timeout 1.
-- Pass = his judge: no fall, distance / duration completed, no self-contact; I-O also at rest after a stop and the stance held. Wheel: deploy_wd34 values (loaded 34 rad/s); measured leg curve, braking flipped.
+- **9_bladerunner score: 82 / 83 pass** (83 in the manifest): scenario sweep A-G 50 / 51, new runs I-O 32 / 32; hard failures (fall / self-contact) 0; outcomes: pass 82, timeout 1.
+- Pass = its judge: no fall, distance / duration completed, no self-contact; I-O also at rest after a stop and the stance held. Wheel: deploy_wd34 values (loaded 34 rad/s); measured leg curve, braking flipped.
 
 | group | what | cases | ran | pass | failed |
 |---|---|---|---|---|---|
@@ -200,11 +200,11 @@ Failed cases (9):
 
 Failed cases (1):
 
-| case | outcome | his reason | dist m | dash s |
+| case | outcome | judge's reason | dist m | dash s |
 |---|---|---|---|---|
 | M-E-bars_10cm-s0 | timeout | not completed (duration) | 99.3 | - |
 
-## 1f. Manit's DUNE speed ladder and field dashes (10_dune, 42 cases; launch check on the ladder runs)
+## 1f. DUNE speed ladder and field dashes (10_dune, 42 cases; launch check on the ladder runs)
 
 - **10_dune score: 40 / 42 pass** (42 in the manifest); hard failures (fall / self-contact) 2; outcomes: fall 2, pass 40.
 - Ladder: no fall, no self-collision, no trunk contact. Field: no fall / self-collision / trunk contact and 100 m reached.
@@ -318,8 +318,8 @@ Core cases ran with wheel W 34, line hold on straight cases (the 289 baseline us
 | core | 100 | 101 | 101 |
 | bad day | 22 | 22 | 22 |
 | 7_plus | 70 | 73 | 73 |
-| 8_umang | 179 | 188 | 188 |
-| 9_manit | 82 | 83 | 83 |
+| 8_prehw | 179 | 188 | 188 |
+| 9_bladerunner | 82 | 83 | 83 |
 | 10_dune | 40 | 42 | 42 |
 | 11_ownfast | 794 | 839 | 839 |
 | **total** | **1287** | 1348 | 1348 |

@@ -1,7 +1,7 @@
 """Aggregate s30: per model, passes per seed (out of the cases run), per group, worst cases, failure reasons."""
 import csv, glob, os, statistics as st
 from collections import Counter, defaultdict
-O = os.path.expanduser("~/rith_wheeltest/velsweep/s30")
+O = os.path.expanduser("~/wheeltest/velsweep/s30")
 M = ["m36b", "m38", "m38a"]
 D = {}
 for m in M:

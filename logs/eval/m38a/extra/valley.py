@@ -3,10 +3,10 @@ then the opposite turn, 30 s); training noise + IMU vibration 0.2 rad/s; delay d
 10 seeds x m36b / m38 / m38a, identical draws per seed.  python valley.py run|report|video"""
 import json, os, subprocess, sys, numpy as np
 from concurrent.futures import ThreadPoolExecutor
-H = "/home2/home/narmety_vamshi/rith_wheeltest"; EV = f"{H}/video/eval_scenario_video.py"; OUT = f"{H}/valley"
+H = os.path.expanduser("~/wheeltest"); EV = f"{H}/video/eval_scenario_video.py"; OUT = f"{H}/valley"
 MODELS = {"m36b": (f"{H}/m36b/model_6997_jit.pt", f"{H}/m36b/deploy.yaml"), "m38": (f"{H}/m38/final.pt", f"{H}/m38/deploy.yaml"),
           "m38a": (f"{H}/m38a/pkg/final.pt", f"{H}/m38a/pkg/deploy.yaml")}
-PY = "/home2/home/narmety_vamshi/.conda/envs/dhav/bin/python"
+PY = os.path.expanduser("~/.conda/envs/dhav/bin/python")
 
 
 def sched(k):
