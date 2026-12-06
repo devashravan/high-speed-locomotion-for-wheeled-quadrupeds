@@ -93,3 +93,25 @@ only.
 - The goal bars on wet turf are set relative to what our policies and F6 reach, not to an absolute 5.0 in every cell.
   F6 itself holds 4.89 with a front load on this turf model.
 - The turf model's rolling resistance is pessimistic. Real mown grass is probably between the 0.0125 and 0.01 points.
+
+## Change at launch (6 Dec, 13:10): teacher rows only above command 6.5
+
+**What the p47 full batteries showed:** every wheel-offset student under-tracks in the mid band. Gate mid rms:
+
+| Policy | 0 / 20 ms | Error at commands 4.5 / 5.0 / 5.5 (0 ms) |
+|---|---|---|
+| m38a | 0.272 / 0.221 | −0.25 / −0.37 / −0.50 |
+| p47c | 0.349 / 0.301 | −0.32 / −0.49 / −0.66 |
+| p47d (control) | 0.264 / 0.207 | – |
+
+That breaks plan 47's cap (≤ 0.28 / 0.24 / 0.22).
+
+**Cause:** the blind policy partly judges its own speed from the observed wheel speed. Showing it faster wheels makes it
+ease off below its target. In a full-throttle dash it only unlocks the sprint.
+
+**Change:**
+- p49a-c restarted with the teacher gate at command 6.5 (`XT_D2_P_CX=6.5`, teacher `p47e_a32_g65.pt` = the same
+  wrapper with cx 6.5). The mid band stays held to m38a.
+- p49d (no teacher) kept running. It also shows whether p47e's inherited mid-band bias relaxes under the m38a copy.
+- The mid-band test (`run_gate --groups mid`) now runs on every screened checkpoint (`logs/p49_mid.log`).
+- The p47 students (p47a / c / e) fail the mid-rms cap. They are not promotable as they stand.
