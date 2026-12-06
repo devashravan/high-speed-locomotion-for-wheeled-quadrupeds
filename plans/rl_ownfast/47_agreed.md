@@ -137,3 +137,36 @@ beyond the teacher's gate, at the risk of drifting on m38a's strong cells.
 
 - Raw F6 labels; global copy release; reward-only speed tuning; peak-speed targets.
 - kp / kd work; long-grass training; field-specific terrain.
+
+## Teacher batteries and launch (6 Dec, 08:27)
+
+Full batteries, paired with m38a (D33 + N35, 2 seeds):
+
+| | m38a | wv2 | wv2 + F6 residual 15 % |
+|---|---|---|---|
+| 100 m at 0 / 15 / 20 ms | 18.50 / 18.79 / 19.19 | 18.22 / 18.62 / 19.01 | 17.94 / 18.32 / 18.69 |
+| payload 2.5-12.5 kg at 0 / 20 ms | 22.33 / 22.07 | 20.63 / 20.91 | 20.41 / 20.53 |
+| random robots unloaded falls / contacts | 0 / 4 | 0 / 8 | 0 / 10 |
+| random robots loaded falls / contacts | 3 / 5 | 1 / 8 | 2 / 6 |
+| multi-seed obstacles | 23 / 36 | 21 / 36 | 18 / 36 |
+| gate obstacles | 17 / 18 | 13 / 18 (1 fall, 4 self) | 15 / 18 (3 self) |
+| grass contacts | 1 / 96 | 0 / 96 | 5 / 96 |
+| soft ground contacts | 1 | 2 | 3 |
+| mid rms 0 / 20 ms | 0.272 / 0.221 | 0.342 / 0.299 | 0.342 / 0.299 |
+
+- **Neither teacher passes the strict teacher criteria** as a closed-loop wrapper. Both are faster everywhere
+  (combination −0.5 s unloaded, −1.5 to −1.9 s with payload), with no new falls on the delay, sag, soft-ground and
+  payload axes. They add contacts on obstacles, random robots and grass, and the mid-band rms rises (the wrapper is
+  active on every row above command 5, including turns).
+- **Mitigation in the students:** teacher labels only on straight rows (|yaw| < 0.1), command > 5, on the flat tile,
+  loaded or not (`XT_W33_FLAT_LOADED=1`, new). Obstacle, rough, turning and mid-band rows stay held to m38a at full
+  weight. The gates at m38a's exact numbers decide; keep @7595 if no student passes.
+- **Arms** (W33, full resume of @7595, 200 updates, seed 42, GPUs 0-3, `scripts/rl_ownfast/w33.env`):
+  - p47a: wv2, λ 1000;
+  - p47b: wv2, λ 300;
+  - p47c: wv2 + F6 15 %, λ 1000;
+  - p47d: control, λ 1000.
+- Smoke check: the teacher equals m38a below the gate (max |diff| 0.001); the resolved settings are printed at launch
+  (copy cuts 1.0, λ as above).
+- Screens (`scripts/rl_ownfast/p47_screen.sh`): 7625 (p47b only, the earliest save; Codex's update 10-15 screen is not
+  possible with save interval 25), 7650 / 7700 / 7750, then the full battery on each arm's final checkpoint.
