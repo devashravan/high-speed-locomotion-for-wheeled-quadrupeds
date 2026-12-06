@@ -9,10 +9,10 @@
 #   ARMS="p47a:7650,7700 p47b:7625,7650 ..." bash scripts/rl_ownfast/p47_screen.sh [jobs per arm]
 set -u
 cd ~/arpit-rl-ownfast
-PY=$HOME/.conda/envs/dhav/bin/python; J=${1:-8}; L=logs/p47_screen_train.log
+PY=$HOME/.conda/envs/dhav/bin/python; J=${1:-8}; L=${L:-logs/p47_screen_train.log}
 D=logs/him_rsl_rl/mjlab/dhav1w/highspeed
 DEP=runs/m38a_7595/deploy.yaml
-SCREEN=lat,pl@,stop@,mc,soft@,uneven@
+SCREEN=${SCREEN:-lat,pl@,stop@,mc,soft@,uneven@}
 echo "p47 screen start $(date) commit $(git rev-parse --short HEAD) arms $ARMS" >> $L
 disk_guard() {
   local free
@@ -38,11 +38,11 @@ run_arm() {
   done
   while tmux has-session -t arpit_$RN 2>/dev/null; do sleep 30; done
   P=$(ls $R/model_*_jit.pt | sed 's/.*model_\([0-9]*\)_jit.pt/\1/' | sort -n | tail -1)
-  [ "$P" -ge 7790 ] || { echo "TRAIN INCOMPLETE $RN (last $P)" >> $L; return; }
+  [ "$P" -ge ${MIN_FINAL:-7790} ] || { echo "TRAIN INCOMPLETE $RN (last $P)" >> $L; return; }
   cp $DEP $R/deploy.yaml
   LB=${RN}_$P; P=$R/model_${P}_jit.pt
   disk_guard
-  $PY eval_critic/run_limits.py --policy $P --label $LB --groups lat,olat@,kp@,kd@,vnl@,legtq@,pl@,stop@,soft@,roll@,mu@,push@,uneven@,blocks@,step@,slope@,turn@,rand@,cmd@,noise@,bias@,gyro@,tilt@,spread@,side@,wheelW@,mc --jobs $J >> $L 2>&1
+  $PY eval_critic/run_limits.py --policy $P --label $LB --groups lat,olat@,kp@,kd@,vnl@,legtq@,pl@,stop@,soft@,roll@,mu@,push@,uneven@,blocks@,step@,slope@,turn@,rand@,cmd@,noise@,bias@,gyro@,tilt@,spread@,side@,wheelW@,drv@,mc --jobs $J >> $L 2>&1
   $PY eval_critic/run_sim2real.py --policy $P --label $LB --groups w_,wt_ --jobs $J >> $L 2>&1
   $PY eval_critic/run_gate.py --policy $P --label $LB --laws flip --jobs $J >> $L 2>&1
   disk_guard
