@@ -117,6 +117,7 @@ beyond the teacher's gate, at the risk of drifting on m38a's strong cells.
 | gate categories | at or above m38a's (payload 10 / 17, ≤ 7 falls) |
 | reverse-stop, uneven-command-5 and 15 cm step falls | ≤ 4 each |
 | mid rms | ≤ 0.28 / 0.24 / 0.22 |
+| knee-driver cells (`drv@0` / `drv@20`, added 6 Dec from plan 48): clamped targets, kp ×0.3 within 0.05, kp ×0.5 within 0.1 | no falls or contacts beyond m38a's, mean t100 no worse than m38a's |
 
 **Selection:**
 1. Rank passers by their worst improvement across the six target cells.

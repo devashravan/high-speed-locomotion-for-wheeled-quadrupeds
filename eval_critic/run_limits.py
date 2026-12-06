@@ -152,6 +152,11 @@ def cases():
                 add(f"stop@{ms}", "7>0 10kg", f"stop7pl_{tag}", "--cmd-schedule", "0:7,0,0", "8:0,0,0", "--duration",
                     13, "--heading-hold", "heading", "--payload-kg", 10, "--payload-pos", PL_X, PL_Y, PL_Z, *L)
                 add(f"side@{ms}", "5/0.5", f"side5_{tag}", "--cmd-vel", 5, 0.5, 0, "--duration", 10, *L)
+                # plan 48 (6 Dec): knee-driver behaviour near the joint stops, not in training: targets clamped to the
+                # joint range; assumed stop protection (leg kp x0.3 within 0.05 rad, x0.5 within 0.1 rad).
+                add(f"drv@{ms}", "clip", f"drvclip_{tag}", *DASH, "--leg-target-clip-range", *L)
+                add(f"drv@{ms}", "d05x3", f"drvd05x3_{tag}", *DASH, "--stop-derate", 0.05, 0.3, *L)
+                add(f"drv@{ms}", "d10x5", f"drvd10x5_{tag}", *DASH, "--stop-derate", 0.1, 0.5, *L)
             # wheel free-spin speed itself (N model, so damping stays nominal)
             for W in (28, 30, 31, 32, 33, 34, 35, 36, 38):
                 if pk != "N35":
