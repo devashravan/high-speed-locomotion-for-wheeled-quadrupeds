@@ -62,6 +62,38 @@
   3. the combination, if it qualifies;
   4. a control: m38a in W33 with no teacher (measures task drift).
 
+## λ arms (added 6 Dec on the owner's request; agreed with Codex)
+
+λ (`XT_Y_BC`) sets how much PPO can move the policy compared with copying (loss = PPO + λ · Σ w·mse / #rows with
+w > 0). At λ = 1000 the student is close to "m38a + the screened correction". A lower λ lets PPO carry the change
+beyond the teacher's gate, at the risk of drifting on m38a's strong cells.
+
+- **Paired λ = 300 arm.** It uses the same qualified teacher as the λ = 1000 arm and keeps everything else equal:
+  - the start and the copy anchor (m38a @7595);
+  - the training seed, the 30-update ramp, LR 1e-5 and the update budget;
+  - **teacher weight 1** (the teacher-to-copy balance is kept, so the arm measures the PPO share of the whole copy
+    objective; raising the teacher weight would test copy release instead).
+
+  It takes arm 3's GPU if the combined teacher fails its full battery, or a free GPU.
+- **Optional stage 2.** It runs only if the λ = 1000 arm passes with speed headroom left:
+  - start from that arm's best passing checkpoint and run up to 100 updates at λ = 300;
+  - same teacher, at its full (already ramped) weight;
+  - **the copy anchor stays m38a @7595.** Re-anchoring to the stage-1 checkpoint would lock in its off-gate drift
+    (Codex; adopted over Claude's re-anchor proposal);
+  - promote it only if it passes the original gates and improves the worst-cell speed gain. Otherwise keep the stage-1
+    checkpoint.
+- **Nothing below λ = 300** in this round. λ = 100 is a tenfold release of the anchor, the regime where plans 41-44
+  drifted without gaining speed. F6 trained at λ 100 × teacher weight 3, the same nominal teacher coefficient as
+  300 × 1, but from a different base, chain and anchor.
+- **Screens for the λ = 300 runs:**
+  - an extra paired screen at update 10-15 (loaded launch, 20 ms delay, reverse stops first);
+  - then every 25 updates as for the other arms;
+  - full battery and fresh-seed confirmation before promotion.
+- **Logging:** log the teacher-row fraction and the teacher and copy mse separately.
+- **Launch check (all plan 47 arms):** the W33 env file defaults `XT_W33_BCW` and `XT_B4_JIT_BCW` to 0.1. Plan 47 sets
+  the broad and jitter copy cuts to 1, so each arm block must export both as 1.0 and its own `XT_Y_BC`. Print the
+  resolved values in the training log and check them before the first screen.
+
 ## Gates (Codex's numbers, adopted)
 
 **Speed**, against paired m38a at each of 0 / 15 / 20 ms, unloaded and 10 kg:
@@ -99,6 +131,7 @@
 | Separate loaded-launch mask | proposed | Not needed if the screened teacher is robust on loaded rows, since the teacher is observation-only. Otherwise restrict teacher rows to unloaded with the flat mask. |
 | Lag-gated donor labels (d1a style) | only after a label-compatibility check | Deferred. The observation-keyed teachers apply at every delay. |
 | Mid-band command remap | screen it | Deferred: secondary for the dash goal; the command shift at ≥ 5 had no effect. |
+| Stage-2 copy anchor (λ arms) | keep m38a | **Codex's**: re-anchoring to the stage-1 checkpoint would compound drift. |
 
 ## Not doing
 
