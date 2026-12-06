@@ -25,6 +25,9 @@ SLOW_W = float(os.environ.get("XT_W33_SLOW_W", "35.0"))
 # Plan 40 pilot A: teacher rows only for robots whose actuator delay (physics steps of 5 ms, env._xt_b1_lag) is in this
 # set, e.g. "3,4" = 15 / 20 ms. Empty = no delay gate.
 LAG_SET = tuple(int(v) for v in os.environ.get("XT_W33_LAG_SET", "").split(",") if v.strip())
+# Plan 47 (6 Dec): teacher rows also on loaded robots on the flat tile (the wheel-offset teacher's main gain is the
+# loaded launch); rough and obstacle tiles stay held to the parent.
+FLAT_LOADED = os.environ.get("XT_W33_FLAT_LOADED", "0") == "1"
 # Plan 41 (5 Dec, Claude + Codex): leg PD gain / supply sag / leg torque randomisation (leg_motor_dr) and a rear-knee
 # overspeed hinge. XT_W41_DR=1 switches the event on; XT_W41_KNEE_W > 0 adds the hinge.
 W41_DR = os.environ.get("XT_W41_DR", "0") == "1"
@@ -64,11 +67,19 @@ def _w41_rear_knee(env):
 def _e_flat_slow_mask_term(env):
     """Teacher-row mask = m22's flat-row mask, narrowed by the W33 options:
     arm c (Codex round 2): only the slow plant (free spin <= XT_W33_SLOW_W, no hedge robots, none early in the ramp);
-    plan 40 pilot A: only robots whose actuator delay is in XT_W33_LAG_SET."""
+    plan 40 pilot A: only robots whose actuator delay is in XT_W33_LAG_SET;
+    plan 47: XT_W33_FLAT_LOADED=1 adds loaded robots on the flat tile."""
     out = _e_flat_mask_term(env)
     if "e_flat_mask" not in env.extras:
         return out
     m = env.extras["e_flat_mask"]
+    if FLAT_LOADED:
+        from .phase4_arm20g_env_cfg import _flat_tile, _loaded
+        from .phase4_m22_env_cfg import M2_ON, _m2_rec_mask
+        extra = _flat_tile(env) & _loaded(env)
+        if M2_ON:
+            extra = extra & ~_m2_rec_mask(env)
+        m = m | extra
     ww = env.__dict__.get("_xt_wheel_w")
     if SLOW_ONLY and ww is not None:
         m = m & (ww <= SLOW_W + 1e-6)
@@ -126,7 +137,7 @@ def w33_env_cfg(play: bool = False):
         cfg.terminations["w41_dr_mask"] = TerminationTermCfg(func=_w41_dr_mask_term)
     if W41_KNEE_W > 0.0:
         cfg.rewards["w41_rear_knee"] = RewardTermCfg(func=_w41_rear_knee, weight=-W41_KNEE_W)
-    if (SLOW_ONLY or LAG_SET) and "e_flat_mask" in cfg.terminations:
+    if (SLOW_ONLY or LAG_SET or FLAT_LOADED) and "e_flat_mask" in cfg.terminations:
         cfg.terminations["e_flat_mask"] = dataclasses.replace(cfg.terminations["e_flat_mask"], func=_e_flat_slow_mask_term)
     return cfg
 

@@ -22,6 +22,7 @@ export XT_D2_RUN=$RUN
 # kernel driver and user library versions differ (4 Dec 2026: 580.178 vs 580.196, until a reboot).
 [ "${XT_NO_EXPANDABLE:-0}" = 1 ] && unset PYTORCH_CUDA_ALLOC_CONF
 for f in "$STAGE_RESUME" "$XT_D2_TURN_JIT" ${XT_D2_P_JIT:+"$XT_D2_P_JIT"}; do [ -f "$f" ] || { echo "missing $f" >&2; exit 1; }; done
+echo "resolved: lambda XT_Y_BC=${XT_Y_BC} broad cut XT_W33_BCW=${XT_W33_BCW} jitter cut XT_B4_JIT_BCW=${XT_B4_JIT_BCW} teacher cx ${XT_D2_P_CX} cw ${XT_D2_P_CW} w ${XT_D2_P_W} ramp ${XT_D2_P_RAMP} flat ${XT_D2_E_FLAT} flat_loaded ${XT_W33_FLAT_LOADED:-0} lr ${XT_D2_LR} lags ${XT_B_LAGS}@${XT_B_LAGP}"
 echo "w33 arm ${XT_W33_ARM:-a} run $RUN (done before: ${W33_DONE:-0}): task $STAGE_TASK, start $STAGE_RESUME, $ITERS updates, $ENVS envs, seed $STAGE_SEED, commit $(git rev-parse --short HEAD), teacher '${XT_D2_P_JIT}'"
 exec ${PY:-$HOME/.conda/envs/dhav/bin/python} -u scripts/mjlab/train.py --task "$STAGE_TASK" --device "$DEV" \
   --num_envs "$ENVS" --num_steps_per_env "$STAGE_STEPS" --max_iterations "$ITERS" --seed "$STAGE_SEED" \
